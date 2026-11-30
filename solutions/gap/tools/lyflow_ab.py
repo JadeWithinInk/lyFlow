@@ -101,7 +101,7 @@ def default_lyflow() -> Path | None:
     found = []
     for repo in (here.parents[3], Path.home() / "project" / "LyFlow"):
         for profile in ("release", "debug"):
-            exe = repo / "bridge" / "target" / profile / "lyflow.exe"
+            exe = repo / "target" / profile / "lyflow.exe"
             if exe.is_file():
                 found.append(exe)
     if not found:

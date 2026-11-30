@@ -1,4 +1,4 @@
-import type { Diagnostic, ExecutionEvent, OutputValue, RunOutputs } from './types.js';
+import type { Diagnostic, ExecutionEvent, OutputValue, RunOutputs } from './types.ts';
 
 /** core 产出的 run summary（ADR-0022）。这一份不是 MCP 算出来的 ——
  *  它整个来自 run_finished 事件，与 `lyflow_run_summary(runId)` 是同一个对象。
@@ -16,7 +16,7 @@ interface CoreNodeSummary {
   outputsAvailable?: boolean;
 }
 
-/** 图级输出的三态（ADR-0022 H3）：有值 / 本来就没有 / 本该有但崩了。 */
+/** 图级输出的三态（ADR-0022）：有值 / 本来就没有 / 本该有但崩了。 */
 interface CoreOutputSummary {
   state: string;
   node: string;
@@ -33,17 +33,18 @@ interface CoreOutputSummary {
 
 interface CoreRunSummary {
   runId?: string;
-  /** ok | degraded | failed（H2）。与 run_finished.status 不是一回事。 */
+  /** ok | degraded | failed。与 run_finished.status 不是一回事。 */
   status: string;
   durationMs?: number;
   nodes: Record<string, CoreNodeSummary>;
   outputs: Record<string, CoreOutputSummary>;
-  /** 全图每一个 FallbackChoice（H4）。 */
+  /** 全图每一个 FallbackChoice。 */
   decisions: Record<string, Record<string, unknown>>;
   contractViolations: unknown[];
 }
 
-/** 从事件流里把 core 那份 summary 取出来。老 core（ABI < v9）没有它，返回 null。 */
+/** 从事件流里把 core 那份 summary 取出来。没有时返回 null：没等到 run_finished（超时或被取消），
+ *  或运行在交给 core 之前就被宿主拒绝（如单节点运行的 upstream_not_ready），run_finished 由宿主发出、不带 summary。 */
 export function coreSummary(events: ExecutionEvent[]): CoreRunSummary | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i]?.kind !== 'run_finished') continue;

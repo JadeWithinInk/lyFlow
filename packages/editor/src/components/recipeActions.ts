@@ -5,7 +5,7 @@ import { dialogs } from '../lib/dialogs';
 import { askChoice, askText } from '../lib/modal';
 import { recipeFileName, recipeNameProblem, uniqueRecipeName } from '../lib/recipes';
 import { useGraphStore } from '../store/graph';
-import { recipeSet, selectRecipe, useRecipeStore } from '../store/recipe';
+import { recipeSet, recipesUsable, selectRecipe, useRecipeStore } from '../store/recipe';
 import { exportRecipeTo, importRecipeFrom, recipeFileOwner } from '../store/recipeFiles';
 import { useUiStore } from '../store/ui';
 
@@ -14,7 +14,7 @@ const toast = (text: string, kind: 'info' | 'warn' = 'info') =>
 
 /** 没存过盘的图不能建配方（P3.2）：配方文件放在图文件旁边。 */
 function needDir(): boolean {
-  if (useRecipeStore.getState().dir) return true;
+  if (recipesUsable()) return true;
   toast('图还没存过盘：先保存图（Ctrl+S），配方存在图文件旁边的 <图名>.recipes/ 里', 'warn');
   return false;
 }

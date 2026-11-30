@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::cli::{
-    component_count, core, defaults_by_op, diagnostics_of, execute, has_errors, json_line, line,
-    load_graph, parse_axis, Loaded, Parsed, RunGroup, RunRequest, Sink, EXIT_CANCELLED,
-    EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE,
+    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, RunGroup,
+    RunRequest, Sink, component_count, core, defaults_by_op, diagnostics_of, execute, has_errors,
+    json_line, line, load_graph, parse_axis,
 };
 use crate::core_ffi::Core;
 use crate::graph::GraphDoc;
@@ -70,7 +70,9 @@ pub(crate) fn parse_emit(spec: &str) -> Result<MetricPath, String> {
 }
 
 fn bad_emit(spec: &str) -> String {
-    format!("看不懂的 --emit 路径 {spec}。写法是 outputs.<名字>[.字段...] / nodes.<节点>.<端口>[.字段...]")
+    format!(
+        "看不懂的 --emit 路径 {spec}。写法是 outputs.<名字>[.字段...] / nodes.<节点>.<端口>[.字段...]"
+    )
 }
 
 pub(crate) fn parse_metric(spec: &str) -> Result<MetricPath, String> {
@@ -93,7 +95,10 @@ fn legacy_metric(spec: &str) -> Result<MetricKind, String> {
     }
     match field {
         "durationMs" => Ok(MetricKind::NodeDuration(node.to_string())),
-        "byteSize" => Ok(MetricKind::NodeStat(node.to_string(), "byteSize".to_string())),
+        "byteSize" => Ok(MetricKind::NodeStat(
+            node.to_string(),
+            "byteSize".to_string(),
+        )),
         "elementCount" => Ok(MetricKind::NodePort {
             node: node.to_string(),
             port: port.to_string(),
@@ -132,7 +137,7 @@ fn path_metric(spec: &str) -> Result<MetricKind, String> {
                 match rest[0] {
                     "durationMs" => return Ok(MetricKind::NodeDuration(node)),
                     "elementCount" | "byteSize" => {
-                        return Ok(MetricKind::NodeStat(node, rest[0].to_string()))
+                        return Ok(MetricKind::NodeStat(node, rest[0].to_string()));
                     }
                     _ => {}
                 }
@@ -204,37 +209,36 @@ fn quantile(values: &[f64], p: f64) -> Option<f64> {
 }
 
 fn numeric_at(v: &Value, rest: &[String]) -> Option<f64> {
-    if let Some((last, path)) = rest.split_last() {
-        if let Some(array) = descend(v, path).and_then(Value::as_array) {
-            let values: Vec<f64> = array
-                .iter()
-                .filter_map(scalar_of)
-                .filter(|v| v.is_finite())
-                .collect();
-            let n = values.len();
-            let mean = || values.iter().sum::<f64>() / n as f64;
-            return match last.as_str() {
-                "count" => Some(array.len() as f64),
-                "valid" => Some(n as f64),
-                "missing" => Some((array.len() - n) as f64),
-                "mean" if n > 0 => Some(mean()),
-                "min" => values.iter().copied().reduce(f64::min),
-                "max" => values.iter().copied().reduce(f64::max),
-                "p50" => quantile(&values, 0.5),
-                "p95" => quantile(&values, 0.95),
-                "std" if n > 1 => Some(
-                    (values.iter().map(|v| (v - mean()).powi(2)).sum::<f64>() / (n - 1) as f64)
-                        .sqrt(),
-                ),
-                _ => scalar_of(descend(v, rest)?),
-            };
-        }
+    if let Some((last, path)) = rest.split_last()
+        && let Some(array) = descend(v, path).and_then(Value::as_array)
+    {
+        let values: Vec<f64> = array
+            .iter()
+            .filter_map(scalar_of)
+            .filter(|v| v.is_finite())
+            .collect();
+        let n = values.len();
+        let mean = || values.iter().sum::<f64>() / n as f64;
+        return match last.as_str() {
+            "count" => Some(array.len() as f64),
+            "valid" => Some(n as f64),
+            "missing" => Some((array.len() - n) as f64),
+            "mean" if n > 0 => Some(mean()),
+            "min" => values.iter().copied().reduce(f64::min),
+            "max" => values.iter().copied().reduce(f64::max),
+            "p50" => quantile(&values, 0.5),
+            "p95" => quantile(&values, 0.95),
+            "std" if n > 1 => Some(
+                (values.iter().map(|v| (v - mean()).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt(),
+            ),
+            _ => scalar_of(descend(v, rest)?),
+        };
     }
     scalar_of(descend(v, rest)?)
 }
 
 impl<'a> RunView<'a> {
-    fn node_states(&self, node: &str) -> impl Iterator<Item = &'a Value> {
+    fn node_states(&self, node: &str) -> impl Iterator<Item = &'a Value> + use<'a> {
         let node = node.to_string();
         self.events
             .iter()
@@ -302,10 +306,11 @@ impl<'a> RunView<'a> {
                     .as_array()?
                     .iter()
                     .find(|o| o["port"] == port.as_str())?;
-                if rest.len() == 1 && (rest[0] == "elementCount" || rest[0] == "byteSize") {
-                    if let Some(v) = entry[rest[0].as_str()].as_f64() {
-                        return Some(v);
-                    }
+                if rest.len() == 1
+                    && (rest[0] == "elementCount" || rest[0] == "byteSize")
+                    && let Some(v) = entry[rest[0].as_str()].as_f64()
+                {
+                    return Some(v);
                 }
                 numeric_at(entry.get("value")?, rest)
             }),
@@ -1207,11 +1212,7 @@ fn display_width(s: &str) -> usize {
 }
 
 fn char_width(c: char) -> usize {
-    if (c as u32) >= 0x1100 {
-        2
-    } else {
-        1
-    }
+    if (c as u32) >= 0x1100 { 2 } else { 1 }
 }
 
 fn human_seconds(s: f64) -> String {
@@ -1616,8 +1617,8 @@ impl<'a> Engine<'a> {
             self.run_jobs(&indices[start..], &mut emit)?
         } else {
             let mut stopped = None;
-            for k in start..total {
-                let (pi, si) = self.split(indices[k]);
+            for &index in &indices[start..] {
+                let (pi, si) = self.split(index);
                 let a = self
                     .attempt(pi, si, false, None)
                     .map_err(EngineError::Failed)?;
@@ -1896,7 +1897,10 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     // --list-metrics 不要指标：它就是用来问「有哪些指标可写」的
     let list_only = parsed.has("list-metrics");
     if metric_specs.is_empty() && emit_specs.is_empty() && !list_only {
-        line(err, "至少给一个 --metric <path> 或 --emit <path>，例如 --metric outputs.gap（不知道写什么就先 --list-metrics）");
+        line(
+            err,
+            "至少给一个 --metric <path> 或 --emit <path>，例如 --metric outputs.gap（不知道写什么就先 --list-metrics）",
+        );
         return EXIT_USAGE;
     }
     let emits: Vec<MetricPath> = match emit_specs
@@ -2012,7 +2016,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             let known: Vec<&String> = loaded.doc.params.keys().collect();
             line(
                 err,
-                &format!("unknown_param: --params 第 {i} 组的 {name} 不是图声明的顶层参数（有的是 {known:?}）"),
+                &format!(
+                    "unknown_param: --params 第 {i} 组的 {name} 不是图声明的顶层参数（有的是 {known:?}）"
+                ),
             );
             return EXIT_USAGE;
         }
@@ -2031,11 +2037,11 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             return EXIT_USAGE;
         }
         for (key, _) in &sample.set {
-            if let Ok((node, param)) = split_target(key, "sample") {
-                if let Some(e) = crate::cli::set_conflict(&loaded.doc, &node, &param, key) {
-                    line(err, &e);
-                    return EXIT_USAGE;
-                }
+            if let Ok((node, param)) = split_target(key, "sample")
+                && let Some(e) = crate::cli::set_conflict(&loaded.doc, &node, &param, key)
+            {
+                line(err, &e);
+                return EXIT_USAGE;
             }
         }
     }

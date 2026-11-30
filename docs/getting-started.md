@@ -10,9 +10,9 @@
 pnpm install --frozen-lockfile
 pnpm sdk:restore
 pnpm cli:build
-& ./bridge/target/release/lyflow.exe info
-& ./bridge/target/release/lyflow.exe manifest --check
-& ./bridge/target/release/lyflow.exe run build/native-sdk/examples/p2-expression.lyflow.json --summary
+& ./target/release/lyflow.exe info
+& ./target/release/lyflow.exe manifest --check
+& ./target/release/lyflow.exe run build/native-sdk/examples/p2-expression.lyflow.json --summary
 ```
 
 最后一行 JSON 的 `outputs.mean` 应报告 13 mm。恢复脚本从公共 Release 下载 SDK，核对版本锁的 SHA-256 及包内引擎修订，再放到 `build/native-sdk`。Cargo、`pnpm dev`、`pnpm check` 与 `pnpm e2e` 未设置 `LYFLOW_NATIVE_SDK` 时都使用这个目录。版本锁升级后先删除 `build/native-sdk` 再执行 `pnpm sdk:restore`；要并存多个版本时，用 `./scripts/restore-native-sdk.ps1 -Destination <新目录>` 恢复并把 `LYFLOW_NATIVE_SDK` 设为该绝对路径。
@@ -30,7 +30,7 @@ pnpm dev
 构建 CLI 后，在一个终端启动开发用 HTTP 服务，在另一个终端启动 React 示例：
 
 ```powershell
-node packages/editor/test-server/server.mjs --port 8787 --root . --cli bridge/target/release/lyflow.exe
+node packages/editor/test-server/server.mjs --port 8787 --root . --cli target/release/lyflow.exe
 ```
 
 ```powershell

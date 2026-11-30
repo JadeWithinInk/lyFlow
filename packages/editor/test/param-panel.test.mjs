@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildPanelModel, flattenPanel } from '../src/lib/paramPanel.ts';
+import { buildPanelModel, flattenPanel, paramRowState } from '../src/lib/paramPanel.ts';
 import { augmentOperators } from '../src/lib/subgraph.ts';
 
 const NO_DIAGNOSTICS = { byNode: new Map(), byGraphParam: new Map() };
@@ -119,6 +119,22 @@ test('参数面板模型：可见参数与实例展开生成全集，改动和�
   );
   assert.equal(rows[0].row.binding.graphParam, 'gain');
   assert.equal(rows[0].row.value, 3);
+
+  // 「已修改」按显示的值判，params 里写着等于默认的值不算改过（取消提升、解散子图、迁移与老文件都会写出这种键）。
+  // 提升的内参：s1 的外参绑着图参数，改这一行就是改图参数；s2 的没绑，在内部只读
+  const d = doc();
+  d.nodes[0].params.mode = 'a';
+  d.subgraphs.g.nodes[0].params = { gain: 1 };
+  d.subgraphs.g.params = [
+    { name: 'gx', type: 'float', default: 1, binds: [{ node: 'in1', param: 'gain' }] },
+  ];
+  d.params.gx = { type: 'float', default: 5, binds: ['s1.gx'] };
+  const [a2, , s1b, s2b] = model(d).sections;
+  const state = (r) => [r.value, r.modified, r.disabled, r.resettable, r.readOnly !== null];
+  const at = (sec, name) => sec.rows.find((r) => r.param.name === name);
+  assert.deepEqual(state(at(a2, 'mode')), ['a', false, false, false, false]);
+  assert.deepEqual(state(at(s1b.children[0], 'gain')), [5, true, false, true, false]);
+  assert.deepEqual(state(at(s2b.children[0], 'gain')), [1, false, true, false, true]);
 });
 
 test('面板展开契约：条件禁用、高级组与共享子图默认折叠，搜索时展开', () => {
@@ -127,6 +143,9 @@ test('面板展开契约：条件禁用、高级组与共享子图默认折叠�
   const tolB = m.sections[1].rows.find((r) => r.param.name === 'tol');
   assert.equal(tolA.enabled, false);
   assert.equal(tolB.enabled, true);
+  // 改过但禁用的行不给恢复默认
+  const off = paramRowState(OP.params[3], { mode: 'a', tol: 0.5 }, null, null);
+  assert.deepEqual([off.disabled, off.modified, off.resettable], [true, true, false]);
   const items = view(m).items;
   const adv = items.find((i) => i.kind === 'group-head' && i.advanced && i.key.startsWith('n:a|'));
   assert.equal(adv.open, false);

@@ -27,6 +27,7 @@
 |---|---|---|---|
 | GET | `/lyflow/manifest` | `getManifest` | `lyflow_manifest_json` |
 | GET | `/lyflow/core-info` | `getCoreInfo` | `lyflow_version` + manifest 统计 |
+| GET | `/lyflow/runtime-capabilities` | `getRuntimeCapabilities`（可选） | `lyflow_runtime_capabilities` |
 | POST | `/lyflow/validate` | `validateGraph` | `lyflow_validate` |
 | POST | `/lyflow/plan` | `planGraph` | `lyflow_plan` |
 | POST | `/lyflow/run` | `runGraph` | `lyflow_run_start` |
@@ -63,6 +64,10 @@
 | POST | `/lyflow/files/recipe/rename` | `renameRecipeFile` | 桥接层 |
 | GET / POST | `/lyflow/recent` | `getRecentFiles` / `pushRecentFile` | 桥接层 |
 | WS | `/lyflow/events` | `onExecutionEvent` 等三个 | `lyflow_event_cb` |
+
+`/lyflow/runtime-capabilities` 是可选路由：后端没实现时回 404，编辑器视为没有任何运行时能力；其他失败
+（401、500、断网、响应不是合法 JSON）一律原样报错并在界面提示，不当作“不支持”。后端实现了就必须在鉴权通过时回
+`{ "schemaVersion": 1, … }`。
 
 `path` 查询参数是**相对工作区根**的路径。服务端必须拒绝逃出工作区的路径（返回 403）。
 
@@ -407,7 +412,7 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 ### 配方文件（param-recipe P3.2）
 
 配方是图文件旁边 `<图名>.recipes/` 目录里的 `*.lyflow-recipe.json`（格式与目录约定见 [recipe.md](recipe.md)）。
-后端只管读写与路径约束，**文本进、文本出**：格式、失配判定都在编辑器。
+下面五个只管读写与路径约束，**文本进、文本出**；格式、目录约定与失配判定走下一节的「配方规则」。
 
 | 请求 | 回包 |
 |---|---|
@@ -423,6 +428,21 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 - 读、写：配方目录里的 `*.lyflow-recipe.json`、`index.json`、`autosave~.json`，或工作区里任意位置的 `*.lyflow-recipe.json`（导入时读、导出时写）；
 - 删、改名：只在配方目录里；改名只在 `*.lyflow-recipe.json` 之间、同一个目录里；
 - 路径里不许有 `..`，解析后不许逃出工作区根。
+
+### 配方规则
+
+`POST /lyflow/recipes/rules`，体是一个请求，回包是对应的结果。规则只在 Rust 实现（`bridge/src/recipe.rs`），
+参考实现把请求体原样写进临时文件、交给 `lyflow recipe-rules <请求.json>`，stdout 的那一行 JSON 就是回包；CLI 失败回 400。
+
+| `op` | 请求的其它字段 | 回包 |
+|---|---|---|
+| `dir` | `graphPath` | 配方目录的路径（字符串），前缀与分隔符跟着 `graphPath` |
+| `report` | `graph: {id, params}`，`recipes: [{values, graph}]` | 与 `recipes` 一一对应的 `[{ items: [{kind, param, message, fix, fixLabel}], blocking }]` |
+| `parse` | `files: [{name, text}]`（`name` 是文件名去扩展名），`index?`（index.json 的文本） | `{ recipes: [{name, values, note?, graph, updatedAt} 或 {error}], index: {defaultName, order} \| null }` |
+| `serialize` | `graph`，`recipes: [{name, values, note?, graph, updatedAt}]`，`index?: {defaultName, order}`，`now` | `{ recipes: [文件文本], index: 文本 \| null }` |
+
+配方的 `graph` 是 `null`、`{id, specDigest}`（从文件读来的），或 `{id, spec}`（编辑器里改过的配方：`spec` 是改的那一刻的
+顶层图参数，摘要由后端算）。
 
 `GET /lyflow/recent` → `[{ "path": "…", "openedAt": 1730000000000 }]`；
 `POST /lyflow/recent` 收 `{ "path": "…" }`，返回更新后的整张表。
@@ -459,13 +479,8 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 **事件流不在 HTTP 端口上时**：`new HttpTransport(baseUrl, token, { eventsUrl })` 可以把这一条连接指到别处
 （业务服务的 WebSocket 是独立端口）。REST 仍走 `baseUrl`，只有事件流改地址。
 
-**历史兼容：后端的 WebSocket 库不会回子协议时**。浏览器的规矩是「请求了子协议而响应里没有」
-就直接判握手失败，所以这样的后端连不上。`{ eventsProtocols: [] }` 让编辑器不请求任何子协议，
-鉴权改由宿主放进 `eventsUrl`（例如 `ws://127.0.0.1:<port>/lyflow/events?token=…`）——
-这是**降级**：查询串会进访问日志，只在服务只监听回环地址、且 WebSocket 库确实改不动时用。
-服务端仍应当在子协议存在时校验它。**新后端不要走这一条**：换一个会回
-`Sec-WebSocket-Protocol` 的库即可。xyz-gap-inspector 曾经因为 IXWebSocket 12.0.1 的
-`serverHandshake` 不回子协议而走过这条路，现在它的 WebSocket 是 Boost.Beast，已经回到正路。
+**子协议必须回**：浏览器的规矩是「请求了子协议而响应里没有」就直接判握手失败，
+所以后端的 WebSocket 库必须回 `Sec-WebSocket-Protocol: lyflow.v1`。编辑器不提供不请求子协议的降级入口。
 
 **重连**：`HttpTransport` 在连接断开后按 200/500/1000/2000/4000 ms 退避重连，
 只要还有订阅者就一直重连。断线期间的事件**会丢** —— 后端不需要缓冲重放，

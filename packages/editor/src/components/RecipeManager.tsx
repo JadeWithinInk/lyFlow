@@ -7,7 +7,13 @@ import { useEffect, useState } from 'react';
 
 import { baseNameOf, KIND_LABEL, recipeFileName, type Mismatch } from '../lib/recipes';
 import { useGraphStore } from '../store/graph';
-import { selectRecipe, useRecipeReports, useRecipeStore } from '../store/recipe';
+import {
+  selectRecipe,
+  useRecipeReportError,
+  useRecipeReportFresh,
+  useRecipeReports,
+  useRecipeStore,
+} from '../store/recipe';
 
 import {
   deleteRecipeInteractive,
@@ -27,6 +33,7 @@ export function RecipeManager() {
   const status = useRecipeStore((s) => s.status);
   const problems = useRecipeStore((s) => s.problems);
   const reports = useRecipeReports(doc);
+  const reportError = useRecipeReportError();
   const [picked, setPicked] = useState<string | null>(current);
 
   // 选中的配方没了（删掉、改名）就退回当前配方或第一个
@@ -36,6 +43,7 @@ export function RecipeManager() {
   }, [exists, current, set]);
   const entry = set.recipes.find((r) => r.name === picked) ?? null;
   const report = entry ? reports.get(entry.name) : undefined;
+  const fixable = useRecipeReportFresh(doc, entry);
 
   const choose = async (p: Promise<string | null>) => {
     const name = await p;
@@ -133,8 +141,10 @@ export function RecipeManager() {
               配方目录 <code>{baseNameOf(dir)}/</code>
               {status === 'loading' && ' · 正在读…'}
             </>
-          ) : (
+          ) : status === 'none' ? (
             '图还没存过盘，没有配方目录'
+          ) : (
+            '正在找配方目录…'
           )}
           {problems.length > 0 && (
             <ul className="mg-problems" data-testid="mg-problems">
@@ -222,14 +232,23 @@ export function RecipeManager() {
             </header>
 
             <h4 className="mg-section">失配报告</h4>
-            {!report || report.items.length === 0 ? (
+            {!report ? (
+              <p className="mg-ok" data-testid="mg-checking">
+                {reportError ? `失配检查失败：${reportError}` : '正在检查失配…'}
+              </p>
+            ) : report.items.length === 0 ? (
               <p className="mg-ok" data-testid="mg-no-mismatch">
                 没有失配：配方里每个值都对得上当前图的图参数规格。
               </p>
             ) : (
               <ul className="mg-report" data-testid="mg-report">
                 {report.items.map((m, i) => (
-                  <MismatchRow key={`${m.kind}:${m.param ?? ''}:${i}`} recipe={entry.name} m={m} />
+                  <MismatchRow
+                    key={`${m.kind}:${m.param ?? ''}:${i}`}
+                    recipe={entry.name}
+                    m={m}
+                    fixable={fixable}
+                  />
                 ))}
               </ul>
             )}
@@ -244,6 +263,7 @@ export function RecipeManager() {
                   type="button"
                   className="qs-btn sm tonal lf-btn lf-btn--primary"
                   data-testid="mg-fix-all"
+                  disabled={!fixable}
                   onClick={() => useGraphStore.getState().fixRecipe(entry.name, report.items)}
                 >
                   全部按建议修复
@@ -257,7 +277,7 @@ export function RecipeManager() {
   );
 }
 
-function MismatchRow({ recipe, m }: { recipe: string; m: Mismatch }) {
+function MismatchRow({ recipe, m, fixable }: { recipe: string; m: Mismatch; fixable: boolean }) {
   return (
     <li className="mg-mm" data-testid="mg-mismatch" data-kind={m.kind} data-param={m.param ?? ''}>
       <span className={`mg-kind mg-kind--${m.kind}`}>{KIND_LABEL[m.kind]}</span>
@@ -269,6 +289,7 @@ function MismatchRow({ recipe, m }: { recipe: string; m: Mismatch }) {
         type="button"
         className="qs-btn sm tonal lf-btn mg-mm__fix"
         data-testid="mg-fix"
+        disabled={!fixable}
         onClick={() => useGraphStore.getState().fixRecipe(recipe, [m])}
       >
         {m.fixLabel}

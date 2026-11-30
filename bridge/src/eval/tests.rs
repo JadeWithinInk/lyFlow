@@ -170,7 +170,9 @@ fn the_failure_digest_groups_by_status_then_code() {
     );
     assert_eq!(
         failure_digest(&rows).as_deref(),
-        Some("没成的 5 次：cancelled 1、failed 3（io × 3、bad_param × 1）、validation_failed 1（unknown_op × 1）")
+        Some(
+            "没成的 5 次：cancelled 1、failed 3（io × 3、bad_param × 1）、validation_failed 1（unknown_op × 1）"
+        )
     );
 }
 
@@ -601,11 +603,13 @@ fn glob_turns_matching_files_into_samples() {
     assert_eq!(samples[1].id, "f2_master");
     assert_eq!(samples[0].set.len(), 1);
     assert_eq!(samples[0].set[0].0, "n_load.primaryFile");
-    assert!(samples[0].set[0]
-        .1
-        .as_str()
-        .unwrap()
-        .ends_with("f1/p4/f1_master.pcd"));
+    assert!(
+        samples[0].set[0]
+            .1
+            .as_str()
+            .unwrap()
+            .ends_with("f1/p4/f1_master.pcd")
+    );
 
     assert!(glob_files(&format!("{root}/*/p4/*.tif")).is_err());
     assert!(wildcard_match("*master*.pcd", "f1_master_0.pcd"));
@@ -847,11 +851,13 @@ fn a_samples_dir_pairs_two_globs_per_frame() {
     assert_eq!(samples[2].id, "vin_15-09-2026-08-01-00");
     assert_eq!(samples[0].set.len(), 2);
     assert_eq!(samples[0].set[0].0, "n_load.primaryFile");
-    assert!(samples[0].set[0]
-        .1
-        .as_str()
-        .unwrap()
-        .ends_with(&format!("vin_14-09-2026-03-44-38/4/{MASTER}")));
+    assert!(
+        samples[0].set[0]
+            .1
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("vin_14-09-2026-03-44-38/4/{MASTER}"))
+    );
     assert_eq!(samples[0].set[1].0, "n_load.secondaryFile");
     assert!(samples[0].set[1].1.as_str().unwrap().ends_with(SLAVE));
     assert!(samples[0].tags.is_empty());

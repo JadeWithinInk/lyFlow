@@ -1,9 +1,8 @@
-//! 参数配方（param-recipe P4.1）的 Rust 实现：读配方文件、配方目录、规格摘要（specDigest）、
-//! 四类失配与修复建议，外加 `lyflow recipes` 子命令与 `--recipe` 的应用。
+//! 参数配方的规则：读写配方文件与 index.json、配方目录、规格摘要（specDigest）、四类失配与修复建议，
+//! 外加 `lyflow recipes` / `lyflow recipe-rules` 子命令与 `--recipe` 的应用。
 //!
-//! 规则写在 docs/recipe.md。编辑器的 `packages/editor/src/lib/recipes.ts` 是另一份实现，两边对着
-//! 同一组夹具（`schema/fixtures/recipes/`）验：摘要逐字节相同，每一条失配的类别、参数、建议、文案都相同。
-//! 改规则时两边与夹具一起改。
+//! 规则写在 docs/recipe.md，只有这一份实现：编辑器经 transport 调 [`rules`]（Tauri 的 `recipe_rules`
+//! 命令、HTTP 宿主经 `lyflow recipe-rules`），CLI、MCP 直接用这里的函数。夹具在 `schema/fixtures/recipes/`。
 //!
 //! 配方 = 顶层图参数的稀疏覆盖（K1），有效值 = default ← 配方（K4）。core 不知道配方的存在（K3）：
 //! CLI 把配方里的值写成对应图参数的 default（与 `--param` 同一条路，所以 `--param` 排在后面、优先），
@@ -11,10 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Map, Value};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::{fail, json_line, line, Parsed, Sink, EXIT_INVALID, EXIT_OK, EXIT_USAGE};
+use crate::cli::{EXIT_INVALID, EXIT_OK, EXIT_USAGE, Parsed, Sink, fail, json_line, line};
 use crate::graph::GraphDoc;
 
 pub const RECIPE_SCHEMA_VERSION: u64 = 1;
@@ -24,17 +24,12 @@ pub const RECIPE_INDEX: &str = "index.json";
 /// 编辑器 30 s 自动备份写的那一份，不是配方文件。
 pub const RECIPE_AUTOSAVE: &str = "autosave~.json";
 
-// ------------------------------------------------------------ 与 JS 一致的文本
+// ------------------------------------------------------------ 规格摘要的规范文本
 
-/// ECMAScript 的 Number::toString（`JSON.stringify` 与模板字符串里的数都是它）：最短往返的有效数字，
-/// 指数在 [-7, 21) 之外才写成 `1e+21` / `1e-7`。Rust 的 `{:e}` 给的正是最短往返的那组数字。
-pub fn js_number(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".to_string();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
+/// 规范形里的数（docs/recipe.md §3）：ECMAScript 的 Number::toString —— 最短往返的有效数字，
+/// 指数在 [-7, 21) 之外才写成 `1e+21` / `1e-7`。同一个数不论在 JSON 里写成 `1`、`1.0` 还是 `1e0`，
+/// 规范形都一样，摘要因此不随图文件的数字写法变。
+fn canonical_number(x: f64) -> String {
     if x == 0.0 {
         return "0".to_string();
     }
@@ -59,14 +54,10 @@ pub fn js_number(x: f64) -> String {
             format!("{d0}.{rest}e{sign}{}", e.abs())
         }
     };
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
+    if x < 0.0 { format!("-{body}") } else { body }
 }
 
-/// JS 对象里「数组下标」那样的键（0 .. 2^32-2 的规范十进制）排在其它键前面。
+/// 对象里「数组下标」那样的键（0 .. 2^32-2 的规范十进制）排在其它键前面。
 fn index_key(k: &str) -> Option<u64> {
     if k.is_empty() || (k.len() > 1 && k.starts_with('0')) || !k.bytes().all(|b| b.is_ascii_digit())
     {
@@ -75,19 +66,19 @@ fn index_key(k: &str) -> Option<u64> {
     k.parse::<u64>().ok().filter(|n| *n < 4_294_967_295)
 }
 
-/// `JSON.stringify(v)`：无空白，数按 [`js_number`]，字符串的转义与 serde_json 相同（控制字符
-/// `\u00xx` 小写、非 ASCII 原样），对象的键序与 JS 一致（下标键在前、按数值升序，其余按插入序）。
-pub fn js_json(v: &Value) -> String {
+/// 规范形的 JSON 文本：无空白，数按 [`canonical_number`]，字符串的转义与 serde_json 相同（控制字符
+/// `\u00xx` 小写、非 ASCII 原样），对象的键序：下标键在前、按数值升序，其余按插入序。
+fn canonical_json(v: &Value) -> String {
     let mut out = String::new();
-    write_js_json(v, &mut out);
+    write_canonical_json(v, &mut out);
     out
 }
 
-fn write_js_json(v: &Value, out: &mut String) {
+fn write_canonical_json(v: &Value, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&js_number(n.as_f64().unwrap_or(0.0))),
+        Value::Number(n) => out.push_str(&canonical_number(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap_or_default()),
         Value::Array(a) => {
             out.push('[');
@@ -95,7 +86,7 @@ fn write_js_json(v: &Value, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                write_js_json(x, out);
+                write_canonical_json(x, out);
             }
             out.push(']');
         }
@@ -114,54 +105,26 @@ fn write_js_json(v: &Value, out: &mut String) {
                 }
                 out.push_str(&serde_json::to_string(k).unwrap_or_default());
                 out.push(':');
-                write_js_json(&o[k.as_str()], out);
+                write_canonical_json(&o[k.as_str()], out);
             }
             out.push('}');
         }
     }
 }
 
-/// `String(v)`（模板字符串、`Array.prototype.join` 用的那个）。
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => js_number(n.as_f64().unwrap_or(0.0)),
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a
-            .iter()
-            .map(|x| {
-                if x.is_null() {
-                    String::new()
-                } else {
-                    js_string(x)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
+// ------------------------------------------------------------ 文案里的值
 
-/// 编辑器的 `short`：JSON 文本，超过 48 个 UTF-16 码元时截成 45 个加「…」。
+/// 文案里的一个值：紧凑的 JSON 文本，超过 48 个字符时截成 45 个加「…」。
 fn short(v: &Value) -> String {
-    let s = js_json(v);
-    if s.encode_utf16().count() <= 48 {
+    let s = v.to_string();
+    if s.chars().count() <= 48 {
         return s;
     }
-    let mut units = 0;
-    let mut cut = String::new();
-    for c in s.chars() {
-        units += c.len_utf16();
-        if units > 45 {
-            break;
-        }
-        cut.push(c);
-    }
+    let cut: String = s.chars().take(45).collect();
     format!("{cut}…")
 }
 
-/// JS 的一个数落成 JSON 值：整数写成整数（`5` 而不是 `5.0`），与 `JSON.stringify` 的文本一致。
+/// 转换、夹限位得到的数落成 JSON 值：整数写成整数（`5` 而不是 `5.0`）。
 fn num_value(x: f64) -> Value {
     if x == x.trunc() && x.abs() < 9_007_199_254_740_992.0 {
         json!(x as i64)
@@ -170,71 +133,26 @@ fn num_value(x: f64) -> Value {
     }
 }
 
-fn num(v: &Value) -> Option<f64> {
-    v.as_f64()
-}
-
-/// JS 的 `String.prototype.trim`：Unicode 空白外加 BOM。
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-}
-
-/// 编辑器 `asNumber` 的字符串那一半：`^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$`，再 `Number(v)`。
-fn decimal_string(s: &str) -> Option<f64> {
-    let t = js_trim(s);
-    let b = t.as_bytes();
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-        i += 1;
-    }
-    let int_start = i;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    let int_digits = i - int_start;
-    if i < b.len() && b[i] == b'.' {
-        i += 1;
-        let frac_start = i;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        if int_digits == 0 && i == frac_start {
-            return None;
-        }
-    } else if int_digits == 0 {
-        return None;
-    }
-    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-        i += 1;
-        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-            i += 1;
-        }
-        let exp_start = i;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i == exp_start {
-            return None;
-        }
-    }
-    if i != b.len() {
-        return None;
-    }
-    t.parse::<f64>().ok().filter(|x| x.is_finite())
-}
-
-/// 能不能当成一个数：数，或写成十进制数的字符串。
-fn as_number(v: &Value) -> Option<f64> {
+/// 数或布尔转成字符串（enum / string 的 ② 转换建议）。
+fn scalar_text(v: &Value) -> Option<String> {
     match v {
-        Value::Number(_) => num(v),
-        Value::String(s) => decimal_string(s),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(_) => v.as_f64().map(|x| num_value(x).to_string()),
         _ => None,
     }
 }
 
-/// 四舍五入，.5 远离 0（编辑器的 roundHalfAway 与它同一个口径）。
-fn round_half_away(x: f64) -> f64 {
-    x.round()
+fn num(v: &Value) -> Option<f64> {
+    v.as_f64()
+}
+
+/// 能不能当成一个数：数，或写成十进制数的字符串（首尾空白不算）。
+fn as_number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(_) => num(v),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|x| x.is_finite()),
+        _ => None,
+    }
 }
 
 // ------------------------------------------------------------ 规格摘要（specDigest）
@@ -254,7 +172,7 @@ fn options_canonical(options: Option<&Value>) -> Value {
         .iter()
         .map(|o| {
             let v = o.get("value").cloned().unwrap_or(Value::Null);
-            (js_json(&v), v)
+            (canonical_json(&v), v)
         })
         .collect();
     // 按各自 JSON 文本的码点序（Rust 字符串按 UTF-8 字节比，与码点序相同）；sort_by 是稳定的
@@ -278,7 +196,7 @@ pub fn spec_canonical(params: &Map<String, Value>) -> String {
                 ]),
                 None => json!([name, null, null, null, null]),
             };
-            (name, js_json(&row))
+            (name, canonical_json(&row))
         })
         .collect();
     rows.sort_by(|a, b| a.0.cmp(b.0));
@@ -325,9 +243,10 @@ pub fn recipe_stem(file_name: &str) -> Option<&str> {
     .then(|| &file_name[..n - ext])
 }
 
-/// 宽松地读一个配方（与编辑器的 parseRecipeText 同一套）：缺的字段补上并记一笔；真读不出来
-/// （不是 JSON、顶层不是对象、schemaVersion 比这个 lyflow 新）才是 Err。
-pub fn parse_recipe_text(text: &str, name: &str, path: &Path) -> Result<RecipeFile, String> {
+/// 宽松地读一个配方：缺的字段补上并记一笔；真读不出来（不是 JSON、顶层不是对象、schemaVersion
+/// 比这个 lyflow 新）才是 Err。name 取文件里的 name（空的、没写的用 fallback_name）；
+/// 从磁盘读的（[`read_recipe_file`]）再换成文件名。
+pub fn parse_recipe_text(text: &str, fallback_name: &str) -> Result<RecipeFile, String> {
     let raw: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("不是合法的 JSON：{e}"))?;
     let Some(o) = raw.as_object() else {
@@ -337,14 +256,14 @@ pub fn parse_recipe_text(text: &str, name: &str, path: &Path) -> Result<RecipeFi
     match o.get("schemaVersion") {
         Some(Value::Number(v)) if v.as_f64().unwrap_or(0.0) > RECIPE_SCHEMA_VERSION as f64 => {
             return Err(format!(
-                "schemaVersion {} 比这个 lyflow 认识的（{RECIPE_SCHEMA_VERSION}）新",
-                js_string(&Value::Number(v.clone()))
+                "schemaVersion {v} 比这个 lyflow 认识的（{RECIPE_SCHEMA_VERSION}）新"
             ));
         }
         None => notes.push("缺 schemaVersion".to_string()),
         _ => {}
     }
-    if !o.get("name").is_some_and(Value::is_string) {
+    let declared = o.get("name").and_then(Value::as_str);
+    if declared.is_none() {
         notes.push("缺 name，用了文件名".to_string());
     }
     let values = match o.get("values") {
@@ -377,8 +296,11 @@ pub fn parse_recipe_text(text: &str, name: &str, path: &Path) -> Result<RecipeFi
         notes.push(format!("不认识的字段 {}", extra.join("、")));
     }
     Ok(RecipeFile {
-        name: name.to_string(),
-        path: path.to_path_buf(),
+        name: declared
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(fallback_name)
+            .to_string(),
+        path: PathBuf::new(),
         values,
         note: o.get("note").and_then(Value::as_str).map(str::to_owned),
         graph,
@@ -390,6 +312,7 @@ pub fn parse_recipe_text(text: &str, name: &str, path: &Path) -> Result<RecipeFi
     })
 }
 
+/// 读一个配方文件。配方名以文件名为准（docs/recipe.md §1）。
 pub fn read_recipe_file(path: &Path) -> Result<RecipeFile, String> {
     let file_name = path
         .file_name()
@@ -398,17 +321,16 @@ pub fn read_recipe_file(path: &Path) -> Result<RecipeFile, String> {
     let name = recipe_stem(&file_name).unwrap_or(&file_name).to_string();
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
-    parse_recipe_text(&text, &name, path)
+    let mut recipe = parse_recipe_text(&text, &name)?;
+    recipe.name = name;
+    recipe.path = path.to_path_buf();
+    Ok(recipe)
 }
 
 // ------------------------------------------------------------ 目录约定
 
-/// 图文件同目录的 `<图文件名去扩展名>.recipes/`：`.lyflow.json` 整个去掉，其它文件去最后一个扩展名。
-pub fn recipe_dir_of(graph: &Path) -> PathBuf {
-    let file = graph
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+/// 配方目录的名字 `<图文件名去扩展名>.recipes`：`.lyflow.json` 整个去掉，其它文件去最后一个扩展名。
+fn recipe_dir_name(file: &str) -> String {
     const GRAPH_EXT: &str = ".lyflow.json";
     let n = file.len();
     let stem = if n >= GRAPH_EXT.len()
@@ -419,10 +341,30 @@ pub fn recipe_dir_of(graph: &Path) -> PathBuf {
     } else {
         match file.rfind('.') {
             Some(dot) if dot > 0 => &file[..dot],
-            _ => file.as_str(),
+            _ => file,
         }
     };
-    graph.with_file_name(format!("{stem}.recipes"))
+    format!("{stem}.recipes")
+}
+
+/// 图文件同目录的配方目录。
+pub fn recipe_dir_of(graph: &Path) -> PathBuf {
+    let file = graph
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    graph.with_file_name(recipe_dir_name(&file))
+}
+
+/// 编辑器给的图路径（Tauri 的绝对路径、HTTP 工作区里的相对路径）旁边的配方目录：只换最后一段，
+/// 前面的部分与分隔符原样保留。
+fn recipe_dir_text(graph_path: &str) -> String {
+    let cut = graph_path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    format!(
+        "{}{}",
+        &graph_path[..cut],
+        recipe_dir_name(&graph_path[cut..])
+    )
 }
 
 #[derive(Clone, Debug, Default)]
@@ -485,14 +427,11 @@ pub fn list_recipe_dir(dir: &Path) -> RecipeDir {
                 .unwrap_or_default();
             continue;
         }
-        let Some(stem) = recipe_stem(&file) else {
+        if recipe_stem(&file).is_none() {
             continue;
-        };
+        }
         match read_recipe_file(&path) {
-            Ok(mut r) => {
-                r.name = stem.to_string();
-                out.recipes.push(r);
-            }
+            Ok(r) => out.recipes.push(r),
             Err(e) => out.problems.push((file, e)),
         }
     }
@@ -695,15 +634,15 @@ pub fn report_of(doc: &GraphDoc, recipe: &RecipeFile) -> Report {
 fn clamp_num(x: f64, min: Option<f64>, max: Option<f64>, integer: bool) -> f64 {
     let lo = if integer { min.map(f64::ceil) } else { min };
     let hi = if integer { max.map(f64::floor) } else { max };
-    if let Some(lo) = lo {
-        if x < lo {
-            return lo;
-        }
+    if let Some(lo) = lo
+        && x < lo
+    {
+        return lo;
     }
-    if let Some(hi) = hi {
-        if x > hi {
-            return hi;
-        }
+    if let Some(hi) = hi
+        && x > hi
+    {
+        return hi;
     }
     x
 }
@@ -716,15 +655,15 @@ fn range_problem(xs: &[f64], min: Option<f64>, max: Option<f64>) -> Option<Strin
         } else {
             String::new()
         };
-        if let Some(lo) = min {
-            if *x < lo {
-                return Some(format!("{at}不能小于 {}", js_number(lo)));
-            }
+        if let Some(lo) = min
+            && *x < lo
+        {
+            return Some(format!("{at}不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if *x > hi {
-                return Some(format!("{at}不能大于 {}", js_number(hi)));
-            }
+        if let Some(hi) = max
+            && *x > hi
+        {
+            return Some(format!("{at}不能大于 {}", hi));
         }
     }
     None
@@ -772,10 +711,11 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
             return Some(format!("不认识的字段 '{k}'（只有 points 与 interp）"));
         }
     }
-    if let Some(interp) = o.get("interp") {
-        if interp != "linear" && interp != "smooth" {
-            return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
-        }
+    if let Some(interp) = o.get("interp")
+        && interp != "linear"
+        && interp != "smooth"
+    {
+        return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
     }
     let Some(points) = o
         .get("points")
@@ -795,24 +735,21 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
             return Some(format!("{at}应当是 [x, y] 两个数"));
         };
         if !(0.0..=1.0).contains(&x) {
-            return Some(format!(
-                "{at}的 x 必须在 [0, 1] 内，实际是 {}",
-                js_number(x)
-            ));
+            return Some(format!("{at}的 x 必须在 [0, 1] 内，实际是 {}", x));
         }
         // x 上一行已经夹在 [0, 1] 里（不会是 NaN），所以「不大于前一个」就是 <=
         if i > 0 && x <= prev {
-            return Some(format!("{at}的 x 必须大于前一个点（{}）", js_number(prev)));
+            return Some(format!("{at}的 x 必须大于前一个点（{}）", prev));
         }
-        if let Some(lo) = min {
-            if y < lo {
-                return Some(format!("{at}的 y 不能小于 {}", js_number(lo)));
-            }
+        if let Some(lo) = min
+            && y < lo
+        {
+            return Some(format!("{at}的 y 不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if y > hi {
-                return Some(format!("{at}的 y 不能大于 {}", js_number(hi)));
-            }
+        if let Some(hi) = max
+            && y > hi
+        {
+            return Some(format!("{at}的 y 不能大于 {}", hi));
         }
         prev = x;
     }
@@ -821,7 +758,7 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
 
 /// `#rrggbb` / `#rrggbbaa` → [r, g, b(, a)]，各分量 = 字节 / 255。
 fn hex_color(s: &str) -> Option<Vec<f64>> {
-    let t = js_trim(s);
+    let t = s.trim();
     let hex = t.strip_prefix('#')?;
     if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -853,7 +790,7 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                     Some(num(v) == Some(1.0))
                 }
                 Value::String(s) => {
-                    let t = js_trim(s).to_ascii_lowercase();
+                    let t = s.trim().to_ascii_lowercase();
                     (t == "true" || t == "false").then(|| t == "true")
                 }
                 _ => None,
@@ -881,7 +818,7 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
             };
             type_check(
                 format!("应当是{what}，实际是 {}", short(v)),
-                n.map(|n| num_value(clamp_num(round_half_away(n), min, max, true))),
+                n.map(|n| num_value(clamp_num(n.round(), min, max, true))),
             )
         }
         "float" => {
@@ -911,11 +848,10 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                         .collect(),
                 )
             };
-            if let Some(a) = v.as_array() {
-                if let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len())) {
-                    return range_problem(&xs, min, max)
-                        .and_then(|p| range_check(p, clamp_all(&xs)));
-                }
+            if let Some(a) = v.as_array()
+                && let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len()))
+            {
+                return range_problem(&xs, min, max).and_then(|p| range_check(p, clamp_all(&xs)));
             }
             let keep = if color { 4 } else { n };
             let conv: Option<Vec<f64>> = if v.is_number() && ty != "transform" {
@@ -954,10 +890,10 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                 }
                 let listed: Vec<String> = options
                     .iter()
-                    .map(|o| {
-                        o.filter(|x| !x.is_null())
-                            .map(js_string)
-                            .unwrap_or_default()
+                    .map(|o| match o {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(x) if !x.is_null() => x.to_string(),
+                        _ => String::new(),
                     })
                     .collect();
                 return Some(Check {
@@ -967,7 +903,7 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                     fix_label: "改为默认（删除这条覆盖）".to_string(),
                 });
             }
-            let s = (v.is_number() || v.is_boolean()).then(|| js_string(v));
+            let s = scalar_text(v);
             type_check(
                 format!("应当是选项里的字符串，实际是 {}", short(v)),
                 s.filter(|s| options.is_empty() || includes(s))
@@ -978,7 +914,7 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
             if v.is_string() {
                 return None;
             }
-            let s = (v.is_number() || v.is_boolean()).then(|| js_string(v));
+            let s = scalar_text(v);
             type_check(
                 format!("应当是字符串，实际是 {}", short(v)),
                 s.map(Value::String),
@@ -1181,7 +1117,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("{path} 不是合法的 GraphDoc: {e}"),
                 EXIT_INVALID,
-            )
+            );
         }
     };
     let dir = recipe_dir_of(&std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path)));
@@ -1199,7 +1135,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                         err,
                         &format!("bad_recipe: 读不出配方文件 {f}：{e}"),
                         EXIT_USAGE,
-                    )
+                    );
                 }
             }
         }
@@ -1290,6 +1226,234 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     EXIT_OK
 }
 
+// ------------------------------------------------------------ 编辑器经 transport 调的规则
+
+/// 编辑器里的图：失配判定、规格摘要、写文件时 values 的顺序只看 id 与顶层图参数。
+#[derive(Deserialize)]
+pub struct GraphInput {
+    pub id: String,
+    #[serde(default)]
+    pub params: Map<String, Value>,
+}
+
+/// 配方记着的图。从文件读来的是 id 与摘要；在编辑器里改过的配方记的是改的那一刻的图参数，摘要在这里算。
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum GraphStamp {
+    Digest {
+        id: String,
+        #[serde(rename = "specDigest")]
+        spec_digest: String,
+    },
+    Spec {
+        id: String,
+        spec: Map<String, Value>,
+    },
+}
+
+impl GraphStamp {
+    fn resolve(self) -> GraphRef {
+        match self {
+            GraphStamp::Digest { id, spec_digest } => GraphRef { id, spec_digest },
+            GraphStamp::Spec { id, spec } => GraphRef {
+                id,
+                spec_digest: spec_digest(&spec),
+            },
+        }
+    }
+}
+
+/// 编辑器内存里的一个配方。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryInput {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub values: Map<String, Value>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub graph: Option<GraphStamp>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+/// 一个配方文件的文本。name 是文件名去掉扩展名（文件里没写 name 时用它）。
+#[derive(Deserialize)]
+pub struct TextInput {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexInput {
+    pub default_name: Option<String>,
+    pub order: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum RulesRequest {
+    /// 图路径 → 配方目录（§2）。
+    #[serde(rename_all = "camelCase")]
+    Dir { graph_path: String },
+    /// 每个配方的失配报告（§4）。
+    Report {
+        graph: GraphInput,
+        recipes: Vec<EntryInput>,
+    },
+    /// 宽松地读配方文件与 index.json（§1、§2）。
+    Parse {
+        files: Vec<TextInput>,
+        #[serde(default)]
+        index: Option<String>,
+    },
+    /// 配方文件与 index.json 的文本（§1、§2）。没有 updatedAt 的配方记成 now。
+    Serialize {
+        graph: GraphInput,
+        recipes: Vec<EntryInput>,
+        #[serde(default)]
+        index: Option<IndexInput>,
+        now: String,
+    },
+}
+
+/// 配方文件的文本（schema/recipe.schema.json）。values 按图参数在 doc 里的顺序排（diff 稳定），
+/// 图里已经没有的名字（失配 ①）排在后面、原样保留。没记图的配方记成当前图。
+pub fn serialize_recipe(graph: &GraphInput, entry: EntryInput, now: &str) -> String {
+    let mut values = Map::new();
+    for name in graph.params.keys() {
+        if let Some(v) = entry.values.get(name) {
+            values.insert(name.clone(), v.clone());
+        }
+    }
+    for (name, v) in entry.values {
+        values.entry(name).or_insert(v);
+    }
+    let stamp = entry
+        .graph
+        .map(GraphStamp::resolve)
+        .unwrap_or_else(|| GraphRef {
+            id: graph.id.clone(),
+            spec_digest: spec_digest(&graph.params),
+        });
+    let mut out = Map::new();
+    out.insert("schemaVersion".into(), json!(RECIPE_SCHEMA_VERSION));
+    out.insert("name".into(), json!(entry.name));
+    out.insert(
+        "graph".into(),
+        json!({ "id": stamp.id, "specDigest": stamp.spec_digest }),
+    );
+    out.insert("values".into(), Value::Object(values));
+    if let Some(note) = entry.note.filter(|n| !n.is_empty()) {
+        out.insert("note".into(), json!(note));
+    }
+    out.insert(
+        "updatedAt".into(),
+        json!(entry.updated_at.unwrap_or_else(|| now.to_string())),
+    );
+    pretty_text(&Value::Object(out))
+}
+
+/// index.json 的文本：default 只在它是 order 里的一个配方时写。
+pub fn serialize_index(index: &IndexInput) -> String {
+    let mut out = Map::new();
+    if let Some(d) = index
+        .default_name
+        .as_ref()
+        .filter(|d| index.order.contains(d))
+    {
+        out.insert("default".into(), json!(d));
+    }
+    out.insert("order".into(), json!(index.order));
+    pretty_text(&Value::Object(out))
+}
+
+fn pretty_text(v: &Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
+}
+
+fn parsed_json(r: &RecipeFile) -> Value {
+    let mut out = json!({
+        "name": r.name,
+        "values": r.values,
+        "graph": r.graph.as_ref().map(|g| json!({ "id": g.id, "specDigest": g.spec_digest })),
+        "updatedAt": r.updated_at,
+    });
+    if let Some(note) = &r.note {
+        out["note"] = json!(note);
+    }
+    out
+}
+
+/// 编辑器的配方规则入口（Tauri 的 `recipe_rules`、`lyflow recipe-rules`）。
+pub fn rules(request: RulesRequest) -> Value {
+    match request {
+        RulesRequest::Dir { graph_path } => json!(recipe_dir_text(&graph_path)),
+        RulesRequest::Report { graph, recipes } => recipes
+            .into_iter()
+            .map(|e| {
+                let stamp = e.graph.map(GraphStamp::resolve);
+                let r = recipe_report(&graph.id, &graph.params, &e.values, stamp.as_ref());
+                json!({
+                    "items": r.items.iter().map(Mismatch::to_json).collect::<Vec<_>>(),
+                    "blocking": r.blocking,
+                })
+            })
+            .collect(),
+        RulesRequest::Parse { files, index } => json!({
+            "recipes": files
+                .iter()
+                .map(|f| match parse_recipe_text(&f.text, &f.name) {
+                    Ok(r) => parsed_json(&r),
+                    Err(e) => json!({ "error": e }),
+                })
+                .collect::<Vec<_>>(),
+            "index": index.map(|t| {
+                let i = parse_index(&t);
+                json!({ "defaultName": i.default, "order": i.order })
+            }),
+        }),
+        RulesRequest::Serialize {
+            graph,
+            recipes,
+            index,
+            now,
+        } => json!({
+            "recipes": recipes
+                .into_iter()
+                .map(|e| serialize_recipe(&graph, e, &now))
+                .collect::<Vec<_>>(),
+            "index": index.map(|i| serialize_index(&i)),
+        }),
+    }
+}
+
+/// `lyflow recipe-rules <请求.json>`：HTTP 宿主替编辑器调 [`rules`]。stdout 一行 JSON。
+pub(crate) fn cmd_recipe_rules(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
+    let Some(path) = parsed.positional.first() else {
+        line(err, "用法：lyflow recipe-rules <请求.json>");
+        return EXIT_USAGE;
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return fail(err, &format!("读取 {path} 失败: {e}"), EXIT_USAGE),
+    };
+    match serde_json::from_str::<RulesRequest>(&text) {
+        Ok(request) => {
+            json_line(out, &rules(request));
+            EXIT_OK
+        }
+        Err(e) => fail(
+            err,
+            &format!("{path} 不是合法的配方规则请求: {e}"),
+            EXIT_USAGE,
+        ),
+    }
+}
+
 impl Kind {
     fn from_code(code: &str) -> Option<Kind> {
         match code {
@@ -1319,7 +1483,7 @@ mod tests {
     }
 
     #[test]
-    fn js_number_matches_ecmascript_number_to_string() {
+    fn canonical_number_is_ecmascript_number_to_string() {
         for (x, want) in [
             (0.0, "0"),
             (-0.0, "0"),
@@ -1342,21 +1506,21 @@ mod tests {
             (f64::MAX, "1.7976931348623157e+308"),
             (5e-324, "5e-324"),
         ] {
-            assert_eq!(js_number(x), want, "{x:e}");
+            assert_eq!(canonical_number(x), want, "{x:e}");
         }
     }
 
     #[test]
-    fn js_json_puts_index_keys_first_like_json_stringify() {
+    fn canonical_json_puts_index_keys_first() {
         let v: Value =
             serde_json::from_str(r#"{"b":1,"10":2,"a":[1.0,"é\u0001"],"2":null,"01":3}"#).unwrap();
         assert_eq!(
-            js_json(&v),
+            canonical_json(&v),
             r#"{"2":null,"10":2,"b":1,"a":[1,"é\u0001"],"01":3}"#
         );
     }
 
-    /// 与编辑器同一个数：expected.json 里的规范形与摘要是编辑器单测断言过的。
+    /// 已有配方文件里记着的摘要不能变：规范形与摘要逐字节对着夹具。
     #[test]
     fn spec_digest_matches_the_shared_fixture_byte_for_byte() {
         let expected = read_json(&fixtures().join("expected.json"));
@@ -1398,6 +1562,46 @@ mod tests {
         assert_eq!(
             spec_digest(&params(json!({ "x": {"default": 1, "max": 5} }))),
             spec_digest(&params(json!({ "x": {"default": 2} })))
+        );
+        // 同一个数的不同写法（编辑器发来的 `1`、手写或 serde 写下的 `1.0`）是同一个规格
+        let spelled: Value =
+            serde_json::from_str(r#"{"x": {"type": "float", "min": 1.0, "max": 1e1}}"#).unwrap();
+        assert_eq!(
+            spec_digest(&params(spelled)),
+            spec_digest(&params(
+                json!({ "x": {"type": "float", "min": 1, "max": 10} })
+            ))
+        );
+        let enum_ab = json!({"type": "enum", "options": [{"value": "a"}, {"value": "b"}]});
+        for (what, x, y) in [
+            (
+                "options 少了一项",
+                enum_ab.clone(),
+                json!({"type": "enum", "options": [{"value": "a"}]}),
+            ),
+            (
+                "加了 min",
+                json!({"type": "float", "min": 0}),
+                json!({"type": "float"}),
+            ),
+            (
+                "max 变了",
+                json!({"type": "float", "max": 1}),
+                json!({"type": "float", "max": 2}),
+            ),
+            ("类型", json!({"type": "float"}), json!({"type": "int"})),
+            ("老格式补上 type", json!({}), json!({"type": "float"})),
+        ] {
+            assert_ne!(
+                spec_digest(&params(json!({ "m": x }))),
+                spec_digest(&params(json!({ "m": y }))),
+                "{what}"
+            );
+        }
+        assert_ne!(
+            spec_digest(&params(json!({ "m": enum_ab.clone() }))),
+            spec_digest(&params(json!({ "n": enum_ab }))),
+            "名字"
         );
         // BMP 外的字符按码点排在 U+FF5E 后面（UTF-16 码元序正好相反）；数用 ECMAScript 的格式
         let c = spec_canonical(&params(
@@ -1453,8 +1657,8 @@ mod tests {
                     assert_eq!(g[key], w[key], "{file} {} 的 {key}", w["param"]);
                 }
                 assert_eq!(
-                    js_json(&g["fix"]),
-                    js_json(&w["fix"]),
+                    canonical_json(&g["fix"]),
+                    canonical_json(&w["fix"]),
                     "{file} {} 的 fix",
                     w["param"]
                 );
@@ -1555,18 +1759,17 @@ mod tests {
 
     #[test]
     fn lenient_reading_and_the_hard_errors() {
-        let p = Path::new("x.lyflow-recipe.json");
-        let r = parse_recipe_text(r#"{"values": {"a": 1}, "extraField": true}"#, "x", p).unwrap();
+        let r = parse_recipe_text(r#"{"values": {"a": 1}, "extraField": true}"#, "x").unwrap();
         assert_eq!(r.name, "x");
         assert!(r.graph.is_none());
         assert_eq!(r.notes.len(), 3, "{:?}", r.notes);
-        assert!(parse_recipe_text("[]", "x", p)
-            .unwrap_err()
-            .contains("对象"));
-        assert!(parse_recipe_text("{", "x", p).unwrap_err().contains("JSON"));
-        assert!(parse_recipe_text(r#"{"schemaVersion": 2}"#, "x", p)
-            .unwrap_err()
-            .contains("新"));
+        assert!(parse_recipe_text("[]", "x").unwrap_err().contains("对象"));
+        assert!(parse_recipe_text("{", "x").unwrap_err().contains("JSON"));
+        assert!(
+            parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
+                .unwrap_err()
+                .contains("新")
+        );
     }
 
     #[test]
@@ -1581,5 +1784,141 @@ mod tests {
         assert_eq!(p["cutMax"], json!(2.5));
         assert_eq!(p["pointCount"], json!(20000));
         assert!(!p.contains_key("voxelSize"));
+    }
+
+    fn rules_of(request: Value) -> Value {
+        rules(serde_json::from_value(request).expect("请求的形状"))
+    }
+
+    fn fixture_graph() -> Value {
+        let doc = read_json(&fixtures().join("graph.lyflow.json"));
+        json!({ "id": doc["id"], "params": doc["params"] })
+    }
+
+    #[test]
+    fn rules_dir_keeps_the_graph_path_prefix_and_separators() {
+        for (graph, dir) in [
+            (r"C:\工程\车门缝隙.lyflow.json", r"C:\工程\车门缝隙.recipes"),
+            ("graphs/demo.LYFLOW.json", "graphs/demo.recipes"),
+            ("demo.json", "demo.recipes"),
+            ("/srv/a.b/g", "/srv/a.b/g.recipes"),
+        ] {
+            assert_eq!(
+                rules_of(json!({ "op": "dir", "graphPath": graph })),
+                json!(dir)
+            );
+        }
+    }
+
+    /// 写出来的文件：字段顺序、values 按图参数顺序、符合 schema 的必填项；读回来值不变，没写 name 的用文件名。
+    #[test]
+    fn rules_serialize_and_parse_round_trip() {
+        let graph = fixture_graph();
+        let entry = json!({
+            "name": "车型A·左前门",
+            "values": { "cutMax": 2.5, "gone": 1, "leafSize": [0.03, 0.03, 0.03] },
+            "graph": null,
+            "updatedAt": null,
+        });
+        let out = rules_of(json!({
+            "op": "serialize",
+            "graph": graph,
+            "recipes": [entry, { "name": "带备注", "values": {}, "note": "备注", "updatedAt": "t" }],
+            "index": { "defaultName": "车型B", "order": ["车型A·左前门", "车型B"] },
+            "now": "2026-09-24T01:02:03.000Z",
+        }));
+        let text = out["recipes"][0].as_str().unwrap();
+        assert!(text.ends_with('\n'));
+        let raw: Value = serde_json::from_str(text).unwrap();
+        let keys: Vec<&String> = raw.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            ["schemaVersion", "name", "graph", "values", "updatedAt"]
+        );
+        let order: Vec<&String> = raw["values"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            order,
+            ["leafSize", "cutMax", "gone"],
+            "图参数的顺序，多出的在后"
+        );
+        let expected = read_json(&fixtures().join("expected.json"));
+        assert_eq!(raw["graph"]["specDigest"], expected["specDigest"]);
+        assert_eq!(raw["updatedAt"], "2026-09-24T01:02:03.000Z");
+        let noted: Value = serde_json::from_str(out["recipes"][1].as_str().unwrap()).unwrap();
+        assert_eq!(noted["note"], "备注");
+        assert_eq!(noted["updatedAt"], "t");
+
+        let index = out["index"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(index).unwrap(),
+            json!({ "default": "车型B", "order": ["车型A·左前门", "车型B"] })
+        );
+        let lonely = rules_of(json!({
+            "op": "serialize", "graph": fixture_graph(), "recipes": [],
+            "index": { "defaultName": "没有", "order": [] }, "now": "t",
+        }));
+        assert_eq!(
+            serde_json::from_str::<Value>(lonely["index"].as_str().unwrap()).unwrap(),
+            json!({ "order": [] }),
+            "default 不是现有配方就不写"
+        );
+
+        let back = rules_of(json!({
+            "op": "parse",
+            "files": [
+                { "name": "别的名字", "text": text },
+                { "name": "文件名", "text": r#"{"values": {"a": 1}, "extra": 1}"# },
+                { "name": "x", "text": "{" },
+                { "name": "x", "text": "[1]" },
+                { "name": "x", "text": r#"{"schemaVersion": 9}"# },
+            ],
+            "index": index,
+        }));
+        let parsed = &back["recipes"];
+        assert_eq!(parsed[0]["name"], "车型A·左前门");
+        assert_eq!(parsed[0]["values"], raw["values"]);
+        assert_eq!(parsed[0]["graph"], raw["graph"]);
+        assert_eq!(parsed[1]["name"], "文件名");
+        assert_eq!(parsed[1]["graph"], Value::Null);
+        for i in 2..5 {
+            assert!(parsed[i]["error"].is_string(), "{}", parsed[i]);
+        }
+        assert_eq!(
+            back["index"],
+            json!({ "defaultName": "车型B", "order": ["车型A·左前门", "车型B"] })
+        );
+        let broken = rules_of(json!({ "op": "parse", "files": [], "index": "坏的" }));
+        assert_eq!(broken["index"], json!({ "defaultName": null, "order": [] }));
+    }
+
+    /// 编辑器里改过的配方记的是那一刻的图参数：规格没变就没有 ④，变了才有。
+    #[test]
+    fn rules_report_resolves_spec_stamps() {
+        let graph = fixture_graph();
+        let id = graph["id"].clone();
+        let mut changed = graph["params"].clone();
+        changed["cutMax"]["max"] = json!(6);
+        let out = rules_of(json!({
+            "op": "report",
+            "graph": graph,
+            "recipes": [
+                { "values": { "cutMax": 9 }, "graph": { "id": id, "spec": graph["params"] } },
+                { "values": {}, "graph": { "id": id, "spec": changed } },
+                { "values": {}, "graph": null },
+            ],
+        }));
+        let kinds = |i: usize| -> Vec<String> {
+            out[i]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["kind"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(kinds(0), ["range"]);
+        assert_eq!(out[0]["blocking"], 1);
+        assert_eq!(kinds(1), ["spec"]);
+        assert_eq!(out[1]["blocking"], 0);
+        assert_eq!(kinds(2), ["spec"]);
     }
 }

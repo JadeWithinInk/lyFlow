@@ -27,7 +27,7 @@ import {
   recipesLoaded,
   importRecipeFrom,
   exportRecipeTo,
-  specDigest,
+  serializeRecipes,
   writeRecipeAutosave,
   restoreRecipeAutosave,
   autosaveTick,
@@ -66,7 +66,8 @@ interface DevBridge {
     loaded(): Promise<void>;
     importFrom(path: string, name?: string): Promise<string | null>;
     exportTo(name: string, path: string): Promise<void>;
-    specDigest(): string;
+    /** 当前图的规格摘要（后端算）。 */
+    specDigest(): Promise<string>;
     /** 立刻写一次 30 s 自动备份里的那份配方集合 / 从它恢复（界面上恢复要经宿主的确认对话框）。 */
     autosave(): Promise<void>;
     restoreAutosave(): Promise<boolean>;
@@ -168,7 +169,12 @@ export function installDevBridge(transport: Transport): void {
       loaded: () => recipesLoaded(),
       importFrom: (path, name) => importRecipeFrom(path, name),
       exportTo: (name, path) => exportRecipeTo(name, path),
-      specDigest: () => specDigest(useGraphStore.getState().doc),
+      async specDigest() {
+        const doc = useGraphStore.getState().doc;
+        const blank = { id: '', name: '', values: {}, graph: null, updatedAt: null };
+        const { recipes } = await serializeRecipes(doc, [blank]);
+        return (JSON.parse(recipes[0]!) as { graph: { specDigest: string } }).graph.specDigest;
+      },
       autosave: () => writeRecipeAutosave(),
       restoreAutosave: () => restoreRecipeAutosave(),
     },

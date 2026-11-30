@@ -17,7 +17,7 @@ const HOST_PORT = Number(process.env.LYFLOW_HOST_PORT ?? 5174);
 const CDP_PORT = Number(process.env.LYFLOW_HTTP_CDP_PORT ?? 9333);
 const TOKEN = process.env.LYFLOW_HTTP_TOKEN ?? crypto.randomBytes(12).toString("hex");
 
-const CLI = process.env.LYFLOW_CLI ?? path.join(ROOT, "bridge", "target", "debug", "lyflow.exe");
+const CLI = process.env.LYFLOW_CLI ?? path.join(ROOT, "target", "debug", "lyflow.exe");
 const installedHost = process.env.LYFLOW_PACKAGED_HOST;
 
 function waitForHttp(url, timeoutMs, what) {
@@ -570,7 +570,7 @@ async function main() {
   const report = new Report();
 
   if (!fs.existsSync(CLI)) {
-    console.error(`找不到 ${CLI}\n先跑：cargo build --manifest-path bridge/Cargo.toml --bin lyflow --no-default-features`);
+    console.error(`找不到 ${CLI}\n先跑：cargo build -p lyflow-app --bin lyflow --no-default-features`);
     process.exit(1);
   }
 

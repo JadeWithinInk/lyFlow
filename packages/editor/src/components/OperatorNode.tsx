@@ -253,8 +253,8 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
   // 一个刚出错的节点旁边挂着上一次的「6.414 mm OK」比元素数还误导
   const readings = state === 'done' || state === 'skipped' ? readingsOf(exec?.stats?.outputs) : [];
   // 输出能不能取，认 outputsAvailable 而不是认 state：skipped 既可能是「算过了，输出照样在」
-  // 也可能是「这一支根本没被需要，什么都没有」。老 core 不带这个字段，按 not_demanded 兜底。
-  const outputsAvailable = exec?.stats?.outputsAvailable ?? !notDemanded;
+  // 也可能是「这一支根本没被需要，什么都没有」。只在 skipped 时用，那时 core 一定带着 stats。
+  const outputsAvailable = exec?.stats?.outputsAvailable === true;
   const skipLabel = !outputsAvailable ? '未被需要' : cached ? '已缓存' : '静音';
   const skipReason = !outputsAvailable
     ? '未被需要：这一支这次没被 demand，没有输出可取'

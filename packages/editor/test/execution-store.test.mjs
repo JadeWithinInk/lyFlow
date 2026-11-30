@@ -26,14 +26,16 @@ import { useManifestStore } from '../src/store/manifest.ts';
 import {
   aggregatedNodes,
   cancelCurrentRun,
+  executionBusy,
   onNodeTransition,
   restartRun,
   runControlsOf,
   startRun,
+  subscribeExecutionEvents,
   useExecutionStore,
 } from '../src/store/execution.ts';
 import { useUiStore } from '../src/store/ui.ts';
-import { setTransport } from '../src/transport/index.ts';
+import { followTransport, setTransport } from '../src/transport/index.ts';
 
 let seqs = new Map();
 const ev = (runId, kind, rest = {}) => {
@@ -98,7 +100,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     useExecutionStore.getState().beginRun('B', ['n2'], true);
     apply(ev('B', 'run_started', { plan: ['n2'], targets: ['n2'], nodes: [] }));
     apply(ev('B', 'node_state', { nodeId: 'n2', state: 'running' }));
-    apply(ev('B', 'run_finished', { status: 'cancelled', attached: [] }));
+    apply(ev('B', 'run_finished', { status: 'cancelled', attached: [], attachedStale: [] }));
     assert.deepEqual(
       [useExecutionStore.getState().resultRunId, stateOf('n2')],
       ['B', 'running'],
@@ -243,6 +245,39 @@ const sgOps = new Map([
   ['lib.denoise', { label: '库去噪' }],
 ]);
 
+test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；同一个传输不重订，换了就退旧订新，停掉后不再跟', async () => {
+  const log = [];
+  const host = (name, ready = Promise.resolve()) => ({
+    kind: 'fake',
+    onExecutionEvent() {
+      log.push(`sub ${name}`);
+      return ready.then(() => () => log.push(`unsub ${name}`));
+    },
+  });
+  const listen = () => followTransport((h) => h.onExecutionEvent(() => {}));
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  let open;
+  setTransport(host('slow', new Promise((resolve) => (open = resolve))));
+  listen()();
+  open();
+  await tick();
+  assert.deepEqual(log, ['sub slow', 'unsub slow'], '卸载早于订阅就绪：就绪时当场退掉');
+
+  log.length = 0;
+  const a = host('a');
+  setTransport(a);
+  const stop = listen();
+  await tick();
+  setTransport(a);
+  setTransport(host('b'));
+  await tick();
+  stop();
+  setTransport(a);
+  await tick();
+  assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
+});
+
 test('子图事件定位：路径与名称、错误来源聚合、重复定位保持路径并推进请求', () => {
   const cases = [
     // [事件 id, 路径（子图节点 id）, 选中, 名字, 落到的就是它本身]
@@ -279,8 +314,18 @@ test('子图事件定位：路径与名称、错误来源聚合、重复定位�
     ['b/only', { state: 'error', errors: [err] }],
     ['c/p', { state: 'error', errors: [err] }],
     ['c/q', { state: 'error', errors: [err, err] }],
+    ['d/hit', { state: 'skipped', errors: [], stats: { cached: true, outputsAvailable: true } }],
+    ['d/mute', { state: 'skipped', errors: [], stats: { bypassed: true, outputsAvailable: true } }],
+    [
+      'e/lazy',
+      { state: 'skipped', errors: [], stats: { reason: 'not_demanded', outputsAvailable: false } },
+    ],
   ]);
   const top = aggregatedNodes([], nodes);
+  // 子图里全是 skipped：聚合出读数，而不是缺 stats（缺了节点上会误标成「未被需要」）
+  assert.deepEqual(top.get('d').stats, { outputsAvailable: true });
+  assert.deepEqual(top.get('e').stats, { outputsAvailable: false, reason: 'not_demanded' });
+  assert.equal(top.get('a').stats, undefined, '没全 skipped 不聚合读数');
   assert.equal(top.get('top'), nodes.get('top'), '叶子节点原样复用');
   assert.deepEqual(
     [top.get('a').state, top.get('a').errorSource, top.get('a').children],
@@ -771,4 +816,47 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
     });
     useExecutionStore.getState().reset();
   }
+});
+
+// 放在最后：执行事件订阅是进程级单例，订上之后每次 setTransport 都会清空运行状态。
+test('运行中换传输：旧后端的运行作废、回到空闲，取消不把旧 runId 发给新后端，迟到的发起回复不落地', async () => {
+  const cancels = [];
+  let answer;
+  const host = (name) => ({
+    kind: 'fake',
+    async onExecutionEvent() {
+      return () => {};
+    },
+    async runGraph() {
+      return name === 'late' ? new Promise((resolve) => (answer = resolve)) : `${name}-R1`;
+    },
+    async cancelRun(id) {
+      cancels.push(`${name}:${id}`);
+    },
+  });
+  useExecutionStore.getState().reset();
+  useGraphStore.setState({ doc: sgDoc });
+  useManifestStore.setState({ operatorsById: sgOps });
+  setTransport(host('a'));
+  await subscribeExecutionEvents();
+
+  await startRun(sgDoc, null, {});
+  assert.equal(useExecutionStore.getState().runStatus, 'running');
+  setTransport(host('b'));
+  let s = useExecutionStore.getState();
+  assert.deepEqual([s.runStatus, s.runId, executionBusy()], ['idle', null, false]);
+  await cancelCurrentRun();
+  assert.deepEqual(cancels, [], '没有在跑的运行：什么都不发');
+
+  setTransport(host('late'));
+  const pending = startRun(sgDoc, null, {});
+  setTransport(host('c'));
+  answer('late-R1');
+  await pending;
+  s = useExecutionStore.getState();
+  assert.deepEqual(
+    [s.runStatus, s.runId],
+    ['idle', null],
+    '换传输前发起、换传输后才回来的运行不落地',
+  );
 });

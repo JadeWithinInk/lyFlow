@@ -5,7 +5,7 @@ import { create } from 'zustand';
 
 import { flashNodesLocate } from '../lib/motion';
 import { localIdOf, locateEventNode, pathPrefix, type SubPath } from '../lib/subgraph';
-import { transport } from '../transport';
+import { followTransport, transport } from '../transport';
 import { refreshCacheStats, useCacheStore } from './cache';
 import { currentRecipeBlocker, runParamsOf, useRecipeStore } from './recipe';
 import { useRunHistoryStore } from './runHistory';
@@ -13,10 +13,10 @@ import { useUiStore } from './ui';
 import type {
   Diagnostic,
   ExecutionEvent,
-  GraphDiagnostic,
   GraphOutputRef,
   NodeState,
   NodeStats,
+  RunDiagnostic,
   RunStatus,
   RunSummary,
 } from '../types/execution';
@@ -80,7 +80,7 @@ interface ExecutionState {
   /** 图级命名输出的声明（ADR-0017）。run_started 带过来，前端不再自己解析图。 */
   outputs: GraphOutputRef[];
   /** core 产出的运行收尾（ADR-0022）。run_finished 带过来，前端只显示不重建。
-   *  老 core（ABI < v9）不带它，诊断抽屉顶部那一段就不显示。 */
+   *  宿主自己补发的 run_finished（例如从没开跑就作废，ADR-0027）不带它，诊断抽屉顶部那一段就不显示。 */
   summary: RunSummary | null;
   /** 事件里的 nodeId 是**路径**，键就是路径原样。按层聚合见 useNodeExecution。 */
   nodes: Map<string, NodeExecution>;
@@ -403,9 +403,9 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
       }
       case 'run_finished': {
         flushNow();
-        if (s.targets.length > 0 && Array.isArray(event.attached)) {
+        if (s.targets.length > 0 && event.attached) {
           // 挂了过期旧结果的（修订二）也留着：输出取得到，stale 虚线框由 cache store 按键画
-          dropUnreachable(s.isolate, [...event.attached, ...(event.attachedStale ?? [])]);
+          dropUnreachable(s.isolate, [...event.attached, ...event.attachedStale]);
         }
         // 从没开跑就收场的（排在被抢占的运行后面，开跑前被取消或起不来，ADR-0027）：节点表还是被抢占的
         // 那一次的样子，而那一次后面的事件已经不归当前 runId、不会落库 —— 它当时在算的节点不能一直转圈
@@ -481,7 +481,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
 /** 部分运行收场（R7 / V2）：节点表里留着的那些，这次既没重算、没命中缓存、也没被 core 挂进来的
  *  （当前键的结果，或修订二的过期旧结果），
  *  按新 runId 已经取不到输出了 —— 退回 idle，不能显示「完成」却点开是空的。stale 不动（那是
- *  cache store 的事）。老 core 不带 attached，调用方不会走到这里。 */
+ *  cache store 的事）。 */
 function dropUnreachable(isolate: readonly string[], attached: readonly string[]): void {
   const keep = new Set(attached);
   const current = useExecutionStore.getState().nodes;
@@ -517,7 +517,7 @@ function settleAbandoned(): void {
 
 /** 单节点运行撞上「上游还没有可用结果」（U5）：不弹对话框，warn 级 toast，文案同 core 的那句；
  *  缺结果的上游在当前层各闪一下红光（不抖）。 */
-function reportNotReady(diagnostics: readonly GraphDiagnostic[] | undefined): void {
+function reportNotReady(diagnostics: readonly RunDiagnostic[] | undefined): void {
   const ids = [
     ...(diagnostics ?? []).filter((d) => d.code === 'upstream_not_ready').map((d) => d.nodeId),
     ...notReady,
@@ -576,10 +576,34 @@ function reduceExecutions(list: readonly NodeExecution[], ids: readonly string[]
     durationMs: duration > 0 ? duration : undefined,
     progress: list.length > 0 ? finished / list.length : undefined,
     errors,
+    stats: state === 'skipped' ? skippedStats(list) : undefined,
     children: { total: list.length, finished },
     errorSource: errorSources[0],
     errorSources: errorSources.length > 0 ? errorSources : undefined,
   };
+}
+
+/** 子图里全是 skipped 时的聚合读数：内部有一个节点的输出可取，子图就算可取；
+ *  全被缓存、全被静音、全没被需要，才分别算缓存、静音、没被需要。 */
+function skippedStats(list: readonly NodeExecution[]): NodeStats {
+  const all = (test: (s: NodeStats | undefined) => boolean) => list.every((n) => test(n.stats));
+  return {
+    outputsAvailable: list.some((n) => n.stats?.outputsAvailable === true),
+    ...(all((s) => s?.cached === true) ? { cached: true } : {}),
+    ...(all((s) => s?.bypassed === true) ? { bypassed: true } : {}),
+    ...(all((s) => s?.reason === 'not_demanded') ? { reason: 'not_demanded' } : {}),
+  };
+}
+
+function sameStats(a: NodeStats | undefined, b: NodeStats | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.outputs || b.outputs) return false;
+  return (
+    a.outputsAvailable === b.outputsAvailable &&
+    a.cached === b.cached &&
+    a.bypassed === b.bypassed &&
+    a.reason === b.reason
+  );
 }
 
 function sameAggregate(a: NodeExecution | undefined, b: NodeExecution): boolean {
@@ -588,7 +612,7 @@ function sameAggregate(a: NodeExecution | undefined, b: NodeExecution): boolean 
     a.state === b.state &&
     a.durationMs === b.durationMs &&
     a.progress === b.progress &&
-    a.stats === b.stats &&
+    sameStats(a.stats, b.stats) &&
     a.message === b.message &&
     a.errors.length === b.errors.length &&
     a.children?.finished === b.children?.finished &&
@@ -695,14 +719,22 @@ export function summarize(nodes: ReadonlyMap<string, NodeExecution>): {
 
 // 事件订阅 -------------------------------------------------------------------
 
-/** 订阅只能有一份，守卫必须是**这个 Promise** 而不是它的结果：unlisten 在
- *  await 之后才赋值，StrictMode 的两遍 effect 都看到 null（见 README）。 */
-let subscription: Promise<() => void> | null = null;
+/** 订阅只有一份，跟着当前传输走：宿主换了传输就退订旧的、在新的上重订。 */
+let following: (() => void) | null = null;
 
-/** 在 App 挂载时调一次。重复调用是幂等的。 */
+/** 在 App 挂载时调一次。重复调用是幂等的。宿主换了传输时，旧后端上的运行再也等不到 run_finished，
+ *  它的 runId 与结果在新后端上也不存在：作废还没回来的发起，运行状态回到空闲。 */
 export async function subscribeExecutionEvents(): Promise<void> {
-  subscription ??= transport.onExecutionEvent((e) => useExecutionStore.getState().apply(e));
-  await subscription;
+  if (following) return;
+  let bound = false;
+  following = followTransport((host) => {
+    if (bound) {
+      invalidateExecutionRequests();
+      useExecutionStore.getState().reset();
+    }
+    bound = true;
+    return host.onExecutionEvent((e) => useExecutionStore.getState().apply(e));
+  });
 }
 
 /** 本地的运行序号：让后发的那次赢，与桥接层「后来的请求抢占先来的」一致。Tauri 宿主里
@@ -785,9 +817,11 @@ export async function startRun(
     // 当前配方有 ①–③ 失配时不能运行（P3.7）：配方里多出来的名字 core 根本看不见（只交声明着的），
     // 类型不符、越界的 core 会报 bad_param，但原因在配方文件里，这里先说清楚是哪个配方的哪几处。
     // 显式给了 params 的（验收脚本整份替换取值）不受当前配方约束
-    if (!request.params) {
-      const blocker = currentRecipeBlocker(doc);
-      if (blocker) throw new Error(blocker);
+    const blocker = request.params ? null : currentRecipeBlocker(doc);
+    if (blocker) {
+      const why = await blocker;
+      if (ticket !== runTicket) return; // 等报告的时候又发起了一次运行，这次作废
+      if (why) throw new Error(why);
     }
     const params = request.params ?? runParamsOf(doc);
     const runId = await transport.runGraph(doc, graphPath, {

@@ -11,7 +11,7 @@ Python 节点通过 `lyflow python configure --config <json>` 配置，`lyflow p
 pnpm cli:build
 ```
 
-产物为 `bridge/target/release/lyflow.exe`，与 `lyflow_core.dll` 同目录；构建使用 `--no-default-features`。
+产物为 `target/release/lyflow.exe`，与 `lyflow_core.dll` 同目录；构建使用 `--no-default-features`。
 
 stdout 是 **JSON Lines**（`run` 输出的就是 ExecutionEvent 原样，一行一条），
 stderr 给人看。退出码：`0` 成功、`1` 校验失败、`2` 执行失败、`3` 被 Ctrl+C 取消、`4` 参数错。
@@ -82,7 +82,7 @@ lyflow patch    graph.lyflow.json [--remove-node id|glob]... [--add-node <json>]
 
 ## 常用操作
 
-下面假设 `lyflow.exe` 已加入 PATH，`demo.lyflow.json` 是用编辑器保存的图；节点 id 和图参数名需替换成实际值。本地构建时也可以用 `& .\bridge\target\release\lyflow.exe` 调用。
+下面假设 `lyflow.exe` 已加入 PATH，`demo.lyflow.json` 是用编辑器保存的图；节点 id 和图参数名需替换成实际值。本地构建时也可以用 `& .\target\release\lyflow.exe` 调用。
 
 ```powershell
 lyflow info

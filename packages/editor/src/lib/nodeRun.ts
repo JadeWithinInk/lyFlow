@@ -259,7 +259,7 @@ function planEntries(input: RunForecastInput, local: string): readonly PlanNode[
   if (!cached || cached.path !== input.path) {
     const byLocal = new Map<string, PlanNode[]>();
     for (const n of input.plan.values()) {
-      if (n.lazy === true || n.bypass) continue;
+      if (n.lazy || n.bypass) continue;
       const id = localIdOf(input.path, n.nodeId);
       if (id === null) continue;
       const list = byLocal.get(id);

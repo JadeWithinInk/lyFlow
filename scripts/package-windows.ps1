@@ -40,7 +40,7 @@ try {
     $env:LYFLOW_PREBUILT_CORE_DIR = $null
     if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $root 'build/release-rust' }
     $env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
-    & cargo build --release --locked --manifest-path bridge/Cargo.toml --bin lyflow --no-default-features
+    & cargo build --release --locked -p lyflow-app --bin lyflow --no-default-features
     Assert-ReleaseExit 'Build Release CLI'
     $cli = Join-Path $sdk 'bin/lyflow.exe'
     [IO.File]::Copy((Join-Path $env:CARGO_TARGET_DIR 'release/lyflow.exe'), $cli, $false)

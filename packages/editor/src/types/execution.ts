@@ -25,8 +25,7 @@ export interface Diagnostic {
 export interface GraphDiagnostic extends Diagnostic {
   nodeId: string;
   severity: 'error' | 'warning';
-  /** "diagnostic" 或 "migration"。老 core 不带这个字段，缺省按普通诊断。 */
-  kind?: 'diagnostic' | 'migration';
+  kind: 'diagnostic' | 'migration';
 }
 
 /** 迁移动作（ADR-0008）：C++ 只说「该改成什么」，写回 doc 是 applyMigrations 的事。
@@ -68,8 +67,8 @@ export interface PlanNode {
   /** 至少一个直接上游没有缓存 —— 这个节点这次一定得重算。 */
   upstreamMissing: boolean;
   bypass: boolean;
-  /** 只被惰性端口依赖（ADR-0016）：主路径成功时它一次都不跑。老 core 不带。 */
-  lazy?: boolean;
+  /** 只被惰性端口依赖（ADR-0016）：主路径成功时它一次都不跑。 */
+  lazy: boolean;
 }
 
 /** `cache_stats` 的返回。 */
@@ -162,7 +161,7 @@ export interface NodeStats {
   bypassed?: boolean;
   /** 输出由宿主注入，compute 没有被调用（ADR-0017）。 */
   provided?: boolean;
-  outputsAvailable?: boolean;
+  outputsAvailable: boolean;
   /** state=skipped 的机器可读原因。目前只有 `not_demanded`（ADR-0016）：
    *  这个节点只被惰性端口依赖，而那条端口没被 demand。前端画成半透明。 */
   reason?: string;
@@ -198,11 +197,10 @@ export interface RunStartedEvent extends EventBase {
   maxParallel?: number;
   plan?: string[];
   targets?: string[];
-  /** 单节点运行（docs/node-run-plan.md R1）：只重算这几个，上游只取缓存。普通运行是空数组，
-   *  老 core 不带这个字段。 */
-  isolate?: string[];
-  /** 强制重算的节点（修订一 V1）。普通运行是空数组，老 core 不带。 */
-  force?: string[];
+  /** 单节点运行（docs/node-run-plan.md R1）：只重算这几个，上游只取缓存。普通运行是空数组。 */
+  isolate: string[];
+  /** 强制重算的节点（修订一 V1）。普通运行是空数组。 */
+  force: string[];
   /** 编译结果。精确 stale 与「将重算 N 个节点」提示靠它（ADR-0007）。
    *  只被惰性端口依赖的节点不在这里，被 demand 时经 plan_extended 追加（ADR-0016）。 */
   nodes?: RunPlanNode[];
@@ -290,23 +288,33 @@ export interface RunSummary {
   contractViolations: unknown[];
 }
 
-export interface RunFinishedEvent extends EventBase {
+/** run 级、但各自指着一个节点的诊断。目前只有单节点运行的 upstream_not_ready（node-run R2）。 */
+export type RunDiagnostic = Omit<GraphDiagnostic, 'kind'>;
+
+interface RunFinishedBase extends EventBase {
   kind: 'run_finished';
   status: RunStatus;
   durationMs?: number;
   error?: Diagnostic;
-  /** run 级、但各自指着一个节点的诊断。目前只有单节点运行的 upstream_not_ready（node-run R2）：
-   *  每个缺结果的上游一条。那些节点没有失败，所以不会有它们的 node_state。 */
-  diagnostics?: GraphDiagnostic[];
-  /** 带 targets 的运行才有（node-run R7，修订一 V2 推广到「运行到此」与智能运行）：没执行、
-   *  但结果仓里有它们当前 cacheKey 的结果、已挂进这次运行的节点 —— 按这次的 runId 取得到输出。 */
-  attached?: string[];
-  /** 其中当前 cacheKey 挂不上、从上一次完成的运行挂来**旧**结果的节点（node-run 修订二）：
-   *  输出取得到，但已过期 —— 编辑器按精确 stale 画虚线框，不退回 idle。 */
-  attachedStale?: string[];
-  /** ADR-0022。老 core（ABI < v9）没有它。 */
+  /** 每个缺结果的上游一条。那些节点没有失败，所以不会有它们的 node_state。 */
+  diagnostics?: RunDiagnostic[];
+  /** ADR-0022。core 发的 run_finished 都带；宿主自己补发的（例如从没开跑就作废的那一条，ADR-0027）没有。 */
   summary?: RunSummary;
 }
+
+/** attached 与 attachedStale 同进同出：只有带 targets 的运行（node-run R7，修订一 V2 推广到「运行到此」
+ *  与智能运行）、且确实开跑过才有。 */
+type RunAttachments =
+  | { attached?: undefined; attachedStale?: undefined }
+  | {
+      /** 没执行、但结果仓里有它们当前 cacheKey 的结果、已挂进这次运行的节点 —— 按这次的 runId 取得到输出。 */
+      attached: string[];
+      /** 当前 cacheKey 挂不上、从上一次完成的运行挂来**旧**结果的节点（node-run 修订二）：
+       *  输出取得到，但已过期 —— 编辑器按精确 stale 画虚线框，不退回 idle。 */
+      attachedStale: string[];
+    };
+
+export type RunFinishedEvent = RunFinishedBase & RunAttachments;
 
 export interface LogEvent extends EventBase {
   kind: 'log';

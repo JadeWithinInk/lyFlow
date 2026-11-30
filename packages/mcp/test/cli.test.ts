@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { parseJsonLines, runCli, stderrTail } from '../src/cli.js';
-import { loadConfig } from '../src/config.js';
+import { parseJsonLines, runCli, stderrTail } from '../src/cli.ts';
+import { loadConfig } from '../src/config.ts';
 
 test('CLI 输出解析：stderr 掺进 stdout 的行被跳过而不是让解析崩掉；stderrTail 取最后一条非空行', () => {
   const chunk = [

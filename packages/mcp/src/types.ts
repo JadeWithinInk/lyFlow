@@ -32,7 +32,7 @@ export interface ManifestBundle {
   schemaVersion: number;
   generatedBy?: string;
   types: PortType[];
-  /** Bundle 声明（m8-plan L2）：端口类型 `Bundle<kind>` 的字段表。 */
+  /** 端口类型 `Bundle<kind>` 的字段表。 */
   bundles?: BundleDesc[];
   operators: OperatorDesc[];
   importers?: unknown[];

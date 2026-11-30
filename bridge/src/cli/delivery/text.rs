@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,8 +347,8 @@ mod tests {
     }
 
     #[test]
-    fn all_intrinsic_and_extrinsic_euler_sequences_reconstruct_nonsymmetric_rotations_and_singularities(
-    ) {
+    fn all_intrinsic_and_extrinsic_euler_sequences_reconstruct_nonsymmetric_rotations_and_singularities()
+     {
         for sequence in [
             "xyz", "xzy", "yxz", "yzx", "zxy", "zyx", "xyx", "xzx", "yxy", "yzy", "zxz", "zyz",
         ] {

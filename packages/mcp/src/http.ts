@@ -6,7 +6,7 @@ import type {
   OutputInfo,
   RunEnvelope,
   RunOutputs,
-} from './types.js';
+} from './types.ts';
 
 export class HttpError extends Error {
   readonly status: number;

@@ -864,9 +864,11 @@ fn migrate_reports_and_optionally_writes() {
     assert_eq!(report["migrations"].as_array().unwrap().len(), 1);
     assert_eq!(report["written"], Value::Null);
     // 没有 --write 就一个字节都不许改
-    assert!(std::fs::read_to_string(&file)
-        .unwrap()
-        .contains("\"count\""));
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("\"count\"")
+    );
 
     let w = cli(&["migrate", &path, "--write"]);
     assert_eq!(w.code, EXIT_OK, "{}", w.err);
@@ -1790,12 +1792,13 @@ fn set_on_a_bound_param_and_unknown_param_are_usage_errors() {
     std::fs::write(&file, doc.to_string()).unwrap();
     let v = cli(&["validate", &file.to_string_lossy()]);
     assert_eq!(v.code, EXIT_INVALID, "{}", v.err);
-    assert!(v
-        .first()
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|d| d["code"] == "param_conflict"));
+    assert!(
+        v.first()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "param_conflict")
+    );
 }
 
 #[test]

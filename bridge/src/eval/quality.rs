@@ -1,6 +1,6 @@
 //! Annotation scoring shared by CLI and MCP. Does not alter detection or product specifications.
-use super::{descend, parse_metric, RunView};
-use serde_json::{json, Map, Value};
+use super::{RunView, descend, parse_metric};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 pub(super) const MEASUREMENT_ERROR_METRICS: &[&str] = &["measurementMae", "measurementMaxError"];
@@ -44,18 +44,18 @@ pub(super) fn validate(truth: &Value) -> Result<(), String> {
         }
     }
     for key in ["pose", "verdict"] {
-        if let Some(v) = truth.get(key) {
-            if v["output"].as_str().map_or(true, str::is_empty) || !v["ok"].is_boolean() {
-                return Err(format!("truth.{key} 需要 output 名和布尔 ok"));
-            }
+        if let Some(v) = truth.get(key)
+            && (v["output"].as_str().is_none_or(str::is_empty) || !v["ok"].is_boolean())
+        {
+            return Err(format!("truth.{key} 需要 output 名和布尔 ok"));
         }
     }
     if truth.get("measurements").is_some() {
         for m in array(truth, "measurements")? {
             parse_metric(m["path"].as_str().ok_or("truth.measurements 需要 path")?)?;
             if m["value"].as_f64().is_none()
-                || m["unit"].as_str().map_or(true, str::is_empty)
-                || m["unitPath"].as_str().map_or(true, str::is_empty)
+                || m["unit"].as_str().is_none_or(str::is_empty)
+                || m["unitPath"].as_str().is_none_or(str::is_empty)
             {
                 return Err(
                     "truth.measurements 需要数值 value、unit、unitPath；不跨单位比较".into(),
@@ -63,15 +63,15 @@ pub(super) fn validate(truth: &Value) -> Result<(), String> {
             }
             let unit_path = m["unitPath"].as_str().unwrap();
             parse_metric(unit_path)?;
-            if let Some(t) = m.get("tolerance") {
-                if t.as_f64().map_or(true, |n| n < 0.0) {
-                    return Err("measurement tolerance 必须非负".into());
-                }
+            if let Some(t) = m.get("tolerance")
+                && t.as_f64().is_none_or(|n| n < 0.0)
+            {
+                return Err("measurement tolerance 必须非负".into());
             }
         }
     }
     if let Some(b) = truth.get("breaks") {
-        if b["output"].as_str().map_or(true, str::is_empty) {
+        if b["output"].as_str().is_none_or(str::is_empty) {
             return Err("truth.breaks 需要 output".into());
         }
         let image = b["coordinate"] == "image_px";
@@ -80,7 +80,7 @@ pub(super) fn validate(truth: &Value) -> Result<(), String> {
         {
             return Err("断口坐标用 path_s_px 或 image_px；length 的 mm 不能当 s 坐标".into());
         }
-        if image && b["lineOutput"].as_str().map_or(true, str::is_empty) {
+        if image && b["lineOutput"].as_str().is_none_or(str::is_empty) {
             return Err("image_px 真值需要 lineOutput".into());
         }
         let intervals = array(b, "intervals")?;
@@ -97,17 +97,17 @@ pub(super) fn validate(truth: &Value) -> Result<(), String> {
             }
         }
         if b.get("maxProjectionDistance")
-            .is_some_and(|v| v.as_f64().map_or(true, |n| n < 0.0))
+            .is_some_and(|v| v.as_f64().is_none_or(|n| n < 0.0))
         {
             return Err("maxProjectionDistance 需要非负 px".into());
         }
         if b.get("minIou")
-            .is_some_and(|v| v.as_f64().map_or(true, |n| !(0.0..=1.0).contains(&n)))
+            .is_some_and(|v| v.as_f64().is_none_or(|n| !(0.0..=1.0).contains(&n)))
         {
             return Err("minIou 必须在 [0,1]".into());
         }
         if b.get("endpointTolerance")
-            .is_some_and(|v| v.as_f64().map_or(true, |n| n < 0.0))
+            .is_some_and(|v| v.as_f64().is_none_or(|n| n < 0.0))
         {
             return Err("endpointTolerance 必须非负 px".into());
         }
@@ -153,7 +153,7 @@ fn project(line: &Value, p: (f64, f64), max_distance: Option<f64>) -> Option<f64
         })
         .clamp(0.0, 1.0);
         let d = (p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2);
-        if best.map_or(true, |v| d < v.0) {
+        if best.is_none_or(|v| d < v.0) {
             best = Some((d, s0 + t * (s1 - s0)));
         }
     }
@@ -214,7 +214,7 @@ fn match_intervals(
                 continue;
             }
             seen[j] = true;
-            if owner[j].map_or(true, |old| augment(old, edges, owner, seen)) {
+            if owner[j].is_none_or(|old| augment(old, edges, owner, seen)) {
                 owner[j] = Some(i);
                 return true;
             }
@@ -317,9 +317,11 @@ pub(super) fn score(view: &RunView, truth: Option<&Value>, status: &str) -> Valu
             metrics.insert("measurementMissing".into(), json!(ms.len() - count));
             metrics.insert(
                 "measurementMae".into(),
-                comparable
-                    .then(|| json!(errors.iter().sum::<f64>() / count as f64))
-                    .unwrap_or(Value::Null),
+                if comparable {
+                    json!(errors.iter().sum::<f64>() / count as f64)
+                } else {
+                    Value::Null
+                },
             );
             metrics.insert(
                 "measurementMaxError".into(),
@@ -331,18 +333,20 @@ pub(super) fn score(view: &RunView, truth: Option<&Value>, status: &str) -> Valu
             );
             metrics.insert(
                 "measurementWithinTolerance".into(),
-                (!within.is_empty())
-                    .then(|| {
-                        json!(within.iter().map(|n| *n as f64).sum::<f64>() / within.len() as f64)
-                    })
-                    .unwrap_or(Value::Null),
+                if within.is_empty() {
+                    Value::Null
+                } else {
+                    json!(within.iter().map(|n| *n as f64).sum::<f64>() / within.len() as f64)
+                },
             );
             evidence.insert("measurementErrorUnits".into(), json!(error_units));
             evidence.insert(
                 "measurementErrorUnit".into(),
-                comparable
-                    .then(|| json!(error_units.first().unwrap()))
-                    .unwrap_or(Value::Null),
+                if comparable {
+                    json!(error_units.first().unwrap())
+                } else {
+                    Value::Null
+                },
             );
             evidence.insert("measurements".into(), json!(rows));
         }
@@ -406,27 +410,35 @@ pub(super) fn score(view: &RunView, truth: Option<&Value>, status: &str) -> Valu
             metrics.insert("defectFn".into(), json!(fn_));
             metrics.insert(
                 "defectFp".into(),
-                (!unavailable)
-                    .then(|| json!(got.len() - tp))
-                    .unwrap_or(Value::Null),
+                if unavailable {
+                    Value::Null
+                } else {
+                    json!(got.len() - tp)
+                },
             );
             metrics.insert(
                 "defectRecall".into(),
-                (!annotations.is_empty())
-                    .then(|| json!(tp as f64 / annotations.len() as f64))
-                    .unwrap_or(Value::Null),
+                if annotations.is_empty() {
+                    Value::Null
+                } else {
+                    json!(tp as f64 / annotations.len() as f64)
+                },
             );
             metrics.insert(
                 "defectMissRate".into(),
-                (!annotations.is_empty())
-                    .then(|| json!(fn_ as f64 / annotations.len() as f64))
-                    .unwrap_or(Value::Null),
+                if annotations.is_empty() {
+                    Value::Null
+                } else {
+                    json!(fn_ as f64 / annotations.len() as f64)
+                },
             );
             metrics.insert(
                 "defectPrecision".into(),
-                (!unavailable && !got.is_empty())
-                    .then(|| json!(tp as f64 / got.len() as f64))
-                    .unwrap_or(Value::Null),
+                if unavailable || got.is_empty() {
+                    Value::Null
+                } else {
+                    json!(tp as f64 / got.len() as f64)
+                },
             );
             let errors: Vec<f64> = matches
                 .iter()
@@ -439,9 +451,11 @@ pub(super) fn score(view: &RunView, truth: Option<&Value>, status: &str) -> Valu
                 .collect();
             metrics.insert(
                 "breakEndpointMae".into(),
-                (!errors.is_empty())
-                    .then(|| json!(errors.iter().sum::<f64>() / errors.len() as f64))
-                    .unwrap_or(Value::Null),
+                if errors.is_empty() {
+                    Value::Null
+                } else {
+                    json!(errors.iter().sum::<f64>() / errors.len() as f64)
+                },
             );
             metrics.insert(
                 "breakEndpointMaxError".into(),

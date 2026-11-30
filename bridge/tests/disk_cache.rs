@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 struct Ran {
     code: i32,
@@ -160,13 +160,15 @@ fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
         .unwrap();
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "{report}");
-    assert!(entries[0]["buildIdentity"]
-        .as_str()
-        .unwrap()
-        .starts_with(&format!(
-            "lfc1-v{}-source-",
-            identity["version"].as_str().unwrap().replace('.', "_")
-        )));
+    assert!(
+        entries[0]["buildIdentity"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!(
+                "lfc1-v{}-source-",
+                identity["version"].as_str().unwrap().replace('.', "_")
+            ))
+    );
     assert!(entries[0].get("fingerprint").is_none());
     assert_eq!(
         [&entries[0]["current"], &entries[0]["files"]],

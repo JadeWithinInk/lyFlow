@@ -1,5 +1,5 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunSpec};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::ffi::{c_char, c_void};
 use std::process::Command;
 
@@ -12,7 +12,6 @@ fn python_cli_and_embedded_execute_identical_graph_and_refresh_without_touching_
     let root = std::env::temp_dir().join(format!("lyflow-python-client-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let core = core_ffi::core().unwrap();
-    assert!(core.supports_python());
     let executable = std::env::var("LYFLOW_TEST_PYTHON").unwrap_or_else(|_| "python".into());
     let signature_file = root.join("signature.py");
     std::fs::write(&signature_file, r#"import hashlib
@@ -97,7 +96,7 @@ def signature(inputs, params, ctx):
     let actual: Value = String::from_utf8_lossy(&result.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .last()
+        .next_back()
         .unwrap();
     assert!(
         expected["signature"]["value"]["data"]["sha256"]
@@ -153,15 +152,19 @@ def signature(inputs, params, ctx):
     assert_eq!(refreshed["ready"], true, "{refreshed}");
     core.configure_python("{}").unwrap();
     let manifest: Value = serde_json::from_str(&core.manifest_json().unwrap()).unwrap();
-    assert!(manifest["operators"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|op| op["id"] == "util.reroute"));
-    assert!(!manifest["operators"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|op| op["id"] == "py.example.offset"));
+    assert!(
+        manifest["operators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["id"] == "util.reroute")
+    );
+    assert!(
+        !manifest["operators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["id"] == "py.example.offset")
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -2,11 +2,11 @@
 # 包名就是桌面壳那个 bin 的名字：tauri build 按**包名**去找刚编出来的 exe，
 # 再把它改名成 mainBinaryName。叫 lyflow 的话它会把 CLI 改名盖掉 app（ADR-0012）。
 name = "lyflow-app"
-version = "2.0.6"
-edition = "2021"
-rust-version = "1.79"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "LyFlow 桥接层：IPC、序列化、文件读写、事件推流"
-publish = false
+publish.workspace = true
 # 两个 bin 都显式声明，autobins 会把 src/main.rs 也叫成 lyflow，和 CLI 撞名。
 # default-run 是给 `tauri dev` 的：它跑的是不带 --bin 的 cargo run。
 autobins = false
@@ -28,7 +28,7 @@ path = "src/bin/lyflow.rs"
 # execution.rs 的测试要 `TensorView::borrowed` 借内存造视图；features 在 cargo test
 # 时并集，cargo build 不编 dev-deps，所以生产构建里它仍然不存在。
 [dev-dependencies]
-lyflow-client = { path = "../crates/lyflow-client", features = ["test-util"] }
+lyflow-client = { workspace = true, features = ["test-util"] }
 # mock_builder / get_ipc_response 关在 tauri 的 test feature 后面。写成 dev-dependency
 # 而不是给 lib 加 feature：它只在编测试时生效，`--features host` 的产物里没有它。
 tauri = { version = "2", features = ["test"] }
@@ -38,13 +38,13 @@ tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
 tauri = { version = "2", features = [], optional = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
-thiserror = "2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tauri-plugin-dialog = { version = "2", optional = true }
 # C ABI 边界那一层（`lyflow/client.hpp` 的 Rust 对应物）。桥接层只在它上面加
 # 路径解析、进程单例与热重载 —— 见 core_ffi.rs。
-lyflow-client = { path = "../crates/lyflow-client" }
+lyflow-client.workspace = true
 notify = { version = "8.2.0", default-features = false, optional = true }
 # 配方的规格摘要（specDigest，docs/recipe.md §3）。Tauri 本来就间接依赖它，锁文件里的同一个版本。
 sha2 = "0.10"
@@ -59,11 +59,5 @@ desktop = ["host", "dep:tauri-build", "dep:tauri-plugin-dialog"]
 # Tauri 自定义协议，release 构建需要
 custom-protocol = ["tauri/custom-protocol"]
 
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-# 依赖只留行号（回溯仍能定位），PDB 和链接时间都更小；bridge 自己保留完整调试信息。
-[profile.dev.package."*"]
-debug = "line-tables-only"
+[lints]
+workspace = true

@@ -61,7 +61,7 @@ impl RunProfileInput {
             return Ok(());
         }
         let n = self.xyz.len() / 3;
-        if self.xyz.len() % 3 != 0
+        if !self.xyz.len().is_multiple_of(3)
             || n > u32::MAX as usize
             || self.validity.len() != n
             || self.source_indices.len() != n
@@ -181,32 +181,30 @@ type Effective = unsafe extern "C" fn(
 ) -> *mut c_char;
 
 pub(crate) struct Functions {
-    create_input: Option<CreateInput>,
-    capture_input: Option<CaptureInput>,
-    free_input: Option<FreeInput>,
-    output: Option<Output>,
-    free: Option<Free>,
-    plan: Option<Plan>,
-    evict: Option<Evict>,
-    effective: Option<Effective>,
+    create_input: CreateInput,
+    capture_input: CaptureInput,
+    free_input: FreeInput,
+    output: Output,
+    free: Free,
+    plan: Plan,
+    evict: Evict,
+    effective: Effective,
 }
 
 impl Functions {
-    pub(crate) fn load(lib: &Library) -> Self {
-        unsafe fn optional<T: Copy>(lib: &Library, name: &[u8]) -> Option<T> {
-            lib.get::<T>(name).ok().map(|symbol| *symbol)
-        }
+    pub(crate) fn load(lib: &Library) -> Result<Self, CoreError> {
+        // SAFETY: 每个字段的函数指针类型与 c_api.h 中同名导出的签名一致。
         unsafe {
-            Self {
-                create_input: optional(lib, b"lyflow_profile_input_create\0"),
-                capture_input: optional(lib, b"lyflow_profile_input_capture\0"),
-                free_input: optional(lib, b"lyflow_profile_input_free\0"),
-                output: optional(lib, b"lyflow_output_profile\0"),
-                free: optional(lib, b"lyflow_profile_view_free\0"),
-                plan: optional(lib, b"lyflow_plan_inputs_ex\0"),
-                evict: optional(lib, b"lyflow_cache_evict_inputs_ex\0"),
-                effective: optional(lib, b"lyflow_effective_params_inputs_ex\0"),
-            }
+            Ok(Self {
+                create_input: symbol(lib, "lyflow_profile_input_create")?,
+                capture_input: symbol(lib, "lyflow_profile_input_capture")?,
+                free_input: symbol(lib, "lyflow_profile_input_free")?,
+                output: symbol(lib, "lyflow_output_profile")?,
+                free: symbol(lib, "lyflow_profile_view_free")?,
+                plan: symbol(lib, "lyflow_plan_inputs_ex")?,
+                evict: symbol(lib, "lyflow_cache_evict_inputs_ex")?,
+                effective: symbol(lib, "lyflow_effective_params_inputs_ex")?,
+            })
         }
     }
 }
@@ -264,16 +262,15 @@ impl ProfileView {
         if data.is_null() || self.raw.point_count == 0 {
             &[]
         } else {
-            std::slice::from_raw_parts(data, self.raw.point_count as usize * width)
+            // SAFETY: data 是本视图持有的 core 缓冲区中的一列，长度为 point_count × width，视图存活期间不会被释放。
+            unsafe { std::slice::from_raw_parts(data, self.raw.point_count as usize * width) }
         }
     }
 }
 
 impl Drop for ProfileView {
     fn drop(&mut self) {
-        if let Some(free) = self.core.profiles.free {
-            unsafe { free(&mut self.raw) }
-        }
+        unsafe { (self.core.profiles.free)(&mut self.raw) }
     }
 }
 
@@ -417,14 +414,8 @@ impl Core {
         self: &Arc<Self>,
         input: &RunProfileInput,
     ) -> Result<ProfileInputHandle, CoreError> {
-        let create = self
-            .profiles
-            .create_input
-            .ok_or(CoreError::MissingSymbol("lyflow_profile_input_create"))?;
-        let free = self
-            .profiles
-            .free_input
-            .ok_or(CoreError::MissingSymbol("lyflow_profile_input_free"))?;
+        let create = self.profiles.create_input;
+        let free = self.profiles.free_input;
         let raw = RawInputs::with_profiles(&[], &[], std::slice::from_ref(input))?;
         let mut handle = std::ptr::null_mut();
         let message = unsafe { self.take_owned(create(raw.profiles_ptr(), &mut handle))? };
@@ -446,14 +437,8 @@ impl Core {
         node: &str,
         port: &str,
     ) -> Result<ProfileInputHandle, CoreError> {
-        let capture = self
-            .profiles
-            .capture_input
-            .ok_or(CoreError::MissingSymbol("lyflow_profile_input_capture"))?;
-        let free = self
-            .profiles
-            .free_input
-            .ok_or(CoreError::MissingSymbol("lyflow_profile_input_free"))?;
+        let capture = self.profiles.capture_input;
+        let free = self.profiles.free_input;
         let r = CString::new(run)?;
         let n = CString::new(node)?;
         let p = CString::new(port)?;
@@ -472,9 +457,6 @@ impl Core {
             }),
         })
     }
-    pub fn supports_profiles(&self) -> bool {
-        self.profiles.output.is_some() && self.profiles.free.is_some()
-    }
     pub fn output_profile(
         self: &Arc<Self>,
         run_id: &str,
@@ -483,13 +465,7 @@ impl Core {
         offset: u32,
         count: u32,
     ) -> Result<ProfileView, CoreError> {
-        let call = self
-            .profiles
-            .output
-            .ok_or(CoreError::MissingSymbol("lyflow_output_profile"))?;
-        self.profiles
-            .free
-            .ok_or(CoreError::MissingSymbol("lyflow_profile_view_free"))?;
+        let call = self.profiles.output;
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
@@ -503,7 +479,7 @@ impl Core {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "参数与 C ABI 导出逐一对应")]
     pub fn plan_with_profiles(
         &self,
         graph_json: &str,
@@ -514,10 +490,7 @@ impl Core {
         images: &[RunImageInput],
         profiles: &[RunProfileInput],
     ) -> Result<String, CoreError> {
-        let call = self
-            .profiles
-            .plan
-            .ok_or(CoreError::MissingSymbol("lyflow_plan_inputs_ex"))?;
+        let call = self.profiles.plan;
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
@@ -544,7 +517,7 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "参数与 C ABI 导出逐一对应")]
     pub fn cache_evict_with_profiles(
         &self,
         graph_json: &str,
@@ -556,10 +529,7 @@ impl Core {
         images: &[RunImageInput],
         profiles: &[RunProfileInput],
     ) -> Result<String, CoreError> {
-        let call = self
-            .profiles
-            .evict
-            .ok_or(CoreError::MissingSymbol("lyflow_cache_evict_inputs_ex"))?;
+        let call = self.profiles.evict;
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
@@ -596,9 +566,7 @@ impl Core {
         images: &[RunImageInput],
         profiles: &[RunProfileInput],
     ) -> Result<String, CoreError> {
-        let call = self.profiles.effective.ok_or(CoreError::MissingSymbol(
-            "lyflow_effective_params_inputs_ex",
-        ))?;
+        let call = self.profiles.effective;
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;

@@ -116,6 +116,8 @@ interface LyFlowEditorProps {
 
 Rust/Tauri 宿主通过 `lyflow_lib::host::attach`（`host` feature）装配 managed state 与启动逻辑，并用 `lyflow_handler!` 注册 LyFlow 命令及宿主自己的命令。命令名、事件名与现成 `TauriTransport` 配套；接入方式见 [嵌入指南](../../docs/embedding.md)，以 [host.rs](../../bridge/src/host.rs) 的实际接口为准。
 
+宿主可以在运行中给 `transport` 换一个新对象（例如切换后端地址）：执行事件与热重载事件的订阅改挂到新传输上，旧传输上还没回来的请求结果直接丢弃。
+
 自定义后端须实现 [Transport](src/transport/types.ts)。Transport 同时包含引擎执行与宿主文件服务，并非每个方法都直接对应一个 C ABI 函数。
 
 | 能力 | 必须保持的契约 |
@@ -123,7 +125,7 @@ Rust/Tauri 宿主通过 `lyflow_lib::host::attach`（`host` feature）装配 man
 | 描述与校验 | `getManifest`、`getCoreInfo`、`validateGraph` 和 `planGraph` 返回权威描述、诊断与计划。校验和计划的 `params` 必须与实际运行使用的顶层图参数一致。 |
 | 执行与结果 | `runGraph` 返回 runId，状态通过 `onExecutionEvent` 到达；`cancelRun` 取消请求。`getOutputInfo`、`getRunOutputs` 和二进制取数方法按 runId 与展开后的节点路径读取结果。 |
 | 运行选项 | 原样传递 `targets`、`isolate`、`force`、`mode`、`previewMaxPoints`、`previewBudgetMs`、`sceneId`、`params`。`isolate` 与 preview 不组合；部分运行和强制重算语义见 [嵌入指南](../../docs/embedding.md)。 |
-| 文件与备份 | 图文件、最近文件、备份、配方文件、二进制写入由宿主实现。配方 I/O 文本进出，格式和失配由编辑器校验；路径限制见 [配方契约](../../docs/recipe.md)。 |
+| 文件与备份 | 图文件、最近文件、备份、配方文件、二进制写入由宿主实现。配方 I/O 文本进出；格式、目录约定和失配由 `recipeRules` 交给 Rust（Tauri 命令或 `lyflow recipe-rules`）；路径限制见 [配方契约](../../docs/recipe.md)。 |
 | 库与更新 | 库目录、库算子定义、导入器与刷新状态由宿主提供；`onManifestUpdated` 和 `onCoreReloadFailed` 传递重新加载结果。 |
 | 可选能力 | `getOutputImage`、`loadCloudFile`、`listSnippets`、`untitledBackupPath` 及 Python 管理方法允许不实现；编辑器按可用能力降级。图像预览缺失时只显示已有统计信息，模板底图缺失时只画 ROI 框，Python 未支持时给出能力提示。 |
 
@@ -209,7 +211,7 @@ CSS 由组件自己 `import`，宿主不用单独引样式文件。
 
 - stores：`useGraphStore`、`useUiStore`、`useManifestStore`、`useExecutionStore`、`useCacheStore`、`useRecipeStore`
 - 配方：`selectRecipe`、`recipesDirty`、`loadRecipesFor`、`recipesLoaded`、`importRecipeFrom`、`exportRecipeTo`，
-  纯函数 `specDigest`、`recipeReport`、`recipeDirOf`、`serializeRecipe`、`parseRecipeText`（改配方仍走 graph store 的动作）
+  `serializeRecipes`（经 transport 调 Rust 的规则；改配方仍走 graph store 的动作）
 - 动作：`startRun`、`cancelCurrentRun`、`requestPlan`、`schedulePlan`、`onNodeTransition`
 - 工具：`levelOf`、`fullId`、`pathPrefix`、`layoutGraph`、`needsInitialLayout`、`decodeCloud`
 - 类型：`GraphDoc`、`GraphNode`、`ExecutionEvent`、`OperatorDesc`、`RunOutputs` 等
@@ -369,7 +371,7 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   （`onNodeTransition`）同样只记 isolate 里的节点。
 - **计划外节点的输出靠 core 挂上**。`run_finished.attached` 列出按新 runId 还取得到输出的节点；
   收场时节点表里这次没有事件（isolate 下是没命中缓存，`served`）、又不在 attached 里的，一律退回 idle ——
-  否则它们显示「完成」，点开 3D 视图或 Edge Peek 却是空的。stale 判定不变。老 core 不带 attached，就全部照旧。
+  否则它们显示「完成」，点开 3D 视图或 Edge Peek 却是空的。stale 判定不变。
 - **上游不齐：不弹框。** `run_finished.diagnostics` 里的 `upstream_not_ready`（外加执行期才撞上的惰性上游）
   拼成一条 warn toast，缺结果的上游在当前层各闪一下红光（`lib/motion.ts` 的 `flashNodesLocate`，
   复用 S2 的 error 光晕但不抖，节点上挂 `data-flash="locate"`）。它们没有失败，不标红。
@@ -402,8 +404,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
 - **事件可能比 `run_graph` 的返回值先到。** C++ 是先起线程再返回句柄，所以认不出
   runId 的事件先进 `orphans`，`beginRun` 时按 runId 认领。直接丢的话小图会整场跑完
   而界面什么都没发生。
-- **订阅守卫必须守 Promise 本身。** 守 `unlisten !== null` 不够：它在 await 之后
-  才赋值，而 StrictMode 的挂载→卸载→再挂载会让两次都看到 null，结果注册两个监听器。
+- **订阅返回的是 Promise。** 卸载可能早于 `onXxx()` resolve（StrictMode 的挂载→卸载→再挂载必然如此），
+  cleanup 读到的 unlisten 还是 null，监听就漏了。组件里一律用 `useTransportListener`，
+  store 里用 `followTransport`：resolve 晚于退订时当场退掉，宿主换传输时跟过去。
 - **快捷键精确匹配修饰键。** Shift 必须精确匹配，避免 `Shift+F5` 被 `F5` 抢先处理；例外是 `?` 这类本来就需要 Shift 才能输入的符号。
 - **`onReconnectEnd` 的第四个参数各版本形态不一。** 猜错的后果是把一条刚重连好的边
   直接删掉。改成在 `onReconnect` 里自己记一笔，`onReconnectEnd` 只看那一笔。
@@ -480,8 +483,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
 
 文件格式、覆盖规则与失配处理见 [配方契约](../../docs/recipe.md)。
 
-- **三层**：`lib/recipes.ts` 是纯函数（文件格式、目录约定、配方名、specDigest、四类失配与修复建议；有单测，并对着
-  `schema/fixtures/recipes/` 的共享夹具，与 Rust 实现共用）；`store/recipe.ts` 存配方集合、当前配方与存盘簿记；
+- **三层**：规则（文件格式、目录约定、specDigest、四类失配与修复建议）只在 Rust（`bridge/src/recipe.rs`），`lib/recipeRules.ts`
+  经 transport 调；`lib/recipes.ts` 是编辑器的状态操作与显示（配方名、改值、按建议修、排序）；`store/recipe.ts` 存配方集合、
+  当前配方、存盘簿记与后端算回来的失配报告（后发的请求赢，回来之前显示上一份）；
   `store/recipeFiles.ts` 是 I/O（打开图时读 `<图名>.recipes/`、Ctrl+S 写回、外部修改检测、自动备份、导入导出）。
 - **撤销**：改配方集合的动作都在 **graph store** 里（它握着撤销栈），`HistoryEntry` 同时快照 `doc` 与 `recipes`；
   `transact(label, docRecipe, recipesStep)` 一步里可以同时改两样（「写回基础」「改为只在本配方生效」）。`begin/commit` 也快照配方，
@@ -494,18 +498,19 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   「载入前那份空集合」的快照换成读到的（`rebaseHistoryRecipes`）。
 - **写值的唯一入口**仍是 `editGraphParamValue`：选着配方写配方、选着基础写 default；`setParam` 命中被绑定的参数时
   转给它。选着配方改没纳入的参数时，`setParam` 顺手记一笔 `baseEdits`（为「改为只在本配方生效」保留改动前的值）。
-- **失配阻止运行**在 `startRun` 里：当前配方有 ①–③ 就 failRun 并写明哪个配方的哪几处；显式给了 `params` 的运行不受约束。
+- **失配阻止运行**在 `startRun` 里：当前配方有 ①–③ 就 failRun 并写明哪个配方的哪几处（报告没落地就当场问一次后端）；
+  显式给了 `params` 的运行不受约束。
 - **界面**：`components/RecipeMenu.tsx`（工具栏下拉框）、`RecipeMatrix.tsx`（矩阵）、`RecipeManager.tsx`（管理与失配报告）、
   `recipeActions.ts`（问名字、确认、选文件，然后调 store 动作）、`Modal.tsx`；样式在 `styles.recipe.css`。
   按节点页的行（`ParamPanel.tsx`）用 `.prow__stripe` 与 `.prow__tags` 画覆盖标记。
-- **窗口桥**：`window.__lyflow.recipes`（`loaded` / `importFrom` / `exportTo` / `specDigest` / `autosave` / `restoreAutosave`）
+- **窗口桥**：`window.__lyflow.recipes`（`loaded` / `importFrom` / `exportTo` / `specDigest`（异步） / `autosave` / `restoreAutosave`）
   与 `snapshot().recipe`（当前配方、取值、配方集合、合并后的脏标记）。
 
 ## 配方的 CLI / MCP / 宿主一侧
 
 CLI `--recipe`、MCP 的 `recipe` / `list_recipes` 与宿主按名字切换，使用 [配方契约](../../docs/recipe.md) 和 [嵌入接口](../../docs/embedding.md)。
 
-`lib/recipes.ts` 与 Rust 的 `bridge/src/recipe.rs` 实现同一套规则，使用 `schema/fixtures/recipes/expected.json` 共享夹具；失配报告的字段、文案与修复建议需同步修改。成员检查只认 `doc.params` 自身的键，不能从原型链读取同名属性。
+规则只有 `bridge/src/recipe.rs` 一份，夹具在 `schema/fixtures/recipes/`；编辑器只经 transport 调，不在 TS 里另写。
 
 窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/editor-core.mjs`、`params-cli.mjs`，不依赖已删除的旧图名输入框。
 

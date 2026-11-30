@@ -1,5 +1,5 @@
-import type { Picture } from './image.js';
-import { object } from './summary.js';
+import type { Picture } from './image.ts';
+import { object } from './summary.ts';
 
 type Point = [number, number];
 const COLORS: Record<string, [number, number, number]> = {

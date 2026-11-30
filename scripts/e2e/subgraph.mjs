@@ -892,7 +892,7 @@ async function suiteLibrary(cdp, report) {
       report.ok("面板里「添加」：当场保存并重扫，manifest 里有了新目录里的库算子，列表里多一行可删的目录",
         opIn && listed.includes(`extra:${extraDir}`), JSON.stringify({ opIn, listed }));
 
-      const cli = path.join(ROOT, "bridge", "target", "debug", "lyflow.exe");
+      const cli = path.join(ROOT, "target", "debug", "lyflow.exe");
       const r = spawnSync(cli, ["manifest"], { encoding: "utf8" });
       report.ok("CLI 读同一份设置：lyflow manifest 里也有它", r.status === 0 && r.stdout.includes(`lib.${extraId}`),
         `${cli} exit=${r.status} ${String(r.stderr).slice(0, 200)}`);

@@ -36,9 +36,7 @@ const PORT = Number(args.port ?? process.env.LYFLOW_HTTP_PORT ?? 8787);
 const TOKEN = args.token ?? process.env.LYFLOW_HTTP_TOKEN ?? '';
 const ROOT = path.resolve(args.root ?? process.env.LYFLOW_HTTP_ROOT ?? process.cwd());
 const CLI = path.resolve(
-  args.cli ??
-    process.env.LYFLOW_CLI ??
-    path.join(process.cwd(), 'bridge', 'target', 'debug', 'lyflow.exe'),
+  args.cli ?? process.env.LYFLOW_CLI ?? path.join(process.cwd(), 'target', 'debug', 'lyflow.exe'),
 );
 const snapshots = snapshotStore(
   path.resolve(
@@ -368,6 +366,7 @@ function rejectNotReady(body, verdict) {
     attachedInfo: new Map(),
   };
   finished.attached = attachUnplanned(state);
+  finished.attachedStale = [];
   runs.set(runId, state);
   hub.broadcast(started);
   hub.broadcast(finished);
@@ -742,7 +741,7 @@ async function route(req, res, url) {
   }
 
   // ADR-0022：与 run_finished 事件里那个 summary 是同一个对象。
-  // 还没有（run 没结束，或者接的是老 core）就是 404 —— 不能压成 {}。
+  // 没有就是 404 —— 不能压成 {}。
   m = /^\/lyflow\/runs\/([^/]+)\/summary$/.exec(p);
   if (req.method === 'GET' && m) {
     const id = decodeURIComponent(m[1]);
@@ -750,7 +749,7 @@ async function route(req, res, url) {
     if (state) await state.done;
     const summary = state ? summaryOf(state) : snapshots.read(id).manifest.summary;
     if (!summary) {
-      return send(res, 404, { error: '这次运行没有 run summary（core 的 ABI < v9？）' });
+      return send(res, 404, { error: '这次运行没有 run summary' });
     }
     return send(res, 200, summary);
   }
@@ -972,6 +971,18 @@ async function route(req, res, url) {
       fs.rmSync(file, { force: true });
       return send(res, 200, {});
     }
+  }
+
+  // 配方规则（解析、序列化、失配报告、配方目录）只在 Rust 里：请求原样交给 `lyflow recipe-rules`
+  if (req.method === 'POST' && p === '/lyflow/recipes/rules') {
+    const file = scratchFile('.recipe-rules.json');
+    fs.writeFileSync(file, await readBody(req));
+    const r = await runCli(['recipe-rules', file]);
+    fs.rmSync(file, { force: true });
+    const out = r.code === 0 ? lastJson(r.lines) : null;
+    if (out === null)
+      throw Object.assign(new Error(r.stderr.trim() || '配方规则失败'), { status: 400 });
+    return send(res, 200, out);
   }
 
   if (req.method === 'GET' && p === '/lyflow/files/recipes') {

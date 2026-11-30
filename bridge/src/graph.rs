@@ -435,10 +435,12 @@ mod tests {
         }
         let mut absent = roundtrip;
         absent.contract_upgrade = None;
-        assert!(serde_json::to_value(absent)
-            .unwrap()
-            .get("contractUpgrade")
-            .is_none());
+        assert!(
+            serde_json::to_value(absent)
+                .unwrap()
+                .get("contractUpgrade")
+                .is_none()
+        );
         // bypass 默认 false 时不写进文件：稀疏存储，老图的 diff 不该被它污染
         assert!(out["nodes"][0].get("bypass").is_none());
         // 没有声明图输出时 outputs 也不写进文件

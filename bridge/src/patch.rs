@@ -7,11 +7,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::cli::{
-    core, defaults_by_op, diagnostics_of, diff_docs, fail, has_errors, json_line, line, load_graph,
-    render_diff, Loaded, Parsed, Sink, EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE,
+    EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, Sink, core, defaults_by_op,
+    diagnostics_of, diff_docs, fail, has_errors, json_line, line, load_graph, render_diff,
 };
 use crate::eval::wildcard_match_cs;
 use crate::graph::{Edge, GraphDoc, Node, PortRef};
@@ -416,11 +416,10 @@ pub(crate) fn free_corner(doc: &GraphDoc) -> Value {
 
 /// 先写同目录下的临时文件再改名。写一半的图比没写更糟 —— 原地覆写时尤其。
 pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = dest.parent() {
-        if !dir.as_os_str().is_empty() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("建目录 {} 失败: {e}", dir.display()))?;
-        }
+    if let Some(dir) = dest.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir).map_err(|e| format!("建目录 {} 失败: {e}", dir.display()))?;
     }
     let name = dest
         .file_name()

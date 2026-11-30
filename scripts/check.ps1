@@ -52,8 +52,7 @@ if (Want "schema") {
   Step "配方文件 vs schema"
   # 配方的共享夹具（param-recipe P3，schema/fixtures/recipes/）：每个配方文件按 expected.json 的 schemaValid
   # 该过的过、该拒的拒（缺 graph 的那份 schema 不认，编辑器照样读、报失配 ④）；index.json 与夹具图也各查一遍。
-  # 失配报告本身两边各断言一遍：Rust（bridge/src/recipe.rs，下面 cargo test 那一步）与 @lyflow/editor 的单测（frontend 那一步），
-  # 对着同一份 expected.json（摘要、条目、建议与文案逐字）。
+  # 规则只在 Rust（bridge/src/recipe.rs）：摘要、失配条目、建议与文案对着 expected.json 逐字断言，在下面 cargo test 那一步。
   $fixtures = Join-Path $root "schema/fixtures/recipes"
   $expected = Get-Content (Join-Path $fixtures "expected.json") -Raw | ConvertFrom-Json
   foreach ($prop in $expected.recipes.PSObject.Properties) {
@@ -95,9 +94,12 @@ if (Want "schema") {
 
 if (Want "bridge") {
   Step "Rust bridge"
-  Push-Location (Join-Path $root "bridge")
+  # clippy 的结果随 toolchain 变，升级 rust-toolchain.toml 时这里先报出来；各 feature 组合在 CI 里逐一检查。
+  Push-Location $root
   try {
-    cargo test --quiet
+    cargo clippy --quiet --locked --workspace --all-targets -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
+    cargo test --quiet --locked --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
   } finally { Pop-Location }
 }
@@ -106,15 +108,15 @@ if (Want "client") {
   Step "Rust 客户端：脱开 bridge 单独构建"
   # 这个 crate 的卖点是宿主不必参与 core 的构建（docs/embedding.md「Rust 客户端」）。
   # 单独编一遍是那句话的最低证据：它要是又依赖回 bridge 或 core 的构建产物，这一步就断了。
-  Push-Location (Join-Path $root "crates/lyflow-client")
+  Push-Location $root
   try {
-    cargo build --quiet
+    cargo build --quiet --locked -p lyflow-client
     if ($LASTEXITCODE -ne 0) { throw "lyflow-client 单独构建失败" }
   } finally { Pop-Location }
 }
 
 if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
-  $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'bridge/Cargo.toml') | ConvertFrom-Json
+  $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
   if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
   $env:LYFLOW_CLI = Join-Path $metadata.target_directory "debug/lyflow.exe"
 }
@@ -122,9 +124,9 @@ if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
 if (Want "cli") {
   Step "headless CLI（不带 Tauri）"
   # --no-default-features 是 F6 的证据：关掉 desktop 之后 tauri 一行都不该被编到。
-  Push-Location (Join-Path $root "bridge")
+  Push-Location $root
   try {
-    cargo build --quiet --bin lyflow --no-default-features
+    cargo build --quiet --locked -p lyflow-app --bin lyflow --no-default-features
     if ($LASTEXITCODE -ne 0) { throw "CLI 构建失败" }
     & $env:LYFLOW_CLI manifest --check | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "lyflow manifest --check 失败" }

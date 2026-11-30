@@ -1,8 +1,9 @@
 // 配方文件的读写（param-recipe P3.1 / P3.2 / K6 ③）：打开图时读配方目录、Ctrl+S 时把有改动的配方写回去
 // （改名、删除、index.json 一起）、存盘前检测文件是否被外部修改、30 s 自动备份、导入导出。
-// 格式与判定都在 lib/recipes.ts（纯函数）；这里只有 I/O 与簿记（recipe store 的 saved / savedFiles / diskText）。
+// 格式、目录约定由后端的规则定（lib/recipeRules.ts）；这里只有 I/O 与簿记（recipe store 的 saved / savedFiles / diskText）。
 
 import { askChoice, askText } from '../lib/modal';
+import { parseRecipes, recipeDirOf, serializeRecipes } from '../lib/recipeRules';
 import {
   baseNameOf,
   EMPTY_SET,
@@ -10,21 +11,17 @@ import {
   joinPath,
   newRecipeId,
   orderEntries,
-  parseIndex,
-  parseRecipeText,
-  recipeDirOf,
   recipeFileName,
   recipeNameProblem,
   recipeStem,
   RECIPE_AUTOSAVE,
   RECIPE_INDEX,
-  serializeIndex,
-  serializeRecipe,
   type RecipeEntry,
+  type RecipeGraphRef,
   type RecipeSet,
 } from '../lib/recipes';
-import { activeTransport, transport } from '../transport';
-import type { GraphDoc } from '../types/graph';
+import { holdTransport, transport } from '../transport';
+import type { GraphDoc, GraphParam } from '../types/graph';
 import { rebaseHistoryRecipes, useGraphStore } from './graph';
 import { applyRecipeSet, recipeSet, resetRecipes, selectRecipe, useRecipeStore } from './recipe';
 
@@ -41,6 +38,8 @@ export function recipesLoaded(): Promise<void> {
   return loading;
 }
 
+const stemOf = (file: string) => recipeStem(file) ?? file;
+
 async function readOrNull(path: string): Promise<string | null> {
   try {
     return await transport.readRecipeFile(path);
@@ -53,29 +52,31 @@ async function readOrNull(path: string): Promise<string | null> {
  *  或静态模式就只清不读。读完后有 index.json 的 default 就选它（P3.3），否则停在「基础」。 */
 export function loadRecipesFor(graphPath: string | null): Promise<void> {
   const mine = ++loadTicket;
-  const dir = graphPath && transport.kind !== 'static' ? recipeDirOf(graphPath) : null;
-  resetRecipes(dir, dir ? 'loading' : 'none');
+  const path = graphPath && transport.kind !== 'static' ? graphPath : null;
+  resetRecipes(null, path ? 'loading' : 'none');
   const before = recipeSet();
-  if (!dir) {
+  if (!path) {
     loading = Promise.resolve();
     return loading;
   }
   loading = (async () => {
+    let dir: string | null = null;
     try {
+      dir = await recipeDirOf(path);
+      if (mine !== loadTicket) return;
+      useRecipeStore.setState({ dir });
       const listing = await transport.listRecipeDir(dir);
       if (mine !== loadTicket) return;
       const diskText = new Map<string, string>();
       const problems: { file: string; message: string }[] = [];
-      const savedFiles = new Map<string, string>();
-      const entries: RecipeEntry[] = [];
-      const seen = new Set<string>();
-      let index = { defaultName: null as string | null, order: [] as string[] };
+      const texts: { file: string; name: string; text: string }[] = [];
+      let indexText: string | undefined;
       for (const f of listing.files) {
         if (f.name.toLowerCase() === RECIPE_INDEX) {
           const text = await readOrNull(joinPath(dir, f.name));
           if (text !== null) {
             diskText.set(RECIPE_INDEX, text);
-            index = parseIndex(text);
+            indexText = text;
           }
           continue;
         }
@@ -87,22 +88,33 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
           continue;
         }
         diskText.set(f.name, text);
-        const parsed = parseRecipeText(text, stem);
-        if ('error' in parsed) {
-          problems.push({ file: f.name, message: parsed.error });
-          continue;
-        }
-        if (seen.has(stem.toLowerCase())) {
-          problems.push({ file: f.name, message: '与另一个配方的名字只差大小写，跳过' });
-          continue;
-        }
-        seen.add(stem.toLowerCase());
-        // 身份以文件名为准：手工复制出来、文件里的 name 还是旧名字的，按文件名认（下次写这个文件时改正 name）
-        const entry = entryFromParsed(parsed, stem);
-        entries.push(entry);
-        savedFiles.set(entry.id, f.name);
+        texts.push({ file: f.name, name: stem, text });
       }
+      const parsed = await parseRecipes(
+        texts.map(({ name, text }) => ({ name, text })),
+        indexText,
+      );
       if (mine !== loadTicket) return;
+      const savedFiles = new Map<string, string>();
+      const entries: RecipeEntry[] = [];
+      const seen = new Set<string>();
+      texts.forEach(({ file, name }, i) => {
+        const p = parsed.recipes[i]!;
+        if ('error' in p) {
+          problems.push({ file, message: p.error });
+          return;
+        }
+        if (seen.has(name.toLowerCase())) {
+          problems.push({ file, message: '与另一个配方的名字只差大小写，跳过' });
+          return;
+        }
+        seen.add(name.toLowerCase());
+        // 身份以文件名为准：手工复制出来、文件里的 name 还是旧名字的，按文件名认（下次写这个文件时改正 name）
+        const entry = entryFromParsed(p, name);
+        entries.push(entry);
+        savedFiles.set(entry.id, file);
+      });
+      const index = parsed.index ?? { defaultName: null, order: [] };
       const recipes = orderEntries(entries, index.order);
       const set: RecipeSet = {
         recipes,
@@ -118,37 +130,70 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
       if (mine !== loadTicket) return;
       useRecipeStore.setState({
         status: 'error',
-        problems: [{ file: baseNameOf(dir), message: e instanceof Error ? e.message : String(e) }],
+        problems: [
+          {
+            file: baseNameOf(dir ?? path),
+            message: e instanceof Error ? e.message : String(e),
+          },
+        ],
       });
     }
   })();
   return loading;
 }
 
-/** 图换了路径但还是同一张图（第一次存盘、脚本直接 markSaved）：内存里没有配方就只换目录，
- *  有配方的情况由 saveRecipes 自己处理（另存为：全部写进新目录）。 */
+/** 图换了路径但还是同一张图（第一次存盘、脚本直接 markSaved）：没存过配方就只换目录，
+ *  存过配方的情况由 prepareRecipeSave 自己处理（另存为：全部写进新目录）。有了路径立刻就能建配方
+ *  （status 不再是 none），目录等后端回复后补上。 */
 export function followGraphPath(graphPath: string | null): void {
   const rs = useRecipeStore.getState();
-  const dir = graphPath && transport.kind !== 'static' ? recipeDirOf(graphPath) : null;
-  if (rs.dir === dir) return;
-  if (rs.set.recipes.length === 0 && rs.saved.recipes.length === 0) {
-    useRecipeStore.setState({
-      dir,
-      status: dir ? 'ready' : 'none',
-      savedFiles: new Map(),
-      diskText: new Map(),
-    });
+  const fresh = rs.saved.recipes.length === 0;
+  if (!graphPath || transport.kind === 'static') {
+    if (fresh && rs.set.recipes.length === 0 && rs.dir !== null)
+      useRecipeStore.setState({
+        dir: null,
+        status: 'none',
+        savedFiles: new Map(),
+        diskText: new Map(),
+      });
+    return;
   }
+  if (fresh && rs.status === 'none') useRecipeStore.setState({ status: 'loading' });
+  const owns = recipeFileOwner();
+  void (async () => {
+    let dir: string;
+    try {
+      dir = await recipeDirOf(graphPath);
+    } catch (e) {
+      // 问不到目录：配方照样能建，存盘时再算。不能停在 loading —— 它会一直挡住切换、打开、新建工作流
+      if (owns() && useRecipeStore.getState().status === 'loading')
+        useRecipeStore.setState({
+          status: 'error',
+          problems: [
+            { file: baseNameOf(graphPath), message: e instanceof Error ? e.message : String(e) },
+          ],
+        });
+      return;
+    }
+    const now = useRecipeStore.getState();
+    if (!owns() || now.dir === dir || now.saved.recipes.length > 0) return;
+    if (now.dir === null || now.set.recipes.length === 0)
+      useRecipeStore.setState({
+        dir,
+        status: 'ready',
+        savedFiles: new Map(),
+        diskText: new Map(),
+      });
+  })();
 }
 
 // ------------------------------------------------------------ 存盘
 
-type WriteOp = { entry: RecipeEntry; file: string; fresh: boolean };
+type WriteOp = { entry: RecipeEntry; file: string; fresh: boolean; text: string };
 
 interface SavePlan {
   dir: string;
   set: RecipeSet;
-  doc: GraphDoc;
   deletes: { id: string; file: string }[];
   renames: { id: string; from: string; to: string }[];
   writes: WriteOp[];
@@ -156,7 +201,8 @@ interface SavePlan {
   relocated: boolean;
 }
 
-function planSave(doc: GraphDoc, dir: string): SavePlan | null {
+/** 算这次存盘要做什么，连要写的文本一起（后端按当时的 doc 序列化）。null = 没有要写的。 */
+async function planSave(doc: GraphDoc, dir: string): Promise<SavePlan | null> {
   const rs = useRecipeStore.getState();
   const relocated = rs.dir !== dir;
   const set = rs.set;
@@ -167,7 +213,6 @@ function planSave(doc: GraphDoc, dir: string): SavePlan | null {
   const plan: SavePlan = {
     dir,
     set,
-    doc,
     deletes: [],
     renames: [],
     writes: [],
@@ -178,16 +223,22 @@ function planSave(doc: GraphDoc, dir: string): SavePlan | null {
     const file = recipeFileName(entry.name);
     const old = savedFiles.get(entry.id);
     if (old === undefined) {
-      plan.writes.push({ entry, file, fresh: true });
+      plan.writes.push({ entry, file, fresh: true, text: '' });
       continue;
     }
     if (old !== file) plan.renames.push({ id: entry.id, from: old, to: file });
     if (entry !== savedById.get(entry.id) || old !== file)
-      plan.writes.push({ entry, file, fresh: false });
+      plan.writes.push({ entry, file, fresh: false, text: '' });
   }
   const alive = new Set(set.recipes.map((e) => e.id));
   for (const [id, file] of savedFiles) if (!alive.has(id)) plan.deletes.push({ id, file });
-  const indexText = serializeIndex(set);
+  const texts = await serializeRecipes(
+    doc,
+    plan.writes.map((w) => w.entry),
+    set,
+  );
+  plan.writes.forEach((w, i) => (w.text = texts.recipes[i]!));
+  const indexText = texts.index!;
   const known = relocated ? undefined : rs.diskText.get(RECIPE_INDEX);
   if (known !== indexText && (set.recipes.length > 0 || known !== undefined))
     plan.indexText = indexText;
@@ -253,36 +304,46 @@ async function reloadConflicts(plan: SavePlan, conflicts: readonly Conflict[]): 
   let savedDefault = rs.saved.defaultName;
   const byFile = new Map<string, string>();
   for (const [id, f] of savedFiles) byFile.set(f, id);
-  for (const c of conflicts) {
-    const text = await readOrNull(joinPath(plan.dir, c.file));
-    if (c.file === RECIPE_INDEX) {
-      if (text !== null) {
-        const idx = parseIndex(text);
-        diskText.set(RECIPE_INDEX, text);
-        defaultName = idx.defaultName;
-        savedDefault = idx.defaultName;
-        recipes = orderEntries(recipes, idx.order);
-      } else {
-        diskText.delete(RECIPE_INDEX);
-      }
-      continue;
-    }
-    const stem = recipeStem(c.file) ?? c.file;
+  const read = await Promise.all(
+    conflicts.map(async (c) => ({
+      file: c.file,
+      text: await readOrNull(joinPath(plan.dir, c.file)),
+    })),
+  );
+  const index = read.find((r) => r.file === RECIPE_INDEX);
+  const files = read.filter((r) => r.file !== RECIPE_INDEX);
+  const parsed = await parseRecipes(
+    files.filter((r) => r.text !== null).map((r) => ({ name: stemOf(r.file), text: r.text! })),
+    index?.text ?? undefined,
+  );
+  let at = 0;
+  for (const { file, text } of files) {
     // 这个文件对应的内存配方：按簿记认，新建的按名字认
-    const id = byFile.get(c.file) ?? recipes.find((e) => recipeFileName(e.name) === c.file)?.id;
+    const id = byFile.get(file) ?? recipes.find((e) => recipeFileName(e.name) === file)?.id;
     recipes = recipes.filter((e) => e.id !== id);
     savedRecipes = savedRecipes.filter((e) => e.id !== id);
     if (id) savedFiles.delete(id);
-    const parsed = text === null ? null : parseRecipeText(text, stem);
-    if (text === null || !parsed || 'error' in parsed) {
-      diskText.delete(c.file);
+    const p = text === null ? null : parsed.recipes[at++]!;
+    if (text === null || !p || 'error' in p) {
+      diskText.delete(file);
       continue;
     }
-    const entry = { ...entryFromParsed(parsed, stem), id: id ?? newRecipeId() };
+    const entry = { ...entryFromParsed(p, stemOf(file)), id: id ?? newRecipeId() };
     recipes.push(entry);
     savedRecipes.push(entry);
-    savedFiles.set(entry.id, c.file);
-    diskText.set(c.file, text);
+    savedFiles.set(entry.id, file);
+    diskText.set(file, text);
+  }
+  if (index) {
+    if (index.text !== null) {
+      const idx = parsed.index!;
+      diskText.set(RECIPE_INDEX, index.text);
+      defaultName = idx.defaultName;
+      savedDefault = idx.defaultName;
+      recipes = orderEntries(recipes, idx.order);
+    } else {
+      diskText.delete(RECIPE_INDEX);
+    }
   }
   if (defaultName && !recipes.some((e) => e.name === defaultName)) defaultName = null;
   const next: RecipeSet = { recipes, defaultName };
@@ -302,8 +363,8 @@ export async function prepareRecipeSave(
 ): Promise<SavePlan | null | 'cancelled'> {
   if (transport.kind === 'static') return null;
   await loading;
-  const dir = recipeDirOf(graphPath);
-  let plan = planSave(doc, dir);
+  const dir = await recipeDirOf(graphPath);
+  let plan = await planSave(doc, dir);
   if (!plan) return null;
   for (let round = 0; round < 3; round += 1) {
     const conflicts = await findConflicts(plan);
@@ -329,7 +390,7 @@ export async function prepareRecipeSave(
     if (answer === 'overwrite') return plan;
     if (answer !== 'reload') return 'cancelled';
     await reloadConflicts(plan, conflicts);
-    plan = planSave(useGraphStore.getState().doc, dir);
+    plan = await planSave(useGraphStore.getState().doc, dir);
     if (!plan) return null;
   }
   return plan;
@@ -361,10 +422,9 @@ export async function commitRecipeSave(plan: SavePlan): Promise<void> {
       savedFiles.set(r.id, r.to);
     }
     for (const w of plan.writes) {
-      const text = serializeRecipe(w.entry, plan.doc);
-      await transport.writeRecipeFile(at(w.file), text);
+      await transport.writeRecipeFile(at(w.file), w.text);
       savedFiles.set(w.entry.id, w.file);
-      diskText.set(w.file, text);
+      diskText.set(w.file, w.text);
     }
     if (plan.indexText !== null) {
       await transport.writeRecipeFile(at(RECIPE_INDEX), plan.indexText);
@@ -411,6 +471,17 @@ export async function writeRecipeAutosave(): Promise<void> {
   }
 }
 
+/** 自动备份里记着的图：从文件读来的 {id, specDigest}，或在编辑器里改过的 {id, spec}。 */
+function graphRefFrom(g: unknown): RecipeGraphRef | null {
+  if (!g || typeof g !== 'object') return null;
+  const { id, specDigest, spec } = g as Record<string, unknown>;
+  if (typeof id !== 'string') return null;
+  if (typeof specDigest === 'string') return { id, specDigest };
+  if (spec && typeof spec === 'object' && !Array.isArray(spec))
+    return { id, spec: spec as Record<string, GraphParam> };
+  return null;
+}
+
 /** 从自动备份恢复内存里的配方集合（打开图时用户选了「恢复备份」）。恢复出来的是未保存状态。 */
 export async function restoreRecipeAutosave(): Promise<boolean> {
   await loading;
@@ -431,16 +502,12 @@ export async function restoreRecipeAutosave(): Promise<boolean> {
   for (const item of raw.recipes as Record<string, unknown>[]) {
     if (typeof item?.['name'] !== 'string') continue;
     const file = typeof item['file'] === 'string' ? item['file'] : null;
-    const g = item['graph'] as { id?: unknown; specDigest?: unknown } | null | undefined;
     recipes.push({
       id: (file && idOfFile.get(file)) || newRecipeId(),
       name: item['name'],
       values: (item['values'] as Record<string, unknown>) ?? {},
       note: typeof item['note'] === 'string' ? item['note'] : undefined,
-      graph:
-        g && typeof g.id === 'string' && typeof g.specDigest === 'string'
-          ? { id: g.id, specDigest: g.specDigest }
-          : null,
+      graph: graphRefFrom(item['graph']),
       updatedAt: typeof item['updatedAt'] === 'string' ? item['updatedAt'] : null,
     });
   }
@@ -458,10 +525,10 @@ export async function restoreRecipeAutosave(): Promise<boolean> {
 }
 
 export async function discardRecipeAutosave(graphPath?: string): Promise<void> {
-  const dir = graphPath ? recipeDirOf(graphPath) : useRecipeStore.getState().dir;
-  if (!dir || transport.kind === 'static') return;
+  if (transport.kind === 'static') return;
   try {
-    await transport.deleteRecipeFile(joinPath(dir, RECIPE_AUTOSAVE));
+    const dir = graphPath ? await recipeDirOf(graphPath) : useRecipeStore.getState().dir;
+    if (dir) await transport.deleteRecipeFile(joinPath(dir, RECIPE_AUTOSAVE));
   } catch {
     /* 删不掉最多下次开图再问一遍 */
   }
@@ -472,8 +539,7 @@ export async function discardRecipeAutosave(graphPath?: string): Promise<void> {
 /** 读一个外部配方文件，准备导入。名字取文件里的 name（没有就用文件名）。 */
 async function readRecipeForImport(path: string): Promise<RecipeEntry> {
   const text = await transport.readRecipeFile(path);
-  const stem = recipeStem(baseNameOf(path)) ?? baseNameOf(path);
-  const parsed = parseRecipeText(text, stem);
+  const parsed = (await parseRecipes([{ name: stemOf(baseNameOf(path)), text }])).recipes[0]!;
   if ('error' in parsed) throw new Error(`${baseNameOf(path)}：${parsed.error}`);
   return entryFromParsed(parsed);
 }
@@ -481,12 +547,12 @@ async function readRecipeForImport(path: string): Promise<RecipeEntry> {
 export function recipeFileOwner(): () => boolean {
   const ticket = loadTicket;
   const { doc, filePath, epoch } = useGraphStore.getState();
-  const host = activeTransport();
+  const host = holdTransport();
   return () => {
     const current = useGraphStore.getState();
     return (
       ticket === loadTicket &&
-      host === activeTransport() &&
+      host.current() &&
       current.epoch === epoch &&
       current.doc.id === doc.id &&
       current.filePath === filePath
@@ -520,10 +586,9 @@ export async function importRecipeFrom(path: string, name?: string): Promise<str
 
 /** 导出：把配方按当前格式另存到任意位置（立即写，不进撤销、不改内存里的配方）。 */
 export async function exportRecipeTo(name: string, path: string): Promise<void> {
-  const host = activeTransport();
   const doc = useGraphStore.getState().doc;
   const entry = recipeSet().recipes.find((r) => r.name === name);
   if (!entry) throw new Error(`没有配方 ${name}`);
-  const text = serializeRecipe(entry, doc);
-  await host.writeRecipeFile(path, text);
+  const { recipes } = await serializeRecipes(doc, [entry]);
+  await transport.writeRecipeFile(path, recipes[0]!);
 }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::cli::{json_line, line, Parsed, Sink, EXIT_FAILED, EXIT_OK, EXIT_USAGE};
+use crate::cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Parsed, Sink, json_line, line};
 use crate::core_ffi::{self, Core};
 
 /// MCP 起的每个 CLI 进程都继承它 —— 在 MCP server 的环境里配一次，工具参数不用变。

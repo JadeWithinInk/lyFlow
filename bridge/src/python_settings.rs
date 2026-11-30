@@ -109,26 +109,14 @@ pub fn write(config: PythonRuntimeConfig) -> Result<PythonRuntimeConfig, String>
 }
 
 pub fn apply(config: &PythonRuntimeConfig) -> Result<Value, String> {
-    let core = crate::core_ffi::core()?;
-    if !core.supports_python() {
-        return Ok(unavailable_status(config));
-    }
-    let raw = core
+    let raw = crate::core_ffi::core()?
         .configure_python(&config.core_json().to_string())
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| format!("Python 状态无效: {e}"))
 }
 
-pub fn unavailable_status(config: &PythonRuntimeConfig) -> Value {
-    serde_json::json!({ "configured": false, "ready": false, "operatorCount": 0, "problems": [],
-        "executable": config.executable, "packagePaths": config.package_paths, "timeoutMs": config.timeout_ms })
-}
-
 pub fn status() -> Result<Value, String> {
     let core = crate::core_ffi::core()?;
-    if !core.supports_python() {
-        return Ok(unavailable_status(&PythonRuntimeConfig::default()));
-    }
     serde_json::from_str(&core.python_status().map_err(|e| e.to_string())?)
         .map_err(|e| format!("Python 状态无效: {e}"))
 }
@@ -163,23 +151,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_from(&file).unwrap(), updated);
-        assert!(write_to(
-            &file,
-            PythonRuntimeConfig {
-                timeout_ms: 0,
-                ..saved.clone()
-            }
-        )
-        .is_err());
+        assert!(
+            write_to(
+                &file,
+                PythonRuntimeConfig {
+                    timeout_ms: 0,
+                    ..saved.clone()
+                }
+            )
+            .is_err()
+        );
         assert_eq!(read_from(&file).unwrap(), updated);
-        assert!(write_to(
-            &file,
-            PythonRuntimeConfig {
-                timeout_ms: 86_400_001,
-                ..saved
-            }
-        )
-        .is_err());
+        assert!(
+            write_to(
+                &file,
+                PythonRuntimeConfig {
+                    timeout_ms: 86_400_001,
+                    ..saved
+                }
+            )
+            .is_err()
+        );
         assert_eq!(read_from(&file).unwrap(), updated);
         std::fs::write(&file, "{").unwrap();
         assert!(read_from(&file).is_err());
