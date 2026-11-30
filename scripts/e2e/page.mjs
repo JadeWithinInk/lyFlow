@@ -1,15 +1,18 @@
 // 页面侧的公共动作：搭图、按键、真实鼠标拖拽、等一次运行结束。
 // 各分组的验收脚本共用，避免各写一份之后互相漂移。
 
-import { sleep } from "./cdp.mjs";
+import { sleep } from './cdp.mjs';
 
 /** JS 字符串字面量。路径里有反斜杠和中文，手工拼会出事。 */
 export const lit = (v) => JSON.stringify(v);
 
 /** 前提与动作结果（「图跑通了」「菜单点到了」「返回 'ok'」）：不成立就中断这一组 —— run.mjs 报「分组 X 中断」
  *  并带上 what 与实际值 —— 但不单独算一条断言。真正要验的行为照旧用 report.ok / report.eq。 */
-export function mustOk(cond, what, detail = "") {
-  if (!cond) throw new Error(`前提不成立：${what}${detail === "" ? "" : ` —— ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+export function mustOk(cond, what, detail = '') {
+  if (!cond)
+    throw new Error(
+      `前提不成立：${what}${detail === '' ? '' : ` —— ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`}`,
+    );
 }
 
 export async function newDoc(cdp) {
@@ -75,13 +78,13 @@ export async function pressKey(cdp, key, windowsVirtualKeyCode, mods = []) {
     nativeVirtualKeyCode: windowsVirtualKeyCode,
     modifiers,
   };
-  await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
 }
 
 /** Ctrl+<字母>。字母的 virtual key code 就是它的大写 ASCII。 */
 export const pressCtrl = (cdp, letter, extra = []) =>
-  pressKey(cdp, letter.toLowerCase(), letter.toUpperCase().charCodeAt(0), ["ctrl", ...extra]);
+  pressKey(cdp, letter.toLowerCase(), letter.toUpperCase().charCodeAt(0), ['ctrl', ...extra]);
 
 /** e2e 不动用户的系统剪贴板：写进页面里的桩 `window.__lyClip`。Ctrl+V 照样真按、走浏览器的 paste 事件，
  *  只是事件里读到的换成桩里的那一段。readText 只记次数（`window.__lyClipReads`）：
@@ -113,16 +116,19 @@ export const answerPickPath = (cdp, answer) =>
   cdp.eval(`window.__lyPickAnswer = ${JSON.stringify(answer)}; return window.__lyPicks.length;`);
 
 /** 从第 from 条起，文件对话框被要了哪几次（mode、filters、defaultPath）。 */
-export const pickRequests = (cdp, from = 0) => cdp.eval(`return window.__lyPicks.slice(${Number(from)});`);
+export const pickRequests = (cdp, from = 0) =>
+  cdp.eval(`return window.__lyPicks.slice(${Number(from)});`);
 
 /** 键盘快捷键之前先把焦点从输入框里拿出来，否则 Ctrl+Z 之类进的是输入框自己的撤销。 */
 export const blurActive = (cdp) =>
-  cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
+  cdp.eval(
+    `if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`,
+  );
 
 /** 真按 Ctrl+Z（先 blurActive），等 200 ms 让界面跟上。 */
 export async function undoByKey(cdp) {
   await blurActive(cdp);
-  await pressCtrl(cdp, "Z");
+  await pressCtrl(cdp, 'Z');
   // 撤销落在图、配方、输入框等不同的栈里，没有统一的完成信号；要等具体结果的调用点自己再等条件
   await sleep(200);
 }
@@ -133,7 +139,7 @@ export async function settle(cdp, expression, what, timeoutMs = 5000) {
     await cdp.waitFor(expression, { timeoutMs, what });
     return true;
   } catch (e) {
-    if (String(e?.message).startsWith("等待超时")) return false;
+    if (String(e?.message).startsWith('等待超时')) return false;
     throw e;
   }
 }
@@ -144,12 +150,14 @@ export const inspectorShows = (id) =>
 
 /** 等页面再过 n 帧（默认 2）：React 提交并绘制完。只适合纯前端的同步更新；牵涉 IPC、定时器、防抖的要等具体条件。 */
 export const nextFrames = (cdp, n = 2) =>
-  cdp.eval(`for (let i = 0; i < ${Number(n)}; i += 1) await new Promise((r) => requestAnimationFrame(r)); return true;`);
+  cdp.eval(
+    `for (let i = 0; i < ${Number(n)}; i += 1) await new Promise((r) => requestAnimationFrame(r)); return true;`,
+  );
 
-export const pressF5 = (cdp) => pressKey(cdp, "F5", 116);
-export const pressShiftF5 = (cdp) => pressKey(cdp, "F5", 116, ["shift"]);
-export const pressEscape = (cdp) => pressKey(cdp, "Escape", 27);
-export const pressQuestion = (cdp) => pressKey(cdp, "?", 191, ["shift"]);
+export const pressF5 = (cdp) => pressKey(cdp, 'F5', 116);
+export const pressShiftF5 = (cdp) => pressKey(cdp, 'F5', 116, ['shift']);
+export const pressEscape = (cdp) => pressKey(cdp, 'Escape', 27);
+export const pressQuestion = (cdp) => pressKey(cdp, '?', 191, ['shift']);
 
 /** 参数面板是虚拟列表：要的行可能还没渲染。从顶上一段段往下滚找到它，
  *  再把它滚到列表里不贴边的位置。返回它在屏幕上的矩形；找不到返回 null。
@@ -198,7 +206,7 @@ export async function clickSelector(cdp, selector) {
 export async function pickRecipe(cdp, name) {
   await clickSelector(cdp, '[data-testid="recipe-toggle"]');
   const r = await clickSelector(cdp, `[data-testid="recipe-option"][data-name=${lit(name)}]`);
-  await settle(cdp, `!document.querySelector('[data-testid="recipe-menu"]')`, "配方下拉框收起");
+  await settle(cdp, `!document.querySelector('[data-testid="recipe-menu"]')`, '配方下拉框收起');
   return r;
 }
 
@@ -207,42 +215,77 @@ export async function pickRecipe(cdp, name) {
 const BUTTON_MASK = { left: 1, right: 2, middle: 4 };
 
 /** modifiers 是 CDP 的位掩码（Alt 1、Ctrl 2、Meta 4、Shift 8），只进鼠标事件；要 React Flow 认的「按着」得另发按键。 */
-export async function dragMouse(cdp, from, to, { steps = 12, button = "left", modifiers = 0 } = {}) {
+export async function dragMouse(
+  cdp,
+  from,
+  to,
+  { steps = 12, button = 'left', modifiers = 0 } = {},
+) {
   const common = { button, buttons: BUTTON_MASK[button] ?? 1, clickCount: 1, modifiers };
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y, buttons: 0, modifiers });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, ...common });
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: from.x,
+    y: from.y,
+    buttons: 0,
+    modifiers,
+  });
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: from.x,
+    y: from.y,
+    ...common,
+  });
   // 先挪 2 px 把 React Flow 的 nodeDragThreshold 吃掉。不这么做的话第一步的位移
   // 会被整段吞掉 —— 位移越大丢得越多，落点就永远差那么一截。
-  await cdp.send("Input.dispatchMouseEvent", {
-    type: "mouseMoved", x: from.x + 2, y: from.y, ...common,
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: from.x + 2,
+    y: from.y,
+    ...common,
   });
   // 拖动节奏：第一段位移之后留一拍，之后每步间隔 12 ms，模拟真实手速（指针移动按帧处理）
   await sleep(20);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    await cdp.send("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
       x: Math.round(from.x + (to.x - from.x) * t),
       y: Math.round(from.y + (to.y - from.y) * t),
       ...common,
     });
     await sleep(12);
   }
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, ...common });
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: to.x,
+    y: to.y,
+    ...common,
+  });
   // 松手之后给连线、吸附、插入这类异步收尾一拍；measure-build 的计时按这 120 ms 补算
   await sleep(120);
 }
 
 export async function dragSelection(cdp, from, to, { steps = 10, append = false } = {}) {
-  const control = { key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, nativeVirtualKeyCode: 17 };
-  const shift = { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16 };
-  await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...control, modifiers: 2 });
+  const control = {
+    key: 'Control',
+    code: 'ControlLeft',
+    windowsVirtualKeyCode: 17,
+    nativeVirtualKeyCode: 17,
+  };
+  const shift = {
+    key: 'Shift',
+    code: 'ShiftLeft',
+    windowsVirtualKeyCode: 16,
+    nativeVirtualKeyCode: 16,
+  };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...control, modifiers: 2 });
   try {
-    if (append) await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...shift, modifiers: 10 });
+    if (append)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...shift, modifiers: 10 });
     await dragMouse(cdp, from, to, { steps, modifiers: append ? 10 : 2 });
   } finally {
-    if (append) await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...shift, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...control, modifiers: 0 });
+    if (append) await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...shift, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...control, modifiers: 0 });
   }
 }
 
@@ -260,7 +303,11 @@ export async function normalizeZoom(cdp, maxScale = 0.8) {
       if (btn) btn.click();
       return true;
     `);
-    await settle(cdp, `new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a < ${scale}`, "缩放按钮生效");
+    await settle(
+      cdp,
+      `new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a < ${scale}`,
+      '缩放按钮生效',
+    );
   }
   // 缩放按钮带过渡动画：等缩放值连续三次读数不变
   let steady = 0;
@@ -281,7 +328,7 @@ export async function setViewport(cdp, v) {
     cdp,
     `(() => { const m = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform);
       return Math.abs(m.e - ${Number(v.x)}) < 1 && Math.abs(m.f - ${Number(v.y)}) < 1 && Math.abs(m.a - ${Number(v.zoom)}) < 0.001; })()`,
-    "画布视口到位",
+    '画布视口到位',
   );
 }
 
@@ -318,7 +365,7 @@ export async function placeAtScreen(cdp, placement) {
         return !!r && Math.abs(r.left - c.left - p.x) < 4 && Math.abs(r.top - c.top - p.y) < 4;
       });
     })()`,
-    "节点摆到指定的屏幕位置",
+    '节点摆到指定的屏幕位置',
   );
   await nextFrames(cdp);
 }
@@ -349,7 +396,7 @@ export async function runAndWait(cdp, fire, timeoutMs = 120_000) {
   await cdp.waitFor(
     `(() => { const s = window.__lyflow.stores.execution.getState();
               return s.runId !== ${lit(before)} && s.runStatus !== 'idle' && s.runStatus !== 'running'; })()`,
-    { timeoutMs, what: "新一次运行结束" },
+    { timeoutMs, what: '新一次运行结束' },
   );
   return cdp.eval(`return window.__lyflow.snapshot().run;`);
 }
@@ -375,7 +422,7 @@ export async function openInspectorAdvanced(cdp) {
   `);
   await cdp.waitFor(`!document.querySelector('.insp__group--advanced[data-open="0"]')`, {
     timeoutMs: 3000,
-    what: "Inspector 的高级组展开",
+    what: 'Inspector 的高级组展开',
   });
 }
 
@@ -406,12 +453,12 @@ export async function selectAndReadViewer(cdp, nodeId, timeoutMs = 30_000) {
     if (info) break;
     await sleep(120);
   }
-  if (!info) return { count: 0, total: 0, hasCanvas: false, status: "等视图切换超时" };
+  if (!info) return { count: 0, total: 0, hasCanvas: false, status: '等视图切换超时' };
   const nth = (i) =>
-    info.text ? Number(info.text.replace(/\s/g, "").split("/")[i].replace(/[^\d]/g, "")) : 0;
+    info.text ? Number(info.text.replace(/\s/g, '').split('/')[i].replace(/[^\d]/g, '')) : 0;
   return {
     count: nth(0),
-    total: info.text && info.text.includes("/") ? nth(1) : nth(0),
+    total: info.text && info.text.includes('/') ? nth(1) : nth(0),
     hasCanvas: info.hasCanvas,
     status: info.status,
     view: info.view,
@@ -428,16 +475,26 @@ export async function viewerBounds(cdp) {
     return { cloud: v.getAttribute('data-cloud-bounds'),
              overlay: v.getAttribute('data-overlay-bounds') };
   `);
-  const parse = (s) => (s ? s.split(",").map(Number) : null);
+  const parse = (s) => (s ? s.split(',').map(Number) : null);
   return { cloud: parse(read?.cloud), overlay: parse(read?.overlay) };
 }
 
 /** 真鼠标单击（按下、原地松开）。 */
-export async function clickAt(cdp, p, { button = "left", modifiers = 0 } = {}) {
+export async function clickAt(cdp, p, { button = 'left', modifiers = 0 } = {}) {
   const common = { x: p.x, y: p.y, button, clickCount: 1, modifiers };
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y, buttons: 0, modifiers });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", buttons: BUTTON_MASK[button] ?? 1, ...common });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...common });
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: p.x,
+    y: p.y,
+    buttons: 0,
+    modifiers,
+  });
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    buttons: BUTTON_MASK[button] ?? 1,
+    ...common,
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', buttons: 0, ...common });
   // 点击的结果各不相同，没有统一的完成信号；要等具体结果的调用点自己再等条件
   await sleep(150);
 }
@@ -448,7 +505,10 @@ export async function clickUntilPicked(cdp, around, done, { step = 6, tries = 40
   for (let i = 0; i < tries; i += 1) {
     const r = step * Math.sqrt(i);
     const a = i * 2.4;
-    const p = { x: Math.round(around.x + r * Math.cos(a)), y: Math.round(around.y + r * Math.sin(a)) };
+    const p = {
+      x: Math.round(around.x + r * Math.cos(a)),
+      y: Math.round(around.y + r * Math.sin(a)),
+    };
     await clickAt(cdp, p);
     if (await done()) return p;
   }

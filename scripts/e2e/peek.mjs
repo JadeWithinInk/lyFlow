@@ -1,4 +1,4 @@
-import { sleep } from "./cdp.mjs";
+import { sleep } from './cdp.mjs';
 import {
   buildGraph,
   canvasBox,
@@ -16,22 +16,22 @@ import {
   pressF5,
   runAndWait,
   select,
-} from "./page.mjs";
+} from './page.mjs';
 
 const CHAIN_NODES = [
-  { key: "gen", op: "gen.synthetic", params: { pointCount: 5000, seed: 21 } },
-  { key: "pass", op: "filter.passthrough", params: { min: -100, max: 100 } },
-  { key: "pick", op: "segment.extract_indices" },
-  { key: "fit", op: "fit.line_2d", params: { distThresh: 0.2 } },
-  { key: "rr", op: "util.reroute" },
+  { key: 'gen', op: 'gen.synthetic', params: { pointCount: 5000, seed: 21 } },
+  { key: 'pass', op: 'filter.passthrough', params: { min: -100, max: 100 } },
+  { key: 'pick', op: 'segment.extract_indices' },
+  { key: 'fit', op: 'fit.line_2d', params: { distThresh: 0.2 } },
+  { key: 'rr', op: 'util.reroute' },
 ];
 
 const CHAIN_EDGES = [
-  { from: ["gen", "cloud"], to: ["pass", "cloud"] },
-  { from: ["gen", "cloud"], to: ["pick", "cloud"] },
-  { from: ["pass", "indices"], to: ["pick", "indices"] },
-  { from: ["pick", "selected"], to: ["fit", "cloud"] },
-  { from: ["fit", "line"], to: ["rr", "in"] },
+  { from: ['gen', 'cloud'], to: ['pass', 'cloud'] },
+  { from: ['gen', 'cloud'], to: ['pick', 'cloud'] },
+  { from: ['pass', 'indices'], to: ['pick', 'indices'] },
+  { from: ['pick', 'selected'], to: ['fit', 'cloud'] },
+  { from: ['fit', 'line'], to: ['rr', 'in'] },
 ];
 
 const peekWindows = (cdp) => cdp.eval(`return window.__lyflow.snapshot().peek;`);
@@ -83,22 +83,32 @@ async function edgePoint(cdp, edgeId) {
 }
 
 async function doubleClickAt(cdp, point) {
-  const common = { x: point.x, y: point.y, button: "left", clickCount: 2, buttons: 1 };
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, buttons: 0 });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...common });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...common });
+  const common = { x: point.x, y: point.y, button: 'left', clickCount: 2, buttons: 1 };
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: point.x,
+    y: point.y,
+    buttons: 0,
+  });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...common });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...common });
 }
 
 async function openByDoubleClick(cdp, report, edgeId, label) {
   void report;
   const point = await edgePoint(cdp, edgeId);
-  mustOk(Boolean(point), `${label}：在这条边上找到了真能点中的落点`,
-    `edge=${edgeId} point=${JSON.stringify(point)}`);
+  mustOk(
+    Boolean(point),
+    `${label}：在这条边上找到了真能点中的落点`,
+    `edge=${edgeId} point=${JSON.stringify(point)}`,
+  );
   const before = await peekWindows(cdp);
   await doubleClickAt(cdp, point);
   await cdp
-    .waitFor(`window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(edgeId)})`,
-      { timeoutMs: 5000, what: `${label}：这条边上有查看窗` })
+    .waitFor(`window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(edgeId)})`, {
+      timeoutMs: 5000,
+      what: `${label}：这条边上有查看窗`,
+    })
     .catch(() => {});
   const after = await peekWindows(cdp);
   const win = after.find((w) => !before.some((b) => b.id === w.id)) ?? null;
@@ -183,11 +193,11 @@ async function waitPeek(cdp, peekId, ready, tries = 70) {
 }
 
 function countsOf(text) {
-  if (typeof text !== "string" || text.length === 0) return null;
+  if (typeof text !== 'string' || text.length === 0) return null;
   const parts = text
-    .replace(/\s/g, "")
-    .split("/")
-    .map((s) => Number(s.replace(/[^\d]/g, "")));
+    .replace(/\s/g, '')
+    .split('/')
+    .map((s) => Number(s.replace(/[^\d]/g, '')));
   if (parts.length === 0 || !Number.isFinite(parts[0])) return null;
   return { shown: parts[0], total: Number.isFinite(parts[1]) ? parts[1] : parts[0] };
 }
@@ -206,8 +216,10 @@ function clickIn(cdp, peekId, selector) {
 async function inspectorOutput(cdp, nodeId, port) {
   await select(cdp, nodeId);
   await cdp
-    .waitFor(`!!document.querySelector('[data-testid="output-${port}"] .insp-out__value')`,
-      { timeoutMs: 5000, what: `Inspector 列出 ${port} 输出` })
+    .waitFor(`!!document.querySelector('[data-testid="output-${port}"] .insp-out__value')`, {
+      timeoutMs: 5000,
+      what: `Inspector 列出 ${port} 输出`,
+    })
     .catch(() => {});
   return cdp.eval(`
     const row = document.querySelector('[data-testid="output-${port}"]');
@@ -235,19 +247,19 @@ async function prepare(cdp, genParams = {}) {
   await newDoc(cdp);
   await resetPeek(cdp);
   const nodes = CHAIN_NODES.map((n) =>
-    n.key === "gen" ? { ...n, params: { ...n.params, ...genParams } } : n,
+    n.key === 'gen' ? { ...n, params: { ...n.params, ...genParams } } : n,
   );
   const ids = await buildGraph(cdp, nodes, CHAIN_EDGES);
   await spread(cdp, ids);
   const run = await runAndWait(cdp, () => pressF5(cdp));
-  mustOk(run.status === "ok", "查看器要看的这张图跑通了", JSON.stringify(run.nodes));
+  mustOk(run.status === 'ok', '查看器要看的这张图跑通了', JSON.stringify(run.nodes));
   return { ids, run };
 }
 
 /** 点云 / 2D 几何 / Indices 三组看的是同一张图：只 prepare 一次（省两次运行），
  *  组与组之间 resetPeek。每组各自兜住异常，一组中断不连累后面两组。 */
 async function suiteSharedGraphPeeks(cdp, report) {
-  report.section("Edge Peek：点云 / 2D 几何 / Indices 三组共用的图");
+  report.section('Edge Peek：点云 / 2D 几何 / Indices 三组共用的图');
   const fixture = await prepare(cdp);
   for (const suite of [suiteCloudPeek, suiteShapeAndValuePeek, suiteIndicesPeek]) {
     await resetPeek(cdp);
@@ -260,16 +272,16 @@ async function suiteSharedGraphPeeks(cdp, report) {
 }
 
 async function suiteCloudPeek(cdp, report, fixture) {
-  report.section("双击点云边：浮窗弹出、默认 3D、点数与该端口一致；再双击不重复开");
+  report.section('双击点云边：浮窗弹出、默认 3D、点数与该端口一致；再双击不重复开');
 
   const { ids } = fixture;
-  const edge = await edgeOf(cdp, ids.gen, "cloud", ids.pass, "cloud");
-  mustOk(typeof edge === "string", "找得到那条点云边", String(edge));
+  const edge = await edgeOf(cdp, ids.gen, 'cloud', ids.pass, 'cloud');
+  mustOk(typeof edge === 'string', '找得到那条点云边', String(edge));
 
-  const opened = await openByDoubleClick(cdp, report, edge, "点云边");
-  report.eq("双击开出了一个新窗", opened.after.length, opened.before.length + 1);
+  const opened = await openByDoubleClick(cdp, report, edge, '点云边');
+  report.eq('双击开出了一个新窗', opened.after.length, opened.before.length + 1);
   if (!opened.win) {
-    report.fail("双击没有开出窗", JSON.stringify(opened.after));
+    report.fail('双击没有开出窗', JSON.stringify(opened.after));
     return;
   }
 
@@ -278,28 +290,39 @@ async function suiteCloudPeek(cdp, report, fixture) {
   await waitPeek(cdp, opened.win.id, (d) => d.cloudCanvas && countsOf(d.countText));
   const winSel = `[data-testid="edge-peek"][data-peek-id="${opened.win.id}"]`;
   await clickIn(cdp, opened.win.id, '[data-testid="peek-measure"]');
-  const peekPicks = () => cdp.eval(`
+  const peekPicks = () =>
+    cdp.eval(`
     return Number(document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')})?.getAttribute('data-measure') ?? -1);
   `);
-  const picked = await clickUntilPicked(cdp, await centerOf(cdp, `${winSel} [data-testid="peek-cloud-canvas"]`),
-    async () => (await peekPicks()) === 1);
-  const mainMeasuring = await cdp.eval(`return document.querySelector('.viewer').getAttribute('data-measuring');`);
-  report.ok("查看器里开「测量」：单击点中一个点，主预览的测量没跟着开",
-    Boolean(picked) && mainMeasuring === "0", JSON.stringify({ picked, mainMeasuring }));
+  const picked = await clickUntilPicked(
+    cdp,
+    await centerOf(cdp, `${winSel} [data-testid="peek-cloud-canvas"]`),
+    async () => (await peekPicks()) === 1,
+  );
+  const mainMeasuring = await cdp.eval(
+    `return document.querySelector('.viewer').getAttribute('data-measuring');`,
+  );
+  report.ok(
+    '查看器里开「测量」：单击点中一个点，主预览的测量没跟着开',
+    Boolean(picked) && mainMeasuring === '0',
+    JSON.stringify({ picked, mainMeasuring }),
+  );
   await clickIn(cdp, opened.win.id, '[data-testid="peek-measure"]');
-  report.eq("再点一次关掉、点位清掉", await peekPicks(), 0);
+  report.eq('再点一次关掉、点位清掉', await peekPicks(), 0);
 
   // ⤢：转过视角之后回到全貌。相机带阻尼，等读数停下来再记
   const canvasSel = `${winSel} [data-testid="peek-cloud-canvas"]`;
   const steadyCamera = async () => {
     let last = null;
     for (let i = 0; i < 40; i += 1) {
-      const now = await cdp.eval(`return document.querySelector(${lit(canvasSel)})?.dataset.cameraPos ?? null;`);
-      if (now !== null && now === last) return now.split(",").map(Number);
+      const now = await cdp.eval(
+        `return document.querySelector(${lit(canvasSel)})?.dataset.cameraPos ?? null;`,
+      );
+      if (now !== null && now === last) return now.split(',').map(Number);
       last = now;
       await sleep(150);
     }
-    return last ? last.split(",").map(Number) : null;
+    return last ? last.split(',').map(Number) : null;
   };
   const cam0 = await steadyCamera();
   const mid = await centerOf(cdp, canvasSel);
@@ -307,14 +330,21 @@ async function suiteCloudPeek(cdp, report, fixture) {
   const cam1 = await steadyCamera();
   await clickAt(cdp, await centerOf(cdp, `${winSel} [data-testid="peek-fit"]`));
   const cam2 = await steadyCamera();
-  const near = (a, b) => a && b && a.every((v, i) => Math.abs(v - b[i]) <= 1e-2 * Math.max(1, Math.abs(b[i])));
-  report.ok("查看器里真鼠标转过视角，点 ⤢ 回到全貌", cam0 && cam1 && !near(cam1, cam0) && near(cam2, cam0),
-    JSON.stringify({ cam0, cam1, cam2 }));
+  const near = (a, b) =>
+    a && b && a.every((v, i) => Math.abs(v - b[i]) <= 1e-2 * Math.max(1, Math.abs(b[i])));
+  report.ok(
+    '查看器里真鼠标转过视角，点 ⤢ 回到全貌',
+    cam0 && cam1 && !near(cam1, cam0) && near(cam2, cam0),
+    JSON.stringify({ cam0, cam1, cam2 }),
+  );
 
   // 转过视角之后重跑（清掉缓存，窗里换成新的一片云、还在同一个地方）：视角留着，不拉回全貌
   await dragMouse(cdp, mid, { x: mid.x - 60, y: mid.y + 30 });
   const cam3 = await steadyCamera();
-  const shownRun = () => cdp.eval(`return document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')})?.dataset.run ?? null;`);
+  const shownRun = () =>
+    cdp.eval(
+      `return document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')})?.dataset.run ?? null;`,
+    );
   const runBefore = await shownRun();
   // 运行期间接着显示上一帧：给视图的元素打个记号、盯着角上的「正在计算…」出没出现过
   await cdp.eval(`
@@ -337,46 +367,60 @@ async function suiteCloudPeek(cdp, report, fixture) {
   }
   await waitPeek(cdp, opened.win.id, (d) => d.cloudCanvas && countsOf(d.countText));
   const cam4 = await steadyCamera();
-  report.ok("查看器里转过视角之后重跑：窗里换成了新的一次，视角留着（不拉回全貌）",
-    rerun.status === "ok" && runAfter !== runBefore && cam3 && !near(cam3, cam2) && near(cam4, cam3),
-    JSON.stringify({ runBefore, runAfter, cam2, cam3, cam4 }));
+  report.ok(
+    '查看器里转过视角之后重跑：窗里换成了新的一次，视角留着（不拉回全貌）',
+    rerun.status === 'ok' &&
+      runAfter !== runBefore &&
+      cam3 &&
+      !near(cam3, cam2) &&
+      near(cam4, cam3),
+    JSON.stringify({ runBefore, runAfter, cam2, cam3, cam4 }),
+  );
   const kept = await cdp.eval(`
     window.__lyBusyObs?.disconnect();
     const view = document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')});
     return { sameView: view?.__lyMark === true, busySeen: window.__lyBusySeen,
              busyNow: !!document.querySelector(${lit(winSel + ' [data-testid="peek-busy"]')}) };
   `);
-  report.eq("重跑期间接着显示上一帧（角上写过「正在计算…」，跑完收起），视图没被卸掉重建", kept,
-    { sameView: true, busySeen: true, busyNow: false });
+  report.eq('重跑期间接着显示上一帧（角上写过「正在计算…」，跑完收起），视图没被卸掉重建', kept, {
+    sameView: true,
+    busySeen: true,
+    busyNow: false,
+  });
 
   // 点大小：+ 放大（降采样后只剩几千点时看得清）
-  const sizeOf = () => cdp.eval(`return Number(document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')})?.dataset.pointSize);`);
+  const sizeOf = () =>
+    cdp.eval(
+      `return Number(document.querySelector(${lit(winSel + ' [data-testid="peek-cloud"]')})?.dataset.pointSize);`,
+    );
   const size0 = await sizeOf();
   await clickAt(cdp, await centerOf(cdp, `${winSel} [data-testid="peek-point-bigger"]`));
   const size1 = await sizeOf();
-  report.ok("点 + 点变大", size1 > size0, `${size0} → ${size1}`);
+  report.ok('点 + 点变大', size1 > size0, `${size0} → ${size1}`);
   await park(cdp);
 
-  report.eq("窗口挂在被双击的那条边上", opened.win.edgeId, edge);
-  report.eq("源端口就是边的起点", [opened.win.node, opened.win.port], [ids.gen, "cloud"]);
-  report.eq("运行时类型判成 PointCloud", opened.win.type, "PointCloud");
-  report.eq("默认视图是 3D 点云", opened.win.view, "cloud3d");
+  report.eq('窗口挂在被双击的那条边上', opened.win.edgeId, edge);
+  report.eq('源端口就是边的起点', [opened.win.node, opened.win.port], [ids.gen, 'cloud']);
+  report.eq('运行时类型判成 PointCloud', opened.win.type, 'PointCloud');
+  report.eq('默认视图是 3D 点云', opened.win.view, 'cloud3d');
 
   const dom = await waitPeek(cdp, opened.win.id, (d) => d.cloudCanvas && countsOf(d.countText));
-  report.ok("3D 画布真的建起来了", dom?.cloudCanvas === true, JSON.stringify(dom));
-  report.ok("窗里没有「未运行」之类的占位", dom?.status === null, String(dom?.status));
+  report.ok('3D 画布真的建起来了', dom?.cloudCanvas === true, JSON.stringify(dom));
+  report.ok('窗里没有「未运行」之类的占位', dom?.status === null, String(dom?.status));
 
-  const stat = await portStat(cdp, ids.gen, "cloud");
+  const stat = await portStat(cdp, ids.gen, 'cloud');
   const counts = countsOf(dom?.countText);
-  report.eq("窗里的总点数 = 该端口报的点数", counts?.total ?? null, stat?.elementCount ?? null);
+  report.eq('窗里的总点数 = 该端口报的点数', counts?.total ?? null, stat?.elementCount ?? null);
 
-  report.eq("点云窗上「导出 PNG」可用", dom?.pngDisabled ?? null, false);
+  report.eq('点云窗上「导出 PNG」可用', dom?.pngDisabled ?? null, false);
 
   // 「在主 3D 视图打开」按钮在不在、点不点得动，由下面主视图钉没钉住来判
   await clickIn(cdp, opened.win.id, '[data-testid="peek-open-main"]');
   await cdp
-    .waitFor(`window.__lyflow.stores.ui.getState().pinnedNode !== null && document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`,
-      { timeoutMs: 5000, what: "主 3D 视图钉住" })
+    .waitFor(
+      `window.__lyflow.stores.ui.getState().pinnedNode !== null && document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`,
+      { timeoutMs: 5000, what: '主 3D 视图钉住' },
+    )
     .catch(() => {});
   const pinState = await cdp.eval(`
     const v = document.querySelector('.viewer');
@@ -385,20 +429,26 @@ async function suiteCloudPeek(cdp, report, fixture) {
       viewerPinned: v ? v.getAttribute('data-pinned') : null,
     };
   `);
-  report.eq("主 3D 视图钉在了这条边的源节点上", pinState.pinnedNode, ids.gen);
-  report.eq("主 3D 视图上标出了「已钉住」", pinState.viewerPinned, "1");
+  report.eq('主 3D 视图钉在了这条边的源节点上', pinState.pinnedNode, ids.gen);
+  report.eq('主 3D 视图上标出了「已钉住」', pinState.viewerPinned, '1');
   await cdp.eval(`window.__lyflow.stores.ui.getState().setPinnedNode(null); return true;`);
 
-  const again = await openByDoubleClick(cdp, report, edge, "同一条点云边再双击");
-  report.eq("同一条边再双击不重复开窗，还是原来那一个窗",
-    (again?.after ?? []).map((w) => w.id), [opened.win.id]);
+  const again = await openByDoubleClick(cdp, report, edge, '同一条点云边再双击');
+  report.eq(
+    '同一条边再双击不重复开窗，还是原来那一个窗',
+    (again?.after ?? []).map((w) => w.id),
+    [opened.win.id],
+  );
 
   await pressEscape(cdp);
   await cdp
-    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, { timeoutMs: 5000, what: "Esc 关掉浮窗" })
+    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, {
+      timeoutMs: 5000,
+      what: 'Esc 关掉浮窗',
+    })
     .catch(() => {});
   const afterEscape = await peekWindows(cdp);
-  report.eq("没有运行在跑时 Esc 关掉最前面的浮窗", afterEscape.length, 0);
+  report.eq('没有运行在跑时 Esc 关掉最前面的浮窗', afterEscape.length, 0);
 
   // 新开的窗口沿用主预览的着色（以前固定是强度，主预览里选好的要一个窗口一个窗口重选）
   const prefs = await cdp.eval(`
@@ -408,14 +458,14 @@ async function suiteCloudPeek(cdp, report, fixture) {
     return before;
   `);
   try {
-    const reopened = await openByDoubleClick(cdp, report, edge, "主预览切到高度后再开");
+    const reopened = await openByDoubleClick(cdp, report, edge, '主预览切到高度后再开');
     const shading = reopened?.win
-      ? (await cdp.eval(`
+      ? await cdp.eval(`
           await new Promise((r) => setTimeout(r, 300));
           return document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${reopened.win.id}"] [data-testid="peek-cloud"]`)})?.dataset.shading ?? null;
-        `))
+        `)
       : null;
-    report.eq("主预览切到高度着色后，新开的窗口也是高度", shading, "height");
+    report.eq('主预览切到高度着色后，新开的窗口也是高度', shading, 'height');
   } finally {
     await cdp.eval(`
       const before = ${lit(prefs)};
@@ -429,73 +479,83 @@ async function suiteCloudPeek(cdp, report, fixture) {
 }
 
 async function suiteShapeAndValuePeek(cdp, report, fixture) {
-  report.section("双击 2D 几何边：默认正交视图 + 底图标签；文本视图与 Inspector 同一口径");
+  report.section('双击 2D 几何边：默认正交视图 + 底图标签；文本视图与 Inspector 同一口径');
 
   const { ids } = fixture;
-  const edge = await edgeOf(cdp, ids.fit, "line", ids.rr, "in");
-  mustOk(typeof edge === "string", "找得到那条 Line2D 边", String(edge));
+  const edge = await edgeOf(cdp, ids.fit, 'line', ids.rr, 'in');
+  mustOk(typeof edge === 'string', '找得到那条 Line2D 边', String(edge));
 
-  const opened = await openByDoubleClick(cdp, report, edge, "Line2D 边");
+  const opened = await openByDoubleClick(cdp, report, edge, 'Line2D 边');
   if (!opened?.win) {
-    report.fail("Line2D 边没开出窗", JSON.stringify(opened?.after));
+    report.fail('Line2D 边没开出窗', JSON.stringify(opened?.after));
     return;
   }
   await park(cdp);
 
-  report.eq("运行时类型判成 Line2D", opened.win.type, "Line2D");
-  report.eq("默认视图是正交 2D（几何要有剖面当参照）", opened.win.view, "cloud2d");
+  report.eq('运行时类型判成 Line2D', opened.win.type, 'Line2D');
+  report.eq('默认视图是正交 2D（几何要有剖面当参照）', opened.win.view, 'cloud2d');
 
   const dom = await waitPeek(cdp, opened.win.id, (d) => Boolean(d.base) && countsOf(d.countText));
-  report.eq("底图借的是上游最近的那片云", dom?.base ?? null, ids.pick);
-  report.ok("底图标签写明是谁的云", /^底图：/.test(dom?.baseText ?? ""),
-    `baseText=${dom?.baseText} status=${dom?.status} cloudStatus=${dom?.cloudStatus}`);
-  report.ok("底图真的画出了点", (countsOf(dom?.countText)?.total ?? 0) > 0,
-    `countText=${dom?.countText}`);
+  report.eq('底图借的是上游最近的那片云', dom?.base ?? null, ids.pick);
+  report.ok(
+    '底图标签写明是谁的云',
+    /^底图：/.test(dom?.baseText ?? ''),
+    `baseText=${dom?.baseText} status=${dom?.status} cloudStatus=${dom?.cloudStatus}`,
+  );
+  report.ok(
+    '底图真的画出了点',
+    (countsOf(dom?.countText)?.total ?? 0) > 0,
+    `countText=${dom?.countText}`,
+  );
 
   // 视图切换按钮在不在，由下一条「切到了文本视图」来判
   await clickIn(cdp, opened.win.id, '[data-testid="peek-view-value"]');
   const valueDom = await waitPeek(
     cdp,
     opened.win.id,
-    (d) => d.view === "value" && Object.keys(d.rows).length > 0,
+    (d) => d.view === 'value' && Object.keys(d.rows).length > 0,
   );
-  report.eq("切到了文本视图", valueDom?.view ?? null, "value");
-  report.eq("正交视图下「导出 PNG」可用", dom?.pngDisabled ?? null, false);
-  report.eq("文本视图没有画面，「导出 PNG」置灰", valueDom?.pngDisabled ?? null, true);
+  report.eq('切到了文本视图', valueDom?.view ?? null, 'value');
+  report.eq('正交视图下「导出 PNG」可用', dom?.pngDisabled ?? null, false);
+  report.eq('文本视图没有画面，「导出 PNG」置灰', valueDom?.pngDisabled ?? null, true);
 
   const rows = valueDom?.rows ?? {};
-  report.ok("键值表里有 Line2D 的字段", "point" in rows && "dir" in rows, JSON.stringify(rows));
+  report.ok('键值表里有 Line2D 的字段', 'point' in rows && 'dir' in rows, JSON.stringify(rows));
   const fromTable =
-    rows.start && rows.end
-      ? `${rows.start} → ${rows.end}`
-      : `过 ${rows.point} 方向 ${rows.dir}`;
-  const inspector = await inspectorOutput(cdp, ids.fit, "line");
-  report.eq("键值表里的数字与 Inspector 的显示一字不差", fromTable, inspector);
+    rows.start && rows.end ? `${rows.start} → ${rows.end}` : `过 ${rows.point} 方向 ${rows.dir}`;
+  const inspector = await inspectorOutput(cdp, ids.fit, 'line');
+  report.eq('键值表里的数字与 Inspector 的显示一字不差', fromTable, inspector);
 }
 
 async function suiteIndicesPeek(cdp, report, fixture) {
-  report.section("双击 Indices 边：条数与该端口的 elementCount 一致");
+  report.section('双击 Indices 边：条数与该端口的 elementCount 一致');
 
   const { ids } = fixture;
-  const edge = await edgeOf(cdp, ids.pass, "indices", ids.pick, "indices");
-  mustOk(typeof edge === "string", "找得到那条 Indices 边", String(edge));
+  const edge = await edgeOf(cdp, ids.pass, 'indices', ids.pick, 'indices');
+  mustOk(typeof edge === 'string', '找得到那条 Indices 边', String(edge));
 
-  const opened = await openByDoubleClick(cdp, report, edge, "Indices 边");
+  const opened = await openByDoubleClick(cdp, report, edge, 'Indices 边');
   if (!opened?.win) {
-    report.fail("Indices 边没开出窗", JSON.stringify(opened?.after));
+    report.fail('Indices 边没开出窗', JSON.stringify(opened?.after));
     return;
   }
   await park(cdp);
 
-  report.eq("运行时类型判成 Indices", opened.win.type, "Indices");
-  report.eq("默认视图是下标列表", opened.win.view, "indices");
+  report.eq('运行时类型判成 Indices', opened.win.type, 'Indices');
+  report.eq('默认视图是下标列表', opened.win.view, 'indices');
 
-  const stat = await portStat(cdp, ids.pass, "indices");
+  const stat = await portStat(cdp, ids.pass, 'indices');
   const dom = await waitPeek(cdp, opened.win.id, (d) => (d.indicesTotal ?? 0) > 0);
-  report.eq("摘要里的 total = 该端口的 elementCount", dom?.indicesTotal ?? null,
-    stat?.elementCount ?? null);
-  report.ok("摘要带上了来源云的 id", (dom?.indicesSource ?? "") !== "",
-    `sourceCloud=${dom?.indicesSource} status=${dom?.status}`);
+  report.eq(
+    '摘要里的 total = 该端口的 elementCount',
+    dom?.indicesTotal ?? null,
+    stat?.elementCount ?? null,
+  );
+  report.ok(
+    '摘要带上了来源云的 id',
+    (dom?.indicesSource ?? '') !== '',
+    `sourceCloud=${dom?.indicesSource} status=${dom?.status}`,
+  );
 }
 
 async function suiteTensorPeek(cdp, report) {
@@ -503,26 +563,26 @@ async function suiteTensorPeek(cdp, report) {
     return window.__lyflow.stores.manifest.getState().operatorsById.has('gap.profile_tensor');
   `);
   if (present !== true) {
-    report.section("张量视图（本次构建没有 gap 包，未验）");
+    report.section('张量视图（本次构建没有 gap 包，未验）');
     return;
   }
 
-  report.section("双击张量边：rank / 布局 / 切片尺寸与形状对得上");
+  report.section('双击张量边：rank / 布局 / 切片尺寸与形状对得上');
 
   await newDoc(cdp);
   await resetPeek(cdp);
   const ids = await buildGraph(
     cdp,
     [
-      { key: "a", op: "gen.synthetic", params: { pointCount: 1280, seed: 5 } },
-      { key: "b", op: "gen.synthetic", params: { pointCount: 1280, seed: 6 }, row: 1 },
-      { key: "t", op: "gap.profile_tensor" },
-      { key: "rr", op: "util.reroute" },
+      { key: 'a', op: 'gen.synthetic', params: { pointCount: 1280, seed: 5 } },
+      { key: 'b', op: 'gen.synthetic', params: { pointCount: 1280, seed: 6 }, row: 1 },
+      { key: 't', op: 'gap.profile_tensor' },
+      { key: 'rr', op: 'util.reroute' },
     ],
     [
-      { from: ["a", "cloud"], to: ["t", "primary"] },
-      { from: ["b", "cloud"], to: ["t", "secondary"] },
-      { from: ["t", "tensor"], to: ["rr", "in"] },
+      { from: ['a', 'cloud'], to: ['t', 'primary'] },
+      { from: ['b', 'cloud'], to: ['t', 'secondary'] },
+      { from: ['t', 'tensor'], to: ['rr', 'in'] },
     ],
   );
   await normalizeZoom(cdp, 0.6);
@@ -535,40 +595,43 @@ async function suiteTensorPeek(cdp, report) {
   });
 
   const run = await runAndWait(cdp, () => pressF5(cdp));
-  report.eq("张量这张图跑通了", run.status, "ok");
-  if (run.status !== "ok") report.fail("失败详情", JSON.stringify(run.nodes));
+  report.eq('张量这张图跑通了', run.status, 'ok');
+  if (run.status !== 'ok') report.fail('失败详情', JSON.stringify(run.nodes));
 
-  const edge = await edgeOf(cdp, ids.t, "tensor", ids.rr, "in");
-  mustOk(typeof edge === "string", "找得到那条张量边", String(edge));
+  const edge = await edgeOf(cdp, ids.t, 'tensor', ids.rr, 'in');
+  mustOk(typeof edge === 'string', '找得到那条张量边', String(edge));
 
-  const opened = await openByDoubleClick(cdp, report, edge, "张量边");
+  const opened = await openByDoubleClick(cdp, report, edge, '张量边');
   if (!opened?.win) {
-    report.fail("张量边没开出窗", JSON.stringify(opened?.after));
+    report.fail('张量边没开出窗', JSON.stringify(opened?.after));
     return;
   }
   await park(cdp);
 
-  report.eq("运行时类型判成 Tensor", opened.win.type, "Tensor");
-  report.eq("默认视图是张量图像", opened.win.view, "tensor");
+  report.eq('运行时类型判成 Tensor', opened.win.type, 'Tensor');
+  report.eq('默认视图是张量图像', opened.win.view, 'tensor');
 
-  const stat = await portStat(cdp, ids.t, "tensor");
+  const stat = await portStat(cdp, ids.t, 'tensor');
   const shape = stat?.value?.shape ?? null;
-  report.eq("事件里带回了 [2, 6, 1280] 的形状", shape, [2, 6, 1280]);
+  report.eq('事件里带回了 [2, 6, 1280] 的形状', shape, [2, 6, 1280]);
 
   const dom = await waitPeek(cdp, opened.win.id, (d) => (d.tensorCanvas?.w ?? 0) > 0);
-  report.eq("rank 与形状的维数一致", dom?.tensor?.rank ?? null, shape?.length ?? null);
+  report.eq('rank 与形状的维数一致', dom?.tensor?.rank ?? null, shape?.length ?? null);
   report.ok(
-    "布局推断出了一个能出图的结果",
-    typeof dom?.tensor?.layout === "string" &&
-      dom.tensor.layout !== "none" &&
+    '布局推断出了一个能出图的结果',
+    typeof dom?.tensor?.layout === 'string' &&
+      dom.tensor.layout !== 'none' &&
       dom.tensor.layout.length > 0,
     `layout=${dom?.tensor?.layout} msg=${dom?.tensorMsg}`,
   );
   const w = dom?.tensorCanvas?.w ?? 0;
   const h = dom?.tensorCanvas?.h ?? 0;
-  report.ok("画布宽高取自形状里的两维", Array.isArray(shape) && shape.includes(w) && shape.includes(h),
-    `w=${w} h=${h} shape=${JSON.stringify(shape)}`);
-  report.eq("这一片的元素数 = 画布宽 × 高", dom?.tensor?.sliceCount ?? null, w * h);
+  report.ok(
+    '画布宽高取自形状里的两维',
+    Array.isArray(shape) && shape.includes(w) && shape.includes(h),
+    `w=${w} h=${h} shape=${JSON.stringify(shape)}`,
+  );
+  report.eq('这一片的元素数 = 画布宽 × 高', dom?.tensor?.sliceCount ?? null, w * h);
 }
 
 /** 图像视图（docs/image-plan.md）：图像来自 core 的测试算子 test.make_image（LYFLOW_TEST_OPS=1，
@@ -599,19 +662,23 @@ async function suiteImagePeek(cdp, report) {
   const present = await cdp.eval(`
     return window.__lyflow.stores.manifest.getState().operatorsById.has('test.make_image');
   `);
-  mustOk(present === true, "manifest 里有 test.make_image（harness 设了 LYFLOW_TEST_OPS=1）", String(present));
+  mustOk(
+    present === true,
+    'manifest 里有 test.make_image（harness 设了 LYFLOW_TEST_OPS=1）',
+    String(present),
+  );
 
-  report.section("双击图像边：先看适配窗口的缩小级别，切到原图后悬停读到的像素值与公式一致");
+  report.section('双击图像边：先看适配窗口的缩小级别，切到原图后悬停读到的像素值与公式一致');
 
   await newDoc(cdp);
   await resetPeek(cdp);
   const ids = await buildGraph(
     cdp,
     [
-      { key: "img", op: "test.make_image", params: { width: 3000, height: 1000, channels: 3 } },
-      { key: "rr", op: "util.reroute" },
+      { key: 'img', op: 'test.make_image', params: { width: 3000, height: 1000, channels: 3 } },
+      { key: 'rr', op: 'util.reroute' },
     ],
-    [{ from: ["img", "image"], to: ["rr", "in"] }],
+    [{ from: ['img', 'image'], to: ['rr', 'in'] }],
   );
   await normalizeZoom(cdp, 0.8);
   const box = await canvasBox(cdp);
@@ -620,18 +687,22 @@ async function suiteImagePeek(cdp, report) {
     [ids.rr]: { x: Math.round(box.w * 0.6), y: 120 },
   });
   const run = await runAndWait(cdp, () => pressF5(cdp));
-  mustOk(run.status === "ok", "合成图像这张图跑通了", JSON.stringify(run.nodes));
+  mustOk(run.status === 'ok', '合成图像这张图跑通了', JSON.stringify(run.nodes));
 
-  const edge = await edgeOf(cdp, ids.img, "image", ids.rr, "in");
-  const opened = await openByDoubleClick(cdp, report, edge, "图像边");
-  mustOk(Boolean(opened?.win), "图像边开出了窗", JSON.stringify(opened?.after));
+  const edge = await edgeOf(cdp, ids.img, 'image', ids.rr, 'in');
+  const opened = await openByDoubleClick(cdp, report, edge, '图像边');
+  mustOk(Boolean(opened?.win), '图像边开出了窗', JSON.stringify(opened?.after));
   // 不 park：要在窗里悬停，窗得整个在画布里
   await cdp.eval(`
     window.__lyflow.stores.peek.getState().move(${lit(opened.win.id)}, { x: ${box.x + 30}, y: ${box.y + 30} });
     return true;
   `);
   await nextFrames(cdp);
-  report.eq("运行时类型 Image、默认视图 image", [opened.win.type, opened.win.view], ["Image", "image"]);
+  report.eq(
+    '运行时类型 Image、默认视图 image',
+    [opened.win.type, opened.win.view],
+    ['Image', 'image'],
+  );
 
   let dom = null;
   for (let i = 0; i < 80; i += 1) {
@@ -640,9 +711,11 @@ async function suiteImagePeek(cdp, report) {
     await sleep(120);
   }
   // 3000×1000：长边 ≤ 2048 的最小级别是 1（块均值 2×2），1500×500
-  report.eq("适配级别 = 1、这一级 1500×500、原图 3000×1000×3 u8",
+  report.eq(
+    '适配级别 = 1、这一级 1500×500、原图 3000×1000×3 u8',
     dom && [dom.level, dom.w, dom.h, dom.fullW, dom.fullH, dom.channels, dom.depth],
-    ["1", 1500, 500, 3000, 1000, 3, "u8"]);
+    ['1', 1500, 500, 3000, 1000, 3, 'u8'],
+  );
 
   const switched = await cdp.eval(`
     const el = document.querySelector('[data-testid="edge-peek"][data-peek-id=${lit(opened.win.id)}]');
@@ -652,23 +725,28 @@ async function suiteImagePeek(cdp, report) {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   `);
-  mustOk(switched === true, "切到原图");
+  mustOk(switched === true, '切到原图');
   for (let i = 0; i < 80; i += 1) {
     dom = await readImagePeek(cdp, opened.win.id);
-    if (dom && dom.level === "0" && dom.w === 3000) break;
+    if (dom && dom.level === '0' && dom.w === 3000) break;
     await sleep(120);
   }
-  mustOk(dom?.level === "0" && dom.w === 3000, "原图取到了（分段取齐）", JSON.stringify(dom));
+  mustOk(dom?.level === '0' && dom.w === 3000, '原图取到了（分段取齐）', JSON.stringify(dom));
 
-  const at = { x: Math.round(dom.stage.x + dom.stage.w / 2), y: Math.round(dom.stage.y + dom.stage.h / 2) };
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y, buttons: 0 });
+  const at = {
+    x: Math.round(dom.stage.x + dom.stage.w / 2),
+    y: Math.round(dom.stage.y + dom.stage.h / 2),
+  };
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, buttons: 0 });
   await cdp
-    .waitFor(`/^\\(\\d+, \\d+\\) = \\[/.test(document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${opened.win.id}"] [data-testid="peek-image-readout"]`)})?.textContent ?? '')`,
-      { timeoutMs: 5000, what: "悬停出了像素读数" })
+    .waitFor(
+      `/^\\(\\d+, \\d+\\) = \\[/.test(document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${opened.win.id}"] [data-testid="peek-image-readout"]`)})?.textContent ?? '')`,
+      { timeoutMs: 5000, what: '悬停出了像素读数' },
+    )
     .catch(() => {});
   dom = await readImagePeek(cdp, opened.win.id);
-  const m = /^\((\d+), (\d+)\) = \[(\d+), (\d+), (\d+)\]$/.exec(dom?.readout ?? "");
-  mustOk(Boolean(m), "悬停出了读数", String(dom?.readout));
+  const m = /^\((\d+), (\d+)\) = \[(\d+), (\d+), (\d+)\]$/.exec(dom?.readout ?? '');
+  mustOk(Boolean(m), '悬停出了读数', String(dom?.readout));
   const [x, y, r, g, b] = m.slice(1).map(Number);
   const f = (c) => (x * 3 + y * 5 + c * 60) % 256;
   report.eq(`(${x}, ${y}) 的 RGB 与合成公式一致`, [r, g, b], [f(0), f(1), f(2)]);
@@ -679,16 +757,16 @@ async function suiteImagePeek(cdp, report) {
   const chain = await buildGraph(
     cdp,
     [
-      { key: "img", op: "test.make_image", params: { width: 64, height: 48, channels: 3 } },
-      { key: "gray", op: "image.to_gray" },
-      { key: "bin", op: "image.threshold" },
-      { key: "stats", op: "image.region_stats" },
+      { key: 'img', op: 'test.make_image', params: { width: 64, height: 48, channels: 3 } },
+      { key: 'gray', op: 'image.to_gray' },
+      { key: 'bin', op: 'image.threshold' },
+      { key: 'stats', op: 'image.region_stats' },
     ],
     [
-      { from: ["img", "image"], to: ["gray", "image"] },
-      { from: ["gray", "image"], to: ["bin", "image"] },
-      { from: ["gray", "image"], to: ["stats", "image"] },
-      { from: ["bin", "mask"], to: ["stats", "mask"] },
+      { from: ['img', 'image'], to: ['gray', 'image'] },
+      { from: ['gray', 'image'], to: ['bin', 'image'] },
+      { from: ['gray', 'image'], to: ['stats', 'image'] },
+      { from: ['bin', 'mask'], to: ['stats', 'mask'] },
     ],
   );
   await normalizeZoom(cdp, 0.7);
@@ -699,64 +777,83 @@ async function suiteImagePeek(cdp, report) {
     [chain.stats]: { x: Math.round(box.w * 0.74), y: 160 },
   });
   const ran = await runAndWait(cdp, () => pressF5(cdp));
-  const area = (await portStat(cdp, chain.stats, "area"))?.value?.value;
-  report.ok("OpenCV 链路在 app 里跑通：Otsu 分出的前景面积在 (0, 64×48) 之间",
-    ran.status === "ok" && area > 0 && area < 64 * 48, JSON.stringify({ status: ran.status, area }));
-  const maskEdge = await edgeOf(cdp, chain.bin, "mask", chain.stats, "mask");
-  const maskWin = await openByDoubleClick(cdp, report, maskEdge, "掩膜边");
+  const area = (await portStat(cdp, chain.stats, 'area'))?.value?.value;
+  report.ok(
+    'OpenCV 链路在 app 里跑通：Otsu 分出的前景面积在 (0, 64×48) 之间',
+    ran.status === 'ok' && area > 0 && area < 64 * 48,
+    JSON.stringify({ status: ran.status, area }),
+  );
+  const maskEdge = await edgeOf(cdp, chain.bin, 'mask', chain.stats, 'mask');
+  const maskWin = await openByDoubleClick(cdp, report, maskEdge, '掩膜边');
   let maskDom = null;
   for (let i = 0; i < 60 && maskWin?.win; i += 1) {
     maskDom = await readImagePeek(cdp, maskWin.win.id);
     if (maskDom && maskDom.w > 0) break;
     await sleep(120);
   }
-  report.eq("掩膜边：单通道 u8、原图尺寸", maskDom && [maskDom.channels, maskDom.depth, maskDom.w, maskDom.h],
-    [1, "u8", 64, 48]);
+  report.eq(
+    '掩膜边：单通道 u8、原图尺寸',
+    maskDom && [maskDom.channels, maskDom.depth, maskDom.w, maskDom.h],
+    [1, 'u8', 64, 48],
+  );
 }
 
 async function suiteLockPeek(cdp, report) {
-  report.section("锁定快照：改参数重跑后，锁定窗的数值不变，未锁定窗跟着变");
+  report.section('锁定快照：改参数重跑后，锁定窗的数值不变，未锁定窗跟着变');
 
   const { ids } = await prepare(cdp, { pointCount: 5000 });
-  const lockedEdge = await edgeOf(cdp, ids.gen, "cloud", ids.pass, "cloud");
-  const freeEdge = await edgeOf(cdp, ids.pick, "selected", ids.fit, "cloud");
-  mustOk(Boolean(lockedEdge && freeEdge), "两条点云边都找得到", `${lockedEdge} / ${freeEdge}`);
+  const lockedEdge = await edgeOf(cdp, ids.gen, 'cloud', ids.pass, 'cloud');
+  const freeEdge = await edgeOf(cdp, ids.pick, 'selected', ids.fit, 'cloud');
+  mustOk(Boolean(lockedEdge && freeEdge), '两条点云边都找得到', `${lockedEdge} / ${freeEdge}`);
 
-  const a = await openByDoubleClick(cdp, report, lockedEdge, "要锁定的点云边");
+  const a = await openByDoubleClick(cdp, report, lockedEdge, '要锁定的点云边');
   if (!a?.win) {
-    report.fail("要锁定的那条边没开出窗", JSON.stringify(a?.after));
+    report.fail('要锁定的那条边没开出窗', JSON.stringify(a?.after));
     return;
   }
   await park(cdp);
-  const b = await openByDoubleClick(cdp, report, freeEdge, "不锁定的点云边");
+  const b = await openByDoubleClick(cdp, report, freeEdge, '不锁定的点云边');
   if (!b?.win) {
-    report.fail("不锁定的那条边没开出窗", JSON.stringify(b?.after));
+    report.fail('不锁定的那条边没开出窗', JSON.stringify(b?.after));
     return;
   }
   await park(cdp);
-  report.eq("两个窗同时开着", b.after.length, 2);
+  report.eq('两个窗同时开着', b.after.length, 2);
 
   const lockedBefore = await waitPeek(cdp, a.win.id, (d) => countsOf(d.countText));
   const freeBefore = await waitPeek(cdp, b.win.id, (d) => countsOf(d.countText));
-  report.eq("锁定前两个窗都显示 5000 点",
-    [countsOf(lockedBefore?.countText)?.total ?? null, countsOf(freeBefore?.countText)?.total ?? null],
-    [5000, 5000]);
+  report.eq(
+    '锁定前两个窗都显示 5000 点',
+    [
+      countsOf(lockedBefore?.countText)?.total ?? null,
+      countsOf(freeBefore?.countText)?.total ?? null,
+    ],
+    [5000, 5000],
+  );
 
   const runBefore = await cdp.eval(`return window.__lyflow.stores.execution.getState().runId;`);
   // 锁定按钮在不在，由下一条「窗上标出了已锁定」来判
   await clickIn(cdp, a.win.id, '[data-testid="peek-lock"]');
   await cdp
-    .waitFor(`document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${a.win.id}"]`)})?.getAttribute('data-locked') === '1'`,
-      { timeoutMs: 5000, what: "窗口锁定" })
+    .waitFor(
+      `document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${a.win.id}"]`)})?.getAttribute('data-locked') === '1'`,
+      { timeoutMs: 5000, what: '窗口锁定' },
+    )
     .catch(() => {});
   const afterClick = await readPeek(cdp, a.win.id);
-  report.eq("窗上标出了「已锁定」", afterClick?.locked ?? null, "1");
-  report.ok("标题栏出现了「已锁定 · runId 末段」的标记",
-    /^已锁定/.test(afterClick?.lockedTag ?? ""), String(afterClick?.lockedTag));
-  report.eq("标记上带的是锁定那一刻的 runId", afterClick?.lockedRun ?? null, runBefore);
+  report.eq('窗上标出了「已锁定」', afterClick?.locked ?? null, '1');
+  report.ok(
+    '标题栏出现了「已锁定 · runId 末段」的标记',
+    /^已锁定/.test(afterClick?.lockedTag ?? ''),
+    String(afterClick?.lockedTag),
+  );
+  report.eq('标记上带的是锁定那一刻的 runId', afterClick?.lockedRun ?? null, runBefore);
   const flags = await peekWindows(cdp);
-  report.eq("store 里也只有这一个窗是锁定的",
-    flags.filter((w) => w.locked).map((w) => w.id), [a.win.id]);
+  report.eq(
+    'store 里也只有这一个窗是锁定的',
+    flags.filter((w) => w.locked).map((w) => w.id),
+    [a.win.id],
+  );
 
   await cdp.eval(`
     window.__lyflow.stores.graph.getState().setParam(${lit(ids.gen)}, 'pointCount', 9000);
@@ -770,74 +867,88 @@ async function suiteLockPeek(cdp, report) {
     b.win.id,
     (d) => (countsOf(d.countText)?.total ?? 0) === 9000,
   );
-  report.eq("未锁定窗跟着新一次运行变成 9000",
-    countsOf(freeAfter?.countText)?.total ?? null, 9000);
+  report.eq('未锁定窗跟着新一次运行变成 9000', countsOf(freeAfter?.countText)?.total ?? null, 9000);
 
   const lockedAfter = await readPeek(cdp, a.win.id);
-  report.eq("锁定窗仍然停在锁定时那一刻的 5000",
-    countsOf(lockedAfter?.countText)?.total ?? null, 5000);
-  report.eq("锁定窗还挂着锁", lockedAfter?.locked ?? null, "1");
-  report.eq("锁定标记仍指向旧的那一次运行", lockedAfter?.lockedRun ?? null, runBefore);
-  report.ok("锁定窗没有退回「未运行」之类的占位", lockedAfter?.status === null,
-    String(lockedAfter?.status));
+  report.eq(
+    '锁定窗仍然停在锁定时那一刻的 5000',
+    countsOf(lockedAfter?.countText)?.total ?? null,
+    5000,
+  );
+  report.eq('锁定窗还挂着锁', lockedAfter?.locked ?? null, '1');
+  report.eq('锁定标记仍指向旧的那一次运行', lockedAfter?.lockedRun ?? null, runBefore);
+  report.ok(
+    '锁定窗没有退回「未运行」之类的占位',
+    lockedAfter?.status === null,
+    String(lockedAfter?.status),
+  );
 
   // 再点一次解锁
   await clickIn(cdp, a.win.id, '[data-testid="peek-lock"]');
   const thawed = await waitPeek(
     cdp,
     a.win.id,
-    (d) => d.locked === "0" && (countsOf(d.countText)?.total ?? 0) === 9000,
+    (d) => d.locked === '0' && (countsOf(d.countText)?.total ?? 0) === 9000,
   );
-  report.eq("解锁后跟回最新一次运行的 9000",
-    [thawed?.locked ?? null, countsOf(thawed?.countText)?.total ?? null], ["0", 9000]);
+  report.eq(
+    '解锁后跟回最新一次运行的 9000',
+    [thawed?.locked ?? null, countsOf(thawed?.countText)?.total ?? null],
+    ['0', 9000],
+  );
 }
 
 async function suiteLifecyclePeek(cdp, report) {
-  report.section("生命周期：边被删 → 窗自动关；进子图 → 顶层的窗消失");
+  report.section('生命周期：边被删 → 窗自动关；进子图 → 顶层的窗消失');
 
   const { ids } = await prepare(cdp);
-  const doomed = await edgeOf(cdp, ids.gen, "cloud", ids.pass, "cloud");
-  const kept = await edgeOf(cdp, ids.fit, "line", ids.rr, "in");
+  const doomed = await edgeOf(cdp, ids.gen, 'cloud', ids.pass, 'cloud');
+  const kept = await edgeOf(cdp, ids.fit, 'line', ids.rr, 'in');
   if (!doomed || !kept) {
-    report.fail("拿不到这两条边", `${doomed} / ${kept}`);
+    report.fail('拿不到这两条边', `${doomed} / ${kept}`);
     return;
   }
 
-  const a = await openByDoubleClick(cdp, report, doomed, "要删掉的那条边");
+  const a = await openByDoubleClick(cdp, report, doomed, '要删掉的那条边');
   if (!a?.win) {
-    report.fail("要删掉的那条边没开出窗", JSON.stringify(a?.after));
+    report.fail('要删掉的那条边没开出窗', JSON.stringify(a?.after));
     return;
   }
   await park(cdp);
-  const b = await openByDoubleClick(cdp, report, kept, "留着的那条边");
+  const b = await openByDoubleClick(cdp, report, kept, '留着的那条边');
   if (!b?.win) {
-    report.fail("留着的那条边没开出窗", JSON.stringify(b?.after));
+    report.fail('留着的那条边没开出窗', JSON.stringify(b?.after));
     return;
   }
   await park(cdp);
-  report.eq("两个窗同时开着", b.after.length, 2);
+  report.eq('两个窗同时开着', b.after.length, 2);
 
   await cdp.eval(`
     window.__lyflow.stores.graph.getState().disconnect([${lit(doomed)}]);
     return true;
   `);
   await cdp
-    .waitFor(`!window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(doomed)})`,
-      { timeoutMs: 5000, what: "删掉的边上的窗关掉" })
+    .waitFor(`!window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(doomed)})`, {
+      timeoutMs: 5000,
+      what: '删掉的边上的窗关掉',
+    })
     .catch(() => {});
   const left = await peekWindows(cdp);
-  report.eq("删掉边之后只剩另一条边的窗", left.map((w) => w.edgeId), [kept]);
+  report.eq(
+    '删掉边之后只剩另一条边的窗',
+    left.map((w) => w.edgeId),
+    [kept],
+  );
 
   const composed = await cdp.eval(`
     const b = window.__lyflow;
     b.stores.ui.getState().setSelection([${lit(ids.gen)}], []);
     return b.stores.graph.getState().composeSubgraph([${lit(ids.gen)}]);
   `);
-  mustOk(Boolean(composed?.nodeId), "把孤立的生成节点合成了一个子图", JSON.stringify(composed));
+  mustOk(Boolean(composed?.nodeId), '把孤立的生成节点合成了一个子图', JSON.stringify(composed));
   // 反向断言：合成子图后 250 ms 内不相干那条边的窗不该被关
   await sleep(250);
   const stillTop = await peekWindows(cdp);
-  report.eq("合成子图不碰到不相干的那条边，它的窗还在", stillTop.length, 1);
+  report.eq('合成子图不碰到不相干的那条边，它的窗还在', stillTop.length, 1);
 
   await cdp.eval(`
     window.__lyflow.stores.ui.getState().enterSubgraph({ nodeId: ${lit(composed.nodeId)},
@@ -845,26 +956,35 @@ async function suiteLifecyclePeek(cdp, report) {
     return true;
   `);
   await cdp
-    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, { timeoutMs: 5000, what: "进子图后顶层的窗消失" })
+    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, {
+      timeoutMs: 5000,
+      what: '进子图后顶层的窗消失',
+    })
     .catch(() => {});
   const inside = await peekWindows(cdp);
-  report.eq("进了子图，顶层的窗消失了", inside.length, 0);
+  report.eq('进了子图，顶层的窗消失了', inside.length, 0);
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
   // 反向断言：退回顶层后 300 ms 内关掉的窗不该回来
   await sleep(300);
   const back = await peekWindows(cdp);
-  report.eq("退回顶层也不会把关掉的窗变回来", back.length, 0);
+  report.eq('退回顶层也不会把关掉的窗变回来', back.length, 0);
 }
 
 async function suiteEdgeMenu(cdp, report) {
-  report.section("边的右键菜单：四项都在（插入算子在最前）；「在此插入 Reroute」接过了原来的双击行为");
+  report.section(
+    '边的右键菜单：四项都在（插入算子在最前）；「在此插入 Reroute」接过了原来的双击行为',
+  );
 
   const { ids } = await prepare(cdp);
   await resetPeek(cdp);
-  const edge = await edgeOf(cdp, ids.gen, "cloud", ids.pass, "cloud");
+  const edge = await edgeOf(cdp, ids.gen, 'cloud', ids.pass, 'cloud');
   const point = await edgePoint(cdp, edge);
-  mustOk(Boolean(point), "在边上找到了真能点中的落点", `edge=${edge} point=${JSON.stringify(point)}`);
+  mustOk(
+    Boolean(point),
+    '在边上找到了真能点中的落点',
+    `edge=${edge} point=${JSON.stringify(point)}`,
+  );
 
   const items = await cdp.eval(`
     const el = document.elementFromPoint(${point.x}, ${point.y});
@@ -877,8 +997,12 @@ async function suiteEdgeMenu(cdp, report) {
     if (!menu) return 'no-menu';
     return [...menu.querySelectorAll('button')].map((b) => b.getAttribute('data-testid'));
   `);
-  report.eq("菜单里正好是插入算子 / 查看内容 / 插入 Reroute / 删除连线", items,
-    ["edge-ctx-insert", "edge-ctx-peek", "edge-ctx-reroute", "edge-ctx-delete"]);
+  report.eq('菜单里正好是插入算子 / 查看内容 / 插入 Reroute / 删除连线', items, [
+    'edge-ctx-insert',
+    'edge-ctx-peek',
+    'edge-ctx-reroute',
+    'edge-ctx-delete',
+  ]);
   if (!Array.isArray(items)) return;
 
   // 插 Reroute 本身（节点多一个、边一拆二）由 editor-core 的 suiteBypassReroute 验，这里只看它不顺手开浮窗
@@ -892,7 +1016,7 @@ async function suiteEdgeMenu(cdp, report) {
   await sleep(300);
 
   const windows = await peekWindows(cdp);
-  report.eq("插 Reroute 这条路不会顺手开一个浮窗", windows.length, 0);
+  report.eq('插 Reroute 这条路不会顺手开一个浮窗', windows.length, 0);
 
   const peeked = await cdp.eval(`
     const doc = window.__lyflow.stores.graph.getState().doc;
@@ -912,7 +1036,7 @@ async function suiteEdgeMenu(cdp, report) {
     await new Promise((done) => setTimeout(done, 300));
     return window.__lyflow.stores.peek.getState().windows.length;
   `);
-  report.eq("菜单里的「查看内容」也能开窗", peeked, 1);
+  report.eq('菜单里的「查看内容」也能开窗', peeked, 1);
 }
 
 /** 真的双击一条边、读浮窗 DOM 这几样，单节点运行的分组也要（docs/node-run-plan.md）。 */

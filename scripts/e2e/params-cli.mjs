@@ -70,7 +70,11 @@ async function suiteCliMatchesEditor(cdp, report, ws) {
   mustOk(created, '编辑器创建配方');
   mustOk((await pickRecipe(cdp, RECIPE)) === 'ok', '工具栏选中配方');
   await saveRecipe(cdp);
-  report.eq('保存的配方只含覆盖值', JSON.parse(fs.readFileSync(recipeFile, 'utf8')).values, overrides);
+  report.eq(
+    '保存的配方只含覆盖值',
+    JSON.parse(fs.readFileSync(recipeFile, 'utf8')).values,
+    overrides,
+  );
 
   const run = await runAndWait(cdp, () => clickSelector(cdp, '[data-testid="run-button"]'));
   mustOk(run.status === 'ok', '编辑器运行完成', run.status);
@@ -81,9 +85,11 @@ async function suiteCliMatchesEditor(cdp, report, ws) {
     mustOk(editor[output]?.value?.data != null, `编辑器取得 ${output}`);
     report.eq(`CLI 与编辑器的 ${output} 一致`, recipe[output]?.value, editor[output].value);
   }
-  report.ok('配方改变均值并切换阈值判定',
+  report.ok(
+    '配方改变均值并切换阈值判定',
     base.mean.value.data.value !== recipe.mean.value.data.value &&
-      base.withinLimit.value.data.value !== recipe.withinLimit.value.data.value);
+      base.withinLimit.value.data.value !== recipe.withinLimit.value.data.value,
+  );
   const baseLeft = JSON.parse(fs.readFileSync(graph, 'utf8')).params.leftValue.default;
   const pinned = cliOutputs(graph, '--recipe', recipeFile, '--param', `leftValue=${baseLeft}`);
   report.eq('显式参数覆盖配方后恢复基础均值', pinned.mean.value, base.mean.value);
@@ -164,7 +170,9 @@ async function suiteToolbarWidth(cdp, report, ws) {
     { what: '工具栏出现将重算、已过时、配方没存', timeoutMs: 10_000 },
   );
 
-  const { width: width0, height } = await cdp.eval(`return { width: window.innerWidth, height: window.innerHeight };`);
+  const { width: width0, height } = await cdp.eval(
+    `return { width: window.innerWidth, height: window.innerHeight };`,
+  );
   try {
     for (const width of [1280, 1366, 1440]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -173,7 +181,10 @@ async function suiteToolbarWidth(cdp, report, ws) {
         deviceScaleFactor: 0,
         mobile: false,
       });
-      await cdp.waitFor(`window.innerWidth === ${width}`, { what: `视口宽度变成 ${width}`, timeoutMs: 5_000 });
+      await cdp.waitFor(`window.innerWidth === ${width}`, {
+        what: `视口宽度变成 ${width}`,
+        timeoutMs: 5_000,
+      });
       await nextFrames(cdp);
       const m = await cdp.eval(`
         const tb = document.querySelector('.toolbar');
@@ -220,7 +231,10 @@ async function suiteToolbarWidth(cdp, report, ws) {
     }
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride');
-    await cdp.waitFor(`window.innerWidth === ${width0}`, { what: '视口宽度复原', timeoutMs: 5_000 });
+    await cdp.waitFor(`window.innerWidth === ${width0}`, {
+      what: '视口宽度复原',
+      timeoutMs: 5_000,
+    });
     await nextFrames(cdp);
   }
 }
