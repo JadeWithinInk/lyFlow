@@ -12,8 +12,8 @@ use tauri::{Manager, Runtime};
 
 use crate::core_ffi;
 use crate::execution::{
-    encode_cloud, encode_image, encode_indices, encode_tensor, PauseMode, PreviewOptions,
-    RunManager, StartOptions,
+    PauseMode, PreviewOptions, RunManager, StartOptions, encode_cloud, encode_image,
+    encode_indices, encode_tensor,
 };
 use crate::graph::GraphDoc;
 use crate::host::{self, HostConfig};
@@ -1897,9 +1897,11 @@ mod tests {
         assert!(!a.exists() && b.exists());
         // 目标已存在：拒绝
         write_recipe_file(s(&a), "{}".into()).unwrap();
-        assert!(rename_recipe_file(s(&a), s(&b))
-            .unwrap_err()
-            .contains("已经存在"));
+        assert!(
+            rename_recipe_file(s(&a), s(&b))
+                .unwrap_err()
+                .contains("已经存在")
+        );
         // 只差大小写的改名放行
         let upper = dir.join("车型b.lyflow-recipe.json");
         rename_recipe_file(s(&b), s(&upper)).expect("大小写改名失败");
@@ -1928,11 +1930,13 @@ mod tests {
         );
         // 删与改名只在配方目录里
         assert!(delete_recipe_file(s(&root.join("x.lyflow-recipe.json"))).is_err());
-        assert!(rename_recipe_file(
-            s(&dir.join("a.lyflow-recipe.json")),
-            s(&root.join("b.lyflow-recipe.json"))
-        )
-        .is_err());
+        assert!(
+            rename_recipe_file(
+                s(&dir.join("a.lyflow-recipe.json")),
+                s(&root.join("b.lyflow-recipe.json"))
+            )
+            .is_err()
+        );
         assert!(list_recipe_dir(s(&root)).is_err());
         // 内容不是 JSON 对象
         assert!(write_recipe_file(s(&dir.join("a.lyflow-recipe.json")), "[1,2]".into()).is_err());

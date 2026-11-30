@@ -344,8 +344,9 @@ struct Collector {
 }
 
 unsafe extern "C" fn collect(event_json: *const c_char, user: *mut c_void) {
-    let ctx = &*(user as *const Collector);
-    let text = CStr::from_ptr(event_json).to_str().expect("事件不是 UTF-8");
+    // SAFETY: user 是 RunHandle 持有的 Collector，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
+    let (ctx, text) = unsafe { (&*(user as *const Collector), CStr::from_ptr(event_json)) };
+    let text = text.to_str().expect("事件不是 UTF-8");
     let value: serde_json::Value = serde_json::from_str(text).expect("事件不是合法 JSON");
     ctx.events.lock().unwrap().push(value);
 }
@@ -733,19 +734,22 @@ fn indices_paging_keeps_total_and_clips_at_the_tail() {
 
     // 端口类型不对、端口不存在、run 不存在：都是错误，不是空切片
     assert!(f.core.output_tensor(&f.run_id, "p", "cloud", 0, 0).is_err());
-    assert!(f
-        .core
-        .output_tensor(&f.run_id, "p", "indices", 0, 0)
-        .is_err());
-    assert!(f
-        .core
-        .output_indices(&f.run_id, "p", "cloud", 0, 0)
-        .is_err());
+    assert!(
+        f.core
+            .output_tensor(&f.run_id, "p", "indices", 0, 0)
+            .is_err()
+    );
+    assert!(
+        f.core
+            .output_indices(&f.run_id, "p", "cloud", 0, 0)
+            .is_err()
+    );
     assert!(f.core.output_indices(&f.run_id, "p", "nope", 0, 0).is_err());
-    assert!(f
-        .core
-        .output_tensor("no-such-run", "p", "tensor", 0, 0)
-        .is_err());
+    assert!(
+        f.core
+            .output_tensor("no-such-run", "p", "tensor", 0, 0)
+            .is_err()
+    );
 }
 
 #[test]

@@ -262,7 +262,8 @@ impl ProfileView {
         if data.is_null() || self.raw.point_count == 0 {
             &[]
         } else {
-            std::slice::from_raw_parts(data, self.raw.point_count as usize * width)
+            // SAFETY: data 是本视图持有的 core 缓冲区中的一列，长度为 point_count × width，视图存活期间不会被释放。
+            unsafe { std::slice::from_raw_parts(data, self.raw.point_count as usize * width) }
         }
     }
 }

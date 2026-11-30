@@ -1,5 +1,5 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunSpec};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::ffi::{c_char, c_void};
 use std::process::Command;
 
@@ -152,15 +152,19 @@ def signature(inputs, params, ctx):
     assert_eq!(refreshed["ready"], true, "{refreshed}");
     core.configure_python("{}").unwrap();
     let manifest: Value = serde_json::from_str(&core.manifest_json().unwrap()).unwrap();
-    assert!(manifest["operators"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|op| op["id"] == "util.reroute"));
-    assert!(!manifest["operators"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|op| op["id"] == "py.example.offset"));
+    assert!(
+        manifest["operators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["id"] == "util.reroute")
+    );
+    assert!(
+        !manifest["operators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["id"] == "py.example.offset")
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }

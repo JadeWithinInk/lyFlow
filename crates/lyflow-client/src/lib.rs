@@ -605,7 +605,8 @@ unsafe impl Sync for Core {}
 /// # Safety
 /// `T` 必须是该导出在 `c_api.h` 里的函数签名。
 pub(crate) unsafe fn symbol<T: Copy>(lib: &Library, name: &'static str) -> Result<T, CoreError> {
-    lib.get::<T>(name.as_bytes())
+    // SAFETY: 签名由调用方保证；函数指针的有效期由持有 `lib` 的 Core 保证。
+    unsafe { lib.get::<T>(name.as_bytes()) }
         .map(|s| *s)
         .map_err(|_| CoreError::MissingSymbol(name))
 }
@@ -614,7 +615,7 @@ pub(crate) unsafe fn symbol<T: Copy>(lib: &Library, name: &'static str) -> Resul
 #[cfg(windows)]
 fn open_library(path: &Path) -> Result<Library, libloading::Error> {
     use libloading::os::windows::{
-        Library as WinLibrary, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WinLibrary,
     };
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -718,8 +719,12 @@ impl Core {
         if ptr.is_null() {
             return Err(CoreError::NullReturn);
         }
-        let result = CStr::from_ptr(ptr).to_str().map(str::to_owned);
-        (self.string_free)(ptr);
+        // SAFETY: 调用方保证 ptr 是本 core 刚返回、尚未释放的 NUL 结尾字符串；拷贝后交还给 core 的 free，之后不再使用。
+        let result = unsafe {
+            let result = CStr::from_ptr(ptr).to_str().map(str::to_owned);
+            (self.string_free)(ptr);
+            result
+        };
         Ok(result?)
     }
 
@@ -1584,7 +1589,8 @@ impl RunHandle {
         cb: EventCb,
         user: Box<T>,
     ) -> Result<Self, CoreError> {
-        Self::start_inner(core, spec, cb, user, None)
+        // SAFETY: cb 与 user 的约束由调用方按本函数的约定保证。
+        unsafe { Self::start_inner(core, spec, cb, user, None) }
     }
 
     unsafe fn start_inner<T>(
@@ -1670,22 +1676,27 @@ impl RunHandle {
 
         let user_ptr = Box::into_raw(user) as *mut c_void;
         unsafe fn drop_user<T>(p: *mut c_void) {
-            drop(Box::from_raw(p as *mut T));
+            // SAFETY: p 来自上面的 Box::into_raw，类型为 T，只在启动失败或 join 之后释放一次。
+            drop(unsafe { Box::from_raw(p as *mut T) });
         }
 
-        let handle = match &frame_call {
-            Some((call, frame, bindings)) => call(
-                graph.as_ptr(),
-                &options,
-                frame.raw(),
-                bindings.as_ptr(),
-                Some(cb),
-                user_ptr,
-            ),
-            None => (core.run_start)(graph.as_ptr(), &options, Some(cb), user_ptr),
+        // SAFETY: 字符串、选项与输入缓冲都活到调用返回（core 在调用内拷贝）；cb 与 user 的约束由调用方保证。
+        let handle = unsafe {
+            match &frame_call {
+                Some((call, frame, bindings)) => call(
+                    graph.as_ptr(),
+                    &options,
+                    frame.raw(),
+                    bindings.as_ptr(),
+                    Some(cb),
+                    user_ptr,
+                ),
+                None => (core.run_start)(graph.as_ptr(), &options, Some(cb), user_ptr),
+            }
         };
         if handle.is_null() {
-            drop_user::<T>(user_ptr);
+            // SAFETY: core 没有接手 user_ptr，这里是唯一的释放点。
+            unsafe { drop_user::<T>(user_ptr) };
             return Err(CoreError::NullReturn);
         }
         Ok(RunHandle {
@@ -1773,7 +1784,9 @@ mod load_contract_tests {
                 Some("") => "#[no_mangle] pub extern \"C\" fn lyflow_abi_version_string() -> *const std::ffi::c_char { std::ptr::null() }".to_owned(),
                 Some(value) => format!("#[no_mangle] pub extern \"C\" fn lyflow_abi_version_string() -> *const std::ffi::c_char {{ b\"{value}\\0\".as_ptr().cast() }}"),
             };
-            let mut source = format!("{abi_export}\n#[no_mangle] pub extern \"C\" fn lyflow_version() -> *const std::ffi::c_char {{ b\"{engine}\\0\".as_ptr().cast() }}");
+            let mut source = format!(
+                "{abi_export}\n#[no_mangle] pub extern \"C\" fn lyflow_version() -> *const std::ffi::c_char {{ b\"{engine}\\0\".as_ptr().cast() }}"
+            );
             if cfg!(windows) && name == "matching" {
                 source = source.replace("#[no_mangle] pub extern \"C\" fn lyflow_version()", "#[link(name = \"winmm\")] extern \"system\" { fn timeGetTime() -> u32; }\n#[no_mangle] pub extern \"C\" fn lyflow_version()");
                 source = source.replace("{ b\"", "{ let _ = unsafe { timeGetTime() }; b\"");

@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -132,7 +132,7 @@ fn write(
                     "disconnected",
                     "peer closed during publication",
                     *sent,
-                ))
+                ));
             }
             Ok(n) => {
                 *sent = true;
@@ -299,7 +299,7 @@ pub(super) fn publish(
                     "disconnected",
                     "peer closed without a matching acknowledgement",
                     true,
-                ))
+                ));
             }
             Ok(n) => {
                 ack.extend_from_slice(&chunk[..n]);
@@ -359,8 +359,8 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     };
     fn archive() -> std::path::PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);

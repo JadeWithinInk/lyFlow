@@ -151,23 +151,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_from(&file).unwrap(), updated);
-        assert!(write_to(
-            &file,
-            PythonRuntimeConfig {
-                timeout_ms: 0,
-                ..saved.clone()
-            }
-        )
-        .is_err());
+        assert!(
+            write_to(
+                &file,
+                PythonRuntimeConfig {
+                    timeout_ms: 0,
+                    ..saved.clone()
+                }
+            )
+            .is_err()
+        );
         assert_eq!(read_from(&file).unwrap(), updated);
-        assert!(write_to(
-            &file,
-            PythonRuntimeConfig {
-                timeout_ms: 86_400_001,
-                ..saved
-            }
-        )
-        .is_err());
+        assert!(
+            write_to(
+                &file,
+                PythonRuntimeConfig {
+                    timeout_ms: 86_400_001,
+                    ..saved
+                }
+            )
+            .is_err()
+        );
         assert_eq!(read_from(&file).unwrap(), updated);
         std::fs::write(&file, "{").unwrap();
         assert!(read_from(&file).is_err());

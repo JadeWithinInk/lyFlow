@@ -28,8 +28,9 @@ unsafe extern "C" fn trampoline<R: Runtime>(event_json: *const c_char, user: *mu
         if event_json.is_null() || user.is_null() {
             return;
         }
-        let ctx = &*(user as *const EmitCtx<R>);
-        let Ok(text) = CStr::from_ptr(event_json).to_str() else {
+        // SAFETY: user 是 RunHandle 持有的 EmitCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
+        let (ctx, text) = unsafe { (&*(user as *const EmitCtx<R>), CStr::from_ptr(event_json)) };
+        let Ok(text) = text.to_str() else {
             eprintln!("execution event 不是合法 UTF-8，已丢弃");
             return;
         };

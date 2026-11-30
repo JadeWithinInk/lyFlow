@@ -11,10 +11,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::{fail, json_line, line, Parsed, Sink, EXIT_INVALID, EXIT_OK, EXIT_USAGE};
+use crate::cli::{EXIT_INVALID, EXIT_OK, EXIT_USAGE, Parsed, Sink, fail, json_line, line};
 use crate::graph::GraphDoc;
 
 pub const RECIPE_SCHEMA_VERSION: u64 = 1;
@@ -54,11 +54,7 @@ fn canonical_number(x: f64) -> String {
             format!("{d0}.{rest}e{sign}{}", e.abs())
         }
     };
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
+    if x < 0.0 { format!("-{body}") } else { body }
 }
 
 /// 对象里「数组下标」那样的键（0 .. 2^32-2 的规范十进制）排在其它键前面。
@@ -1121,7 +1117,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("{path} 不是合法的 GraphDoc: {e}"),
                 EXIT_INVALID,
-            )
+            );
         }
     };
     let dir = recipe_dir_of(&std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path)));
@@ -1139,7 +1135,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                         err,
                         &format!("bad_recipe: 读不出配方文件 {f}：{e}"),
                         EXIT_USAGE,
-                    )
+                    );
                 }
             }
         }
@@ -1769,9 +1765,11 @@ mod tests {
         assert_eq!(r.notes.len(), 3, "{:?}", r.notes);
         assert!(parse_recipe_text("[]", "x").unwrap_err().contains("对象"));
         assert!(parse_recipe_text("{", "x").unwrap_err().contains("JSON"));
-        assert!(parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
-            .unwrap_err()
-            .contains("新"));
+        assert!(
+            parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
+                .unwrap_err()
+                .contains("新")
+        );
     }
 
     #[test]

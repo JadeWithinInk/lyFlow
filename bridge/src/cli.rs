@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::core_ffi::{self, Core, RunHandle, RunInput, RunProfileInput, RunSpec};
 use crate::eval;
@@ -457,8 +457,9 @@ unsafe extern "C" fn on_event(event_json: *const c_char, user: *mut c_void) {
         if event_json.is_null() || user.is_null() {
             return;
         }
-        let ctx = &*(user as *const RunCtx);
-        let Ok(text) = CStr::from_ptr(event_json).to_str() else {
+        // SAFETY: user 是 RunHandle 持有的 RunCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
+        let (ctx, text) = unsafe { (&*(user as *const RunCtx), CStr::from_ptr(event_json)) };
+        let Ok(text) = text.to_str() else {
             return;
         };
         if let Some(sink) = &ctx.sink {
@@ -527,7 +528,7 @@ mod console {
 
     type Handler = unsafe extern "system" fn(u32) -> i32;
 
-    extern "system" {
+    unsafe extern "system" {
         fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
     }
 
@@ -578,7 +579,7 @@ mod console {
         max_window: Coord,
     }
 
-    extern "system" {
+    unsafe extern "system" {
         fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
         fn GetConsoleScreenBufferInfo(
             console: *mut std::ffi::c_void,
@@ -1156,7 +1157,7 @@ fn cmd_plan(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("core 返回的计划不是合法 JSON: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
     json_line(out, &Value::Array(items.clone()));
@@ -1305,7 +1306,7 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("core 返回的参数视图不是合法 JSON: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
 
@@ -1448,7 +1449,7 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                     err,
                     &format!("--request {file} 必须是 JSON 对象"),
                     EXIT_USAGE,
-                )
+                );
             }
         }
     } else if loaded.doc.contract_upgrade.is_some() {
@@ -1482,7 +1483,7 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                     err,
                     &format!("core 迁移后的图不是合法的 GraphDoc: {e}"),
                     EXIT_FAILED,
-                )
+                );
             }
         };
         if let Err(e) = doc.validate_structure() {
@@ -1727,7 +1728,7 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("--events 只认 all|errors|none，收到 {other}"),
                 EXIT_USAGE,
-            )
+            );
         }
     };
     let targets: Vec<String> = parsed.many("to").to_vec();
@@ -1904,7 +1905,7 @@ fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("导入器产出的不是合法 GraphDoc: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
     if let Err(e) = doc.validate_structure() {

@@ -1,6 +1,6 @@
 //! Annotation scoring shared by CLI and MCP. Does not alter detection or product specifications.
-use super::{descend, parse_metric, RunView};
-use serde_json::{json, Map, Value};
+use super::{RunView, descend, parse_metric};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 pub(super) const MEASUREMENT_ERROR_METRICS: &[&str] = &["measurementMae", "measurementMaxError"];

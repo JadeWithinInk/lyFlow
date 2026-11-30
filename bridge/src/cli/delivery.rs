@@ -363,7 +363,7 @@ fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
 fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn MoveFileExW(source: *const u16, target: *const u16, flags: u32) -> i32;
     }
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -888,9 +888,11 @@ mod tests {
             {"nodeId":"source.pair","port":"first"}
         ]);
         let entries = entries.as_array().unwrap();
-        assert!(source_address(entries, "source.pair.first")
-            .unwrap_err()
-            .contains("ambiguous"));
+        assert!(
+            source_address(entries, "source.pair.first")
+                .unwrap_err()
+                .contains("ambiguous")
+        );
         assert_eq!(
             source_address(entries, "source:pair.first").unwrap(),
             ("source", "pair.first")
@@ -903,9 +905,11 @@ mod tests {
             source_address(&entries[..2], "source.pair.first").unwrap(),
             ("source", "pair.first")
         );
-        assert!(source_address(entries, "missing.port")
-            .unwrap_err()
-            .contains("absent"));
+        assert!(
+            source_address(entries, "missing.port")
+                .unwrap_err()
+                .contains("absent")
+        );
     }
     #[test]
     fn recording_index_contract_preserves_last_checkpoint_selection_integrity_and_containment() {

@@ -41,7 +41,8 @@ type PushEx = unsafe extern "C" fn(
 ) -> *mut c_char;
 type CancelCheck<'a> = &'a (dyn Fn() -> bool + Sync);
 unsafe extern "C" fn cancelled(user: *mut c_void) -> i32 {
-    let check = &*(user as *const CancelCheck<'_>);
+    // SAFETY: user 是调用方栈上 `CancelCheck` 的地址，core 只在那次调用返回前回调。
+    let check = unsafe { &*(user as *const CancelCheck<'_>) };
     i32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check())).unwrap_or(true))
 }
 type Metadata = unsafe extern "C" fn(*mut FrameOpaque) -> *mut c_char;
@@ -150,11 +151,13 @@ impl Frame {
         free: Free,
     ) -> Result<Self, CoreError> {
         let raw = NonNull::new(raw).ok_or(CoreError::NullReturn)?;
-        let id = run_id(raw.as_ptr());
+        // SAFETY: raw 是调用方刚从同一个 core 取得、尚未释放的帧，run_id 来自该 core 的符号表。
+        let id = unsafe { run_id(raw.as_ptr()) };
         let result = if id.is_null() {
             Err(CoreError::NullReturn)
         } else {
-            CStr::from_ptr(id)
+            // SAFETY: 非空的 run id 是帧持有的 NUL 结尾字符串，帧在本函数内没有释放。
+            unsafe { CStr::from_ptr(id) }
                 .to_str()
                 .map(str::to_owned)
                 .map_err(CoreError::from)
@@ -169,7 +172,8 @@ impl Frame {
                 }),
             }),
             Err(e) => {
-                free(raw.as_ptr());
+                // SAFETY: 帧还没交给 FrameInner，这里是它唯一的释放点。
+                unsafe { free(raw.as_ptr()) };
                 Err(e)
             }
         }
@@ -338,7 +342,8 @@ impl Core {
         }
     }
     unsafe fn frame_status(&self, raw: *mut c_char) -> Result<(), CoreError> {
-        let text = self.take_owned(raw)?;
+        // SAFETY: 调用方保证 raw 是本 core 刚返回、尚未释放的字符串或空指针。
+        let text = unsafe { self.take_owned(raw) }?;
         if text.is_empty() {
             Ok(())
         } else {
@@ -443,12 +448,15 @@ impl Core {
         cb: EventCb,
         user: Box<T>,
     ) -> Result<RunHandle, CoreError> {
-        RunHandle::start_inner(
-            Arc::clone(self),
-            spec,
-            cb,
-            user,
-            Some((frame, bindings_json)),
-        )
+        // SAFETY: cb 与 user 由调用方按 RunHandle::start 的约定保证。
+        unsafe {
+            RunHandle::start_inner(
+                Arc::clone(self),
+                spec,
+                cb,
+                user,
+                Some((frame, bindings_json)),
+            )
+        }
     }
 }
