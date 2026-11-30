@@ -108,7 +108,7 @@ if (Want "bridge") {
   try {
     cargo clippy --quiet --locked --workspace --all-targets -- -D warnings
     if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
-    cargo test --quiet --locked --workspace
+    cargo test --quiet --locked --workspace --no-fail-fast
     if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
   } finally { Pop-Location }
 }
