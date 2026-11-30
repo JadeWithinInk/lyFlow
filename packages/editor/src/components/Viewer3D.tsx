@@ -69,7 +69,7 @@ export function Viewer3D({
 
   const selected = useUiStore((s) => s.selectedNodes);
   const path = useUiStore((s) => s.path);
-  const pinnedId = useUiStore((s) => s.pinnedNode);
+  const storedPin = useUiStore((s) => s.pinnedNode);
   const viewerMax = useUiStore((s) => s.viewerMaximized);
   const viewerRoot = useRef<HTMLDivElement>(null);
   // 标准视角：按钮与「鼠标在预览上按 1–4」两路都走这里。对比时两栏共用一台相机，一起转
@@ -82,6 +82,8 @@ export function Viewer3D({
   const setPinnedId = useUiStore((s) => s.setPinnedNode);
   const doc = useGraphStore((s) => s.doc);
   const nodes = useMemo(() => levelOf(doc, path).nodes, [doc, path]);
+  // 钉住的节点被删掉（或不在当前这一层）就当没钉：视图不会先停在一个不存在的节点上
+  const pinnedId = storedPin && nodes.some((n) => n.id === storedPin) ? storedPin : null;
   const isPreview = useExecutionStore((s) => s.preview);
   const previewMaxPoints = useUiStore((s) => s.previewMaxPoints);
 
@@ -167,8 +169,8 @@ export function Viewer3D({
 
   // 钉住的节点被删掉就自动松开，否则视图会一直停在一个不存在的节点上。
   useEffect(() => {
-    if (pinnedId && !nodes.some((n) => n.id === pinnedId)) setPinnedId(null);
-  }, [pinnedId, nodes, setPinnedId]);
+    if (storedPin && !pinnedId) setPinnedId(null);
+  }, [storedPin, pinnedId, setPinnedId]);
 
   const { sceneHost, split } = useViewerScene(hostRef, sceneRef, compareOn);
 
@@ -579,7 +581,7 @@ export function Viewer3D({
                   : '测量（M）：单击选点看坐标，再点一个量距离；拖动照旧转视角'
             }
           >
-            {measuring ? '测量中' : '测量'}
+            {measureOn ? '测量中' : '测量'}
           </button>
         )}
         {stageContent === 'cloud' && (

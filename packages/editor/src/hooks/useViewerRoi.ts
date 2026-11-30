@@ -53,6 +53,13 @@ function placeholderOf(
   return [cx - hw, cy - hh, cx + hw, cy + hh];
 }
 
+/** 这个底图键取不到底图：没有底图，或者底图是文件而宿主读不了点云文件。 */
+function noBackdropFor(key: string): boolean {
+  if (!key) return true;
+  const spec = JSON.parse(key) as { files?: string[] };
+  return spec.files !== undefined && typeof transport.loadCloudFile !== 'function';
+}
+
 export function useViewerRoi({
   sceneRef,
   pointSizeRef,
@@ -139,6 +146,13 @@ export function useViewerRoi({
             runStatus,
           })
         : '';
+  // 换到取不到底图的键时在渲染里就清掉，不先显示上一张底图的点数、范围和错误。
+  // 换到能取的键时照旧留着上一张的，等新的取回来再换
+  const [backdropFor, setBackdropFor] = useState(backdropKey);
+  if (backdropFor !== backdropKey) {
+    setBackdropFor(backdropKey);
+    if (noBackdropFor(backdropKey)) setBackdrop(NO_BACKDROP);
+  }
 
   // -- 拖框的底图（L15）：roiBackdrop 指的文件（例如槽 1 的左右模板）不属于任何一次运行 ——
   // 框没填好时 locate_template 过不了校验，根本不会跑，底图却必须先看得见。指的是输入端口时
@@ -148,10 +162,7 @@ export function useViewerRoi({
     if (!scene) return;
     disposeOverlay(scene.backdrop);
     backdropXyz.current = null;
-    if (!backdropKey) {
-      setBackdrop(NO_BACKDROP);
-      return;
-    }
+    if (noBackdropFor(backdropKey)) return;
     const spec = JSON.parse(backdropKey) as {
       files?: string[];
       graphPath?: string | null;
@@ -160,10 +171,6 @@ export function useViewerRoi({
       inputs?: string[];
       runId?: string | null;
     };
-    if (spec.files && typeof transport.loadCloudFile !== 'function') {
-      setBackdrop(NO_BACKDROP);
-      return;
-    }
     const load = (): Promise<CloudPayload[]> => {
       if (spec.error) return Promise.reject(new Error(spec.error));
       if (spec.files) {
