@@ -1,7 +1,14 @@
 import { useMemo, useState } from 'react';
 
 import { dataRangeOf, type ShadingMode } from '../lib/cloudScene';
-import { rangeDigits, rangeFor, roundTo, withRangeEnd, type ManualRanges } from '../lib/viewPrefs';
+import {
+  rangeDigits,
+  rangeFor,
+  roundTo,
+  withRangeAuto,
+  withRangeEnd,
+  type ManualRanges,
+} from '../lib/viewPrefs';
 import type { CloudPayload } from '../types/execution';
 
 export function useViewerShading(
@@ -61,6 +68,7 @@ export function useViewerShading(
       : [lo, hi];
     setManualRanges((m) => withRangeEnd(m, effectiveShading, end, v, shown));
   };
+  const resetRange = () => setManualRanges((m) => withRangeAuto(m, effectiveShading));
 
   return {
     effectiveShading,
@@ -73,7 +81,7 @@ export function useViewerShading(
     rangeAuto,
     rangeDigitsNow,
     setRangeEnd,
-    setManualRanges,
+    resetRange,
   };
 }
 

@@ -9,8 +9,6 @@ import type { GraphDoc } from '../types/graph';
 import { useLatest } from './useLatest';
 import { useViewerSource, type ViewerSource } from './useViewerSource';
 
-/** 这一侧此刻显示着的结果冻成快照；还没有结果（在取、没跑、出错……）返回 null。
- *  判据与 Edge Peek 的锁定条件相同：状态文字为空且不在取数（EdgePeek.tsx:76）。 */
 /** 对比里出错的那一侧不画它的输入：并排时那一栏整个盖着「出错」，画了也看不见，还会算进两栏的取景与差异表。 */
 export function withoutFailedInput(src: ViewerSource): ViewerSource {
   return src.display.failed
@@ -18,11 +16,9 @@ export function withoutFailedInput(src: ViewerSource): ViewerSource {
     : src;
 }
 
-export function snapshotOf(
-  src: ViewerSource,
-  label: string,
-  maxPoints: number,
-): CompareSnapshot | null {
+/** 这一侧此刻显示着的结果冻成快照；还没有结果（在取、没跑、出错……）返回 null。
+ *  判据与 Edge Peek 的锁定条件相同：状态文字为空且不在取数。 */
+function snapshotOf(src: ViewerSource, label: string, maxPoints: number): CompareSnapshot | null {
   const d = src.display;
   if (src.loading || d.status !== null || !d.runId || !d.nodeId) return null;
   return {
@@ -105,6 +101,10 @@ export function useCompareB({
     [compareOn, source.display, source.outputs, sourceB.display, sourceB.outputs],
   );
   const canFreezeB = compareOn && !frozenB && snapshotOf(sourceB, labelB, maxPoints) !== null;
+  const freezeB = () => {
+    const snap = snapshotOf(sourceB, labelB, maxPoints);
+    if (snap) useCompareStore.getState().freeze(snap);
+  };
   // 进入对比时顺手冻住 B（C2）：store 的 toggle 调这里，拿 A 此刻显示着的结果
   const captureRef = useLatest((slot: CompareSlot): CompareSnapshot | null =>
     slot.path === path && slot.nodeId === display.nodeId
@@ -135,6 +135,7 @@ export function useCompareB({
     labelB,
     diff,
     canFreezeB,
+    freezeB,
     overlayShapesB,
   };
 }

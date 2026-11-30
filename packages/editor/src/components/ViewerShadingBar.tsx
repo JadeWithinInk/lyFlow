@@ -1,7 +1,7 @@
 import type { ViewerShading } from '../hooks/useViewerShading';
 import type { ShadingMode } from '../lib/cloudScene';
 import type { RampName } from '../lib/ramps';
-import { roundTo, withRangeAuto, type ViewerPrefs } from '../lib/viewPrefs';
+import { roundTo, type ViewerPrefs } from '../lib/viewPrefs';
 
 export function ViewerShadingBar({
   shading,
@@ -25,7 +25,7 @@ export function ViewerShadingBar({
     rangeAuto,
     rangeDigitsNow,
     setRangeEnd,
-    setManualRanges,
+    resetRange,
   } = view;
   return (
     <>
@@ -91,7 +91,7 @@ export function ViewerShadingBar({
         type="button"
         className="viewer__btn"
         data-testid="viewer-range-auto"
-        onClick={() => setManualRanges((m) => withRangeAuto(m, effectiveShading))}
+        onClick={resetRange}
         disabled={noRamp || rangeAuto}
         title="范围回到数据实际的最小/最大"
       >

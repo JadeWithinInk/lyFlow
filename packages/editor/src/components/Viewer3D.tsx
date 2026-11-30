@@ -1,23 +1,18 @@
 // 3D 点云预览（交互清单 P1 #30）。three.js 随包打、**不走 CDN**：桌面应用断网也得能用。
 // 点云走二进制 IPC，`decodeCloud` 给的 Float32Array 是缓冲上的**视图**，全程零拷贝（ADR-0006）。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import {
   applyViewPreset,
   boundsAttr,
-  fitToBounds,
-  overlayBoundsOf,
   round3,
-  unionBounds,
   type CameraMode,
   type Scene,
-  type SplitMode,
 } from '../lib/cloudScene';
 import { rememberRoiBounds } from '../lib/roiThumbs';
 import { countInRect, extentText } from '../lib/pick';
 import { fullId, levelOf } from '../lib/subgraph';
-import { gridSpec, sameFrame } from '../lib/viewFit';
 import { exportCanvasPng } from '../lib/exportPng';
 import { profileCanvas } from '../lib/sceneExport';
 import { MAX_POINTS_CHOICES } from '../lib/viewPrefs';
@@ -41,13 +36,14 @@ import { useFocusOnDoubleClick } from '../hooks/useFocusOnDoubleClick';
 import { measureAttrs, useMeasure } from '../hooks/useMeasure';
 import { useViewerSource } from '../hooks/useViewerSource';
 import { useCloudGroups } from '../hooks/useCloudGroups';
-import { snapshotOf, useCompareB, withoutFailedInput } from '../hooks/useCompareB';
+import { useCompareB, withoutFailedInput } from '../hooks/useCompareB';
 import { useScenePoints } from '../hooks/useScenePoints';
 import { useShapeOverlays } from '../hooks/useShapeOverlays';
 import { useViewerPoses } from '../hooks/useViewerPoses';
 import { useViewerRoi } from '../hooks/useViewerRoi';
 import { useViewerScene } from '../hooks/useViewerScene';
 import { useViewerShading } from '../hooks/useViewerShading';
+import { useViewerFit } from '../hooks/useViewerFit';
 import '../styles.viewer.css';
 import type { ViewPreset } from '../lib/viewFit';
 import { ViewPresetButtons, useViewPresetEvents } from './ViewPresetButtons';
@@ -64,8 +60,6 @@ export function Viewer3D({
   // 相机模式在 ui store：参数面板的 ROI 行「进入拖框」要能把它切到 2D（param-recipe P2.7）
   const cameraMode = useUiStore((s) => s.viewerMode);
   const setCameraMode = useUiStore((s) => s.setViewerMode);
-  // 只读地暴露给验收脚本：底图云与叠画几何各自的包围盒，用来断言两者在同一个平面上。
-  const [overlayBounds, setOverlayBounds] = useState<Float32Array | null>(null);
 
   const selected = useUiStore((s) => s.selectedNodes);
   const path = useUiStore((s) => s.path);
@@ -146,6 +140,7 @@ export function Viewer3D({
     labelB,
     diff,
     canFreezeB,
+    freezeB,
     overlayShapesB,
   } = useCompareB({ compareOn, source, content, activeId, path, maxPoints, doc });
   // 参数面板的 ROI 缩略图拿这片云的范围当底图（param-recipe P2.7）
@@ -232,37 +227,15 @@ export function Viewer3D({
     measureOn || roiEditing || stageContent !== 'cloud',
   );
 
-  // 换了云或换了几何时看一眼要不要取景：还在同一个坐标系里（sameFrame）就不动相机 —— 调参数重跑、在链上逐个点节点时，
-  // 视角连同双击设好的转心都留着。以前每片新云都取景一次，方向写死成斜 45°，正交相机的缩放也回到 1。
-  // 第一片云、开关对比、换分栏方向时照旧取景。必须排在上面那个 effect 之后：取景要量的是它刚建好的那一组线。
-  const fitted = useRef<{ bounds: Float32Array; compare: boolean; split: SplitMode } | null>(null);
-  const [gridText, setGridText] = useState<string | null>(null);
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    setOverlayBounds(overlayBoundsOf(scene.overlay));
-    // 对比时按 A ∪ B 取景（§1.3）：同一台相机，两栏里的东西都要装得下
-    const bounds = unionBounds(
-      [cloud, cloudB],
-      scene.overlays[0],
-      scene.overlays[1],
-      scene.backdrop,
-    );
-    if (!bounds) {
-      setGridText(null);
-      return;
-    }
-    const last = fitted.current;
-    // 两栏换排法（最大化 / 还原时上下 ↔ 左右）不算：每栏的宽高比跟着 resize 变了，视角与转心留着
-    if (last && last.compare === compareOn && sameFrame(last.bounds, bounds)) {
-      // 不重新取景：网格跟到这片云下面，格子能不换档就不换
-      scene.setGrid(gridSpec(bounds, scene.grid?.cell ?? null));
-    } else {
-      fitToBounds(scene, bounds);
-      fitted.current = { bounds, compare: compareOn, split };
-    }
-    setGridText(scene.grid?.text ?? null);
-  }, [cloud, cloudB, overlayShapes, overlayShapesB, backdrop.bounds, compareOn, split]);
+  const { overlayBounds, gridText, fitAll } = useViewerFit(sceneRef, {
+    cloud,
+    cloudB,
+    overlayShapes,
+    overlayShapesB,
+    backdropBounds: backdrop.bounds,
+    compareOn,
+    split,
+  });
 
   // 相机模式（G7）。只换 controls 挂的那台相机，场景与几何原封不动。
   useEffect(() => {
@@ -483,22 +456,7 @@ export function Viewer3D({
             <button
               type="button"
               className="viewer__fit"
-              onClick={() => {
-                const scene = sceneRef.current;
-                const bounds = scene
-                  ? unionBounds(
-                      [cloud, cloudB],
-                      scene.overlays[0],
-                      scene.overlays[1],
-                      scene.backdrop,
-                    )
-                  : null;
-                if (scene && bounds) {
-                  fitToBounds(scene, bounds);
-                  fitted.current = { bounds, compare: compareOn, split };
-                  setGridText(scene.grid?.text ?? null);
-                }
-              }}
+              onClick={fitAll}
               disabled={!cloud && overlayCount === 0 && backdrop.count === 0}
               title="缩放到全部（底图云 + 叠画几何）"
             >
@@ -629,10 +587,7 @@ export function Viewer3D({
             frozen={frozenB !== null}
             canFreeze={canFreezeB}
             frozenPoints={frozenB?.maxPoints ?? null}
-            onFreeze={() => {
-              const snap = snapshotOf(sourceB, labelB, maxPoints);
-              if (snap) useCompareStore.getState().freeze(snap);
-            }}
+            onFreeze={freezeB}
             onUnfreeze={() => useCompareStore.getState().unfreeze()}
             onExit={() => useCompareStore.getState().exit()}
           />

@@ -31,7 +31,7 @@ import type { RoiItem } from '../components/RoiLayer';
 
 // ------------------------------------------------------------ 2D 拖框（L15）
 
-const NO_BACKDROP = { key: '', bounds: null, count: 0, error: null };
+const NO_BACKDROP = { bounds: null, count: 0, error: null };
 
 /** 没填过的框画在哪：底图（或数据云）的包围盒里一字排开，拖一下就落成真值。 */
 function placeholderOf(
@@ -114,7 +114,6 @@ export function useViewerRoi({
   // 底图的点（米，xyz 三个一组）：拖 2D 框时数框里有几个点
   const backdropXyz = useRef<Float32Array | null>(null);
   const [backdrop, setBackdrop] = useState<{
-    key: string;
     bounds: Float32Array | null;
     count: number;
     error: string | null;
@@ -225,7 +224,6 @@ export function useViewerRoi({
         scene.backdrop.add(points);
         const bb = geometry.boundingBox;
         setBackdrop({
-          key: backdropKey,
           bounds:
             xyz.length > 0 && bb
               ? new Float32Array([bb.min.x, bb.min.y, 0, bb.max.x, bb.max.y, 0])
@@ -236,7 +234,6 @@ export function useViewerRoi({
       } catch (e) {
         if (cancelled) return;
         setBackdrop({
-          key: backdropKey,
           bounds: null,
           count: 0,
           error: errorMessage(e),
