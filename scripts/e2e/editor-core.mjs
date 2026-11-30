@@ -4198,14 +4198,22 @@ async function suiteMeasure(cdp, report) {
              nodes: window.__lyflow.stores.graph.getState().doc.nodes.length,
              max: !!document.querySelector('.app__body.is-viewer-max') };
   `);
-  // 上一步刚拖过：等阻尼停下、转心读数稳定了再当基准
-  let beforeMax = await layoutNow();
-  for (let i = 0; i < 20; i += 1) {
-    await sleep(150);
-    const again = await layoutNow();
-    if (again.target === beforeMax.target) break;
-    beforeMax = again;
-  }
+  // 上一步刚拖过：等阻尼停下再当基准。按渲染帧数等，不按时间 —— 窗口被挡住时帧会被节流，隔一段时间读两次相同不代表停了
+  await settle(
+    cdp,
+    `(async () => {
+    const c = document.querySelector('[data-testid="viewer3d-canvas"] canvas');
+    const t0 = c?.dataset.target;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (c?.dataset.target !== t0) return false;
+    }
+    return t0 !== undefined;
+  })()`,
+    '转心连续 20 帧不动（阻尼停下）',
+    15_000,
+  );
+  const beforeMax = await layoutNow();
   await clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-maximize"]'));
   await cdp.waitFor(`!!document.querySelector('.app__body.is-viewer-max')`, {
     timeoutMs: 3000,
