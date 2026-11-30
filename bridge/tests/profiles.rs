@@ -8,7 +8,6 @@ unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
 #[test]
 fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_losing_slots() {
     let core = core_ffi::core().unwrap();
-    assert!(core.supports_profiles());
     let mut input = RunProfileInput {
         node_id: "p".into(), port: "out".into(),
         xyz: vec![0.0, 0.0, 1.0, f32::NAN, f32::NAN, f32::NAN, 3.0, 0.0, 4.0],

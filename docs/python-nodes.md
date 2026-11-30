@@ -75,7 +75,7 @@ lyflow run ./example.lyflow.json --outputs --summary
 
 ## 嵌入宿主
 
-C ABI 新增可选导出 `lyflow_configure_python(config_json)`、`lyflow_python_status()`、`lyflow_refresh_python()`；返回 JSON 字符串，由 `lyflow_string_free` 释放。配置和刷新需在没有活动运行时调用；状态查询不启动 worker。C++ `Core` 的 `configurePython/pythonStatus/refreshPython` 和 Rust `Core` 的 `configure_python/python_status/refresh_python` 包装同一能力。旧运行库仍可加载和执行原生图，可先用 C++ `supportsPython()` 或 Rust `supports_python()` 探测支持。
+C ABI 导出 `lyflow_configure_python(config_json)`、`lyflow_python_status()`、`lyflow_refresh_python()`；返回 JSON 字符串，由 `lyflow_string_free` 释放。配置和刷新需在没有活动运行时调用；状态查询不启动 worker。C++ `Core` 的 `configurePython/pythonStatus/refreshPython` 和 Rust `Core` 的 `configure_python/python_status/refresh_python` 包装同一能力。Rust 客户端加载时要求这三个导出齐全，不再单独探测。
 
 Rust/Tauri `HostConfig.python: Some(PythonRuntimeConfig { ... })` 覆盖共享设置，并让界面只读；None 使用共享配置。三个 IPC 命令是 `get_python_settings`、`set_python_settings`、`refresh_python_nodes`。Transport 对应方法均为可选能力，旧宿主或静态传输显示不支持。
 

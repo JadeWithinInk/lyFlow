@@ -72,63 +72,53 @@ type EffectiveInputs = unsafe extern "C" fn(
 ) -> *mut c_char;
 
 pub(crate) struct Functions {
-    capture: Option<Capture>,
-    load: Option<Load>,
-    save: Option<Save>,
-    load_ex: Option<LoadEx>,
-    save_ex: Option<SaveEx>,
-    push_ex: Option<PushEx>,
-    metadata: Option<Metadata>,
-    run_id: Option<RunId>,
-    free: Option<Free>,
-    pub(crate) run_start: Option<Start>,
-    create: Option<Create>,
-    push: Option<Push>,
-    front: Option<Front>,
-    reset: Option<SessionJson>,
-    info: Option<SessionJson>,
-    session_free: Option<SessionFree>,
-    capabilities: Option<FnJson>,
-    bindings: Option<Bindings>,
-    effective_inputs: Option<EffectiveInputs>,
+    capture: Capture,
+    load: Load,
+    save: Save,
+    load_ex: LoadEx,
+    save_ex: SaveEx,
+    push_ex: PushEx,
+    metadata: Metadata,
+    run_id: RunId,
+    free: Free,
+    pub(crate) run_start: Start,
+    create: Create,
+    push: Push,
+    front: Front,
+    reset: SessionJson,
+    info: SessionJson,
+    session_free: SessionFree,
+    capabilities: FnJson,
+    bindings: Bindings,
+    effective_inputs: EffectiveInputs,
 }
 
 impl Functions {
-    pub(crate) fn load(lib: &Library) -> Self {
-        unsafe fn optional<T: Copy>(lib: &Library, name: &[u8]) -> Option<T> {
-            lib.get::<T>(name).ok().map(|s| *s)
-        }
+    pub(crate) fn load(lib: &Library) -> Result<Self, CoreError> {
+        // SAFETY: 每个字段的函数指针类型与 c_api.h 中同名导出的签名一致。
         unsafe {
-            Self {
-                capture: optional(lib, b"lyflow_frame_capture\0"),
-                load: optional(lib, b"lyflow_frame_load\0"),
-                save: optional(lib, b"lyflow_frame_save\0"),
-                load_ex: optional(lib, b"lyflow_frame_load_ex\0"),
-                save_ex: optional(lib, b"lyflow_frame_save_ex\0"),
-                push_ex: optional(lib, b"lyflow_session_push_ex\0"),
-                metadata: optional(lib, b"lyflow_frame_metadata\0"),
-                run_id: optional(lib, b"lyflow_frame_run_id\0"),
-                free: optional(lib, b"lyflow_frame_free\0"),
-                run_start: optional(lib, b"lyflow_run_start_frame\0"),
-                create: optional(lib, b"lyflow_session_create\0"),
-                push: optional(lib, b"lyflow_session_push\0"),
-                front: optional(lib, b"lyflow_session_front\0"),
-                reset: optional(lib, b"lyflow_session_reset\0"),
-                info: optional(lib, b"lyflow_session_info\0"),
-                session_free: optional(lib, b"lyflow_session_free\0"),
-                capabilities: optional(lib, b"lyflow_runtime_capabilities\0"),
-                bindings: optional(lib, b"lyflow_run_bindings\0"),
-                effective_inputs: optional(lib, b"lyflow_effective_params_inputs\0"),
-            }
+            Ok(Self {
+                capture: symbol(lib, "lyflow_frame_capture")?,
+                load: symbol(lib, "lyflow_frame_load")?,
+                save: symbol(lib, "lyflow_frame_save")?,
+                load_ex: symbol(lib, "lyflow_frame_load_ex")?,
+                save_ex: symbol(lib, "lyflow_frame_save_ex")?,
+                push_ex: symbol(lib, "lyflow_session_push_ex")?,
+                metadata: symbol(lib, "lyflow_frame_metadata")?,
+                run_id: symbol(lib, "lyflow_frame_run_id")?,
+                free: symbol(lib, "lyflow_frame_free")?,
+                run_start: symbol(lib, "lyflow_run_start_frame")?,
+                create: symbol(lib, "lyflow_session_create")?,
+                push: symbol(lib, "lyflow_session_push")?,
+                front: symbol(lib, "lyflow_session_front")?,
+                reset: symbol(lib, "lyflow_session_reset")?,
+                info: symbol(lib, "lyflow_session_info")?,
+                session_free: symbol(lib, "lyflow_session_free")?,
+                capabilities: symbol(lib, "lyflow_runtime_capabilities")?,
+                bindings: symbol(lib, "lyflow_run_bindings")?,
+                effective_inputs: symbol(lib, "lyflow_effective_params_inputs")?,
+            })
         }
-    }
-    fn frame_lifetime(&self) -> Result<(RunId, Free), CoreError> {
-        Ok((
-            self.run_id
-                .ok_or(CoreError::MissingSymbol("lyflow_frame_run_id"))?,
-            self.free
-                .ok_or(CoreError::MissingSymbol("lyflow_frame_free"))?,
-        ))
     }
 }
 
@@ -207,19 +197,11 @@ impl Frame {
             .output_profile(self.run_id(), node, port, offset, count)
     }
     pub fn metadata(&self) -> Result<String, CoreError> {
-        let call = self
-            .core()
-            .frames
-            .metadata
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_metadata"))?;
+        let call = self.core().frames.metadata;
         unsafe { self.core().take_owned(call(self.raw())) }
     }
     pub fn save(&self, path: &Path, overwrite: bool) -> Result<(), CoreError> {
-        let call = self
-            .core()
-            .frames
-            .save
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_save"))?;
+        let call = self.core().frames.save;
         let path = path
             .to_str()
             .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?;
@@ -235,11 +217,7 @@ impl Frame {
         overwrite: bool,
         check: CancelCheck<'_>,
     ) -> Result<(), CoreError> {
-        let call = self
-            .core()
-            .frames
-            .save_ex
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_save_ex"))?;
+        let call = self.core().frames.save_ex;
         let path = CString::new(
             path.to_str()
                 .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
@@ -285,12 +263,7 @@ impl Session {
                 "frame belongs to a different Core".into(),
             ));
         }
-        let call = self
-            .inner
-            .core
-            .frames
-            .push_ex
-            .ok_or(CoreError::MissingSymbol("lyflow_session_push_ex"))?;
+        let call = self.inner.core.frames.push_ex;
         unsafe {
             self.inner.core.take_owned(call(
                 self.inner.raw.as_ptr(),
@@ -307,12 +280,7 @@ impl Session {
                 "frame belongs to a different Core".into(),
             ));
         }
-        let call = self
-            .inner
-            .core
-            .frames
-            .push
-            .ok_or(CoreError::MissingSymbol("lyflow_session_push"))?;
+        let call = self.inner.core.frames.push;
         unsafe {
             self.inner
                 .core
@@ -321,11 +289,8 @@ impl Session {
     }
     pub fn front(&self, remove: bool) -> Result<Option<Frame>, CoreError> {
         let core = &self.inner.core;
-        let call = core
-            .frames
-            .front
-            .ok_or(CoreError::MissingSymbol("lyflow_session_front"))?;
-        let (id, free) = core.frames.frame_lifetime()?;
+        let call = core.frames.front;
+        let (id, free) = (core.frames.run_id, core.frames.free);
         let mut raw = std::ptr::null_mut();
         unsafe {
             core.frame_status(call(self.inner.raw.as_ptr(), i32::from(remove), &mut raw))?;
@@ -337,21 +302,11 @@ impl Session {
         }
     }
     pub fn reset(&self) -> Result<(), CoreError> {
-        let call = self
-            .inner
-            .core
-            .frames
-            .reset
-            .ok_or(CoreError::MissingSymbol("lyflow_session_reset"))?;
+        let call = self.inner.core.frames.reset;
         unsafe { self.inner.core.frame_status(call(self.inner.raw.as_ptr())) }
     }
     pub fn info(&self) -> Result<String, CoreError> {
-        let call = self
-            .inner
-            .core
-            .frames
-            .info
-            .ok_or(CoreError::MissingSymbol("lyflow_session_info"))?;
+        let call = self.inner.core.frames.info;
         unsafe { self.inner.core.take_owned(call(self.inner.raw.as_ptr())) }
     }
 }
@@ -365,10 +320,7 @@ impl Core {
         inputs: &[RunInput],
         images: &[RunImageInput],
     ) -> Result<String, CoreError> {
-        let call = self
-            .frames
-            .effective_inputs
-            .ok_or(CoreError::MissingSymbol("lyflow_effective_params_inputs"))?;
+        let call = self.frames.effective_inputs;
         let graph = CString::new(graph_json)?;
         let base = CString::new(base_dir)?;
         let params = params_json.map(CString::new).transpose()?;
@@ -394,17 +346,11 @@ impl Core {
         }
     }
     pub fn runtime_capabilities(&self) -> Result<String, CoreError> {
-        let call = self
-            .frames
-            .capabilities
-            .ok_or(CoreError::MissingSymbol("lyflow_runtime_capabilities"))?;
+        let call = self.frames.capabilities;
         unsafe { self.take_owned(call()) }
     }
     pub fn run_bindings(&self, run_id: &str) -> Result<String, CoreError> {
-        let call = self
-            .frames
-            .bindings
-            .ok_or(CoreError::MissingSymbol("lyflow_run_bindings"))?;
+        let call = self.frames.bindings;
         let id = CString::new(run_id)?;
         unsafe { self.take_owned(call(id.as_ptr())) }
     }
@@ -414,11 +360,8 @@ impl Core {
         metadata_json: &str,
         options_json: &str,
     ) -> Result<Frame, CoreError> {
-        let call = self
-            .frames
-            .capture
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_capture"))?;
-        let (id, free) = self.frames.frame_lifetime()?;
+        let call = self.frames.capture;
+        let (id, free) = (self.frames.run_id, self.frames.free);
         let (run, metadata, options) = (
             CString::new(run_id)?,
             CString::new(metadata_json)?,
@@ -436,11 +379,8 @@ impl Core {
         }
     }
     pub fn load_frame(self: &Arc<Self>, path: &Path, max_bytes: u64) -> Result<Frame, CoreError> {
-        let call = self
-            .frames
-            .load
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_load"))?;
-        let (id, free) = self.frames.frame_lifetime()?;
+        let call = self.frames.load;
+        let (id, free) = (self.frames.run_id, self.frames.free);
         let path = CString::new(
             path.to_str()
                 .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
@@ -457,11 +397,8 @@ impl Core {
         max_bytes: u64,
         check: CancelCheck<'_>,
     ) -> Result<Frame, CoreError> {
-        let call = self
-            .frames
-            .load_ex
-            .ok_or(CoreError::MissingSymbol("lyflow_frame_load_ex"))?;
-        let (id, free) = self.frames.frame_lifetime()?;
+        let call = self.frames.load_ex;
+        let (id, free) = (self.frames.run_id, self.frames.free);
         let path = CString::new(
             path.to_str()
                 .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
@@ -479,14 +416,8 @@ impl Core {
         }
     }
     pub fn create_session(self: &Arc<Self>, options_json: &str) -> Result<Session, CoreError> {
-        let call = self
-            .frames
-            .create
-            .ok_or(CoreError::MissingSymbol("lyflow_session_create"))?;
-        let free = self
-            .frames
-            .session_free
-            .ok_or(CoreError::MissingSymbol("lyflow_session_free"))?;
+        let call = self.frames.create;
+        let free = self.frames.session_free;
         let options = CString::new(options_json)?;
         let mut raw = std::ptr::null_mut();
         unsafe {

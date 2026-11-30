@@ -43,12 +43,14 @@ interface CoreRunSummary {
   contractViolations: unknown[];
 }
 
-/** 从事件流里把 core 那份 summary 取出来。老 core（ABI < v9）没有它，返回 null。 */
+/** 从事件流里把 core 那份 summary 取出来。还没等到 run_finished（超时或被取消）时返回 null；
+ *  run_finished 不带 summary 说明运行库与契约不符，直接报错。 */
 export function coreSummary(events: ExecutionEvent[]): CoreRunSummary | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i]?.kind !== 'run_finished') continue;
     const s = events[i]?.['summary'];
-    return s && typeof s === 'object' ? (s as CoreRunSummary) : null;
+    if (s && typeof s === 'object') return s as CoreRunSummary;
+    throw new Error('core 的 run_finished 事件缺少 run summary');
   }
   return null;
 }

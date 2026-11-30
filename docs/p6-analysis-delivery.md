@@ -44,7 +44,7 @@
 
 发布线格式为 magic `LYFPUB1\0`、u32LE header长度、u64LE payload长度、UTF-8 JSON header、原样 `.lyframe` 字节。header 上限2MiB、ACK上限64KiB、默认归档上限1GiB，可调至2GiB。header 类型 `lyflow.Publish.v1`，包含 topic、frameId、metadata、payloadFormat、十进制 payloadBytes、payloadSha256。ACK 为单行 `lyflow.PublishAck.v1`，schemaVersion=1，frameId与 session 的 id/epoch/sequence（若有）精确匹配，accepted=true 才算确认。完整发送后断线/超时/取消均为交付未确认，调用方必须自行决定是否再次发布。SHA只证明文件完整性，不是产品身份或认证。
 
-Rust `Frame`/`Session` 持有 `Arc<Core>`，保留动态库及原生所有权。新 C ABI 只按需绑定，旧1.3补丁仍可加载；缺少能力时调用返回 MissingSymbol。Frame的只读viewId可用既有 Cloud/Image/Tensor/Indices/Record getter，回放不将大数组塞进 JSON。索引8MiB、单次最多10000帧、每次I/O检查取消；Windows Ctrl+C 同时覆盖执行与两次运行间的等待/发布。
+Rust `Frame`/`Session` 持有 `Arc<Core>`，保留动态库及原生所有权。Rust 客户端加载时绑定全部 C ABI 导出，缺任何一个都报 MissingSymbol 并拒绝加载。Frame的只读viewId可用既有 Cloud/Image/Tensor/Indices/Record getter，回放不将大数组塞进 JSON。索引8MiB、单次最多10000帧、每次I/O检查取消；Windows Ctrl+C 同时覆盖执行与两次运行间的等待/发布。
 
 C++17 对应 `lyflow::Frame` / `lyflow::FrameSession`，通过 `Client::captureFrame/loadFrame/createSession/startRunWithFrame/runWithFrame` 使用；独立头 `lyflow/frames.hpp` 随SDK交付，所有帧、会话和原生视图持有共享动态库租约，晚于 Client 析构仍可读取。新接口与输入感知 `effectiveParams` 按需找符号；带取消回调的 load/save/push 使用 `_ex` 入口，在原生大数组分块读写及会话提交前检查，回调异常按取消处理。
 

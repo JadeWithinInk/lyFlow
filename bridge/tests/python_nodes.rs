@@ -12,7 +12,6 @@ fn python_cli_and_embedded_execute_identical_graph_and_refresh_without_touching_
     let root = std::env::temp_dir().join(format!("lyflow-python-client-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let core = core_ffi::core().unwrap();
-    assert!(core.supports_python());
     let executable = std::env::var("LYFLOW_TEST_PYTHON").unwrap_or_else(|_| "python".into());
     let signature_file = root.join("signature.py");
     std::fs::write(&signature_file, r#"import hashlib
