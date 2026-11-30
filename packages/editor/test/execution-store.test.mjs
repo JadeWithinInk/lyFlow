@@ -26,10 +26,12 @@ import { useManifestStore } from '../src/store/manifest.ts';
 import {
   aggregatedNodes,
   cancelCurrentRun,
+  executionBusy,
   onNodeTransition,
   restartRun,
   runControlsOf,
   startRun,
+  subscribeExecutionEvents,
   useExecutionStore,
 } from '../src/store/execution.ts';
 import { useUiStore } from '../src/store/ui.ts';
@@ -804,4 +806,47 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
     });
     useExecutionStore.getState().reset();
   }
+});
+
+// 放在最后：执行事件订阅是进程级单例，订上之后每次 setTransport 都会清空运行状态。
+test('运行中换传输：旧后端的运行作废、回到空闲，取消不把旧 runId 发给新后端，迟到的发起回复不落地', async () => {
+  const cancels = [];
+  let answer;
+  const host = (name) => ({
+    kind: 'fake',
+    async onExecutionEvent() {
+      return () => {};
+    },
+    async runGraph() {
+      return name === 'late' ? new Promise((resolve) => (answer = resolve)) : `${name}-R1`;
+    },
+    async cancelRun(id) {
+      cancels.push(`${name}:${id}`);
+    },
+  });
+  useExecutionStore.getState().reset();
+  useGraphStore.setState({ doc: sgDoc });
+  useManifestStore.setState({ operatorsById: sgOps });
+  setTransport(host('a'));
+  await subscribeExecutionEvents();
+
+  await startRun(sgDoc, null, {});
+  assert.equal(useExecutionStore.getState().runStatus, 'running');
+  setTransport(host('b'));
+  let s = useExecutionStore.getState();
+  assert.deepEqual([s.runStatus, s.runId, executionBusy()], ['idle', null, false]);
+  await cancelCurrentRun();
+  assert.deepEqual(cancels, [], '没有在跑的运行：什么都不发');
+
+  setTransport(host('late'));
+  const pending = startRun(sgDoc, null, {});
+  setTransport(host('c'));
+  answer('late-R1');
+  await pending;
+  s = useExecutionStore.getState();
+  assert.deepEqual(
+    [s.runStatus, s.runId],
+    ['idle', null],
+    '换传输前发起、换传输后才回来的运行不落地',
+  );
 });
