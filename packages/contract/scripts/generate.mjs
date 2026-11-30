@@ -5,6 +5,7 @@
 // - 对象：additionalProperties 为 true 时加 `[k: string]: unknown`，为 schema 时生成索引签名；
 //   没写或为 false 时，有 properties 就是封闭对象，没有 properties 就是 `{ [k: string]: unknown }`。
 // - allOf 中的 $ref 生成交叉类型；required 里列出、却只在被引用一方声明的字段用 Required<Pick<…>> 收紧。
+// - dependentRequired 里互相依赖的一组可选字段生成「全在或全不在」的联合。
 // - oneOf / anyOf 的分支带类型信息时生成联合，每个分支并入父对象的字段；只有 required 的分支
 //   （二选一之类的约束）以及 if / then、propertyNames、minItems 等只约束取值的关键字不进类型。
 // - 没有任何类型关键字的 schema 是 unknown。
@@ -15,7 +16,7 @@ import prettier from 'prettier';
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const schemaDir = resolve(packageDir, '../../schema');
-const TARGETS = ['graph-doc', 'operator-manifest', 'execution-event'];
+const TARGETS = ['graph-doc', 'operator-manifest', 'snippet', 'execution-event'];
 
 const docs = new Map();
 for (const file of (await readdir(schemaDir)).sort()) {
@@ -219,6 +220,25 @@ class Module {
     return `${wrap(this.type(schema.items, doc))}[]`;
   }
 
+  // dependentRequired 里互相依赖的一组可选字段：要么全在，要么全不在。
+  together(schema, doc) {
+    const deps = schema.dependentRequired ?? {};
+    const groups = [];
+    const seen = new Set();
+    for (const [name, others] of Object.entries(deps)) {
+      if (seen.has(name)) continue;
+      const group = [name, ...others];
+      for (const n of group) {
+        const back = new Set([n, ...(deps[n] ?? [])]);
+        if (group.some((m) => !back.has(m)) || (schema.required ?? []).includes(n))
+          throw new Error(`${doc.file}: dependentRequired 只支持互相依赖的一组可选字段`);
+        seen.add(n);
+      }
+      groups.push(group);
+    }
+    return groups;
+  }
+
   // 返回 { bases: [类型文本], body: 对象字面量或 null }
   objectParts(schema, doc, indent) {
     const bases = [];
@@ -234,9 +254,19 @@ class Module {
         inherited.set(name, bases.at(-1));
     }
     const required = new Set(schema.required ?? []);
+    const grouped = new Set();
+    for (const group of this.together(schema, doc)) {
+      const present = group.map((n) => {
+        const prop = schema.properties[n];
+        return `${comment(prop.description, indent)}${indent}${key(n)}: ${this.type(prop, doc)};`;
+      });
+      const absent = group.map((n) => `${indent}${key(n)}?: never;`);
+      bases.push(`({\n${present.join('\n')}\n} | {\n${absent.join('\n')}\n})`);
+      for (const n of group) grouped.add(n);
+    }
     const lines = [];
     for (const [name, prop] of Object.entries(schema.properties ?? {})) {
-      if (inherited.has(name) && !typed(prop)) continue;
+      if (grouped.has(name) || (inherited.has(name) && !typed(prop))) continue;
       const optional = required.has(name) ? '' : '?';
       lines.push(
         `${comment(prop.description, indent)}${indent}${key(name)}${optional}: ${this.type(prop, doc)};`,

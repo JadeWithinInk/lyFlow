@@ -99,14 +99,14 @@
           "items": {
             "type": "string"
           },
-          "description": "单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组；老 core 不带这个字段。mode 仍是 full —— 预览与它不组合。"
+          "description": "单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组。mode 仍是 full —— 预览与它不组合。"
         },
         "force": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存；老 core 不带这个字段。"
+          "description": "强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存。"
         },
         "nodes": {
           "type": "array",
@@ -152,7 +152,9 @@
         }
       },
       "required": [
-        "kind"
+        "kind",
+        "isolate",
+        "force"
       ]
     },
     {
@@ -255,6 +257,8 @@
             "type": "object",
             "required": [
               "nodeId",
+              "severity",
+              "phase",
               "code",
               "message"
             ],
@@ -302,7 +306,15 @@
       "required": [
         "kind",
         "status"
-      ]
+      ],
+      "dependentRequired": {
+        "attached": [
+          "attachedStale"
+        ],
+        "attachedStale": [
+          "attached"
+        ]
+      }
     },
     {
       "title": "LogEvent",
@@ -488,8 +500,17 @@
               },
               "port": {
                 "type": "string"
+              },
+              "choice": {
+                "type": "string",
+                "description": "FallbackChoice 选中的那一路。"
+              },
+              "reason": {
+                "type": "string",
+                "description": "选这一路的原因，空串表示没写。"
               }
-            }
+            },
+            "additionalProperties": true
           }
         },
         "contractViolations": {
@@ -616,7 +637,10 @@
             }
           }
         }
-      }
+      },
+      "required": [
+        "outputsAvailable"
+      ]
     },
     "error": {
       "title": "Diagnostic",
@@ -654,14 +678,253 @@
     "outputValue": {
       "title": "OutputValue",
       "type": "object",
-      "description": "非点云输出的可读值（几何参数、Measurement 数值）。点云与 Indices 走二进制通道，没有这个字段。带 kind 字段，等于端口类型名（Bundle 是 \"Bundle\"，另带 bundleKind 与 fields：每个字段的 name / type / elementCount / value?）。",
+      "description": "非点云输出的可读值（core 的 Data::valueJson）：kind 等于端口类型名，其余字段随类型而定，下面列出各类型会写的字段。坐标一律是米，图像算子产出的 2D 几何是像素（unit = px）。点云与 Indices 走二进制通道，没有这个对象。",
       "required": [
         "kind"
       ],
       "properties": {
         "kind": {
+          "type": "string",
+          "description": "端口类型名；Bundle 端口是 Bundle<kind>。"
+        },
+        "min": {
+          "$ref": "#/$defs/statValue",
+          "description": "Box2D 的一角 [x, y]；Tensor 的最小值；Image 的逐通道最小值。"
+        },
+        "max": {
+          "$ref": "#/$defs/statValue",
+          "description": "Box2D 的另一角 [x, y]；Tensor 的最大值；Image 的逐通道最大值。"
+        },
+        "mean": {
+          "$ref": "#/$defs/statValue",
+          "description": "Tensor 的均值；Image 的逐通道均值。"
+        },
+        "point": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Line2D 过的一点。"
+        },
+        "dir": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Line2D 的单位方向。"
+        },
+        "hasSegment": {
+          "type": "boolean",
+          "description": "Line2D 是线段（带 start / end）还是无限长直线。"
+        },
+        "start": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "end": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "center": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Circle2D 的圆心。"
+        },
+        "radius": {
+          "type": "number"
+        },
+        "p": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Point2D 的坐标。"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Measurement 的数值；null 表示没测出来（非有限值）。"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "unit": {
+          "type": "string",
+          "description": "Measurement 的单位；2D 几何上只有 px 一种写法，缺省是米。"
+        },
+        "message": {
           "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Measurement 的判定：ok、margin、fail、high、low 等，空串表示没判定。"
+        },
+        "nominal": {
+          "type": "number"
+        },
+        "upper": {
+          "type": "number"
+        },
+        "lower": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string",
+          "description": "Record 的类型字串。"
+        },
+        "data": {
+          "type": "object",
+          "description": "Record 的内容。"
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Plane 的法向。"
+        },
+        "d": {
+          "type": "number",
+          "description": "Plane 方程的常数项。"
+        },
+        "m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Transform 的 4×4 矩阵，行主序。"
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "Tensor 的形状。"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Tensor 的元素数；Profile 的采样槽数。"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "channels": {
+          "type": "integer"
+        },
+        "depth": {
+          "enum": [
+            "u8",
+            "u16",
+            "f32"
+          ],
+          "description": "Image 每通道的位深。"
+        },
+        "scale": {
+          "type": "number",
+          "description": "预览时源头缩小过的图（ADR-0028）：一个像素对应原图 scale × scale 个像素，只在大于 1 时出现。"
+        },
+        "descriptor": {
+          "type": "object",
+          "description": "Profile 的几何描述，结构见 @lyflow/visualization 的 ProfileDescriptor。"
+        },
+        "validCount": {
+          "type": "integer",
+          "description": "Profile 的有效采样数。"
+        },
+        "fields": {
+          "type": "array",
+          "description": "Bundle 的字段，按声明顺序（Bundle 值另带 bundleKind）。",
+          "items": {
+            "title": "BundleFieldValue",
+            "type": "object",
+            "required": [
+              "name",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "elementCount": {
+                "type": "integer"
+              },
+              "value": {
+                "$ref": "#/$defs/outputValue"
+              }
+            }
+          }
         }
+      }
+    },
+    "statValue": {
+      "title": "StatValue",
+      "description": "Box2D 的两角是 [x, y]，Tensor 的统计量是一个数，Image 的统计量逐通道（非有限值写成 null）。",
+      "type": [
+        "array",
+        "number",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
       }
     }
   }

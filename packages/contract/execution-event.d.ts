@@ -88,7 +88,7 @@ export interface NodeStats {
   /**
    * 该节点的输出此刻可取。done / cached / bypassed / provided 为 true；skipped 且 reason=not_demanded 为 false。消费方应认它而不是认 state==done。
    */
-  outputsAvailable?: boolean;
+  outputsAvailable: boolean;
   /**
    * state=skipped 的机器可读原因。目前只有 not_demanded：这个节点只被惰性端口依赖，而那条端口没被 demand（ADR-0016）。前端把它画成半透明。
    */
@@ -111,11 +111,126 @@ export interface Diagnostic {
 }
 
 /**
- * 非点云输出的可读值（几何参数、Measurement 数值）。点云与 Indices 走二进制通道，没有这个字段。带 kind 字段，等于端口类型名（Bundle 是 "Bundle"，另带 bundleKind 与 fields：每个字段的 name / type / elementCount / value?）。
+ * 非点云输出的可读值（core 的 Data::valueJson）：kind 等于端口类型名，其余字段随类型而定，下面列出各类型会写的字段。坐标一律是米，图像算子产出的 2D 几何是像素（unit = px）。点云与 Indices 走二进制通道，没有这个对象。
  */
 export interface OutputValue {
+  /**
+   * 端口类型名；Bundle 端口是 Bundle<kind>。
+   */
   kind: string;
+  /**
+   * Box2D 的一角 [x, y]；Tensor 的最小值；Image 的逐通道最小值。
+   */
+  min?: StatValue;
+  /**
+   * Box2D 的另一角 [x, y]；Tensor 的最大值；Image 的逐通道最大值。
+   */
+  max?: StatValue;
+  /**
+   * Tensor 的均值；Image 的逐通道均值。
+   */
+  mean?: StatValue;
+  /**
+   * Line2D 过的一点。
+   */
+  point?: [number, number];
+  /**
+   * Line2D 的单位方向。
+   */
+  dir?: [number, number];
+  /**
+   * Line2D 是线段（带 start / end）还是无限长直线。
+   */
+  hasSegment?: boolean;
+  start?: [number, number];
+  end?: [number, number];
+  /**
+   * Circle2D 的圆心。
+   */
+  center?: [number, number];
+  radius?: number;
+  /**
+   * Point2D 的坐标。
+   */
+  p?: [number, number];
+  /**
+   * Measurement 的数值；null 表示没测出来（非有限值）。
+   */
+  value?: number | null;
+  ok?: boolean;
+  /**
+   * Measurement 的单位；2D 几何上只有 px 一种写法，缺省是米。
+   */
+  unit?: string;
+  message?: string;
+  /**
+   * Measurement 的判定：ok、margin、fail、high、low 等，空串表示没判定。
+   */
+  verdict?: string;
+  nominal?: number;
+  upper?: number;
+  lower?: number;
+  /**
+   * Record 的类型字串。
+   */
+  type?: string;
+  /**
+   * Record 的内容。
+   */
+  data?: {
+    [k: string]: unknown;
+  };
+  /**
+   * Plane 的法向。
+   */
+  normal?: number[];
+  /**
+   * Plane 方程的常数项。
+   */
+  d?: number;
+  /**
+   * Transform 的 4×4 矩阵，行主序。
+   */
+  m?: number[];
+  /**
+   * Tensor 的形状。
+   */
+  shape?: number[];
+  /**
+   * Tensor 的元素数；Profile 的采样槽数。
+   */
+  count?: number;
+  width?: number;
+  height?: number;
+  channels?: number;
+  /**
+   * Image 每通道的位深。
+   */
+  depth?: 'u8' | 'u16' | 'f32';
+  /**
+   * 预览时源头缩小过的图（ADR-0028）：一个像素对应原图 scale × scale 个像素，只在大于 1 时出现。
+   */
+  scale?: number;
+  /**
+   * Profile 的几何描述，结构见 @lyflow/visualization 的 ProfileDescriptor。
+   */
+  descriptor?: {
+    [k: string]: unknown;
+  };
+  /**
+   * Profile 的有效采样数。
+   */
+  validCount?: number;
+  /**
+   * Bundle 的字段，按声明顺序（Bundle 值另带 bundleKind）。
+   */
+  fields?: BundleFieldValue[];
 }
+
+/**
+ * Box2D 的两角是 [x, y]，Tensor 的统计量是一个数，Image 的统计量逐通道（非有限值写成 null）。
+ */
+export type StatValue = (number | null)[] | number | null;
 
 export interface PlanExtendedEvent {
   schemaVersion: 1;
@@ -169,13 +284,13 @@ export interface RunStartedEvent {
    */
   targets?: string[];
   /**
-   * 单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组；老 core 不带这个字段。mode 仍是 full —— 预览与它不组合。
+   * 单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组。mode 仍是 full —— 预览与它不组合。
    */
-  isolate?: string[];
+  isolate: string[];
   /**
-   * 强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存；老 core 不带这个字段。
+   * 强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存。
    */
-  force?: string[];
+  force: string[];
   /**
    * 编译结果，与 plan 同序。M3 的精确 stale 标记与「将重算 N 个节点」提示靠它。只惰性可达的节点不在这里，被 demand 时经 plan_extended 追加（ADR-0016）。
    */
@@ -257,7 +372,22 @@ export interface NodeProgressEvent {
   message?: string;
 }
 
-export interface RunFinishedEvent {
+export type RunFinishedEvent = (
+  | {
+      /**
+       * 只在带 targets 的运行（运行到此、智能运行、isolate；run_started.targets 非空）时出现（node-run R7，修订一 V2）：这次没有执行、也没有任何事件，但结果仓里有它们当前 cacheKey 的结果、已挂进这次运行的节点（下游、兄弟支路；开跑前就失败时是整张图里有结果的那些）。它们的输出可以按这次的 runId 取。不在这里、这次也没有收场事件的节点，按这次的 runId 取不到输出。
+       */
+      attached: string[];
+      /**
+       * 与 attached 同时出现（node-run 修订二）：计划外、当前 cacheKey 的结果不在仓里（上游改过了），但宿主还留着上一次顺利完成的正式运行，于是把它们**旧的**结果挂进了这次运行。输出按这次的 runId 取得到，但对不上当前的图 —— 编辑器保持它们的 done 并按精确 stale 画过期虚线框（「过期但还能看」）。与 attached 不相交；不计入 summary。没有上一次运行（CLI、第一次运行）时是空数组。
+       */
+      attachedStale: string[];
+    }
+  | {
+      attached?: never;
+      attachedStale?: never;
+    }
+) & {
   schemaVersion: 1;
   /**
    * 一次运行的 id。前端据此丢弃过期运行的事件。
@@ -277,25 +407,17 @@ export interface RunFinishedEvent {
    */
   diagnostics?: RunDiagnostic[];
   /**
-   * 只在带 targets 的运行（运行到此、智能运行、isolate；run_started.targets 非空）时出现（node-run R7，修订一 V2）：这次没有执行、也没有任何事件，但结果仓里有它们当前 cacheKey 的结果、已挂进这次运行的节点（下游、兄弟支路；开跑前就失败时是整张图里有结果的那些）。它们的输出可以按这次的 runId 取。不在这里、这次也没有收场事件的节点，按这次的 runId 取不到输出。
-   */
-  attached?: string[];
-  /**
-   * 与 attached 同时出现（node-run 修订二）：计划外、当前 cacheKey 的结果不在仓里（上游改过了），但宿主还留着上一次顺利完成的正式运行，于是把它们**旧的**结果挂进了这次运行。输出按这次的 runId 取得到，但对不上当前的图 —— 编辑器保持它们的 done 并按精确 stale 画过期虚线框（「过期但还能看」）。与 attached 不相交；不计入 summary。没有上一次运行（CLI、第一次运行）时是空数组。
-   */
-  attachedStale?: string[];
-  /**
    * 结构化的运行收尾（ADR-0022）。与 lyflow_run_summary(runId) 返回的是同一个对象。宿主的成败判定读 summary.status，不要自己从 node_state 重建。
    */
   summary?: RunSummary;
-}
+};
 
 export type RunStatus = 'ok' | 'error' | 'cancelled';
 
 export interface RunDiagnostic {
   nodeId: string;
-  severity?: 'error' | 'warning';
-  phase?: Phase;
+  severity: 'error' | 'warning';
+  phase: Phase;
   code: string;
   message: string;
 }
@@ -392,6 +514,15 @@ export type OutputState = 'value' | 'inactive' | 'failed';
 export interface SummaryDecision {
   type: string;
   port: string;
+  /**
+   * FallbackChoice 选中的那一路。
+   */
+  choice?: string;
+  /**
+   * 选这一路的原因，空串表示没写。
+   */
+  reason?: string;
+  [k: string]: unknown;
 }
 
 export interface ContractViolation {
@@ -429,3 +560,10 @@ export interface OutputStat {
 }
 
 export type Phase = 'validate' | 'compile' | 'execute';
+
+export interface BundleFieldValue {
+  name: string;
+  type: string;
+  elementCount?: number;
+  value?: OutputValue;
+}
