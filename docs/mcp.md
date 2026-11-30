@@ -159,8 +159,9 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 相对后端工作区根。给了 `baseDir` 就以它为准；没给而 `graphPath` 是相对路径时拿它当基准；
 `graphPath` 是绝对路径又没给 `baseDir` 时，基准是后端的工作区根。
 
-送出去之前 MCP 会查一遍 GraphDoc 的必填字段（`schemaVersion` / `id` / `nodes` / `edges`，
-每个节点的 `id` 与 `op`）。少了当场报，不然桩服务器会把「图连结构都不合法」压成一个空诊断数组。
+送出去之前 MCP 只查 GraphDoc 的顶层必填字段（`schemaVersion` / `id` / `nodes` / `edges`）：
+core 校验会把它们的缺失当默认值放过。节点缺 `id` / `op`、`set` 命中被顶层参数绑定的参数（`param_conflict`）
+等由后端校验报出，MCP 原样转交诊断。
 
 ### `run_graph` 的返回
 

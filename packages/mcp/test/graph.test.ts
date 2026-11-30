@@ -54,12 +54,6 @@ test('applySet：按 <节点>.<参数> 改 doc、别的参数留着；节点 id 
   ];
   for (const [set, error] of bad)
     assert.throws(() => applySet(doc(), set), error, JSON.stringify(set));
-  const bound = doc();
-  bound['params'] = { count: { type: 'int', default: 100, binds: ['gen.pointCount'] } };
-  assert.throws(
-    () => applySet(bound, { 'gen.pointCount': 200 }),
-    /param_conflict.*graphParams.count/,
-  );
 });
 
 test('resolveGraph 不改调用方给的内联图', () => {
@@ -83,21 +77,8 @@ test('graph 与 graphPath 只能给一个，都不给也报错', () => {
   assert.throws(() => resolveGraph({}), /graph/);
 });
 
-test('GraphDoc 的必填字段缺了就当场报，节点缺 id/op 也报', () => {
+test('GraphDoc 顶层必填字段缺了就当场报', () => {
   assert.throws(() => checkStructure({ nodes: [] }, 'graph'), /schemaVersion、id、edges/);
-  assert.throws(
-    () =>
-      checkStructure(
-        {
-          schemaVersion: 1,
-          id: 'g',
-          nodes: [{ id: 'a' } as unknown as GraphDoc['nodes'][0]],
-          edges: [],
-        },
-        'graph',
-      ),
-    /第 0 个节点/,
-  );
   checkStructure(doc(), 'graph');
 });
 

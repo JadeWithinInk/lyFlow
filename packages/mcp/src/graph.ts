@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { GraphDoc } from './types.js';
 
+/** core 校验会把缺失的 schemaVersion / id / nodes / edges 当成默认值放过，必填字段在送出前查。 */
 export function checkStructure(doc: GraphDoc, where: string): void {
   const missing: string[] = [];
   if (typeof doc['schemaVersion'] !== 'number') missing.push('schemaVersion');
@@ -14,11 +15,6 @@ export function checkStructure(doc: GraphDoc, where: string): void {
       `${where} 缺 GraphDoc 的必填字段：${missing.join('、')}（见 lyflow://schema/graph-doc）`,
     );
   }
-  for (const [i, node] of doc.nodes.entries()) {
-    if (!node || typeof node.id !== 'string' || typeof node.op !== 'string') {
-      throw new Error(`${where} 的第 ${i} 个节点缺 id 或 op`);
-    }
-  }
 }
 
 export function readGraphDoc(file: string): GraphDoc {
@@ -28,16 +24,11 @@ export function readGraphDoc(file: string): GraphDoc {
   } catch (e) {
     throw new Error(`读取 ${file} 失败：${e instanceof Error ? e.message : String(e)}`);
   }
-  let doc: unknown;
   try {
-    doc = JSON.parse(text);
+    return JSON.parse(text) as GraphDoc;
   } catch (e) {
     throw new Error(`${file} 不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
   }
-  if (!doc || typeof doc !== 'object' || !Array.isArray((doc as GraphDoc).nodes)) {
-    throw new Error(`${file} 不像 GraphDoc：缺 nodes 数组`);
-  }
-  return doc as GraphDoc;
 }
 
 export function applySet(doc: GraphDoc, set: Record<string, unknown>): GraphDoc {
@@ -50,14 +41,6 @@ export function applySet(doc: GraphDoc, set: Record<string, unknown>): GraphDoc 
     const param = key.slice(dot + 1);
     const node = doc.nodes.find((n) => n.id === nodeId);
     if (!node) throw new Error(`图里没有节点 ${nodeId}`);
-    const definitions = doc['params'] as Record<string, { binds?: unknown }> | undefined;
-    const owner = Object.entries(definitions ?? {}).find(
-      ([, d]) => d && Array.isArray(d.binds) && d.binds.includes(key),
-    );
-    if (owner)
-      throw new Error(
-        `param_conflict: ${key} 由顶层参数 ${owner[0]} 绑定；改用 graphParams.${owner[0]}`,
-      );
     node.params = { ...(node.params ?? {}), [param]: value };
   }
   return doc;
@@ -93,11 +76,7 @@ export function resolveGraph(input: GraphInput): ResolvedGraph {
   }
   let doc: GraphDoc;
   if (hasGraph) {
-    const g = input.graph;
-    if (!g || typeof g !== 'object' || !Array.isArray((g as GraphDoc).nodes)) {
-      throw new Error('graph 不像 GraphDoc：缺 nodes 数组');
-    }
-    doc = JSON.parse(JSON.stringify(g)) as GraphDoc;
+    doc = structuredClone(input.graph) as GraphDoc;
   } else if (input.graphPath) {
     doc = readGraphDoc(input.graphPath);
   } else {

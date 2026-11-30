@@ -911,6 +911,18 @@ test(
         payload(await client.callTool({ name: 'validate_graph', arguments: chosen }))['ok'],
         true,
       );
+      // 绑定参数的冲突由 core 校验报出，MCP 只转交诊断
+      const conflict = payload(
+        await client.callTool({
+          name: 'validate_graph',
+          arguments: { graphPath: graphFile, set: { 'gen.pointCount': 7 } },
+        }),
+      );
+      assert.equal(conflict['ok'], false);
+      assert.ok(
+        (conflict['diagnostics'] as { code?: string }[]).some((d) => d.code === 'param_conflict'),
+        JSON.stringify(conflict),
+      );
       assert.notEqual(
         (await client.callTool({ name: 'plan_graph', arguments: chosen })).isError,
         true,
