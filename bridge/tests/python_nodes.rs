@@ -1,9 +1,6 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunSpec};
 use serde_json::{Value, json};
-use std::ffi::{c_char, c_void};
 use std::process::Command;
-
-unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
 
 #[test]
 fn python_cli_and_embedded_execute_identical_graph_and_refresh_without_touching_native_nodes() {
@@ -45,14 +42,11 @@ def signature(inputs, params, ctx):
                  {"id":"signature-edge","from":{"node":"offset","port":"cloud"},"to":{"node":"signature","port":"cloud"}}],
         "outputs":{"signature":{"node":"signature","port":"signature"}}});
     let graph_json = graph.to_string();
-    let run = unsafe {
-        RunHandle::start(
-            core.clone(),
-            RunSpec::new(&graph_json, "python-parity", root.to_str().unwrap(), &[]),
-            event,
-            Box::new(()),
-        )
-    }
+    let run = RunHandle::start_with(
+        core.clone(),
+        RunSpec::new(&graph_json, "python-parity", root.to_str().unwrap(), &[]),
+        |_| {},
+    )
     .unwrap();
     run.join();
     let original = core

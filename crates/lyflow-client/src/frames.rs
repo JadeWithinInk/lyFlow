@@ -40,8 +40,12 @@ type PushEx = unsafe extern "C" fn(
     *mut c_void,
 ) -> *mut c_char;
 type CancelCheck<'a> = &'a (dyn Fn() -> bool + Sync);
+/// 取消检查的 C 入口：core 在长操作里轮询它，返回非 0 就停下。
+///
+/// # Safety
+/// `user` 是调用方栈上一个 `CancelCheck` 的地址，只在那次调用返回前有效。
 unsafe extern "C" fn cancelled(user: *mut c_void) -> i32 {
-    // SAFETY: user 是调用方栈上 `CancelCheck` 的地址，core 只在那次调用返回前回调。
+    // SAFETY: core 只在发起调用返回前回调，那时 `CancelCheck` 还在调用方栈上。
     let check = unsafe { &*(user as *const CancelCheck<'_>) };
     i32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or(true))
 }
@@ -131,11 +135,13 @@ struct FrameInner {
 }
 impl Drop for FrameInner {
     fn drop(&mut self) {
+        // SAFETY: raw 是 adopt 接手的帧，FrameInner 是它唯一的所有者，这里只释放一次。
         unsafe { (self.free)(self.raw.as_ptr()) }
     }
 }
-// The core owns immutable frame payloads; native view access and reference ownership are synchronized.
+// SAFETY: 帧的载荷在 core 里不可变，取视图与引用计数在 core 侧有同步，可以在任意线程释放。
 unsafe impl Send for FrameInner {}
+// SAFETY: 共享 &FrameInner 只会读取不可变载荷，core 侧的读取是线程安全的。
 unsafe impl Sync for FrameInner {}
 
 /// Immutable results with independent native ownership, including the loaded runtime library.
@@ -144,6 +150,10 @@ pub struct Frame {
     inner: Arc<FrameInner>,
 }
 impl Frame {
+    /// 接手 core 刚交出来的一帧；失败时由这里释放它。
+    ///
+    /// # Safety
+    /// `raw` 为 null，或是同一个 `core` 刚交出、尚未释放的帧；`run_id` / `free` 来自该 core 的符号表。
     unsafe fn adopt(
         core: Arc<Core>,
         raw: *mut FrameOpaque,
@@ -202,14 +212,13 @@ impl Frame {
     }
     pub fn metadata(&self) -> Result<String, CoreError> {
         let call = self.core().frames.metadata;
+        // SAFETY: 帧由 self 持有、尚未释放。
         unsafe { self.core().take_owned(call(self.raw())) }
     }
     pub fn save(&self, path: &Path, overwrite: bool) -> Result<(), CoreError> {
         let call = self.core().frames.save;
-        let path = path
-            .to_str()
-            .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?;
-        let path = CString::new(path)?;
+        let path = archive_path(path)?;
+        // SAFETY: 帧由 self 持有；路径是活到调用返回的 NUL 结尾字符串。
         unsafe {
             self.core()
                 .frame_status(call(self.raw(), path.as_ptr(), i32::from(overwrite)))
@@ -222,10 +231,9 @@ impl Frame {
         check: CancelCheck<'_>,
     ) -> Result<(), CoreError> {
         let call = self.core().frames.save_ex;
-        let path = CString::new(
-            path.to_str()
-                .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
-        )?;
+        let path = archive_path(path)?;
+        // SAFETY: 帧由 self 持有；路径活到调用返回；user 是栈上 check 的地址，与 `cancelled` 配对，
+        // core 只在本次调用返回前回调。
         unsafe {
             self.core().frame_status(call(
                 self.raw(),
@@ -245,11 +253,13 @@ struct SessionInner {
 }
 impl Drop for SessionInner {
     fn drop(&mut self) {
+        // SAFETY: raw 是 create_session 拿到的会话，SessionInner 是它唯一的所有者，这里只释放一次。
         unsafe { (self.free)(self.raw.as_ptr()) }
     }
 }
-// Queue operations and frame retention are synchronized in the native session.
+// SAFETY: 会话的队列操作与帧的持有在 core 侧有同步，可以在任意线程使用和释放。
 unsafe impl Send for SessionInner {}
+// SAFETY: 同上，core 的会话接口可以并发调用。
 unsafe impl Sync for SessionInner {}
 #[derive(Clone)]
 pub struct Session {
@@ -268,6 +278,8 @@ impl Session {
             ));
         }
         let call = self.inner.core.frames.push_ex;
+        // SAFETY: 会话与帧都由调用方持有、属于同一个 core；user 是栈上 check 的地址，与 `cancelled` 配对，
+        // core 只在本次调用返回前回调。
         unsafe {
             self.inner.core.take_owned(call(
                 self.inner.raw.as_ptr(),
@@ -285,6 +297,7 @@ impl Session {
             ));
         }
         let call = self.inner.core.frames.push;
+        // SAFETY: 会话与帧都由调用方持有、属于同一个 core。
         unsafe {
             self.inner
                 .core
@@ -296,6 +309,7 @@ impl Session {
         let call = core.frames.front;
         let (id, free) = (core.frames.run_id, core.frames.free);
         let mut raw = std::ptr::null_mut();
+        // SAFETY: 会话由 self 持有；raw 是出参，core 交出的帧立刻交给 adopt 接手。
         unsafe {
             core.frame_status(call(self.inner.raw.as_ptr(), i32::from(remove), &mut raw))?;
             if raw.is_null() {
@@ -307,10 +321,12 @@ impl Session {
     }
     pub fn reset(&self) -> Result<(), CoreError> {
         let call = self.inner.core.frames.reset;
+        // SAFETY: 会话由 self 持有、尚未释放。
         unsafe { self.inner.core.frame_status(call(self.inner.raw.as_ptr())) }
     }
     pub fn info(&self) -> Result<String, CoreError> {
         let call = self.inner.core.frames.info;
+        // SAFETY: 会话由 self 持有、尚未释放。
         unsafe { self.inner.core.take_owned(call(self.inner.raw.as_ptr())) }
     }
 }
@@ -329,20 +345,25 @@ impl Core {
         let base = CString::new(base_dir)?;
         let params = params_json.map(CString::new).transpose()?;
         let raw = RawInputs::new(inputs, images)?;
+        // SAFETY: 字符串与注入缓冲都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned(call(
                 graph.as_ptr(),
                 base.as_ptr(),
                 params.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
             ))
         }
     }
+    /// 状态字符串：空串是成功，其余是失败原因。
+    ///
+    /// # Safety
+    /// 同 [`Core::take_owned`]。
     unsafe fn frame_status(&self, raw: *mut c_char) -> Result<(), CoreError> {
-        // SAFETY: 调用方保证 raw 是本 core 刚返回、尚未释放的字符串或空指针。
+        // SAFETY: 按本函数的约定。
         let text = unsafe { self.take_owned(raw) }?;
         if text.is_empty() {
             Ok(())
@@ -352,11 +373,13 @@ impl Core {
     }
     pub fn runtime_capabilities(&self) -> Result<String, CoreError> {
         let call = self.frames.capabilities;
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned(call()) }
     }
     pub fn run_bindings(&self, run_id: &str) -> Result<String, CoreError> {
         let call = self.frames.bindings;
         let id = CString::new(run_id)?;
+        // SAFETY: 参数是活到调用返回的 NUL 结尾字符串。
         unsafe { self.take_owned(call(id.as_ptr())) }
     }
     pub fn capture_frame(
@@ -373,6 +396,7 @@ impl Core {
             CString::new(options_json)?,
         );
         let mut raw = std::ptr::null_mut();
+        // SAFETY: 字符串活到调用返回；raw 是出参，core 交出的帧立刻交给 adopt 接手。
         unsafe {
             self.frame_status(call(
                 run.as_ptr(),
@@ -386,11 +410,9 @@ impl Core {
     pub fn load_frame(self: &Arc<Self>, path: &Path, max_bytes: u64) -> Result<Frame, CoreError> {
         let call = self.frames.load;
         let (id, free) = (self.frames.run_id, self.frames.free);
-        let path = CString::new(
-            path.to_str()
-                .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
-        )?;
+        let path = archive_path(path)?;
         let mut raw = std::ptr::null_mut();
+        // SAFETY: 路径活到调用返回；raw 是出参，core 交出的帧立刻交给 adopt 接手。
         unsafe {
             self.frame_status(call(path.as_ptr(), max_bytes, &mut raw))?;
             Frame::adopt(Arc::clone(self), raw, id, free)
@@ -404,11 +426,10 @@ impl Core {
     ) -> Result<Frame, CoreError> {
         let call = self.frames.load_ex;
         let (id, free) = (self.frames.run_id, self.frames.free);
-        let path = CString::new(
-            path.to_str()
-                .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?,
-        )?;
+        let path = archive_path(path)?;
         let mut raw = std::ptr::null_mut();
+        // SAFETY: 路径活到调用返回；user 是栈上 check 的地址，与 `cancelled` 配对，core 只在本次调用返回前回调；
+        // raw 是出参，core 交出的帧立刻交给 adopt 接手。
         unsafe {
             self.frame_status(call(
                 path.as_ptr(),
@@ -425,6 +446,7 @@ impl Core {
         let free = self.frames.session_free;
         let options = CString::new(options_json)?;
         let mut raw = std::ptr::null_mut();
+        // SAFETY: 参数活到调用返回；raw 是出参，成功时下面立刻交给 SessionInner 接手。
         unsafe {
             self.frame_status(call(options.as_ptr(), &mut raw))?;
         }
@@ -436,27 +458,29 @@ impl Core {
             }),
         })
     }
-    /// Start with typed results owned by a frame. The frame remains retained until run disposal.
-    ///
-    /// # Safety
-    /// The callback and user value must satisfy the same contract as [`RunHandle::start`].
-    pub unsafe fn run_with_frame<T>(
+    /// 用帧里持有的结果启动一次运行，帧一直被持有到这次运行释放。`on_event` 同 [`RunHandle::start_with`]。
+    pub fn run_with_frame<F>(
         self: &Arc<Self>,
         spec: RunSpec<'_>,
         frame: &Frame,
         bindings_json: &str,
-        cb: EventCb,
-        user: Box<T>,
-    ) -> Result<RunHandle, CoreError> {
-        // SAFETY: cb 与 user 由调用方按 RunHandle::start 的约定保证。
-        unsafe {
-            RunHandle::start_inner(
-                Arc::clone(self),
-                spec,
-                cb,
-                user,
-                Some((frame, bindings_json)),
-            )
-        }
+        on_event: F,
+    ) -> Result<RunHandle, CoreError>
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
+        RunHandle::start_inner(
+            Arc::clone(self),
+            spec,
+            on_event,
+            Some((frame, bindings_json)),
+        )
     }
+}
+
+fn archive_path(path: &Path) -> Result<CString, CoreError> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| CoreError::Operation("archive path must be UTF-8".into()))?;
+    Ok(CString::new(text)?)
 }

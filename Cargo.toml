@@ -18,6 +18,8 @@ thiserror = "2"
 [workspace.lints.clippy]
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+# 每个 unsafe 块与 unsafe impl 上面写一句 // SAFETY: 说明它为什么成立。
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 codegen-units = 1

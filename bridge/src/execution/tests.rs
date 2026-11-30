@@ -339,16 +339,18 @@ fn the_run_finished_for_a_run_that_never_started_has_the_fields_the_schema_requi
 
 /// 测试侧的事件收集器。不经 Tauri —— 值得测的是 libloading 加载 DLL →
 /// C ABI 启动 run → 工作线程回调 → 事件 JSON → cancel/join/free 这一整条。
-struct Collector {
-    events: Mutex<Vec<serde_json::Value>>,
-}
+/// 返回的事件表在 join 之后才是全的。
+type Events = Arc<Mutex<Vec<serde_json::Value>>>;
 
-unsafe extern "C" fn collect(event_json: *const c_char, user: *mut c_void) {
-    // SAFETY: user 是 RunHandle 持有的 Collector，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
-    let (ctx, text) = unsafe { (&*(user as *const Collector), CStr::from_ptr(event_json)) };
-    let text = text.to_str().expect("事件不是 UTF-8");
-    let value: serde_json::Value = serde_json::from_str(text).expect("事件不是合法 JSON");
-    ctx.events.lock().unwrap().push(value);
+fn start_collecting(core: &Arc<Core>, spec: RunSpec<'_>) -> (RunHandle, Events) {
+    let events = Events::default();
+    let sink = Arc::clone(&events);
+    let handle = RunHandle::start_with(Arc::clone(core), spec, move |text| {
+        let value = serde_json::from_str(text).expect("事件不是合法 JSON");
+        sink.lock().unwrap().push(value);
+    })
+    .expect("启动运行失败");
+    (handle, events)
 }
 
 struct Fixture {
@@ -404,21 +406,16 @@ fn run_spec(
 ) -> Fixture {
     let core = crate::core_ffi::core().expect("加载 core 失败");
     let run_id = ulid::new();
-    let ctx = Box::new(Collector {
-        events: Mutex::new(Vec::new()),
-    });
-    let ptr = &*ctx as *const Collector;
     let graph = doc.to_string();
     let mut spec = RunSpec::new(&graph, &run_id, base_dir, &[]);
     spec.isolate = isolate;
     spec.force = force;
     spec.mode = mode;
-    let handle =
-        unsafe { RunHandle::start(Arc::clone(&core), spec, collect, ctx) }.expect("启动运行失败");
+    let (handle, events) = start_collecting(&core, spec);
     during(&handle);
     handle.join();
     // join 返回后回调保证不再被触发，这时候读收集到的事件才是安全的。
-    let events = unsafe { (*ptr).events.lock().unwrap().clone() };
+    let events = events.lock().unwrap().clone();
     Fixture {
         events,
         run_id,
@@ -757,6 +754,7 @@ fn encode_tensor_frame_matches_the_documented_layout() {
     let core = crate::core_ffi::core().expect("加载 core 失败");
     let shape: Vec<i64> = vec![2, 3, 4];
     let data: Vec<f32> = (0..6).map(|i| i as f32 * 0.25 - 1.0).collect();
+    // SAFETY: shape 与 data 活到本测试结束，比 view 久，期间不改动。
     let view = unsafe { core_ffi::TensorView::borrowed(Arc::clone(&core), 6, 24, &shape, &data) };
 
     assert_eq!(view.rank(), 3);
@@ -787,6 +785,7 @@ fn encode_tensor_frame_matches_the_documented_layout() {
     );
     assert_eq!((32 + 3 * 8) % 4, 0, "数据必须 4 字节对齐");
 
+    // SAFETY: shape 活到本测试结束；空数据不借任何内存。
     let empty = unsafe { core_ffi::TensorView::borrowed(core, 24, 24, &shape, &[]) };
     assert_eq!(empty.count(), 0);
     assert!(empty.data().is_empty());
@@ -801,6 +800,7 @@ fn encode_image_frame_matches_the_documented_layout() {
     let core = crate::core_ffi::core().expect("加载 core 失败");
     // 3x2 RGB u8 的第 1 行（9 字节）：载荷补齐到 12
     let row: Vec<u8> = (0..9).collect();
+    // SAFETY: row 活到本测试结束，比 view 久，期间不改动。
     let view =
         unsafe { core_ffi::ImageView::borrowed(Arc::clone(&core), 3, 2, 3, 1, 1, (6, 4), 1, &row) };
     assert_eq!(view.row_count(), 1);
@@ -819,6 +819,7 @@ fn encode_image_frame_matches_the_documented_layout() {
         "像素必须 4 字节对齐，前端才能零拷贝开 Float32Array"
     );
 
+    // SAFETY: 空像素不借任何内存。
     let empty = unsafe { core_ffi::ImageView::borrowed(core, 3, 2, 3, 1, 0, (3, 2), 9, &[]) };
     assert_eq!(encode_image(&empty).len(), 48, "空切片只有帧头");
 
@@ -1063,16 +1064,12 @@ fn run_to_node_attaches_unplanned_downstream() {
 
     let core = crate::core_ffi::core().expect("加载 core 失败");
     let run_id = ulid::new();
-    let ctx = Box::new(Collector {
-        events: Mutex::new(Vec::new()),
-    });
-    let ptr = &*ctx as *const Collector;
     let graph = doc.to_string();
     let targets = vec!["v".to_string()];
     let spec = RunSpec::new(&graph, &run_id, "", &targets);
-    let handle = unsafe { RunHandle::start(Arc::clone(&core), spec, collect, ctx) }.unwrap();
+    let (handle, events) = start_collecting(&core, spec);
     handle.join();
-    let events = unsafe { (*ptr).events.lock().unwrap().clone() };
+    let events = events.lock().unwrap().clone();
     let finished = events.iter().find(|e| e["kind"] == "run_finished").unwrap();
     assert_eq!(finished["status"], "ok");
     assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
@@ -1100,17 +1097,12 @@ fn graph_param_values_reach_the_core_through_params_json() {
     let run = |params: &str| {
         let core = crate::core_ffi::core().expect("加载 core 失败");
         let run_id = ulid::new();
-        let ctx = Box::new(Collector {
-            events: Mutex::new(Vec::new()),
-        });
-        let ptr = &*ctx as *const Collector;
         let graph = doc.to_string();
         let mut spec = RunSpec::new(&graph, &run_id, "", &[]);
         spec.params_json = Some(params);
-        let handle = unsafe { RunHandle::start(Arc::clone(&core), spec, collect, ctx) }
-            .expect("启动运行失败");
+        let (handle, events) = start_collecting(&core, spec);
         handle.join();
-        let events = unsafe { (*ptr).events.lock().unwrap().clone() };
+        let events = events.lock().unwrap().clone();
         Fixture {
             events,
             run_id,
@@ -1148,15 +1140,11 @@ fn library_rescan_keeps_the_finished_run_readable() {
     let manager = RunManager::new();
     let run_once = || {
         let run_id = ulid::new();
-        let ctx = Box::new(Collector {
-            events: Mutex::new(Vec::new()),
-        });
-        let ptr = &*ctx as *const Collector;
         let graph = two_node_graph(7401).to_string();
         let spec = RunSpec::new(&graph, &run_id, "", &[]);
-        let handle = unsafe { RunHandle::start(Arc::clone(&core), spec, collect, ctx) }.unwrap();
+        let (handle, events) = start_collecting(&core, spec);
         handle.join();
-        let events = unsafe { (*ptr).events.lock().unwrap().clone() };
+        let events = events.lock().unwrap().clone();
         (run_id, handle, events)
     };
 
