@@ -5,21 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from '../src/run.js';
-import type { ExecutionEvent } from '../src/types.js';
-import { assessment, projectValue, valueAt } from '../src/summary.js';
-import { ArtifactStore } from '../src/artifacts.js';
+import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from '../src/run.ts';
+import type { ExecutionEvent } from '../src/types.ts';
+import { assessment, projectValue, valueAt } from '../src/summary.ts';
+import { ArtifactStore } from '../src/artifacts.ts';
 import {
   EvaluationStore,
   expandAxes,
   freezeSplits,
   fileIdentity,
   type Snapshot,
-} from '../src/evaluations.js';
-import { assessCandidate, compareEvaluations, generateCandidates } from '../src/experiments.js';
-import { loadConfig } from '../src/config.js';
-import { digest } from '../src/inspect.js';
-import type { ManifestBundle } from '../src/types.js';
+} from '../src/evaluations.ts';
+import { assessCandidate, compareEvaluations, generateCandidates } from '../src/experiments.ts';
+import { loadConfig } from '../src/config.ts';
+import { digest } from '../src/hash.ts';
+import type { ManifestBundle } from '../src/types.ts';
 
 test('复杂记录分页保留全量分布，artifact 在原文件改变后仍可读取', async () => {
   const value = {

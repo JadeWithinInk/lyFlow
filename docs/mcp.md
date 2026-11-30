@@ -105,7 +105,9 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 
 ## 工具
 
-输出以压紧的 JSON 文本为主，常用工具同时返回 structuredContent；`view_output_image` 返回 PNG 和元信息。Agent 每一次调用都在花上下文，
+成功时返回压紧的 JSON 文本，并带同一份 structuredContent；出图工具另加 PNG。每个工具都声明 `outputSchema`（列出主要字段，允许附加字段）与 `annotations`：
+`run_graph`、`eval`、`perturb`、`patch_graph`、`export_candidate`、`start_tuning`、`cancel_job`、`resume_job` 是写工具，其余只读；
+`eval` / `perturb` 给了 `csv` 会覆写该文件、`patch_graph` 会覆写图文件，所以标为破坏性。Agent 每一次调用都在花上下文，
 点云、逐行结果这些大东西要么变成统计量，要么落盘给路径。
 
 | 工具 | 输入 | 底下是什么 | 返回 |
@@ -159,8 +161,9 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 相对后端工作区根。给了 `baseDir` 就以它为准；没给而 `graphPath` 是相对路径时拿它当基准；
 `graphPath` 是绝对路径又没给 `baseDir` 时，基准是后端的工作区根。
 
-送出去之前 MCP 会查一遍 GraphDoc 的必填字段（`schemaVersion` / `id` / `nodes` / `edges`，
-每个节点的 `id` 与 `op`）。少了当场报，不然桩服务器会把「图连结构都不合法」压成一个空诊断数组。
+送出去之前 MCP 只查 GraphDoc 的顶层必填字段（`schemaVersion` / `id` / `nodes` / `edges`）：
+core 校验会把它们的缺失当默认值放过。节点缺 `id` / `op`、`set` 命中被顶层参数绑定的参数（`param_conflict`）
+等由后端校验报出，MCP 原样转交诊断。
 
 ### `run_graph` 的返回
 
@@ -406,7 +409,8 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有直接同名 MCP 字段；e
 pnpm --filter @lyflow/mcp test
 ```
 
-`node:test`。不需要后端的那些（输入 schema、`set` 应用到 doc、eval/perturb 的 argv 映射、
+`node:test` 直接跑 `test/*.test.ts`（Node ≥ 24 自带类型剥离，不先编译）；源码里的相对 import 写 `.ts`，
+`build` 时由 `tsc` 改写成 `.js`。不需要后端的那些（输入 schema、`set` 应用到 doc、eval/perturb 的 argv 映射、
 点云统计、JSON Lines 解析容错）总是跑；集成冒烟自己起 test-server 与 MCP 子进程，跑
 `list_operators → get_operator → validate_graph → run_graph → get_node_outputs → summarize_output`，
 另一条走配方：`list_recipes → run_graph recipe`（点数与 `lyflow run --recipe --outputs` 相同）→ 失配的配方被拦 → 内联图带 recipe →

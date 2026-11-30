@@ -3,7 +3,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
 
-import { projectValue, type Projection } from './summary.js';
+import { z } from 'zod';
+
+import { hashFile } from './hash.ts';
+import { projectValue, type Projection } from './summary.ts';
 
 export interface ArtifactRef {
   artifactId: string;
@@ -12,6 +15,14 @@ export interface ArtifactRef {
   bytes: number;
   sha256: string;
 }
+
+export const artifactRefSchema = z.object({
+  artifactId: z.string(),
+  path: z.string(),
+  kind: z.enum(['json', 'jsonl']),
+  bytes: z.number(),
+  sha256: z.string(),
+});
 
 export class ArtifactStore {
   readonly dir: string;
@@ -37,18 +48,12 @@ export class ArtifactStore {
       resolved = fs.realpathSync(copy);
     }
     const digest = crypto.createHash('sha256');
-    const fd = fs.openSync(resolved, 'r');
-    const buf = Buffer.alloc(64 * 1024);
-    try {
-      for (let n; (n = fs.readSync(fd, buf)) > 0; ) digest.update(buf.subarray(0, n));
-    } finally {
-      fs.closeSync(fd);
-    }
+    const bytes = hashFile(digest, resolved);
     const ref: ArtifactRef = {
       artifactId: id,
       path: resolved,
       kind,
-      bytes: fs.statSync(resolved).size,
+      bytes,
       sha256: digest.digest('hex'),
     };
     fs.writeFileSync(path.join(this.dir, `${id}.meta.json`), JSON.stringify(ref), { flag: 'wx' });

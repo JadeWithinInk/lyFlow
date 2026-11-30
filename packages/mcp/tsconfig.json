@@ -5,6 +5,11 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
 
     "strict": true,
     "noUnusedLocals": true,
@@ -14,10 +19,7 @@
     "exactOptionalPropertyTypes": true,
 
     "skipLibCheck": true,
-    "declaration": false,
-    "sourceMap": false,
-    "rootDir": "src",
-    "outDir": "dist"
+    "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

@@ -1,7 +1,7 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import type { LyFlowHttp } from './http.js';
-import { findRepoRoot, listPacks, readRepoFile } from './repo.js';
+import type { LyFlowHttp } from './http.ts';
+import { findRepoRoot, listPacks, readRepoFile } from './repo.ts';
 
 interface FileResource {
   uri: string;
