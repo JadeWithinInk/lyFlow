@@ -6,7 +6,7 @@ import { DEFAULT_CLI_TIMEOUT_MS, runCli, stderrTail } from './cli.js';
 import type { Config } from './config.js';
 import { graphInput, RECIPE_FIELD } from './inputs.js';
 import { recipeItems, type RecipeRow } from './recipe.js';
-import { bad, CLI_MISSING, failed, ok } from './tool.js';
+import { bad, CLI_MISSING, ok, tool } from './tool.js';
 
 export function registerGraphTools(server: McpServer, config: Config): void {
   server.registerTool(
@@ -16,7 +16,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
       description: 'lyflow diff --json 的原样输出：加了哪些节点、删了哪些、参数改了什么。',
       inputSchema: { a: z.string(), b: z.string() },
     },
-    async (args) => {
+    tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
       const result = await runCli(config, ['diff', args.a, args.b, '--json'], {
         timeoutMs: Math.min(DEFAULT_CLI_TIMEOUT_MS, 120000),
@@ -26,7 +26,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         return bad(`lyflow diff 没有输出（退出码 ${result.code}）`, { stderr: result.stderr });
       }
       return ok({ exitCode: result.code, diff: last.value });
-    },
+    }),
   );
 
   server.registerTool(
@@ -57,7 +57,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         graphParams: graphInput.graphParams,
       },
     },
-    async (args) => {
+    tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
       const argv = paramsArgv(args);
       const result = await runCli(config, argv, {
@@ -90,7 +90,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         params,
         stderrTail: stderrTail(result.stderr),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -106,7 +106,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         graphPath: z.string().describe('图文件路径，CLI 直接读它；配方目录按它的文件名找'),
       },
     },
-    async (args) => {
+    tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
       const argv = recipesArgv(args.graphPath);
       const result = await runCli(config, argv, {
@@ -149,7 +149,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         graphId: dir['graphId'],
         specDigest: dir['specDigest'],
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -191,14 +191,9 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         baseDir: z.string().optional(),
       },
     },
-    async (args) => {
+    tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
-      let argv: string[];
-      try {
-        argv = patchArgv(args);
-      } catch (e) {
-        return failed(e);
-      }
+      const argv = patchArgv(args);
       const result = await runCli(config, argv, {
         timeoutMs: Math.min(DEFAULT_CLI_TIMEOUT_MS, 120000),
       });
@@ -229,6 +224,6 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         ...patch.value,
         stderrTail: stderrTail(result.stderr),
       });
-    },
+    }),
   );
 }

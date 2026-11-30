@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ArtifactStore } from './artifacts.js';
 import { LyFlowHttp } from './http.js';
 import { firstSentence, matches, nearest } from './text.js';
-import { bad, failed, ok } from './tool.js';
+import { bad, ok, tool } from './tool.js';
 
 export function registerCatalogTools(
   server: McpServer,
@@ -25,13 +25,9 @@ export function registerCatalogTools(
       },
       annotations: { readOnlyHint: true },
     },
-    async (args) => {
-      try {
-        return ok(await artifacts.read(args.artifactId, args));
-      } catch (e) {
-        return failed(e);
-      }
-    },
+    tool(async (args) => {
+      return ok(await artifacts.read(args.artifactId, args));
+    }),
   );
 
   server.registerTool(
@@ -46,32 +42,28 @@ export function registerCatalogTools(
         query: z.string().optional().describe('在 id / label / keywords / doc 上做子串匹配'),
       },
     },
-    async (args) => {
-      try {
-        const bundle = await http.manifest();
-        const rows = bundle.operators
-          .filter((op) => (args.pack ? op.pack === args.pack : true))
-          .filter((op) => (args.category ? (op.category ?? '').startsWith(args.category) : true))
-          .filter((op) =>
-            args.query
-              ? matches(args.query, [op.id, op.label, op.doc, ...(op.keywords ?? [])])
-              : true,
-          )
-          .map((op) => {
-            const row: Record<string, unknown> = {
-              id: op.id,
-              label: op.label,
-              category: op.category,
-              doc: firstSentence(op.doc),
-            };
-            if (op.pack) row['pack'] = op.pack;
-            return row;
-          });
-        return ok({ count: rows.length, total: bundle.operators.length, operators: rows });
-      } catch (e) {
-        return failed(e);
-      }
-    },
+    tool(async (args) => {
+      const bundle = await http.manifest();
+      const rows = bundle.operators
+        .filter((op) => (args.pack ? op.pack === args.pack : true))
+        .filter((op) => (args.category ? (op.category ?? '').startsWith(args.category) : true))
+        .filter((op) =>
+          args.query
+            ? matches(args.query, [op.id, op.label, op.doc, ...(op.keywords ?? [])])
+            : true,
+        )
+        .map((op) => {
+          const row: Record<string, unknown> = {
+            id: op.id,
+            label: op.label,
+            category: op.category,
+            doc: firstSentence(op.doc),
+          };
+          if (op.pack) row['pack'] = op.pack;
+          return row;
+        });
+      return ok({ count: rows.length, total: bundle.operators.length, operators: rows });
+    }),
   );
 
   server.registerTool(
@@ -81,26 +73,22 @@ export function registerCatalogTools(
       description: '算子的全量描述（端口、参数、doc）。找不到时给最接近的几个 id。',
       inputSchema: { id: z.string().describe('算子 id，例如 gap.notch_width') },
     },
-    async (args) => {
-      try {
-        const bundle = await http.manifest();
-        const op =
-          bundle.operators.find((o) => o.id === args.id) ??
-          bundle.operators.find((o) => (o.aliases ?? []).includes(args.id));
-        if (!op) {
-          return bad(`没有算子 ${args.id}`, {
-            nearest: nearest(
-              args.id,
-              bundle.operators.map((o) => o.id),
-              3,
-            ),
-          });
-        }
-        return ok(op);
-      } catch (e) {
-        return failed(e);
+    tool(async (args) => {
+      const bundle = await http.manifest();
+      const op =
+        bundle.operators.find((o) => o.id === args.id) ??
+        bundle.operators.find((o) => (o.aliases ?? []).includes(args.id));
+      if (!op) {
+        return bad(`没有算子 ${args.id}`, {
+          nearest: nearest(
+            args.id,
+            bundle.operators.map((o) => o.id),
+            3,
+          ),
+        });
       }
-    },
+      return ok({ ...op });
+    }),
   );
 
   server.registerTool(
@@ -112,13 +100,9 @@ export function registerCatalogTools(
         '端口类型 Bundle<kind> 的字段表（取字段时写 <port>.<field>）。',
       inputSchema: {},
     },
-    async () => {
-      try {
-        const bundle = await http.manifest();
-        return ok({ types: bundle.types, bundles: bundle.bundles ?? [] });
-      } catch (e) {
-        return failed(e);
-      }
-    },
+    tool(async () => {
+      const bundle = await http.manifest();
+      return ok({ types: bundle.types, bundles: bundle.bundles ?? [] });
+    }),
   );
 }

@@ -12,6 +12,7 @@ import { fetchImage, toPicture, encodePng } from './image.js';
 import { EvaluationStore, readRows, rowFailed } from './evaluations.js';
 import { object } from './summary.js';
 import { digest } from './inspect.js';
+import { image, ok, tool } from './tool.js';
 
 export const captureSchema = z
   .object({
@@ -392,26 +393,6 @@ class Visualizations {
     };
   }
 }
-function response(png: Buffer, details: Record<string, unknown>) {
-  return {
-    content: [
-      { type: 'image' as const, mimeType: 'image/png', data: png.toString('base64') },
-      { type: 'text' as const, text: JSON.stringify(details) },
-    ],
-    structuredContent: details,
-  };
-}
-function failed(e: unknown) {
-  return {
-    isError: true,
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
-      },
-    ],
-  };
-}
 export function metricValue(row: Record<string, unknown>, metric: string): number | null {
   const metrics = object(row['metrics']);
   const v = metrics[metric];
@@ -434,14 +415,10 @@ export function registerVisualizationTools(
         '从同次运行保存的点云、图像和实际几何输出原生渲染。必须声明坐标系、单位及投影轴；不重新执行或重新拟合。缺失输出明确列出。直接返回PNG与高清文件、SceneSpec。',
       inputSchema: { snapshotId: z.string(), ...sceneInput },
     },
-    async (a) => {
-      try {
-        const r = await visuals.view(a.snapshotId, a);
-        return response(r.png, r.details);
-      } catch (e) {
-        return failed(e);
-      }
-    },
+    tool(async (a) => {
+      const r = await visuals.view(a.snapshotId, a);
+      return image(r.png, r.details);
+    }),
   );
   server.registerTool(
     'compare_views',
@@ -459,80 +436,76 @@ export function registerVisualizationTools(
         layout: z.enum(['side-by-side', 'overlay']).default('side-by-side'),
       },
     },
-    async (a) => {
-      try {
-        let [left, right] = await Promise.all([
-          visuals.scene(a.a.snapshotId, { ...a, layers: a.a.layers }),
-          visuals.scene(a.b.snapshotId, { ...a, layers: a.b.layers }),
+    tool(async (a) => {
+      let [left, right] = await Promise.all([
+        visuals.scene(a.a.snapshotId, { ...a, layers: a.a.layers }),
+        visuals.scene(a.b.snapshotId, { ...a, layers: a.b.layers }),
+      ]);
+      const ranges = [...left.statistics, ...right.statistics]
+        .map((x) => object(x)['range'])
+        .filter((r): r is [number, number] => Array.isArray(r) && r.length === 2);
+      const imageRange =
+        a.imageRange ??
+        (ranges.length
+          ? ([Math.min(...ranges.map((r) => r[0])), Math.max(...ranges.map((r) => r[1]))] as [
+              number,
+              number,
+            ])
+          : undefined);
+      if (imageRange)
+        [left, right] = await Promise.all([
+          visuals.scene(a.a.snapshotId, { ...a, imageRange, layers: a.a.layers }),
+          visuals.scene(a.b.snapshotId, { ...a, imageRange, layers: a.b.layers }),
         ]);
-        const ranges = [...left.statistics, ...right.statistics]
-          .map((x) => object(x)['range'])
-          .filter((r): r is [number, number] => Array.isArray(r) && r.length === 2);
-        const imageRange =
-          a.imageRange ??
-          (ranges.length
-            ? ([Math.min(...ranges.map((r) => r[0])), Math.max(...ranges.map((r) => r[1]))] as [
-                number,
-                number,
-              ])
-            : undefined);
-        if (imageRange)
-          [left, right] = await Promise.all([
-            visuals.scene(a.a.snapshotId, { ...a, imageRange, layers: a.a.layers }),
-            visuals.scene(a.b.snapshotId, { ...a, imageRange, layers: a.b.layers }),
-          ]);
-        if (inputIdentity(left.snapshot) !== inputIdentity(right.snapshot))
-          throw new Error('A/B inputs differ; not a same-sample comparison');
-        const lb = sceneBounds(left.scene),
-          rb = sceneBounds(right.scene),
-          bounds = a.view?.bounds ?? [
-            Math.min(lb[0], rb[0]),
-            Math.min(lb[1], rb[1]),
-            Math.max(lb[2], rb[2]),
-            Math.max(lb[3], rb[3]),
-          ];
-        const scenes = [left.scene, right.scene].map((s, i) => ({
-          ...s,
-          title: `${i ? 'B' : 'A'} · ${s.title}`,
-          view: { ...s.view, bounds },
-          layers:
-            a.layout === 'overlay'
-              ? s.layers.map((l) => ({ ...l, color: i ? '#ed9b40' : '#37aee0' }))
-              : s.layers,
-        })) as SceneSpec[];
-        const rendered =
+      if (inputIdentity(left.snapshot) !== inputIdentity(right.snapshot))
+        throw new Error('A/B inputs differ; not a same-sample comparison');
+      const lb = sceneBounds(left.scene),
+        rb = sceneBounds(right.scene),
+        bounds = a.view?.bounds ?? [
+          Math.min(lb[0], rb[0]),
+          Math.min(lb[1], rb[1]),
+          Math.max(lb[2], rb[2]),
+          Math.max(lb[3], rb[3]),
+        ];
+      const scenes = [left.scene, right.scene].map((s, i) => ({
+        ...s,
+        title: `${i ? 'B' : 'A'} · ${s.title}`,
+        view: { ...s.view, bounds },
+        layers:
           a.layout === 'overlay'
-            ? await renderPng({
-                ...scenes[0]!,
-                title: 'A / B · same input',
-                annotations: scenes.flatMap((s, i) =>
-                  (s.annotations ?? []).map((t) => `${i ? 'B' : 'A'} ${t}`),
-                ),
-                layers: scenes.flatMap((s, i) =>
-                  s.layers.map((l) => ({
-                    ...l,
-                    id: `${i}:${l.id}`,
-                    label: `${i ? 'B' : 'A'} ${l.label ?? l.id}`,
-                  })),
-                ),
-              })
-            : await renderGridPng(scenes, { columns: 2, sharedBounds: true });
-        return response(rendered.png, {
-          a: a.a.snapshotId,
-          b: a.b.snapshotId,
-          inputIdentity: inputIdentity(left.snapshot),
-          ...visuals.save(rendered.png, scenes, rendered.svg),
-          effectiveParams: { a: left.snapshot.effectiveParams, b: right.snapshot.effectiveParams },
-          summary: { a: left.snapshot.summary, b: right.snapshot.summary },
-          missing: { a: left.missing, b: right.missing },
-          statistics: { a: left.statistics, b: right.statistics },
-          assessments: { a: left.assessments, b: right.assessments },
-          bounds,
-        });
-      } catch (e) {
-        return failed(e);
-      }
-    },
+            ? s.layers.map((l) => ({ ...l, color: i ? '#ed9b40' : '#37aee0' }))
+            : s.layers,
+      })) as SceneSpec[];
+      const rendered =
+        a.layout === 'overlay'
+          ? await renderPng({
+              ...scenes[0]!,
+              title: 'A / B · same input',
+              annotations: scenes.flatMap((s, i) =>
+                (s.annotations ?? []).map((t) => `${i ? 'B' : 'A'} ${t}`),
+              ),
+              layers: scenes.flatMap((s, i) =>
+                s.layers.map((l) => ({
+                  ...l,
+                  id: `${i}:${l.id}`,
+                  label: `${i ? 'B' : 'A'} ${l.label ?? l.id}`,
+                })),
+              ),
+            })
+          : await renderGridPng(scenes, { columns: 2, sharedBounds: true });
+      return image(rendered.png, {
+        a: a.a.snapshotId,
+        b: a.b.snapshotId,
+        inputIdentity: inputIdentity(left.snapshot),
+        ...visuals.save(rendered.png, scenes, rendered.svg),
+        effectiveParams: { a: left.snapshot.effectiveParams, b: right.snapshot.effectiveParams },
+        summary: { a: left.snapshot.summary, b: right.snapshot.summary },
+        missing: { a: left.missing, b: right.missing },
+        statistics: { a: left.statistics, b: right.statistics },
+        assessments: { a: left.assessments, b: right.assessments },
+        bounds,
+      });
+    }),
   );
   server.registerTool(
     'view_evaluation',
@@ -559,217 +532,208 @@ export function registerVisualizationTools(
         limit: z.number().int().min(1).max(20).default(8),
       },
     },
-    async (a) => {
-      try {
-        const { state } = evaluations.load(a.evaluationId),
-          rows: Record<string, unknown>[] = [],
-          baseline = new Map<string, Record<string, unknown>>();
-        if (a.baselineEvaluationId) {
-          evaluations.load(a.baselineEvaluationId);
-          await readRows(path.join(evaluations.dir(a.baselineEvaluationId), 'rows.jsonl'), (r) => {
-            if (r['paramSet'] === a.baselineParamSet) baseline.set(String(r['sample']), r);
-          });
-        }
-        await readRows(path.join(evaluations.dir(a.evaluationId), 'rows.jsonl'), (r) => {
-          if (
-            (a.paramSet === undefined || r['paramSet'] === a.paramSet) &&
-            (!a.failuresOnly || rowFailed(r)) &&
-            (a.sample === undefined || r['sample'] === a.sample)
-          )
-            rows.push(r);
+    tool(async (a) => {
+      const { state } = evaluations.load(a.evaluationId),
+        rows: Record<string, unknown>[] = [],
+        baseline = new Map<string, Record<string, unknown>>();
+      if (a.baselineEvaluationId) {
+        evaluations.load(a.baselineEvaluationId);
+        await readRows(path.join(evaluations.dir(a.baselineEvaluationId), 'rows.jsonl'), (r) => {
+          if (r['paramSet'] === a.baselineParamSet) baseline.set(String(r['sample']), r);
         });
-        const score = (r: Record<string, unknown>) => {
-          if (!a.metric) return null;
-          const v = metricValue(r, a.metric);
-          if (!a.baselineEvaluationId) return v;
-          const b = baseline.get(String(r['sample']));
-          const bv = b ? metricValue(b, a.metric) : null;
-          return v === null || bv === null ? null : Math.abs(v - bv);
-        };
-        if (a.metric)
-          rows.sort((x, y) => {
-            const u = score(x),
-              v = score(y);
-            return u === null
-              ? v === null
-                ? 0
-                : 1
-              : v === null
-                ? -1
-                : a.order === 'ascending'
-                  ? u - v
-                  : v - u;
-          });
-        const page = rows.slice(a.offset, a.offset + a.limit),
-          scenes: SceneSpec[] = [],
-          entries: Record<string, unknown>[] = [];
-        for (const row of page) {
-          const entry: Record<string, unknown> = {
-            sample: row['sample'],
-            paramSet: row['paramSet'],
-            snapshotId: row['snapshotId'] ?? null,
-            status: row['status'],
-            summaryStatus: row['summaryStatus'],
-            quality: row['quality'],
-            metrics: row['metrics'],
-            sortValue: score(row),
-          };
-          try {
-            if (typeof row['snapshotId'] === 'string') {
-              const result = await visuals.scene(row['snapshotId'], a);
-              result.scene.title = `${row['sample']} · set ${row['paramSet']} · ${row['status']}`;
-              if (a.metric) {
-                const value = metricValue(row, a.metric),
-                  prior = baseline.get(String(row['sample'])),
-                  baselineValue = prior ? metricValue(prior, a.metric) : null;
-                const delta =
-                  value === null || baselineValue === null ? null : value - baselineValue;
-                const unit = a.metricUnit ? ` ${a.metricUnit}` : '';
-                let annotation = `${a.metric}: ${value === null ? 'unavailable' : displayNumber(value) + unit}`;
-                if (a.baselineEvaluationId)
-                  annotation +=
-                    delta === null
-                      ? ' · delta unavailable'
-                      : ` · delta ${delta > 0 ? '+' : ''}${displayNumber(delta)}${unit} (|delta| ${displayNumber(Math.abs(delta))}${unit})`;
-                result.scene.annotations = [annotation, ...(result.scene.annotations ?? [])];
-                result.scene.provenance = {
-                  ...object(result.scene.provenance),
-                  evaluationMetric: {
-                    path: a.metric,
-                    value,
-                    unit: a.metricUnit ?? null,
-                    baselineValue,
-                    delta,
-                    sortValue: score(row),
-                  },
-                };
-              }
-              const b = baseline.get(String(row['sample']));
-              if (b && typeof b['snapshotId'] === 'string') {
-                const old = await visuals.snapshot(b['snapshotId']);
-                if (inputIdentity(old) !== inputIdentity(result.snapshot))
-                  throw new Error(`Baseline input mismatch for ${row['sample']}`);
-                entry['baselineSnapshotId'] = b['snapshotId'];
-              }
-              scenes.push(result.scene);
-              entry['missing'] = result.missing;
-              entry['statistics'] = result.statistics;
-              entry['assessments'] = result.assessments;
-            } else
-              entry['missing'] =
-                'snapshot_not_captured; explicitly run a new evaluation with capture';
-          } catch (e) {
-            if (!(e instanceof HttpError) || ![404, 410].includes(e.status)) throw e;
-            entry['missing'] = {
-              reason: 'snapshot_unavailable',
-              httpStatus: e.status,
-              message: e.message,
-            };
-            entry['comparisonVerified'] = false;
-          }
-          if (
-            typeof entry['missing'] === 'string' ||
-            (!Array.isArray(entry['missing']) && entry['missing'])
-          ) {
-            scenes.push({
-              schemaVersion: 1,
-              title: `${row['sample']} · set ${row['paramSet']} · ${row['status']}`,
-              frame: a.frame,
-              layers: [],
-              annotations: [
-                typeof entry['missing'] === 'string'
-                  ? entry['missing']
-                  : String(object(entry['missing'])['message']),
-              ],
-              provenance: { snapshotId: row['snapshotId'], missing: entry['missing'] },
-            });
-          }
-          entries.push(entry);
-        }
-        const details: Record<string, unknown> = {
-          evaluationId: a.evaluationId,
-          status: state.status,
-          total: rows.length,
-          offset: a.offset,
-          limit: a.limit,
-          nextOffset: a.offset + page.length < rows.length ? a.offset + page.length : null,
-          metric: a.metric ?? null,
-          sortMeaning: a.baselineEvaluationId ? 'absolute metric delta' : 'metric value',
-          entries,
-        };
-        if (!scenes.length)
-          return {
-            content: [{ type: 'text' as const, text: JSON.stringify(details) }],
-            structuredContent: details,
-          };
-        const populated = scenes.filter((s) => s.layers.length).map(sceneBounds);
-        const sharedBounds =
-          a.view?.bounds ??
-          (populated.length
-            ? ([
-                Math.min(...populated.map((b) => b[0])),
-                Math.min(...populated.map((b) => b[1])),
-                Math.max(...populated.map((b) => b[2])),
-                Math.max(...populated.map((b) => b[3])),
-              ] as [number, number, number, number])
-            : true);
-        const rendered = await renderGridPng(scenes, {
-          columns: 2,
-          sharedBounds,
-          title: `${a.evaluationId} · ${a.offset + 1}-${a.offset + page.length}/${rows.length}`,
-        });
-        Object.assign(details, visuals.save(rendered.png, scenes, rendered.svg));
-        const preview =
-          scenes.length > 8
-            ? await renderGridPng(scenes, {
-                columns: 2,
-                width: 900,
-                cellHeight: 220,
-                sharedBounds,
-                title: `${a.evaluationId} · preview`,
-              })
-            : rendered;
-        const result = response(preview.png, details);
-        if (a.metric) {
-          const metricFrame = {
-            id: 'evaluation-metric',
-            unit: a.metricUnit ?? 'unspecified',
-            axisUnits: ['rank', a.metricUnit ?? 'unspecified'] as [string, string],
-            axes: ['sample rank', a.metric] as [string, string],
-            yDirection: 'up' as const,
-          };
-          const points = page.flatMap((r, i) => {
-            const value = score(r);
-            return value === null ? [] : [[a.offset + i + 1, value] as [number, number]];
-          });
-          if (points.length) {
-            const plot: SceneSpec = {
-              schemaVersion: 1,
-              title: `${a.metric}${a.baselineEvaluationId ? ' |delta|' : ''}`,
-              frame: metricFrame,
-              view: { equalAspect: false },
-              layers: [
-                { id: 'metric', frame: metricFrame, kind: 'points', points, color: '#34b3e4' },
-              ],
-              provenance: { evaluationId: a.evaluationId, entries },
-            };
-            const p = await renderPng(plot);
-            details['metricPlot'] = visuals.save(p.png, plot, p.svg);
-            result.content.unshift({
-              type: 'image',
-              mimeType: 'image/png',
-              data: p.png.toString('base64'),
-            });
-            result.content[result.content.length - 1] = {
-              type: 'text',
-              text: JSON.stringify(details),
-            };
-          }
-        }
-        return result;
-      } catch (e) {
-        return failed(e);
       }
-    },
+      await readRows(path.join(evaluations.dir(a.evaluationId), 'rows.jsonl'), (r) => {
+        if (
+          (a.paramSet === undefined || r['paramSet'] === a.paramSet) &&
+          (!a.failuresOnly || rowFailed(r)) &&
+          (a.sample === undefined || r['sample'] === a.sample)
+        )
+          rows.push(r);
+      });
+      const score = (r: Record<string, unknown>) => {
+        if (!a.metric) return null;
+        const v = metricValue(r, a.metric);
+        if (!a.baselineEvaluationId) return v;
+        const b = baseline.get(String(r['sample']));
+        const bv = b ? metricValue(b, a.metric) : null;
+        return v === null || bv === null ? null : Math.abs(v - bv);
+      };
+      if (a.metric)
+        rows.sort((x, y) => {
+          const u = score(x),
+            v = score(y);
+          return u === null
+            ? v === null
+              ? 0
+              : 1
+            : v === null
+              ? -1
+              : a.order === 'ascending'
+                ? u - v
+                : v - u;
+        });
+      const page = rows.slice(a.offset, a.offset + a.limit),
+        scenes: SceneSpec[] = [],
+        entries: Record<string, unknown>[] = [];
+      for (const row of page) {
+        const entry: Record<string, unknown> = {
+          sample: row['sample'],
+          paramSet: row['paramSet'],
+          snapshotId: row['snapshotId'] ?? null,
+          status: row['status'],
+          summaryStatus: row['summaryStatus'],
+          quality: row['quality'],
+          metrics: row['metrics'],
+          sortValue: score(row),
+        };
+        try {
+          if (typeof row['snapshotId'] === 'string') {
+            const result = await visuals.scene(row['snapshotId'], a);
+            result.scene.title = `${row['sample']} · set ${row['paramSet']} · ${row['status']}`;
+            if (a.metric) {
+              const value = metricValue(row, a.metric),
+                prior = baseline.get(String(row['sample'])),
+                baselineValue = prior ? metricValue(prior, a.metric) : null;
+              const delta = value === null || baselineValue === null ? null : value - baselineValue;
+              const unit = a.metricUnit ? ` ${a.metricUnit}` : '';
+              let annotation = `${a.metric}: ${value === null ? 'unavailable' : displayNumber(value) + unit}`;
+              if (a.baselineEvaluationId)
+                annotation +=
+                  delta === null
+                    ? ' · delta unavailable'
+                    : ` · delta ${delta > 0 ? '+' : ''}${displayNumber(delta)}${unit} (|delta| ${displayNumber(Math.abs(delta))}${unit})`;
+              result.scene.annotations = [annotation, ...(result.scene.annotations ?? [])];
+              result.scene.provenance = {
+                ...object(result.scene.provenance),
+                evaluationMetric: {
+                  path: a.metric,
+                  value,
+                  unit: a.metricUnit ?? null,
+                  baselineValue,
+                  delta,
+                  sortValue: score(row),
+                },
+              };
+            }
+            const b = baseline.get(String(row['sample']));
+            if (b && typeof b['snapshotId'] === 'string') {
+              const old = await visuals.snapshot(b['snapshotId']);
+              if (inputIdentity(old) !== inputIdentity(result.snapshot))
+                throw new Error(`Baseline input mismatch for ${row['sample']}`);
+              entry['baselineSnapshotId'] = b['snapshotId'];
+            }
+            scenes.push(result.scene);
+            entry['missing'] = result.missing;
+            entry['statistics'] = result.statistics;
+            entry['assessments'] = result.assessments;
+          } else
+            entry['missing'] =
+              'snapshot_not_captured; explicitly run a new evaluation with capture';
+        } catch (e) {
+          if (!(e instanceof HttpError) || ![404, 410].includes(e.status)) throw e;
+          entry['missing'] = {
+            reason: 'snapshot_unavailable',
+            httpStatus: e.status,
+            message: e.message,
+          };
+          entry['comparisonVerified'] = false;
+        }
+        if (
+          typeof entry['missing'] === 'string' ||
+          (!Array.isArray(entry['missing']) && entry['missing'])
+        ) {
+          scenes.push({
+            schemaVersion: 1,
+            title: `${row['sample']} · set ${row['paramSet']} · ${row['status']}`,
+            frame: a.frame,
+            layers: [],
+            annotations: [
+              typeof entry['missing'] === 'string'
+                ? entry['missing']
+                : String(object(entry['missing'])['message']),
+            ],
+            provenance: { snapshotId: row['snapshotId'], missing: entry['missing'] },
+          });
+        }
+        entries.push(entry);
+      }
+      const details: Record<string, unknown> = {
+        evaluationId: a.evaluationId,
+        status: state.status,
+        total: rows.length,
+        offset: a.offset,
+        limit: a.limit,
+        nextOffset: a.offset + page.length < rows.length ? a.offset + page.length : null,
+        metric: a.metric ?? null,
+        sortMeaning: a.baselineEvaluationId ? 'absolute metric delta' : 'metric value',
+        entries,
+      };
+      if (!scenes.length) return ok(details);
+      const populated = scenes.filter((s) => s.layers.length).map(sceneBounds);
+      const sharedBounds =
+        a.view?.bounds ??
+        (populated.length
+          ? ([
+              Math.min(...populated.map((b) => b[0])),
+              Math.min(...populated.map((b) => b[1])),
+              Math.max(...populated.map((b) => b[2])),
+              Math.max(...populated.map((b) => b[3])),
+            ] as [number, number, number, number])
+          : true);
+      const rendered = await renderGridPng(scenes, {
+        columns: 2,
+        sharedBounds,
+        title: `${a.evaluationId} · ${a.offset + 1}-${a.offset + page.length}/${rows.length}`,
+      });
+      Object.assign(details, visuals.save(rendered.png, scenes, rendered.svg));
+      const preview =
+        scenes.length > 8
+          ? await renderGridPng(scenes, {
+              columns: 2,
+              width: 900,
+              cellHeight: 220,
+              sharedBounds,
+              title: `${a.evaluationId} · preview`,
+            })
+          : rendered;
+      const result = image(preview.png, details);
+      if (a.metric) {
+        const metricFrame = {
+          id: 'evaluation-metric',
+          unit: a.metricUnit ?? 'unspecified',
+          axisUnits: ['rank', a.metricUnit ?? 'unspecified'] as [string, string],
+          axes: ['sample rank', a.metric] as [string, string],
+          yDirection: 'up' as const,
+        };
+        const points = page.flatMap((r, i) => {
+          const value = score(r);
+          return value === null ? [] : [[a.offset + i + 1, value] as [number, number]];
+        });
+        if (points.length) {
+          const plot: SceneSpec = {
+            schemaVersion: 1,
+            title: `${a.metric}${a.baselineEvaluationId ? ' |delta|' : ''}`,
+            frame: metricFrame,
+            view: { equalAspect: false },
+            layers: [
+              { id: 'metric', frame: metricFrame, kind: 'points', points, color: '#34b3e4' },
+            ],
+            provenance: { evaluationId: a.evaluationId, entries },
+          };
+          const p = await renderPng(plot);
+          details['metricPlot'] = visuals.save(p.png, plot, p.svg);
+          result.content.unshift({
+            type: 'image',
+            mimeType: 'image/png',
+            data: p.png.toString('base64'),
+          });
+          result.content[result.content.length - 1] = {
+            type: 'text',
+            text: JSON.stringify(details),
+          };
+        }
+      }
+      return result;
+    }),
   );
 }

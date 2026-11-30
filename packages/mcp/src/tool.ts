@@ -15,12 +15,17 @@ export type ToolResult = {
   structuredContent?: Record<string, unknown>;
 };
 
-export function ok(value: unknown): ToolResult {
+export function ok(value: Record<string, unknown>): ToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+}
+
+export function image(png: Buffer, details: Record<string, unknown>): ToolResult {
   return {
-    content: [{ type: 'text', text: JSON.stringify(value) }],
-    ...(value && typeof value === 'object' && !Array.isArray(value)
-      ? { structuredContent: value as Record<string, unknown> }
-      : {}),
+    content: [
+      { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+      { type: 'text', text: JSON.stringify(details) },
+    ],
+    structuredContent: details,
   };
 }
 
@@ -29,9 +34,21 @@ export function bad(message: string, extra?: Record<string, unknown>): ToolResul
   return { content: [{ type: 'text', text: JSON.stringify(body) }], isError: true };
 }
 
-export function failed(e: unknown): ToolResult {
+function failed(e: unknown): ToolResult {
   if (e instanceof HttpError) return bad(e.message, { httpStatus: e.status });
   return bad(e instanceof Error ? e.message : String(e));
+}
+
+export function tool<A, E>(
+  handler: (args: A, extra: E) => Promise<ToolResult>,
+): (args: A, extra: E) => Promise<ToolResult> {
+  return async (args, extra) => {
+    try {
+      return await handler(args, extra);
+    } catch (e) {
+      return failed(e);
+    }
+  };
 }
 
 export function workRun(config: Config, prefix: string): string {

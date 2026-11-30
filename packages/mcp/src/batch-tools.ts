@@ -16,7 +16,7 @@ import {
   MAX_FAILURES,
   RECIPE_FIELD,
 } from './inputs.js';
-import { bad, CLI_MISSING, failed, ok, rowProgress, workRun } from './tool.js';
+import { bad, CLI_MISSING, ok, rowProgress, tool, workRun } from './tool.js';
 import { captureSchema } from './visualizations.js';
 
 function limited<T>(items: T[], limit: number): { shown: T[]; truncated: boolean } {
@@ -142,36 +142,32 @@ export function registerBatchTools(
           ),
       },
     },
-    async (args, extra) => {
+    tool(async (args, extra) => {
       if (!config.cli) return bad(CLI_MISSING);
-      try {
-        const id = await evaluations.prepare(args, extra.signal);
-        const state = await evaluations.execute(id, extra.signal, rowProgress(extra, 'eval_row'));
-        const report = await evaluations.describe(id, {
-          failuresOnly: true,
-          limit: args.failuresLimit ?? MAX_FAILURES,
-        });
-        const raw = report['summaries'] as Record<string, unknown>[];
-        return ok({
-          ...report,
-          exitCode: state.exitCode,
-          timedOut: state.status === 'timeout',
-          cancelled: state.status === 'cancelled',
-          argv: state.argv,
-          compact: args.compact ?? true,
-          summaries: (args.compact ?? true) ? compactSummaries(raw) : raw,
-          rowsPath: path.join(evaluations.dir(id), 'rows.jsonl'),
-          failureCount: report['total'],
-          failures: report['rows'],
-          ...(args.csv ? { csvPath: args.csv } : {}),
-          failuresTruncated: report['truncated'],
-          stderrTail: stderrTail(state.stderr ?? ''),
-          evaluationId: id,
-        });
-      } catch (e) {
-        return failed(e);
-      }
-    },
+      const id = await evaluations.prepare(args, extra.signal);
+      const state = await evaluations.execute(id, extra.signal, rowProgress(extra, 'eval_row'));
+      const report = await evaluations.describe(id, {
+        failuresOnly: true,
+        limit: args.failuresLimit ?? MAX_FAILURES,
+      });
+      const raw = report['summaries'] as Record<string, unknown>[];
+      return ok({
+        ...report,
+        exitCode: state.exitCode,
+        timedOut: state.status === 'timeout',
+        cancelled: state.status === 'cancelled',
+        argv: state.argv,
+        compact: args.compact ?? true,
+        summaries: (args.compact ?? true) ? compactSummaries(raw) : raw,
+        rowsPath: path.join(evaluations.dir(id), 'rows.jsonl'),
+        failureCount: report['total'],
+        failures: report['rows'],
+        ...(args.csv ? { csvPath: args.csv } : {}),
+        failuresTruncated: report['truncated'],
+        stderrTail: stderrTail(state.stderr ?? ''),
+        evaluationId: id,
+      });
+    }),
   );
 
   server.registerTool(
@@ -216,16 +212,10 @@ export function registerBatchTools(
           ),
       },
     },
-    async (args, extra) => {
+    tool(async (args, extra) => {
       if (!config.cli) return bad(CLI_MISSING);
-      let dir: string;
-      let argv: string[];
-      try {
-        dir = workRun(config, 'perturb');
-        argv = perturbArgv(args);
-      } catch (e) {
-        return failed(e);
-      }
+      const dir = workRun(config, 'perturb');
+      const argv = perturbArgv(args);
 
       const rowsPath = path.join(dir, 'rows.jsonl');
       const result = await runCli(config, argv, {
@@ -260,7 +250,7 @@ export function registerBatchTools(
         stderrTail: stderrTail(result.stderr),
         ...(result.code === 4 || result.spawnError !== null ? { stderr: result.stderr } : {}),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -280,14 +270,9 @@ export function registerBatchTools(
         graphParams: graphInput.graphParams,
       },
     },
-    async (args) => {
+    tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
-      let argv: string[];
-      try {
-        argv = listMetricsArgv(args);
-      } catch (e) {
-        return failed(e);
-      }
+      const argv = listMetricsArgv(args);
       const result = await runCli(config, argv);
       const row = result.lines.find((l) => l.value['kind'] === 'metric_paths')?.value;
       if (result.code !== 0 || !row) {
@@ -300,6 +285,6 @@ export function registerBatchTools(
       }
       const paths = (row['paths'] as string[] | undefined) ?? [];
       return ok({ exitCode: result.code, sample: row['sample'], count: paths.length, paths });
-    },
+    }),
   );
 }

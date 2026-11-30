@@ -12,7 +12,7 @@ import { drawOverlays } from './overlay.js';
 import { recipeItems, recipeParams, type RecipeRow } from './recipe.js';
 import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.js';
 import { assessment, projectValue, type Projection } from './summary.js';
-import { bad, failed, ok } from './tool.js';
+import { bad, ok, tool } from './tool.js';
 import type { OutputInfo } from './types.js';
 import { captureSchema, visualizationCapability } from './visualizations.js';
 
@@ -34,21 +34,17 @@ export function registerRunTools(
       description: '图合法时返回空数组，否则原样返回诊断。跑之前先校验。',
       inputSchema: graphInput,
     },
-    async (args) => {
-      try {
-        const g = resolveGraph(args);
-        let params = args.graphParams ?? {};
-        if (args.recipe) {
-          const checked = await recipeParams(config, g, args.graphPath, args.recipe);
-          if ('error' in checked) return checked.error;
-          params = { ...checked.row.params, ...params };
-        }
-        const diagnostics = await http.validate({ doc: g.doc, graphPath: g.graphPath, params });
-        return ok({ diagnostics, ok: Array.isArray(diagnostics) && diagnostics.length === 0 });
-      } catch (e) {
-        return failed(e);
+    tool(async (args) => {
+      const g = resolveGraph(args);
+      let params = args.graphParams ?? {};
+      if (args.recipe) {
+        const checked = await recipeParams(config, g, args.graphPath, args.recipe);
+        if ('error' in checked) return checked.error;
+        params = { ...checked.row.params, ...params };
       }
-    },
+      const diagnostics = await http.validate({ doc: g.doc, graphPath: g.graphPath, params });
+      return ok({ diagnostics, ok: Array.isArray(diagnostics) && diagnostics.length === 0 });
+    }),
   );
 
   server.registerTool(
@@ -61,26 +57,22 @@ export function registerRunTools(
         targets: z.array(z.string()).optional().describe('只编译到这些节点的上游闭包'),
       },
     },
-    async (args) => {
-      try {
-        const g = resolveGraph(args);
-        let params = args.graphParams ?? {};
-        if (args.recipe) {
-          const checked = await recipeParams(config, g, args.graphPath, args.recipe);
-          if ('error' in checked) return checked.error;
-          params = { ...checked.row.params, ...params };
-        }
-        const plan = await http.plan({
-          doc: g.doc,
-          graphPath: g.graphPath,
-          targets: args.targets ?? null,
-          params,
-        });
-        return ok({ plan });
-      } catch (e) {
-        return failed(e);
+    tool(async (args) => {
+      const g = resolveGraph(args);
+      let params = args.graphParams ?? {};
+      if (args.recipe) {
+        const checked = await recipeParams(config, g, args.graphPath, args.recipe);
+        if ('error' in checked) return checked.error;
+        params = { ...checked.row.params, ...params };
       }
-    },
+      const plan = await http.plan({
+        doc: g.doc,
+        graphPath: g.graphPath,
+        targets: args.targets ?? null,
+        params,
+      });
+      return ok({ plan });
+    }),
   );
 
   server.registerTool(
@@ -127,13 +119,8 @@ export function registerRunTools(
           .describe(`等 run_finished 的上限，默认 ${DEFAULT_RUN_TIMEOUT_MS}`),
       },
     },
-    async (args, extra) => {
-      let graph;
-      try {
-        graph = resolveGraph(args);
-      } catch (e) {
-        return failed(e);
-      }
+    tool(async (args, extra) => {
+      const graph = resolveGraph(args);
       // 配方（param-recipe P4.2）：失配先拦，取值经信封的 params 交给后端（K3：core 不知道配方）
       let recipe: RecipeRow | null = null;
       if (args.recipe) {
@@ -258,9 +245,9 @@ export function registerRunTools(
             ...recipeInfo,
           });
         }
-        return failed(e);
+        throw e;
       }
-    },
+    }),
   );
 
   server.registerTool(
@@ -273,37 +260,33 @@ export function registerRunTools(
         nodeId: z.string(),
       },
     },
-    async (args) => {
+    tool(async (args) => {
       try {
-        try {
-          const snapshot = await http.getJson<{
-            snapshotId: string;
-            outputs: Record<string, unknown>[];
-          }>(`/lyflow/snapshots/${encodeURIComponent(args.runId)}`);
-          return ok({
-            snapshotId: snapshot.snapshotId,
-            outputs: snapshot.outputs
-              .filter((o) => o['nodeId'] === args.nodeId)
-              .map((o) => ({ ...o, visualization: visualizationCapability(o) })),
-          });
-        } catch (e) {
-          if (!(e instanceof HttpError) || e.status !== 404) throw e;
-          const outputs = await http.nodeOutputs(args.runId, args.nodeId);
-          return ok({
-            snapshotId: null,
-            outputs: outputs.map((o) => ({
-              ...o,
-              visualization: {
-                ...visualizationCapability({ ...o }),
-                missing: 'snapshot_unavailable',
-              },
-            })),
-          });
-        }
+        const snapshot = await http.getJson<{
+          snapshotId: string;
+          outputs: Record<string, unknown>[];
+        }>(`/lyflow/snapshots/${encodeURIComponent(args.runId)}`);
+        return ok({
+          snapshotId: snapshot.snapshotId,
+          outputs: snapshot.outputs
+            .filter((o) => o['nodeId'] === args.nodeId)
+            .map((o) => ({ ...o, visualization: visualizationCapability(o) })),
+        });
       } catch (e) {
-        return failed(e);
+        if (!(e instanceof HttpError) || e.status !== 404) throw e;
+        const outputs = await http.nodeOutputs(args.runId, args.nodeId);
+        return ok({
+          snapshotId: null,
+          outputs: outputs.map((o) => ({
+            ...o,
+            visualization: {
+              ...visualizationCapability({ ...o }),
+              missing: 'snapshot_unavailable',
+            },
+          })),
+        });
       }
-    },
+    }),
   );
 
   server.registerTool(
@@ -336,46 +319,42 @@ export function registerRunTools(
           .describe('复杂值每个数组的分页大小，默认 8'),
       },
     },
-    async (args) => {
-      try {
-        const infos = await http.nodeOutputs(args.runId, args.nodeId);
-        const info = infos.find((o) => o.port === args.port);
-        if (!info) {
-          return bad(`节点 ${args.nodeId} 上没有输出端口 ${args.port}`, {
-            ports: infos.map((o) => o.port),
-          });
-        }
-        const head = args.head ?? DEFAULT_HEAD;
-        const base = {
-          runId: args.runId,
-          nodeId: args.nodeId,
-          port: args.port,
-          type: info.type,
-          elementCount: info.elementCount ?? null,
-        };
-        if (info.type === 'PointCloud') {
-          const maxPoints = args.maxPoints ?? DEFAULT_MAX_POINTS;
-          const buffer = await http.cloud(args.runId, args.nodeId, args.port, maxPoints);
-          const summary = summarizeCloud(decodeCloud(buffer), head);
-          return ok({ ...base, maxPoints, ...summary });
-        }
-        if ((info.type === 'Tensor' || info.type === 'Indices') && head > 0) {
-          return ok({ ...base, ...(await sliceSummary(http, args, info, head)) });
-        }
-        if (info.type === 'Record' || info.type.startsWith('Bundle<')) {
-          return ok({
-            ...base,
-            kind: 'value',
-            ...projectValue(info.value, args as Projection),
-            assessment: assessment(info.value),
-            artifact: artifacts.put(info.value),
-          });
-        }
-        return ok({ ...base, ...nonCloudSummary(info) });
-      } catch (e) {
-        return failed(e);
+    tool(async (args) => {
+      const infos = await http.nodeOutputs(args.runId, args.nodeId);
+      const info = infos.find((o) => o.port === args.port);
+      if (!info) {
+        return bad(`节点 ${args.nodeId} 上没有输出端口 ${args.port}`, {
+          ports: infos.map((o) => o.port),
+        });
       }
-    },
+      const head = args.head ?? DEFAULT_HEAD;
+      const base = {
+        runId: args.runId,
+        nodeId: args.nodeId,
+        port: args.port,
+        type: info.type,
+        elementCount: info.elementCount ?? null,
+      };
+      if (info.type === 'PointCloud') {
+        const maxPoints = args.maxPoints ?? DEFAULT_MAX_POINTS;
+        const buffer = await http.cloud(args.runId, args.nodeId, args.port, maxPoints);
+        const summary = summarizeCloud(decodeCloud(buffer), head);
+        return ok({ ...base, maxPoints, ...summary });
+      }
+      if ((info.type === 'Tensor' || info.type === 'Indices') && head > 0) {
+        return ok({ ...base, ...(await sliceSummary(http, args, info, head)) });
+      }
+      if (info.type === 'Record' || info.type.startsWith('Bundle<')) {
+        return ok({
+          ...base,
+          kind: 'value',
+          ...projectValue(info.value, args as Projection),
+          assessment: assessment(info.value),
+          artifact: artifacts.put(info.value),
+        });
+      }
+      return ok({ ...base, ...nonCloudSummary(info) });
+    }),
   );
 
   server.registerTool(
@@ -414,104 +393,100 @@ export function registerRunTools(
           .describe(`PNG 的长边上限（像素），默认 ${DEFAULT_IMAGE_EDGE}`),
       },
     },
-    async (args) => {
-      try {
-        const infos = await http.nodeOutputs(args.runId, args.nodeId);
-        const info = infos.find((o) => o.port === args.port);
-        if (!info) {
-          return bad(`节点 ${args.nodeId} 上没有输出端口 ${args.port}`, {
-            ports: infos.map((o) => o.port),
-          });
-        }
-        if (info.type !== 'Image') {
-          return bad(`端口 ${args.port} 是 ${info.type}，不是 Image`, {
-            hint: info.type === 'Tensor' ? '在图里接 tensor.to_image 再看' : undefined,
-          });
-        }
-        const maxEdge = args.maxEdge ?? DEFAULT_IMAGE_EDGE;
-        const fullW = Number(info.value?.width ?? 0);
-        const fullH = Number(info.value?.height ?? 0);
-        const level = args.roi ? 0 : levelToFit(fullW, fullH, maxEdge);
-        // 按段取齐：服务端按 16 MB 收行数；HTTP 桩只给 level 0（帧头照实写）
-        const { first, values } = await fetchImage(
-          (lv, row) => http.image(args.runId, args.nodeId, args.port, lv, row, 0),
-          level,
-        );
-        const sourceScale =
-          typeof info.value?.scale === 'number' && info.value.scale > 1 ? info.value.scale : 1;
-        const inputScale: [number, number] = [
-          2 ** first.level * sourceScale,
-          2 ** first.level * sourceScale,
-        ];
-        let x0 = 0,
-          y0 = 0,
-          width = first.width,
-          height = first.height;
-        if (args.roi) {
-          x0 = Math.floor(args.roi[0] / inputScale[0]);
-          y0 = Math.floor(args.roi[1] / inputScale[1]);
-          width = Math.min(
-            first.width - x0,
-            Math.ceil((args.roi[0] + args.roi[2]) / inputScale[0]) - x0,
-          );
-          height = Math.min(
-            first.height - y0,
-            Math.ceil((args.roi[1] + args.roi[3]) / inputScale[1]) - y0,
-          );
-          if (width <= 0 || height <= 0) return bad('ROI 不在图像范围内');
-        }
-        const crop = new Float64Array(width * height * first.channels);
-        for (let y = 0; y < height; y += 1)
-          crop.set(
-            values.subarray(
-              ((y + y0) * first.width + x0) * first.channels,
-              ((y + y0) * first.width + x0 + width) * first.channels,
-            ),
-            y * width * first.channels,
-          );
-        let pic = toPicture(width, height, first.channels, first.depth, crop, maxEdge);
-        const step = Math.max(1, Math.ceil(Math.max(width, height) / maxEdge));
-        const origin: [number, number] = [x0 * inputScale[0], y0 * inputScale[1]];
-        const pixelScale: [number, number] = [step * inputScale[0], step * inputScale[1]];
-        const overlays: unknown[] = [];
-        for (const ref of args.overlays ?? []) {
-          const output = (await http.nodeOutputs(args.runId, ref.nodeId)).find(
-            (o) => o.port === ref.port,
-          );
-          if (!output) return bad(`没有叠画输出 ${ref.nodeId}:${ref.port}`);
-          overlays.push(output.value);
-        }
-        const drawn = drawOverlays(pic, overlays, origin, pixelScale);
-        if (overlays.length) pic = drawn.picture;
-        // 预览运行（mode: "preview"）里源头缩小过的图（ADR-0028）：size 报原图尺寸，坐标才与参数、几何同一套
-        const scale =
-          typeof info.value?.scale === 'number' && info.value.scale > 1 ? info.value.scale : 1;
-        const meta = {
-          runId: args.runId,
-          nodeId: args.nodeId,
-          port: args.port,
-          size: [first.fullWidth * scale, first.fullHeight * scale],
-          ...(scale > 1 ? { previewScale: scale } : {}),
-          channels: first.channels,
-          depth: first.depth === 1 ? 'u8' : first.depth === 2 ? 'u16' : 'f32',
-          shown: [pic.width, pic.height],
-          range: pic.range,
-          origin,
-          pixelScale,
-          overlayItems: drawn.itemCount,
-          labels: drawn.labels,
-          note: '坐标：左上角原点、y 向下；原图像素 = origin + PNG 像素 × pixelScale。缩放仅用于展示。编号文字见 labels。',
-        };
-        return {
-          content: [
-            { type: 'image', data: encodePng(pic).toString('base64'), mimeType: 'image/png' },
-            { type: 'text', text: JSON.stringify(meta) },
-          ],
-        };
-      } catch (e) {
-        return failed(e);
+    tool(async (args) => {
+      const infos = await http.nodeOutputs(args.runId, args.nodeId);
+      const info = infos.find((o) => o.port === args.port);
+      if (!info) {
+        return bad(`节点 ${args.nodeId} 上没有输出端口 ${args.port}`, {
+          ports: infos.map((o) => o.port),
+        });
       }
-    },
+      if (info.type !== 'Image') {
+        return bad(`端口 ${args.port} 是 ${info.type}，不是 Image`, {
+          hint: info.type === 'Tensor' ? '在图里接 tensor.to_image 再看' : undefined,
+        });
+      }
+      const maxEdge = args.maxEdge ?? DEFAULT_IMAGE_EDGE;
+      const fullW = Number(info.value?.width ?? 0);
+      const fullH = Number(info.value?.height ?? 0);
+      const level = args.roi ? 0 : levelToFit(fullW, fullH, maxEdge);
+      // 按段取齐：服务端按 16 MB 收行数；HTTP 桩只给 level 0（帧头照实写）
+      const { first, values } = await fetchImage(
+        (lv, row) => http.image(args.runId, args.nodeId, args.port, lv, row, 0),
+        level,
+      );
+      const sourceScale =
+        typeof info.value?.scale === 'number' && info.value.scale > 1 ? info.value.scale : 1;
+      const inputScale: [number, number] = [
+        2 ** first.level * sourceScale,
+        2 ** first.level * sourceScale,
+      ];
+      let x0 = 0,
+        y0 = 0,
+        width = first.width,
+        height = first.height;
+      if (args.roi) {
+        x0 = Math.floor(args.roi[0] / inputScale[0]);
+        y0 = Math.floor(args.roi[1] / inputScale[1]);
+        width = Math.min(
+          first.width - x0,
+          Math.ceil((args.roi[0] + args.roi[2]) / inputScale[0]) - x0,
+        );
+        height = Math.min(
+          first.height - y0,
+          Math.ceil((args.roi[1] + args.roi[3]) / inputScale[1]) - y0,
+        );
+        if (width <= 0 || height <= 0) return bad('ROI 不在图像范围内');
+      }
+      const crop = new Float64Array(width * height * first.channels);
+      for (let y = 0; y < height; y += 1)
+        crop.set(
+          values.subarray(
+            ((y + y0) * first.width + x0) * first.channels,
+            ((y + y0) * first.width + x0 + width) * first.channels,
+          ),
+          y * width * first.channels,
+        );
+      let pic = toPicture(width, height, first.channels, first.depth, crop, maxEdge);
+      const step = Math.max(1, Math.ceil(Math.max(width, height) / maxEdge));
+      const origin: [number, number] = [x0 * inputScale[0], y0 * inputScale[1]];
+      const pixelScale: [number, number] = [step * inputScale[0], step * inputScale[1]];
+      const overlays: unknown[] = [];
+      for (const ref of args.overlays ?? []) {
+        const output = (await http.nodeOutputs(args.runId, ref.nodeId)).find(
+          (o) => o.port === ref.port,
+        );
+        if (!output) return bad(`没有叠画输出 ${ref.nodeId}:${ref.port}`);
+        overlays.push(output.value);
+      }
+      const drawn = drawOverlays(pic, overlays, origin, pixelScale);
+      if (overlays.length) pic = drawn.picture;
+      // 预览运行（mode: "preview"）里源头缩小过的图（ADR-0028）：size 报原图尺寸，坐标才与参数、几何同一套
+      const scale =
+        typeof info.value?.scale === 'number' && info.value.scale > 1 ? info.value.scale : 1;
+      const meta = {
+        runId: args.runId,
+        nodeId: args.nodeId,
+        port: args.port,
+        size: [first.fullWidth * scale, first.fullHeight * scale],
+        ...(scale > 1 ? { previewScale: scale } : {}),
+        channels: first.channels,
+        depth: first.depth === 1 ? 'u8' : first.depth === 2 ? 'u16' : 'f32',
+        shown: [pic.width, pic.height],
+        range: pic.range,
+        origin,
+        pixelScale,
+        overlayItems: drawn.itemCount,
+        labels: drawn.labels,
+        note: '坐标：左上角原点、y 向下；原图像素 = origin + PNG 像素 × pixelScale。缩放仅用于展示。编号文字见 labels。',
+      };
+      return {
+        content: [
+          { type: 'image', data: encodePng(pic).toString('base64'), mimeType: 'image/png' },
+          { type: 'text', text: JSON.stringify(meta) },
+        ],
+      };
+    }),
   );
 }
 
