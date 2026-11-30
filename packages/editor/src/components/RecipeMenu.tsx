@@ -7,7 +7,13 @@ import { useCallback, useRef, useState } from 'react';
 import { useDismiss } from '../hooks/useDismiss';
 import { BASE_LABEL } from '../lib/recipes';
 import { useGraphStore } from '../store/graph';
-import { selectRecipe, useRecipeReports, useRecipeStore, useRecipesDirty } from '../store/recipe';
+import {
+  selectRecipe,
+  useRecipeReports,
+  useRecipeStore,
+  useRecipesDirty,
+  useRecipesUsable,
+} from '../store/recipe';
 import { useUiStore } from '../store/ui';
 
 import { newRecipeInteractive } from './recipeActions';
@@ -18,7 +24,7 @@ export function RecipeMenu() {
   const set = useRecipeStore((s) => s.set);
   const saved = useRecipeStore((s) => s.saved);
   const current = useRecipeStore((s) => s.current);
-  const dir = useRecipeStore((s) => s.dir);
+  const usable = useRecipesUsable();
   const status = useRecipeStore((s) => s.status);
   const dirty = useRecipesDirty();
   const doc = useGraphStore((s) => s.doc);
@@ -49,7 +55,7 @@ export function RecipeMenu() {
         data-dirty={dirty ? '1' : '0'}
         aria-expanded={open}
         title={
-          dir
+          usable
             ? `当前配方：${current ?? `${BASE_LABEL}（只用默认值）`}。切换不弹窗，没存的改动留在内存里，Ctrl+S 一起保存`
             : '图还没存过盘：先保存图，才能建配方'
         }
@@ -128,8 +134,8 @@ export function RecipeMenu() {
             type="button"
             className="recipe-menu__item recipe-menu__action"
             data-testid="recipe-new"
-            disabled={!dir}
-            title={dir ? '新建一个配方（空的，或复制当前配方）' : '先保存图'}
+            disabled={!usable}
+            title={usable ? '新建一个配方（空的，或复制当前配方）' : '先保存图'}
             onClick={() => {
               setOpen(false);
               void newRecipeInteractive();

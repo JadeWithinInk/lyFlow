@@ -139,8 +139,10 @@ export function RecipeManager() {
               配方目录 <code>{baseNameOf(dir)}/</code>
               {status === 'loading' && ' · 正在读…'}
             </>
-          ) : (
+          ) : status === 'none' ? (
             '图还没存过盘，没有配方目录'
+          ) : (
+            '正在找配方目录…'
           )}
           {problems.length > 0 && (
             <ul className="mg-problems" data-testid="mg-problems">

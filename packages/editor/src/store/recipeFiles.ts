@@ -142,30 +142,40 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
   return loading;
 }
 
-/** 图换了路径但还是同一张图（第一次存盘、脚本直接 markSaved）：内存里没有配方就只换目录，
- *  有配方的情况由 saveRecipes 自己处理（另存为：全部写进新目录）。 */
+/** 图换了路径但还是同一张图（第一次存盘、脚本直接 markSaved）：没存过配方就只换目录，
+ *  存过配方的情况由 prepareRecipeSave 自己处理（另存为：全部写进新目录）。有了路径立刻就能建配方
+ *  （status 不再是 none），目录等后端回复后补上。 */
 export function followGraphPath(graphPath: string | null): void {
-  const owns = recipeFileOwner();
-  void (async () => {
-    let dir: string | null = null;
-    if (graphPath && transport.kind !== 'static') {
-      try {
-        dir = await recipeDirOf(graphPath);
-      } catch {
-        return; // 问不到目录就留着原样，下次存盘、打开时再算
-      }
-    }
-    if (!owns()) return;
-    const rs = useRecipeStore.getState();
-    if (rs.dir === dir) return;
-    if (rs.set.recipes.length === 0 && rs.saved.recipes.length === 0) {
+  const rs = useRecipeStore.getState();
+  const fresh = rs.saved.recipes.length === 0;
+  if (!graphPath || transport.kind === 'static') {
+    if (fresh && rs.set.recipes.length === 0 && rs.dir !== null)
       useRecipeStore.setState({
-        dir,
-        status: dir ? 'ready' : 'none',
+        dir: null,
+        status: 'none',
         savedFiles: new Map(),
         diskText: new Map(),
       });
+    return;
+  }
+  if (fresh && rs.status === 'none') useRecipeStore.setState({ status: 'loading' });
+  const owns = recipeFileOwner();
+  void (async () => {
+    let dir: string;
+    try {
+      dir = await recipeDirOf(graphPath);
+    } catch {
+      return; // 问不到目录：存盘时再算
     }
+    const now = useRecipeStore.getState();
+    if (!owns() || now.dir === dir || now.saved.recipes.length > 0) return;
+    if (now.dir === null || now.set.recipes.length === 0)
+      useRecipeStore.setState({
+        dir,
+        status: 'ready',
+        savedFiles: new Map(),
+        diskText: new Map(),
+      });
   })();
 }
 

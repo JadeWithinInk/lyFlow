@@ -55,8 +55,9 @@ interface RecipeState {
   switchedBy: 'user' | 'auto';
   /** 当前配方存的值 { 图参数名: 值 }（就是那个配方的 values 对象本身）。基础下是空。 */
   overrides: Readonly<Record<string, unknown>>;
-  /** 配方目录（图文件同目录的 `<图名>.recipes/`）。null = 图还没存过盘，不能建配方（P3.2）。 */
+  /** 配方目录（图文件同目录的 `<图名>.recipes/`，后端算）。null = 还不知道（没存过盘，或还在问后端）。 */
   dir: string | null;
+  /** none = 图还没存过盘（或静态模式），不能建配方（P3.2）；其余都能建，落盘时才要 dir。 */
   status: RecipeStatus;
   /** 目录里读不出来的文件。 */
   problems: readonly { file: string; message: string }[];
@@ -139,6 +140,15 @@ export function runParamsOf(doc: GraphDoc): Record<string, unknown> | undefined 
 /** React 组件订阅当前覆盖：切配方时 Inspector、面板跟着重算显示值。 */
 export function useGraphParamOverrides(): Readonly<Record<string, unknown>> {
   return useRecipeStore((s) => s.overrides);
+}
+
+/** 能不能建、导入配方：图存过盘、有后端（P3.2）。 */
+export function recipesUsable(): boolean {
+  return useRecipeStore.getState().status !== 'none';
+}
+
+export function useRecipesUsable(): boolean {
+  return useRecipeStore((s) => s.status !== 'none');
 }
 
 /** 配方集合有没有没存的改动。 */
