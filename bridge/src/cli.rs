@@ -49,7 +49,7 @@ mod run;
 pub(crate) mod snapshot;
 
 pub(crate) use args::Parsed;
-use args::{BOOL_OPTS, USAGE, VALUE_OPTS, parse_args, usage_of};
+use args::{USAGE, command_spec, parse_args, usage_of};
 use cmd::{
     MAX_EXPLAINED, cmd_diff, cmd_dump, cmd_import, cmd_info, cmd_manifest, cmd_migrate, cmd_params,
     cmd_plan, cmd_python, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics,
@@ -90,7 +90,16 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         line(out, &json!({ "core": core_ffi::version() }).to_string());
         return EXIT_OK;
     }
-    let parsed = match parse_args(&args[1..], VALUE_OPTS, BOOL_OPTS) {
+    let Some(spec) = command_spec(&command) else {
+        if args[1..].iter().any(|a| a == "--help") {
+            line(err, USAGE);
+            return EXIT_OK;
+        }
+        line(err, &format!("不认识的子命令 {command}"));
+        line(err, USAGE);
+        return EXIT_USAGE;
+    };
+    let parsed = match parse_args(spec, &args[1..]) {
         Ok(p) => p,
         Err(e) => {
             line(err, &e);
@@ -126,11 +135,7 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         "recipes" => recipe::cmd_recipes(&parsed, out, err),
         "recipe-rules" => recipe::cmd_recipe_rules(&parsed, out, err),
         "cache" => crate::disk_cache::cmd_cache(&parsed, out, err),
-        other => {
-            line(err, &format!("不认识的子命令 {other}"));
-            line(err, USAGE);
-            EXIT_USAGE
-        }
+        other => unreachable!("COMMANDS 里有 {other}，这里却没有分发"),
     }
 }
 

@@ -180,11 +180,264 @@ impl Parsed {
     }
 }
 
-pub(super) fn parse_args(
-    args: &[String],
-    value_opts: &[&str],
-    bool_opts: &[&str],
-) -> Result<Parsed, String> {
+/// 一个子命令认的选项：带值的与开关，按组列出。没列的选项在解析时就报错，不会被静默忽略。
+pub(super) struct CommandSpec {
+    pub name: &'static str,
+    pub values: &'static [&'static [&'static str]],
+    pub flags: &'static [&'static str],
+}
+
+impl CommandSpec {
+    fn takes_value(&self, option: &str) -> bool {
+        self.values.iter().any(|group| group.contains(&option))
+    }
+    fn takes_flag(&self, option: &str) -> bool {
+        option == "help" || self.flags.contains(&option)
+    }
+}
+
+/// 装载图（`load_graph`）认的：--set、--recipe、--param 与 --base-dir。
+const GRAPH: &[&str] = &["set", "recipe", "param", "base-dir"];
+/// 运行时注入（`load_inputs`）。
+const INPUT: &[&str] = &["input"];
+/// 跨进程落盘缓存（`disk_cache::enable`）。
+const CACHE: &[&str] = &["cache-dir"];
+/// 样本集（`eval::collect_samples`），eval / perturb / samples 共用。
+const SAMPLES: &[&str] = &[
+    "samples",
+    "samples-glob",
+    "samples-dir",
+    "bind",
+    "bind-pair",
+    "pattern",
+    "sample-subdir",
+    "sort-by",
+    "split-half",
+    "samples-jsonl-out",
+];
+/// 运行快照的取舍（`snapshot::Capture::prepare`）。
+const CAPTURE: &[&str] = &[
+    "capture-policy",
+    "capture-max-bytes",
+    "capture-output",
+    "snapshot-max-total-bytes",
+];
+/// 读录制目录（`delivery` 的 `Recording::open` 与 `max_bytes`）。
+const RECORDING: &[&str] = &[
+    "from-sequence",
+    "to-sequence",
+    "from-timestamp-ns",
+    "to-timestamp-ns",
+    "max-bytes",
+];
+
+pub(super) const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "run",
+        values: &[
+            GRAPH,
+            INPUT,
+            CACHE,
+            CAPTURE,
+            &["to", "parallel", "preview-points", "events", "snapshot-dir"],
+        ],
+        flags: &["no-cache", "preview", "outputs", "summary"],
+    },
+    CommandSpec {
+        name: "validate",
+        values: &[GRAPH, INPUT],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "plan",
+        values: &[GRAPH, INPUT, &["to"]],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "params",
+        values: &[GRAPH, INPUT, &["node", "only"]],
+        flags: &["json"],
+    },
+    CommandSpec {
+        name: "migrate",
+        values: &[GRAPH, &["request"]],
+        flags: &["write"],
+    },
+    CommandSpec {
+        name: "manifest",
+        values: &[],
+        flags: &["check"],
+    },
+    CommandSpec {
+        name: "python",
+        values: &[&["config"]],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "samples",
+        values: &[SAMPLES],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "info",
+        values: &[],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "import",
+        values: &[&["kind", "output", "base-dir"]],
+        flags: &["fine"],
+    },
+    CommandSpec {
+        name: "dump",
+        values: &[GRAPH, INPUT, &["format"]],
+        flags: &["no-cache"],
+    },
+    CommandSpec {
+        name: "sweep",
+        values: &[GRAPH, CACHE, &["metric", "csv", "jobs"]],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "eval",
+        values: &[
+            GRAPH,
+            CACHE,
+            SAMPLES,
+            CAPTURE,
+            &[
+                "params",
+                "metric",
+                "emit",
+                "holdout",
+                "group-by",
+                "csv",
+                "parallel",
+                "jobs",
+                "max-runs",
+                "resume-rows",
+                "snapshot-root",
+            ],
+        ],
+        flags: &[
+            "no-cache",
+            "summary",
+            "no-summary",
+            "list-metrics",
+            "progress-json",
+        ],
+    },
+    CommandSpec {
+        name: "perturb",
+        values: &[
+            GRAPH,
+            CACHE,
+            SAMPLES,
+            &[
+                "after",
+                "region",
+                "axis",
+                "metric",
+                "expect",
+                "tolerance",
+                "csv",
+                "parallel",
+                "jobs",
+            ],
+        ],
+        flags: &["no-cache"],
+    },
+    CommandSpec {
+        name: "diff",
+        values: &[],
+        flags: &["json"],
+    },
+    CommandSpec {
+        name: "patch",
+        values: &[
+            GRAPH,
+            &["remove-node", "add-node", "rewire", "connect", "output"],
+        ],
+        flags: &["dry-run", "json"],
+    },
+    CommandSpec {
+        name: "recipes",
+        values: &[&["recipe"]],
+        flags: &["json"],
+    },
+    CommandSpec {
+        name: "recipe-rules",
+        values: &[],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "cache",
+        values: &[CACHE],
+        flags: &["stale"],
+    },
+    CommandSpec {
+        name: "record",
+        values: &[
+            GRAPH,
+            INPUT,
+            &[
+                "recording",
+                "count",
+                "interval-ms",
+                "frame",
+                "calibration-version",
+                "timestamp-ns",
+                "max-bytes",
+                "max-total-bytes",
+                "to",
+                "parallel",
+            ],
+        ],
+        flags: &["no-cache"],
+    },
+    CommandSpec {
+        name: "replay",
+        values: &[
+            GRAPH,
+            INPUT,
+            RECORDING,
+            &["graph", "bind", "to", "parallel"],
+        ],
+        flags: &["recompute", "paced", "no-cache"],
+    },
+    CommandSpec {
+        name: "publish",
+        values: &[RECORDING, &["endpoint", "topic", "timeout-ms"]],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "log",
+        values: &[
+            RECORDING,
+            &[
+                "output",
+                "node",
+                "log-kind",
+                "log-format",
+                "log-archive",
+                "pose-format",
+                "length-unit",
+                "angle-unit",
+                "selection",
+                "conflict",
+            ],
+        ],
+        flags: &[],
+    },
+];
+
+pub(super) fn command_spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|c| c.name == name)
+}
+
+/// 解析一个子命令的参数。选项不属于这个子命令时报错：别的子命令认它时说清是哪个子命令不支持，
+/// 都不认时就是拼错了。
+pub(super) fn parse_args(spec: &CommandSpec, args: &[String]) -> Result<Parsed, String> {
     let mut out = Parsed {
         positional: Vec::new(),
         values: BTreeMap::new(),
@@ -206,13 +459,20 @@ pub(super) fn parse_args(
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (name, None),
             };
-            if bool_opts.contains(&name) && inline.is_none() {
+            if spec.takes_flag(name) && inline.is_none() {
                 out.flags.insert(name.to_string());
                 i += 1;
                 continue;
             }
-            if !value_opts.contains(&name) {
-                return Err(format!("不认识的选项 --{name}"));
+            if !spec.takes_value(name) {
+                let known = COMMANDS
+                    .iter()
+                    .any(|c| c.takes_value(name) || c.takes_flag(name));
+                return Err(if known {
+                    format!("lyflow {} 不支持选项 --{name}", spec.name)
+                } else {
+                    format!("不认识的选项 --{name}")
+                });
             }
             let value = match inline {
                 Some(v) => v,
@@ -232,102 +492,6 @@ pub(super) fn parse_args(
     }
     Ok(out)
 }
-
-pub(super) const VALUE_OPTS: &[&str] = &[
-    "recording",
-    "count",
-    "interval-ms",
-    "frame",
-    "calibration-version",
-    "timestamp-ns",
-    "max-bytes",
-    "max-total-bytes",
-    "from-sequence",
-    "to-sequence",
-    "from-timestamp-ns",
-    "to-timestamp-ns",
-    "graph",
-    "endpoint",
-    "topic",
-    "timeout-ms",
-    "log-kind",
-    "log-format",
-    "log-archive",
-    "pose-format",
-    "length-unit",
-    "angle-unit",
-    "selection",
-    "conflict",
-    "config",
-    "snapshot-max-total-bytes",
-    "snapshot-root",
-    "snapshot-dir",
-    "capture-policy",
-    "events",
-    "capture-output",
-    "capture-max-bytes",
-    "resume-rows",
-    "max-runs",
-    "to",
-    "set",
-    "base-dir",
-    "parallel",
-    "jobs",
-    "preview-points",
-    "param",
-    "metric",
-    "emit",
-    "csv",
-    "format",
-    "kind",
-    "output",
-    "samples",
-    "samples-glob",
-    "bind",
-    "params",
-    "holdout",
-    "group-by",
-    "after",
-    "region",
-    "axis",
-    "expect",
-    "tolerance",
-    "samples-dir",
-    "bind-pair",
-    "pattern",
-    "cache-dir",
-    "sample-subdir",
-    "sort-by",
-    "split-half",
-    "samples-jsonl-out",
-    "remove-node",
-    "add-node",
-    "rewire",
-    "connect",
-    "node",
-    "only",
-    "input",
-    "request",
-    "recipe",
-];
-pub(super) const BOOL_OPTS: &[&str] = &[
-    "recompute",
-    "paced",
-    "progress-json",
-    "no-cache",
-    "preview",
-    "write",
-    "check",
-    "json",
-    "help",
-    "outputs",
-    "dry-run",
-    "summary",
-    "no-summary",
-    "fine",
-    "list-metrics",
-    "stale",
-];
 
 /// `lyflow <子命令> --help` 只给这个子命令在 USAGE 里的那一段（到下一个子命令、或不缩进的说明为止），外加退出码那一行。
 /// 以前 --help 被当成普通开关，落进各子命令「少了 graph」的那一句短用法，还按写法错退出 4。
