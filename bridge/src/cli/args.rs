@@ -295,7 +295,12 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "sweep",
-        values: &[GRAPH, CACHE, &["metric", "csv", "jobs"]],
+        values: &[
+            GRAPH,
+            CACHE,
+            CAPTURE,
+            &["metric", "csv", "jobs", "snapshot-root"],
+        ],
         flags: &[],
     },
     CommandSpec {
