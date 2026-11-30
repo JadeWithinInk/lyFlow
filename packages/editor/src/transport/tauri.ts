@@ -150,7 +150,7 @@ export class TauriTransport implements Transport {
       maxPoints,
     });
     if (raw instanceof ArrayBuffer) return raw;
-    const view = raw as Uint8Array;
+    const view = raw;
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   async getOutputProfile(runId: string, nodeId: string, port: string): Promise<ArrayBuffer> {
@@ -179,7 +179,7 @@ export class TauriTransport implements Transport {
       count,
     });
     if (raw instanceof ArrayBuffer) return raw;
-    const view = raw as Uint8Array;
+    const view = raw;
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   async getOutputImage(
@@ -200,7 +200,7 @@ export class TauriTransport implements Transport {
       rows,
     });
     if (raw instanceof ArrayBuffer) return raw;
-    const view = raw as Uint8Array;
+    const view = raw;
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   async getOutputIndices(
@@ -219,7 +219,7 @@ export class TauriTransport implements Transport {
       count,
     });
     if (raw instanceof ArrayBuffer) return raw;
-    const view = raw as Uint8Array;
+    const view = raw;
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   async onExecutionEvent(cb: (e: ExecutionEvent) => void): Promise<Unlisten> {
@@ -349,7 +349,7 @@ export class TauriTransport implements Transport {
       maxPoints,
     });
     if (raw instanceof ArrayBuffer) return raw;
-    const view = raw as Uint8Array;
+    const view = raw;
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   async listSnippets(): Promise<SnippetScan> {

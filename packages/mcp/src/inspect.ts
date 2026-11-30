@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -142,8 +143,8 @@ export function registerInspectionTools(
           ...row,
           role: spec['tuningRole'] ?? (spec['type'] === 'path' ? 'input' : 'unspecified'),
           editPath: row['graphParam']
-            ? `graphParams.${row['graphParam']}`
-            : `set.${row['node']}.${row['param']}`,
+            ? `graphParams.${asText(row['graphParam'])}`
+            : `set.${asText(row['node'])}.${asText(row['param'])}`,
           unitResolution: spec['unitSource']
             ? { source: spec['unitSource'], resolved: null, requiresRun: true }
             : { fixed: row['unit'] ?? spec['unit'] ?? null },

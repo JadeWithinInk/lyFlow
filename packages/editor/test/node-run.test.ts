@@ -11,18 +11,27 @@ import {
   stepAlong,
   upstreamToRun,
   willCompute,
+  type NavDir,
+  type NavHop,
+  type RunForecastInput,
 } from '../src/lib/nodeRun.ts';
+import type { SubPath } from '../src/lib/subgraph.ts';
+import type { PlanNode } from '../src/types/execution.ts';
+import type { GraphDoc, GraphEdge, GraphNode } from '../src/types/graph.ts';
+import type { OperatorDesc, Param } from '../src/types/manifest.ts';
 
 //   a → b → d → e
 //        ↘     ↗
 //   c ───→ x
 //   f（孤立）
-const edge = (from, to) => ({
+const edge = (from: string, to: string): GraphEdge => ({
   id: `${from}-${to}`,
   from: { node: from, port: 'out' },
   to: { node: to, port: 'in' },
 });
-const level = {
+const level: GraphDoc = {
+  schemaVersion: 1,
+  id: 'g',
   nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'x'].map((id) => ({ id, op: 't.op' })),
   edges: [
     edge('a', 'b'),
@@ -35,7 +44,7 @@ const level = {
 };
 
 test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺序；多个起点合在一起。拖参数时跟着重算的（previewTargets）只带下游的；拖图参数算它绑着的', async () => {
-  const cases = [
+  const cases: [string[], 'up' | 'down', string[]][] = [
     // [起点, 方向, 期望]
     [['d'], 'up', ['a', 'b', 'd']],
     [['d'], 'down', ['d', 'e']],
@@ -49,7 +58,7 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
     assert.deepEqual(closureOf(level, start, dir), want, `${start.join('+')} ${dir}`);
   }
   // 拖 b 的参数：钉住的 / 对比 B 在 b 下游才一起算；上游、旁支、没有、就是 b 自己、重复的都不带
-  const watched = [
+  const watched: [string, (string | null)[], string[]][] = [
     // [改的节点, 正看着的（钉住、对比 B）, 期望]
     ['b', ['e', null], ['b', 'e']],
     ['b', ['x', 'd'], ['b', 'x', 'd']],
@@ -58,7 +67,7 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
     ['d', [null, null], ['d']],
     ['c', ['e', 'd'], ['c', 'e']],
   ];
-  const here = (id) => (id ? { path: [], nodeId: id } : null);
+  const here = (id: string | null) => (id ? { path: [], nodeId: id } : null);
   for (const [edited, eyes, want] of watched) {
     assert.deepEqual(
       previewTargets(level, [], edited, eyes.map(here)),
@@ -68,7 +77,9 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
   }
   // 改的在子图里（参数面板展开的定义行是「S/p」，或者进了 S 改 p）、看着的在外面一层：从包着改动的 S 往下游找
   //   g → S{ p → q } → m      z（孤立）
-  const sdoc = {
+  const sdoc: GraphDoc = {
+    schemaVersion: 1,
+    id: 'g',
     nodes: ['g', 'S', 'm', 'z'].map((id) => ({ id, op: id === 'S' ? 'sub:s' : 't.op' })),
     edges: [edge('g', 'S'), edge('S', 'm')],
     subgraphs: {
@@ -84,8 +95,8 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
       },
     },
   };
-  const inS = [{ nodeId: 'S', subgraphId: 's' }];
-  const nested = [
+  const inS: SubPath = [{ nodeId: 'S', subgraphId: 's' }];
+  const nested: [string, SubPath, string, { path: SubPath; nodeId: string }[], string[]][] = [
     // [说明, 当前层, 改的节点, 看着的, 期望]
     ['顶层改定义行，看着顶层的 m', [], 'S/p', [{ path: [], nodeId: 'm' }], ['S/p', 'm']],
     ['进了 S 改 p，B 在顶层的 m', inS, 'p', [{ path: [], nodeId: 'm' }], ['S/p', 'm']],
@@ -99,7 +110,10 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
     assert.deepEqual(previewTargets(sdoc, path, edited, eyes), want, `previewTargets：${name}`);
   }
   // 拖的是图参数：它绑着的每一个顶层节点（连同下游正看着的）合在一起；进了子图也按顶层算；没绑的什么都不跑
-  const gdoc = { ...sdoc, params: { t: { binds: ['g.x', 'S.y'] }, idle: { binds: [] } } };
+  const gdoc = {
+    ...sdoc,
+    params: { t: { default: 0, binds: ['g.x', 'S.y'] }, idle: { default: 0, binds: [] } },
+  };
   const { graphParamPreviewId, previewTargetsOf } = await import('../src/lib/preview.ts');
   assert.deepEqual(
     previewTargetsOf(gdoc, [], graphParamPreviewId('t'), [{ path: [], nodeId: 'm' }]),
@@ -117,7 +131,7 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
   );
   assert.deepEqual(
     previewTargetsOf(
-      { ...gdoc, params: { only: { binds: ['m.y'] } } },
+      { ...gdoc, params: { only: { default: 0, binds: ['m.y'] } } },
       inS,
       graphParamPreviewId('only'),
       [{ path: inS, nodeId: 'q' }],
@@ -130,27 +144,31 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
 });
 
 test('自动运行补谁（paramEditTargets）：参数有效值、静音、图参数取值变了的；缺省值写进稀疏存储、挪节点、改名、增删节点不算；子图定义里改的每个实例各一个', () => {
-  const ops = new Map([
-    [
-      't.f',
-      {
-        id: 't.f',
-        label: 'F',
-        inputs: [],
-        outputs: [],
-        params: [{ name: 'k', type: 'float', default: 1 }],
-      },
-    ],
-    ['sub:s', { id: 'sub:s', label: 'S', inputs: [], outputs: [], params: [] }],
+  const desc = (id: string, label: string, params: Param[]): OperatorDesc => ({
+    id,
+    version: '1',
+    label,
+    category: 'test',
+    inputs: [],
+    outputs: [],
+    params,
+  });
+  const ops = new Map<string, OperatorDesc>([
+    ['t.f', desc('t.f', 'F', [{ name: 'k', type: 'float', default: 1 }])],
+    ['sub:s', desc('sub:s', 'S', [])],
   ]);
-  const node = (id, params = {}, extra = {}) => ({
+  const node = (
+    id: string,
+    params: Record<string, unknown> = {},
+    extra: Partial<GraphNode> = {},
+  ): GraphNode => ({
     id,
     op: 't.f',
     params,
     ui: { position: { x: 0, y: 0 } },
     ...extra,
   });
-  const base = {
+  const base: GraphDoc = {
     schemaVersion: 1,
     id: 'd',
     nodes: [
@@ -165,100 +183,102 @@ test('自动运行补谁（paramEditTargets）：参数有效值、静音、图�
     },
     params: { thr: { type: 'float', default: 1, binds: ['a.k'] } },
   };
-  const swap = (fn) => {
+  const swap = (fn: (d: GraphDoc) => void) => {
     const d = structuredClone(base);
     fn(d);
     return d;
   };
   const p = { thr: 1 };
-  const cases = [
-    // [说明, 改后的图, 改后的图参数取值, 期望]
-    ['没改', base, p, { nodes: [], graphParams: [] }],
+  const cases: [string, GraphDoc, Record<string, unknown>, ReturnType<typeof paramEditTargets>][] =
     [
-      '改了一个参数',
-      swap((d) => {
-        d.nodes[0].params.k = 2;
-      }),
-      p,
-      { nodes: ['a'], graphParams: [] },
-    ],
-    [
-      '写上缺省值不算改',
-      swap((d) => {
-        d.nodes[1].params.k = 1;
-      }),
-      p,
-      { nodes: [], graphParams: [] },
-    ],
-    [
-      '静音',
-      swap((d) => {
-        d.nodes[1].bypass = true;
-      }),
-      p,
-      { nodes: ['b'], graphParams: [] },
-    ],
-    [
-      '挪节点、改标题不算',
-      swap((d) => {
-        d.nodes[0].ui = { position: { x: 9, y: 9 }, title: 'x' };
-      }),
-      p,
-      { nodes: [], graphParams: [] },
-    ],
-    [
-      '加节点、删节点不算（结构上的改动）',
-      swap((d) => {
-        d.nodes.splice(1, 1);
-        d.nodes.push(node('c', { k: 5 }));
-      }),
-      p,
-      { nodes: [], graphParams: [] },
-    ],
-    [
-      '子图定义里改：两个实例各一个',
-      swap((d) => {
-        d.subgraphs.s.nodes[0].params.k = 3;
-      }),
-      p,
-      { nodes: ['L/in', 'R/in'], graphParams: [] },
-    ],
-    ['图参数的取值变了（default 或配方）', base, { thr: 2 }, { nodes: [], graphParams: ['thr'] }],
-    [
-      '纳入配方（值搬家：节点上的显式值删了、多出一个图参数）不算',
-      swap((d) => {
-        d.nodes[1].params = {};
-        d.params.k2 = { type: 'float', default: 3, binds: ['b.k'] };
-      }),
-      { thr: 1, k2: 3 },
-      { nodes: [], graphParams: [] },
-    ],
-    [
-      '提升成子图参数不算',
-      swap((d) => {
-        d.subgraphs.s.params = [
-          { name: 'k', type: 'float', default: 1, binds: [{ node: 'in', param: 'k' }] },
-        ];
-      }),
-      p,
-      { nodes: [], graphParams: [] },
-    ],
-    [
-      '跳回历史时跨过一次纳入配方：搬家的那个不算，同一步里别的参数照样算',
-      swap((d) => {
-        d.nodes[0].params.k = 7;
-        d.params.k2 = { type: 'float', default: 3, binds: ['b.k'] };
-      }),
-      { thr: 1, k2: 3 },
-      { nodes: ['a'], graphParams: [] },
-    ],
-  ];
+      // [说明, 改后的图, 改后的图参数取值, 期望]
+      ['没改', base, p, { nodes: [], graphParams: [] }],
+      [
+        '改了一个参数',
+        swap((d) => {
+          d.nodes[0]!.params!.k = 2;
+        }),
+        p,
+        { nodes: ['a'], graphParams: [] },
+      ],
+      [
+        '写上缺省值不算改',
+        swap((d) => {
+          d.nodes[1]!.params!.k = 1;
+        }),
+        p,
+        { nodes: [], graphParams: [] },
+      ],
+      [
+        '静音',
+        swap((d) => {
+          d.nodes[1]!.bypass = true;
+        }),
+        p,
+        { nodes: ['b'], graphParams: [] },
+      ],
+      [
+        '挪节点、改标题不算',
+        swap((d) => {
+          d.nodes[0]!.ui = { position: { x: 9, y: 9 }, title: 'x' };
+        }),
+        p,
+        { nodes: [], graphParams: [] },
+      ],
+      [
+        '加节点、删节点不算（结构上的改动）',
+        swap((d) => {
+          d.nodes.splice(1, 1);
+          d.nodes.push(node('c', { k: 5 }));
+        }),
+        p,
+        { nodes: [], graphParams: [] },
+      ],
+      [
+        '子图定义里改：两个实例各一个',
+        swap((d) => {
+          d.subgraphs!.s!.nodes[0]!.params!.k = 3;
+        }),
+        p,
+        { nodes: ['L/in', 'R/in'], graphParams: [] },
+      ],
+      ['图参数的取值变了（default 或配方）', base, { thr: 2 }, { nodes: [], graphParams: ['thr'] }],
+      [
+        '纳入配方（值搬家：节点上的显式值删了、多出一个图参数）不算',
+        swap((d) => {
+          d.nodes[1]!.params = {};
+          d.params!.k2 = { type: 'float', default: 3, binds: ['b.k'] };
+        }),
+        { thr: 1, k2: 3 },
+        { nodes: [], graphParams: [] },
+      ],
+      [
+        '提升成子图参数不算',
+        swap((d) => {
+          d.subgraphs!.s!.params = [
+            { name: 'k', type: 'float', default: 1, binds: [{ node: 'in', param: 'k' }] },
+          ];
+        }),
+        p,
+        { nodes: [], graphParams: [] },
+      ],
+      [
+        '跳回历史时跨过一次纳入配方：搬家的那个不算，同一步里别的参数照样算',
+        swap((d) => {
+          d.nodes[0]!.params!.k = 7;
+          d.params!.k2 = { type: 'float', default: 3, binds: ['b.k'] };
+        }),
+        { thr: 1, k2: 3 },
+        { nodes: ['a'], graphParams: [] },
+      ],
+    ];
   for (const [name, after, params, want] of cases)
     assert.deepEqual(paramEditTargets(base, after, p, params, ops), want, name);
 
   // 只补跑过的：节点自己（子图节点看里面的）有过不是 idle 的状态；图参数看它绑着的节点
   const edits = { nodes: ['a', 'b', 'L/in', 'R'], graphParams: ['thr'] };
-  const states = (entries) => new Map(entries.map(([id, state]) => [id, { state }]));
+  const states = (entries: [string, string][]) =>
+    new Map<string, { state: string }>(entries.map(([id, state]) => [id, { state }]));
   assert.deepEqual(
     autoRunTargetsReady(
       base,
@@ -282,7 +302,7 @@ test('自动运行补谁（paramEditTargets）：参数有效值、静音、图�
 
 test('图遍历与索引缓存：方向导航、源头优先祖先与连线变更失效', () => {
   // 同一张图摆上位置：b 的下游 d 在上、x 在下；x 的上游 b 在上、c 在下；e 的上游 d 在上、x 在下
-  const pos = {
+  const pos: Record<string, [number, number]> = {
     a: [0, 0],
     b: [200, 0],
     c: [0, 200],
@@ -295,11 +315,11 @@ test('图遍历与索引缓存：方向导航、源头优先祖先与连线变�
     ...level,
     nodes: level.nodes.map((n) => ({
       ...n,
-      ui: { position: { x: pos[n.id][0], y: pos[n.id][1] } },
+      ui: { position: { x: pos[n.id]![0], y: pos[n.id]![1] } },
     })),
   };
-  const hop = (from, via, to) => ({ from, via, to });
-  const cases = [
+  const hop = (from: string, via: 'up' | 'down', to: string): NavHop => ({ from, via, to });
+  const cases: [string, string, NavDir, NavHop | null, string | null][] = [
     // [说明, 当前, 方向, 上一步, 期望走到]
     ['下游：多个取最上面的', 'b', 'down', null, 'd'],
     ['上游：多个取最上面的', 'e', 'up', null, 'd'],
@@ -316,7 +336,7 @@ test('图遍历与索引缓存：方向导航、源头优先祖先与连线变�
     assert.equal(stepAlong(placed, cur, dir, last)?.id ?? null, want, name);
   }
   assert.deepEqual(
-    stepAlong(placed, 'x', 'up', hop('c', 'down', 'x')).hop,
+    stepAlong(placed, 'x', 'up', hop('c', 'down', 'x'))!.hop,
     hop('x', 'up', 'c'),
     '记下这一步，再往下能回到 x',
   );
@@ -331,15 +351,38 @@ test('图遍历与索引缓存：方向导航、源头优先祖先与连线变�
 });
 
 test('willCompute / upstreamToRun 的计划索引：与逐条扫计划的判断相同，子图节点看它的全部内部节点', () => {
+  const entry = (
+    nodeId: string,
+    cached: boolean,
+    extra: Partial<PlanNode> = {},
+  ): [string, PlanNode] => [
+    nodeId,
+    {
+      nodeId,
+      cacheKey: '',
+      cached,
+      level: 0,
+      upstreamMissing: false,
+      bypass: false,
+      lazy: false,
+      ...extra,
+    },
+  ];
   const plan = new Map([
-    ['a', { nodeId: 'a', cached: true }],
-    ['b', { nodeId: 'b', cached: false }],
-    ['s/x', { nodeId: 's/x', cached: true }],
-    ['s/y', { nodeId: 's/y', cached: false }],
-    ['t/x', { nodeId: 't/x', cached: true }],
-    ['lz', { nodeId: 'lz', cached: false, lazy: true }],
+    entry('a', true),
+    entry('b', false),
+    entry('s/x', true),
+    entry('s/y', false),
+    entry('t/x', true),
+    entry('lz', false, { lazy: true }),
   ]);
-  const input = { path: [], plan, planUsable: true, execs: new Map(), stale: new Set() };
+  const input: RunForecastInput = {
+    path: [],
+    plan,
+    planUsable: true,
+    execs: new Map(),
+    stale: new Set(),
+  };
   assert.deepEqual(
     ['a', 'b', 's', 't', 'lz'].map((id) => willCompute(input, id)),
     [false, true, true, false, true],

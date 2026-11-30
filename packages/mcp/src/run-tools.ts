@@ -11,7 +11,7 @@ import { graphInput, RECIPE_FIELD } from './inputs.ts';
 import { drawOverlays } from './overlay.ts';
 import { recipeItems, recipeParams, type RecipeRow } from './recipe.ts';
 import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.ts';
-import { assessment, projectValue, type Projection } from './summary.ts';
+import { assessment, projectValue } from './summary.ts';
 import { bad, image, ok, output, readOnly, tool, writes } from './tool.ts';
 import type { OutputInfo } from './types.ts';
 import { captureSchema, visualizationCapability } from './visualizations.ts';
@@ -385,7 +385,7 @@ export function registerRunTools(
         return ok({
           ...base,
           kind: 'value',
-          ...projectValue(info.value, args as Projection),
+          ...projectValue(info.value, args),
           assessment: assessment(info.value),
           artifact: artifacts.put(info.value),
         });

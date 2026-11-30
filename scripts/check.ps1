@@ -141,6 +141,8 @@ if (Want "frontend") {
     # 漏掉的文件（比如只有宿主才用的入口）在这里才会暴露。
     pnpm --filter "@lyflow/editor" typecheck
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/editor 类型检查失败" }
+    pnpm lint
+    if ($LASTEXITCODE -ne 0) { throw "前端 lint 失败" }
     pnpm --filter "@lyflow/visualization" test
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/visualization tests failed" }
     pnpm --filter "@lyflow/editor" test

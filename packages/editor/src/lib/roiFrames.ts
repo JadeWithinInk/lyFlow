@@ -2,6 +2,7 @@
 // 在同一片底图的坐标系里（locate_template：一个模板槽的四个框 = 一组，底图是那个槽的左右模板）。
 // 视图一次只画一组，切换条列出所有组；Inspector 里所选组所在的参数组展开。纯逻辑，不碰 DOM。
 
+import { asText } from '@lyflow/visualization';
 import type { GraphDoc, GraphNode } from '../types/graph';
 import type { CloudPayload } from '../types/execution';
 import { levelOf, resolveOutput, type SubPath } from './subgraph';
@@ -81,17 +82,17 @@ function frameLabel(p: Param, eff: Record<string, unknown>): string {
   const b = p.roiBackdrop;
   if (!b) return '';
   const base = b.label ?? p.group ?? '';
-  const extra = b.labelParam ? String(eff[b.labelParam] ?? '') : '';
+  const extra = b.labelParam ? asText(eff[b.labelParam] ?? '') : '';
   return extra ? (base ? `${base} · ${extra}` : extra) : base;
 }
 
 function backdropFiles(p: Param, eff: Record<string, unknown>): string[] {
   const b = p.roiBackdrop;
   if (!b || !b.dir) return [];
-  const dir = String(eff[b.dir] ?? '');
+  const dir = asText(eff[b.dir] ?? '');
   if (!dir) return [];
   return (b.files ?? [])
-    .map((f) => String(eff[f] ?? ''))
+    .map((f) => asText(eff[f] ?? ''))
     .filter(Boolean)
     .map((f) => joinPath(dir, f));
 }

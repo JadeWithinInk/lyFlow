@@ -3,10 +3,16 @@
 // 测在 bridge/src/recipe.rs；这里的后端规则用替身，只让调用链跑通。
 // 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params_p3.mjs 里走真实 app。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { EMPTY_SET, recipeNameProblem, withValue } from '../src/lib/recipes.ts';
+import {
+  EMPTY_SET,
+  recipeNameProblem,
+  withValue,
+  type Mismatch,
+  type RecipeGraphRef,
+  type RecipeSet,
+} from '../src/lib/recipes.ts';
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import {
@@ -33,26 +39,49 @@ import {
 } from '../src/store/recipeFiles.ts';
 import { restoreFlowDocuments, startFlowTabs, switchTab } from '../src/store/flowTabs.ts';
 import { useExecutionStore } from '../src/store/execution.ts';
-import { setTransport } from '../src/transport/index.ts';
+import type {
+  RecipeRulesEntry,
+  RecipeRulesRequest,
+  RecipeRulesResponse,
+  Transport,
+} from '../src/transport/types.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+import {
+  asRules,
+  deferred,
+  installTransport,
+  readExampleGraph,
+  readJson,
+  readManifest,
+  type RulesAnswer,
+} from './helpers.ts';
 
-const root = new URL('../../../', import.meta.url);
-const readJson = (rel) => JSON.parse(readFileSync(new URL(rel, root), 'utf8'));
+type ReportRequest = Extract<RecipeRulesRequest, { op: 'report' }>;
+type Report = RecipeRulesResponse['report'][number];
 
-function verifyCases(cases, arrange) {
+interface WrittenRecipe {
+  graphId: string;
+  values: Record<string, unknown>;
+}
+
+function verifyCases(cases: [string, () => void, boolean?][], arrange?: () => void) {
   for (const [name, verify, fresh = true] of cases) {
     if (fresh) arrange?.();
     try {
       verify();
     } catch (error) {
-      error.message = `${name}：${error.message}`;
+      if (error instanceof Error) error.message = `${name}：${error.message}`;
       throw error;
     }
   }
 }
 
 /** 后端配方规则的替身：parse 读回 JSON，serialize 记下是对着哪张图写的，report 交给 reportOf。 */
-function fakeRules(reportOf = () => ({ items: [], blocking: 0 }), calls = []) {
-  return async (req) => {
+function fakeRules(
+  reportOf: (e: RecipeRulesEntry) => Report = () => ({ items: [], blocking: 0 }),
+  calls: RecipeRulesRequest[] = [],
+) {
+  return asRules(async (req) => {
     calls.push(req);
     switch (req.op) {
       case 'report':
@@ -60,7 +89,7 @@ function fakeRules(reportOf = () => ({ items: [], blocking: 0 }), calls = []) {
       case 'parse':
         return {
           recipes: req.files.map((f) => {
-            const o = JSON.parse(f.text);
+            const o = JSON.parse(f.text) as { name?: string; values?: Record<string, unknown> };
             return { name: o.name ?? f.name, values: o.values ?? {}, graph: null, updatedAt: null };
           }),
           index: null,
@@ -75,26 +104,34 @@ function fakeRules(reportOf = () => ({ items: [], blocking: 0 }), calls = []) {
       default:
         throw new Error(`替身不认识 ${req.op}`);
     }
-  };
+  });
 }
 
 // ------------------------------------------------------------ 稀疏写值与配方名
 
 test('配方值与名字：等于基础的值不存，名字按 Windows 文件名的规矩、重名不分大小写、不能叫「基础」', () => {
-  const doc = { id: 'g', params: { cutMax: { type: 'float', default: 1.2, binds: [] } } };
+  const doc: GraphDoc = {
+    schemaVersion: 1,
+    id: 'g',
+    nodes: [],
+    edges: [],
+    params: { cutMax: { type: 'float', default: 1.2, binds: [] } },
+  };
   const entry = { id: 'a', name: 'A', values: {}, graph: null, updatedAt: null };
   const set1 = withValue(entry, doc, 'cutMax', 2.5);
   assert.deepEqual(set1.values, { cutMax: 2.5 });
   assert.equal(withValue(set1, doc, 'cutMax', 2.5), set1, '同值不换对象');
   assert.deepEqual(withValue(set1, doc, 'cutMax', 1.2).values, {}, '写回基础值 = 删掉覆盖');
 
-  const schema = readJson('schema/recipe.schema.json');
+  const schema = readJson<{ properties: { name: { pattern: string } } }>(
+    'schema/recipe.schema.json',
+  );
   const namePattern = new RegExp(schema.properties.name.pattern);
   for (const bad of ['a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\u0001b']) {
     assert.ok(!namePattern.test(bad), `schema 该拒 ${JSON.stringify(bad)}`);
     assert.ok(recipeNameProblem(EMPTY_SET, bad), `编辑器该拒 ${JSON.stringify(bad)}`);
   }
-  const set = {
+  const set: RecipeSet = {
     recipes: [{ id: '1', name: '车型A', values: {}, graph: null, updatedAt: null }],
     defaultName: null,
   };
@@ -108,8 +145,8 @@ test('配方值与名字：等于基础的值不存，名字按 Windows 文件�
 
 // ------------------------------------------------------------ store：编辑语义与撤销（K4、K6、K7）
 
-const manifest = readJson('schema/examples/manifest.example.json');
-const example = readJson('schema/examples/graph.example.lyflow.json');
+const manifest = readManifest();
+const example = readExampleGraph();
 const g = () => useGraphStore.getState();
 const r = () => useRecipeStore.getState();
 
@@ -139,17 +176,17 @@ test('配方生命周期：创建/切换/覆盖/管理动作和撤销重做', ()
           assert.equal(g().past.length, pastAfterCreate, '切换配方不产生撤销记录');
           // K6 ①：选着配方改已纳入的参数 → 写进当前配方，default 不动
           g().setParam('n_voxel', 'leafSize', [0.03, 0.03, 0.03]);
-          assert.deepEqual(g().doc.params.leafSize.default, [0.005, 0.005, 0.005]);
-          assert.deepEqual(r().set.recipes[0].values, { leafSize: [0.03, 0.03, 0.03] });
-          assert.deepEqual(runParamsOf(g().doc).leafSize, [0.03, 0.03, 0.03]);
-          assert.equal(g().past.at(-1).label, '配方 A：修改 leafSize');
+          assert.deepEqual(g().doc.params!.leafSize!.default, [0.005, 0.005, 0.005]);
+          assert.deepEqual(r().set.recipes[0]!.values, { leafSize: [0.03, 0.03, 0.03] });
+          assert.deepEqual(runParamsOf(g().doc)!.leafSize, [0.03, 0.03, 0.03]);
+          assert.equal(g().past.at(-1)!.label, '配方 A：修改 leafSize');
           assert.equal(recipesDirty(), true);
 
           g().undo();
-          assert.deepEqual(r().set.recipes[0].values, {});
+          assert.deepEqual(r().set.recipes[0]!.values, {});
           assert.equal(r().current, 'A', '撤销不改当前配方');
           g().redo();
-          assert.deepEqual(r().set.recipes[0].values, { leafSize: [0.03, 0.03, 0.03] });
+          assert.deepEqual(r().set.recipes[0]!.values, { leafSize: [0.03, 0.03, 0.03] });
           g().undo();
           g().undo();
           g().undo();
@@ -180,7 +217,7 @@ test('配方生命周期：创建/切换/覆盖/管理动作和撤销重做', ()
           g().createRecipe('A');
           g().setRecipeValue('A', 'planeTol', 0.02);
           g().createRecipe('A 副本', 'A');
-          assert.equal(r().set.recipes[1].values.planeTol, 0.02);
+          assert.equal(r().set.recipes[1]!.values.planeTol, 0.02);
           selectRecipe('A');
           g().renameRecipe('A', '车型A·左前门');
           assert.equal(r().current, '车型A·左前门');
@@ -220,17 +257,21 @@ test('基础与配方编辑路由：恢复、写回基础和基础改动转为�
           g().createRecipe('B');
           g().setRecipeValue('A', 'planeTol', 0.02);
           g().clearRecipeValue('A', 'planeTol');
-          assert.deepEqual(r().set.recipes[0].values, {});
+          assert.deepEqual(r().set.recipes[0]!.values, {});
           g().undo();
-          assert.equal(r().set.recipes[0].values.planeTol, 0.02);
+          assert.equal(r().set.recipes[0]!.values.planeTol, 0.02);
           g().writeRecipeValueToBase('A', 'planeTol');
-          assert.equal(g().doc.params.planeTol.default, 0.02);
-          assert.deepEqual(r().set.recipes[0].values, {});
+          assert.equal(g().doc.params!.planeTol!.default, 0.02);
+          assert.deepEqual(r().set.recipes[0]!.values, {});
           selectRecipe('B');
-          assert.equal(runParamsOf(g().doc).planeTol, 0.02, 'B 沿用基础，看到的是新的 default');
+          assert.equal(runParamsOf(g().doc)!.planeTol, 0.02, 'B 沿用基础，看到的是新的 default');
           g().undo();
-          assert.equal(g().doc.params.planeTol.default, 0.006);
-          assert.equal(r().set.recipes[0].values.planeTol, 0.02, '一次撤销同时还原 default 与配方');
+          assert.equal(g().doc.params!.planeTol!.default, 0.006);
+          assert.equal(
+            r().set.recipes[0]!.values.planeTol,
+            0.02,
+            '一次撤销同时还原 default 与配方',
+          );
         },
       ],
       [
@@ -240,11 +281,11 @@ test('基础与配方编辑路由：恢复、写回基础和基础改动转为�
           selectRecipe('A');
           g().setParam('n_voxel', 'minPointsPerVoxel', 5);
           assert.equal(
-            g().doc.nodes.find((n) => n.id === 'n_voxel').params.minPointsPerVoxel,
+            g().doc.nodes.find((n) => n.id === 'n_voxel')!.params!.minPointsPerVoxel,
             5,
             '照常改图',
           );
-          const edit = r().baseEdits['n_voxel.minPointsPerVoxel'];
+          const edit = r().baseEdits['n_voxel.minPointsPerVoxel']!;
           assert.deepEqual(
             { before: edit.before, after: edit.after, recipe: edit.recipe },
             { before: 0, after: 5, recipe: 'A' },
@@ -254,20 +295,20 @@ test('基础与配方编辑路由：恢复、写回基础和基础改动转为�
           assert.equal(name, 'minPointsPerVoxel');
           assert.equal(g().past.length, steps + 1, '一步');
           assert.equal(
-            g().doc.params.minPointsPerVoxel.default,
+            g().doc.params!.minPointsPerVoxel!.default,
             0,
             'default = 改之前的值：别的配方行为不变',
           );
           assert.equal(
-            g().doc.nodes.find((n) => n.id === 'n_voxel').params.minPointsPerVoxel,
+            g().doc.nodes.find((n) => n.id === 'n_voxel')!.params!.minPointsPerVoxel,
             undefined,
           );
-          assert.equal(r().set.recipes[0].values.minPointsPerVoxel, 5);
+          assert.equal(r().set.recipes[0]!.values.minPointsPerVoxel, 5);
           assert.equal(r().baseEdits['n_voxel.minPointsPerVoxel'], undefined);
           g().undo();
-          assert.equal(g().doc.params.minPointsPerVoxel, undefined);
-          assert.equal(r().set.recipes[0].values.minPointsPerVoxel, undefined);
-          assert.equal(g().doc.nodes.find((n) => n.id === 'n_voxel').params.minPointsPerVoxel, 5);
+          assert.equal(g().doc.params!.minPointsPerVoxel, undefined);
+          assert.equal(r().set.recipes[0]!.values.minPointsPerVoxel, undefined);
+          assert.equal(g().doc.nodes.find((n) => n.id === 'n_voxel')!.params!.minPointsPerVoxel, 5);
         },
       ],
     ],
@@ -288,13 +329,13 @@ test('配方参数事务：拖动合并与图参数改名', () => {
           for (const v of [0.007, 0.008, 0.009]) g().editGraphParamValue('planeTol', v);
           g().commit('拖动 planeTol');
           assert.equal(g().past.length, steps + 1);
-          assert.equal(r().set.recipes[0].values.planeTol, 0.009);
+          assert.equal(r().set.recipes[0]!.values.planeTol, 0.009);
           g().undo();
-          assert.equal(r().set.recipes[0].values.planeTol, undefined);
+          assert.equal(r().set.recipes[0]!.values.planeTol, undefined);
           g().redo();
           g().renameGraphParam('planeTol', 'binTol');
-          assert.deepEqual(Object.keys(r().set.recipes[0].values), ['binTol']);
-          assert.equal(runParamsOf(g().doc).binTol, 0.009);
+          assert.deepEqual(Object.keys(r().set.recipes[0]!.values), ['binTol']);
+          assert.equal(runParamsOf(g().doc)!.binTol, 0.009);
         },
       ],
     ],
@@ -302,30 +343,21 @@ test('配方参数事务：拖动合并与图参数改名', () => {
   );
 });
 
-const deferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-};
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test('失配报告：后端的报告阻止运行、按建议修复一步撤销；后发的请求赢，过期回包不落地', async () => {
   setup();
-  const range = {
+  const range: Mismatch = {
     kind: 'range',
     param: 'leafSize',
     message: '第 1 个分量不能大于 1',
     fix: { action: 'set', value: [1, 1, 1] },
     fixLabel: '夹到限位：[1,1,1]',
   };
-  const blocked = { items: [range], blocking: 1 };
-  const clean = { items: [], blocking: 0 };
-  const calls = [];
-  setTransport({
+  const blocked: Report = { items: [range], blocking: 1 };
+  const clean: Report = { items: [], blocking: 0 };
+  const calls: RecipeRulesRequest[] = [];
+  installTransport({
     kind: 'tauri',
     recipeRules: fakeRules((e) => (Object.hasOwn(e.values, 'leafSize') ? blocked : clean), calls),
   });
@@ -336,27 +368,32 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
     assert.equal(currentRecipeBlocker(g().doc), null, '基础不用问后端');
     selectRecipe('A');
     const why = await currentRecipeBlocker(g().doc);
-    assert.match(why, /配方「A」有 1 处失配/);
-    assert.match(why, /leafSize（越界：第 1 个分量不能大于 1）/);
-    assert.equal(calls.at(-1).recipes.length, 1, '报告没落地时只问当前配方');
+    assert.match(why!, /配方「A」有 1 处失配/);
+    assert.match(why!, /leafSize（越界：第 1 个分量不能大于 1）/);
+    assert.equal((calls.at(-1) as ReportRequest).recipes.length, 1, '报告没落地时只问当前配方');
     selectRecipe('B');
     assert.equal(await currentRecipeBlocker(g().doc), null);
     g().fixRecipe('A', blocked.items);
-    assert.deepEqual(r().set.recipes[0].values.leafSize, [1, 1, 1]);
-    assert.equal(r().set.recipes[0].graph.spec, g().doc.params, '修过的配方记成当前图');
+    assert.deepEqual(r().set.recipes[0]!.values.leafSize, [1, 1, 1]);
+    assert.equal(
+      (r().set.recipes[0]!.graph as Extract<RecipeGraphRef, { spec: unknown }>).spec,
+      g().doc.params,
+      '修过的配方记成当前图',
+    );
     g().undo();
-    assert.deepEqual(r().set.recipes[0].values.leafSize, [5, 5, 5]);
+    assert.deepEqual(r().set.recipes[0]!.values.leafSize, [5, 5, 5]);
 
-    const pending = [];
-    setTransport({
+    const pending: { req: ReportRequest; d: ReturnType<typeof deferred<RulesAnswer>> }[] = [];
+    installTransport({
       kind: 'tauri',
-      recipeRules: (req) => {
-        const d = deferred();
-        pending.push({ req, d });
+      recipeRules: asRules((req) => {
+        const d = deferred<RulesAnswer>();
+        pending.push({ req: req as ReportRequest, d });
         return d.promise;
-      },
+      }),
     });
-    const answer = (i, report) => pending[i].d.resolve(pending[i].req.recipes.map(() => report));
+    const answer = (i: number, report: Report) =>
+      pending[i]!.d.resolve(pending[i]!.req.recipes.map(() => report));
     requestRecipeReports(g().doc, r().set);
     g().setRecipeValue('B', 'planeTol', 0.02);
     requestRecipeReports(g().doc, r().set);
@@ -364,7 +401,7 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
     answer(0, blocked);
     await tick();
     assert.equal(pending.length, 2, '路上时又变了：接着算最新的那份');
-    assert.equal(pending[1].req.recipes[1].values.planeTol, 0.02);
+    assert.equal(pending[1]!.req.recipes[1]!.values.planeTol, 0.02);
     answer(1, clean);
     await tick();
     selectRecipe('A');
@@ -375,7 +412,7 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
     selectRecipe('B');
     const judging = currentRecipeBlocker(g().doc);
     assert.deepEqual(
-      pending[2].req.recipes.map((e) => e.name),
+      pending[2]!.req.recipes.map((e) => e.name),
       ['B'],
     );
     selectRecipe('A');
@@ -386,17 +423,17 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
       '等 B 的报告时切到了 A：按 A（已落地、无失配）判定，与随后交给 core 的取值出自同一个配方',
     );
   } finally {
-    setTransport({ kind: 'static' });
+    installTransport({ kind: 'static' });
   }
 });
 
 test('配方文件所有权：延迟读取、选择路径和确认不污染其他标签，取消或失败后可继续', async () => {
   const text = JSON.stringify({ schemaVersion: 1, name: 'Imported', values: {} });
   const rules = fakeRules();
-  function arrange(readRecipeFile) {
+  function arrange(readRecipeFile: Transport['readRecipeFile']) {
     settleModal(null);
     setDialogs(undefined);
-    setTransport({ kind: 'static', readRecipeFile, recipeRules: rules });
+    installTransport({ kind: 'static', readRecipeFile, recipeRules: rules });
     invalidateRecipeLoad();
     useExecutionStore.getState().reset();
     useUiStore.setState({ previewing: false, path: [], autoRun: false });
@@ -424,7 +461,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     return startFlowTabs();
   }
   {
-    const gate = deferred();
+    const gate = deferred<string>();
     const stop = arrange(() => gate.promise);
     try {
       const pending = importRecipeFrom('external.lyflow-recipe.json');
@@ -437,8 +474,12 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(g().dirty, false);
       assert.equal(await switchTab('a'), true);
       assert.deepEqual(r().set.recipes, []);
-      const returning = deferred();
-      setTransport({ kind: 'static', readRecipeFile: () => returning.promise, recipeRules: rules });
+      const returning = deferred<string>();
+      installTransport({
+        kind: 'static',
+        readRecipeFile: () => returning.promise,
+        recipeRules: rules,
+      });
       const second = importRecipeFrom('external.lyflow-recipe.json');
       await tick();
       assert.equal(await switchTab('b'), true);
@@ -446,15 +487,15 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       returning.resolve(text);
       assert.equal(await second, null, '切走再回原标签也使旧导入失效');
       assert.deepEqual(r().set.recipes, []);
-      const changedHost = deferred();
-      setTransport({
+      const changedHost = deferred<string>();
+      installTransport({
         kind: 'static',
         readRecipeFile: () => changedHost.promise,
         recipeRules: rules,
       });
       const third = importRecipeFrom('external.lyflow-recipe.json');
       await tick();
-      setTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
+      installTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
       changedHost.resolve(text);
       assert.equal(await third, null, '宿主改变时丢弃旧后端返回的配方');
       assert.deepEqual(r().set.recipes, []);
@@ -463,7 +504,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     }
   }
   {
-    const picker = deferred();
+    const picker = deferred<string | null>();
     const stop = arrange(async () => text);
     setDialogs({ ...browserDialogs, pickRecipePath: () => picker.promise });
     try {
@@ -482,7 +523,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
   }
   {
     let reads = 0;
-    const picker = deferred();
+    const picker = deferred<string | null>();
     const stop = arrange(async () => {
       reads += 1;
       return text;
@@ -533,7 +574,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(await switchTab('a'), true);
       setDialogs({ ...browserDialogs, pickRecipePath: async () => null });
       assert.equal(await importRecipeInteractive(), null);
-      setTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
+      installTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
       setDialogs({ ...browserDialogs, pickRecipePath: async () => 'external.lyflow-recipe.json' });
       assert.equal(await importRecipeInteractive(), 'Imported');
       assert.equal(r().current, 'Imported');
@@ -549,13 +590,13 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     } finally {
       stop();
       setDialogs(undefined);
-      setTransport({ kind: 'static' });
+      installTransport({ kind: 'static' });
     }
   }
   {
-    const writes = [];
+    const writes: [string, string][] = [];
     const stop = arrange(async () => text);
-    const addShared = (origin) =>
+    const addShared = (origin: string) =>
       assert.equal(
         g().addImportedRecipe({
           id: `shared-${origin}`,
@@ -572,7 +613,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       resetRecipes('B.recipes', 'ready');
       addShared('B');
       assert.equal(await switchTab('a'), true);
-      setTransport({
+      installTransport({
         kind: 'static',
         recipeRules: rules,
         writeRecipeFile: async (path, value) => {
@@ -580,7 +621,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
         },
       });
       for (const result of ['resolve', 'reject']) {
-        const picker = deferred();
+        const picker = deferred<string | null>();
         setDialogs({ ...browserDialogs, pickRecipePath: () => picker.promise });
         const pending = exportRecipeInteractive('Shared');
         assert.equal(await switchTab('b'), true);
@@ -594,7 +635,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
         assert.equal(r().set, untouched);
         assert.equal(await switchTab('a'), true);
       }
-      const replacementPicker = deferred();
+      const replacementPicker = deferred<string | null>();
       setDialogs({ ...browserDialogs, pickRecipePath: () => replacementPicker.promise });
       const replaced = exportRecipeInteractive('Shared');
       g().loadDoc(structuredClone(g().doc), g().filePath);
@@ -615,11 +656,11 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       settleModal(null);
       stop();
       setDialogs(undefined);
-      setTransport({ kind: 'static' });
+      installTransport({ kind: 'static' });
     }
   }
   {
-    const writes = [];
+    const writes: [string, WrittenRecipe][] = [];
     let gate = deferred();
     const stop = arrange(async () => text);
     try {
@@ -633,11 +674,11 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
         }),
         true,
       );
-      setTransport({
+      installTransport({
         kind: 'static',
         recipeRules: rules,
         writeRecipeFile: async (path, value) => {
-          writes.push([path, JSON.parse(value)]);
+          writes.push([path, JSON.parse(value) as WrittenRecipe]);
           await gate.promise;
         },
       });
@@ -658,8 +699,8 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       );
       gate.resolve();
       await direct;
-      assert.deepEqual(writes[0][1].values, { origin: 'A' });
-      assert.equal(writes[0][1].graphId, 'a', '直接导出在等待写入前已捕获原图和原配方');
+      assert.deepEqual(writes[0]![1].values, { origin: 'A' });
+      assert.equal(writes[0]![1].graphId, 'a', '直接导出在等待写入前已捕获原图和原配方');
       assert.equal(await switchTab('a'), true);
       setDialogs({
         ...browserDialogs,
@@ -674,19 +715,19 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       gate.reject(new Error('write failed'));
       assert.equal(await pending, false);
       assert.equal(useUiStore.getState().toast, null, '不把旧标签的写入错误提示到新标签');
-      assert.deepEqual(writes[1][1].values, { origin: 'A' });
+      assert.deepEqual(writes[1]![1].values, { origin: 'A' });
       assert.equal(await switchTab('a'), true);
       const before = { doc: g().doc, set: r().set, saved: r().saved, current: r().current };
-      setTransport({
+      installTransport({
         kind: 'static',
         recipeRules: rules,
         writeRecipeFile: async (path, value) => {
-          writes.push([path, JSON.parse(value)]);
+          writes.push([path, JSON.parse(value) as WrittenRecipe]);
         },
       });
       assert.equal(await exportRecipeInteractive('Shared'), true);
-      assert.deepEqual(writes[2][1].values, { origin: 'A' });
-      assert.equal(writes[2][1].graphId, 'a');
+      assert.deepEqual(writes[2]![1].values, { origin: 'A' });
+      assert.equal(writes[2]![1].graphId, 'a');
       assert.equal(g().doc, before.doc);
       assert.equal(r().set, before.set);
       assert.equal(r().saved, before.saved);
@@ -698,7 +739,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     } finally {
       stop();
       setDialogs(undefined);
-      setTransport({ kind: 'static' });
+      installTransport({ kind: 'static' });
     }
   }
 });
@@ -706,12 +747,12 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
 test('新图第一次存盘时问不到配方目录：不停在 loading（否则一直挡住切换工作流），配方照样能建', async () => {
   setup();
   const path = 'C:/flows/new.lyflow.json';
-  setTransport({
+  installTransport({
     kind: 'tauri',
-    recipeRules: async (req) => {
+    recipeRules: asRules(async (req) => {
       if (req.op === 'dir') throw new Error('后端断开');
       return fakeRules()(req);
-    },
+    }),
   });
   try {
     resetRecipes(null, 'none');
@@ -724,6 +765,6 @@ test('新图第一次存盘时问不到配方目录：不停在 loading（否则
     g().createRecipe('A');
     assert.equal(r().set.recipes.length, 1, '配方照样能建，目录等存盘时再算');
   } finally {
-    setTransport({ kind: 'static' });
+    installTransport({ kind: 'static' });
   }
 });

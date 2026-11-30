@@ -1,6 +1,7 @@
 // 算子详情（只读）。没选中节点时展示，用来在加进图之前先看清楚这个算子是什么。
 // 它同时证明 manifest 的每个字段都真的走通了三层。
 
+import { asText } from '@lyflow/visualization';
 import { usePortColor } from '../store/manifest';
 import type { OperatorDesc, Param, Port, PortContract } from '../types/manifest';
 
@@ -8,7 +9,7 @@ function formatDefault(value: unknown): string {
   if (value === null || value === undefined) return '—';
   if (Array.isArray(value)) return `[${value.join(', ')}]`;
   if (typeof value === 'string') return value === '' ? '""' : value;
-  return String(value);
+  return asText(value);
 }
 
 function formatRange(p: Param): string | null {

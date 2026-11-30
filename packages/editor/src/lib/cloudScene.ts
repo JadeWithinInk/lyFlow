@@ -204,7 +204,7 @@ export function createScene(host: HTMLDivElement): Scene {
       // OrbitControls 只认它构造时那台相机，换模式就换 object；
       // 2D 下关掉旋转，否则一拖就离开了 XY 平面，那这个模式就没意义了。
       const target = state.controls.target;
-      state.controls.object = state.active() as THREE.PerspectiveCamera;
+      state.controls.object = state.active();
       state.controls.enableRotate = mode === '3d';
       // 2D 下左键拖改成平移：旋转关了之后左键原来什么也不干，只能右键拖着挪（俯视图里人人先拿左键拖）
       state.controls.mouseButtons.LEFT = mode === '3d' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
@@ -399,6 +399,11 @@ export function setPoints(scene: Scene, i: 0 | 1, points: THREE.Points | null): 
   if (points) scene.scene.add(points);
 }
 
+/** 点大小只改材质，不动几何体。 */
+export function setPointSize(points: THREE.Points, size: number): void {
+  (points.material as THREE.PointsMaterial).size = size;
+}
+
 interface Paint {
   shading: ShadingMode;
   ramp: RampName;
@@ -507,7 +512,9 @@ export function unionBounds(
 ): Float32Array | null {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
-  const list = Array.isArray(clouds) ? clouds : [clouds as CloudPayload | null];
+  const list = Array.isArray(clouds)
+    ? (clouds as readonly (CloudPayload | null)[])
+    : [clouds as CloudPayload | null];
   for (const cloud of list) {
     if (!cloud || cloud.pointCount === 0) continue;
     for (let i = 0; i < 3; i += 1) {

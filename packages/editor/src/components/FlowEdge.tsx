@@ -81,7 +81,7 @@ export function FlowEdge({
       data-growing={growing ? '1' : undefined}
       data-relation={related ? 'related' : undefined}
       // hover 光晕要用边自己的颜色（H3）：经变量交给 CSS
-      style={color ? ({ ['--lyflow-edge-color' as string]: color } as CSSProperties) : undefined}
+      style={color ? { ['--lyflow-edge-color' as string]: color } : undefined}
     >
       {lazy && <title>{LAZY_TITLE}</title>}
       {growing ? (

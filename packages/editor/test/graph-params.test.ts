@@ -3,20 +3,20 @@
 // 打开（loadDoc）→ 做几步普通编辑 → 取出要存盘的 doc，`params` 必须逐字不变
 // （含键顺序，所以比的是 JSON 文本而不只是深相等）。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+import { readExampleGraph, readJson, readManifest } from './helpers.ts';
 
-const root = new URL('../../../', import.meta.url);
-const readJson = (rel) => JSON.parse(readFileSync(new URL(rel, root), 'utf8'));
+const manifest = readManifest();
+const example = readExampleGraph();
 
-const manifest = readJson('schema/examples/manifest.example.json');
-const example = readJson('schema/examples/graph.example.lyflow.json');
+type GraphState = ReturnType<typeof useGraphStore.getState>;
 
 /** 在样例图上再加一个多目标、带嵌套默认值的参数，覆盖「不丢字段」与键顺序。 */
-function fixture() {
+function fixture(): GraphDoc {
   const doc = structuredClone(example);
   doc.params = {
     ...doc.params,
@@ -29,17 +29,23 @@ function fixture() {
   };
   // 被绑定的参数不能在节点里再写值（J7 ②），样例里原先写着的要拿掉
   for (const id of ['n_voxel', 'n_clean'])
-    delete doc.nodes.find((n) => n.id === id).params.leafSize;
+    delete doc.nodes.find((n) => n.id === id)!.params!.leafSize;
   return doc;
 }
 
 /** 存盘时交给传输层的就是 store 里的 doc 本身；过一遍 JSON 等于落盘再读回。 */
 function saved() {
-  return JSON.parse(JSON.stringify(useGraphStore.getState().doc));
+  return JSON.parse(JSON.stringify(useGraphStore.getState().doc)) as GraphDoc;
 }
 
 /** 两份样例各走一串不碰图参数的编辑；`edit` 里顺带确认编辑确实生效，`check` 是该样例特有的收尾检查。 */
-const EDIT_SAMPLES = [
+const EDIT_SAMPLES: {
+  name: string;
+  doc: () => GraphDoc;
+  edit: (g: GraphState) => void;
+  undos: number;
+  check?: (params: GraphDoc['params']) => void;
+}[] = [
   {
     name: '样例图 + 多目标参数',
     doc: fixture,
@@ -53,6 +59,10 @@ const EDIT_SAMPLES = [
         {
           kind: 'migration',
           nodeId: 'n_load',
+          severity: 'warning',
+          phase: 'validate',
+          code: 'migration',
+          message: '节点已迁移',
           op: 'io.load_pcd',
           opVersion: '1.0.0',
           params: { path: 'samples/other.pcd' },
@@ -60,13 +70,13 @@ const EDIT_SAMPLES = [
       ]);
       const edited = saved();
       assert.equal(edited.name, '改个名', '编辑确实生效了');
-      assert.equal(edited.nodes.find((n) => n.id === 'n_plane').params.maxIterations, 500);
+      assert.equal(edited.nodes.find((n) => n.id === 'n_plane')!.params!.maxIterations, 500);
     },
     undos: 2,
   },
   {
     name: '带完整规格的图参数（param-recipe P1.1）',
-    doc: () => readJson('schema/examples/graph-params.example.lyflow.json'),
+    doc: () => readJson<GraphDoc>('schema/examples/graph-params.example.lyflow.json'),
     edit(g) {
       g.setName('改个名');
       g.moveNodes([{ id: 'n_gen', position: { x: 5, y: 5 } }]);
@@ -87,7 +97,7 @@ const EDIT_SAMPLES = [
         'unit',
         'componentLabels',
       ]) {
-        assert.ok(k in params.leafSize, k);
+        assert.ok(k in params!.leafSize!, k);
       }
     },
   },
@@ -110,7 +120,7 @@ const EDIT_SAMPLES = [
 
 test('图参数往返生命周期：多目标、完整规格与无params三种图的打开/编辑/迁移/撤销重做', () => {
   assert.ok(example.params && Object.keys(example.params).length > 0, '样例图带顶层params');
-  assert.equal(Object.keys(fixture().params).length, 2, '多目标夹具有两个图参数');
+  assert.equal(Object.keys(fixture().params!).length, 2, '多目标夹具有两个图参数');
   useManifestStore.getState().replaceBundle(manifest, 1);
   for (const sample of EDIT_SAMPLES) {
     const doc = sample.doc();
@@ -118,7 +128,7 @@ test('图参数往返生命周期：多目标、完整规格与无params三种�
     const g = useGraphStore.getState();
     g.loadDoc(structuredClone(doc), 'g.lyflow.json');
     assert.deepEqual(saved(), doc, `${sample.name}：打开即保存全图往返`);
-    const check = (stage) => {
+    const check = (stage: string) => {
       const out = saved();
       assert.deepEqual(out.params, doc.params, `${sample.name}：${stage}值完整`);
       assert.equal(JSON.stringify(out.params), before, `${sample.name}：${stage}字段与键序`);

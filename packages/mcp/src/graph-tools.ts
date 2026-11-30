@@ -80,7 +80,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
           if (text[0] !== '[') continue;
           try {
             const parsed: unknown = JSON.parse(text);
-            if (Array.isArray(parsed)) diagnostics.push(...parsed);
+            if (Array.isArray(parsed)) diagnostics.push(...(parsed as unknown[]));
           } catch {
             /* 不是 JSON 就当它是给人看的一行 */
           }
@@ -234,7 +234,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
           if (text[0] !== '[') continue;
           try {
             const parsed: unknown = JSON.parse(text);
-            if (Array.isArray(parsed)) diagnostics.push(...parsed);
+            if (Array.isArray(parsed)) diagnostics.push(...(parsed as unknown[]));
           } catch {
             /* 不是 JSON 就当它是给人看的一行 */
           }

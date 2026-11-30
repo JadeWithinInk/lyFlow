@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createMappingCache, toReactFlow } from '../src/lib/mapping.ts';
+import type { GraphDoc, GraphEdge, GraphNode, PortRef } from '../src/types/graph.ts';
+import type { OperatorDesc, Port } from '../src/types/manifest.ts';
 import {
   canConnect,
   compatibleSources,
@@ -17,11 +19,27 @@ import {
   pendingPort,
   replaceableTargets,
   wouldCreateCycle,
+  type DropOnNode,
+  type GraphContext,
 } from '../src/lib/typecheck.ts';
 
-const port = (name, type) => ({ name, type, label: name, doc: '', required: true });
-const op = (id, inputs, outputs) => ({ id, label: id, inputs, outputs, params: [] });
-const ctx = {
+const port = (name: string, type: string): Port => ({
+  name,
+  type,
+  label: name,
+  doc: '',
+  required: true,
+});
+const op = (id: string, inputs: Port[], outputs: Port[]): OperatorDesc => ({
+  id,
+  version: '1',
+  label: id,
+  category: 'test',
+  inputs,
+  outputs,
+  params: [],
+});
+const ctx: GraphContext = {
   operatorsById: new Map([
     ['gen', op('gen', [], [port('cloud', 'PointCloud')])],
     ['genI', op('genI', [], [port('cloud', 'PointCloudXYZI')])],
@@ -37,15 +55,15 @@ const ctx = {
     ['Any', { name: 'Any', color: '#4' }],
   ]),
 };
-const node = (id, opId) => ({ id, op: opId, params: {} });
-const edge = (from, fromPort, to, toPort) => ({
+const node = (id: string, opId: string): GraphNode => ({ id, op: opId, params: {} });
+const edge = (from: string, fromPort: string, to: string, toPort: string): GraphEdge => ({
   id: `${from}.${fromPort}-${to}.${toPort}`,
   from: { node: from, port: fromPort },
   to: { node: to, port: toPort },
 });
 
 //   g → v1 → v2        gi（另一种点云）     r1 → r2（两级 reroute，Any）     b（Box2D）  i（要 XYZI）  ghost（没注册的算子）
-const doc = {
+const doc: GraphDoc = {
   schemaVersion: 1,
   id: 't',
   nodes: [
@@ -69,8 +87,8 @@ const doc = {
 };
 
 test('连接判定契约：类型方向、Any双向推导、兼容端口、替换输入与成环保护', () => {
-  const P = (n, p) => ({ node: n, port: p });
-  const cases = [
+  const P = (n: string, p: string): PortRef => ({ node: n, port: p });
+  const cases: [PortRef, PortRef, string | null][] = [
     [P('g', 'cloud'), P('g', 'cloud'), '不能连到自己'],
     [P('g', 'cloud'), P('nobody', 'cloud'), '节点不存在'],
     [P('g', 'cloud'), P('ghost', 'cloud'), '算子未注册'],
@@ -95,7 +113,7 @@ test('连接判定契约：类型方向、Any双向推导、兼容端口、替�
     else assert.ok(!v.ok && v.reason.includes(reason), `${label}: ${JSON.stringify(v)}`);
   }
   // 成环：r2 改由 v3 喂（去掉 r1 → r2），再从 r2 连回 v3 的输入 —— v3 的输入是空的、类型也接得住，只剩成环这一条理由
-  const looped = {
+  const looped: GraphDoc = {
     ...doc,
     edges: [...doc.edges, edge('v3', 'cloud', 'r2', 'in')].filter(
       (e) => e.to.node !== 'r2' || e.from.node === 'v3',
@@ -153,7 +171,7 @@ test('连接判定契约：类型方向、Any双向推导、兼容端口、替�
 
 test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/类型/方向/成环拒绝', () => {
   // 加一个两路输入的 m（合并点云那种）
-  const mctx = {
+  const mctx: GraphContext = {
     ...ctx,
     operatorsById: new Map([
       ...ctx.operatorsById,
@@ -167,9 +185,9 @@ test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/�
       ],
     ]),
   };
-  const mdoc = { ...doc, nodes: [...doc.nodes, node('m', 'merge')] };
-  const P = (n, p) => ({ node: n, port: p });
-  const cases = [
+  const mdoc: GraphDoc = { ...doc, nodes: [...doc.nodes, node('m', 'merge')] };
+  const P = (n: string, p: string): PortRef => ({ node: n, port: p });
+  const cases: [PortRef, 'output' | 'input', string, DropOnNode][] = [
     // [拖的那一头, 方向, 松在谁身上, 期望]
     [
       P('g', 'cloud'),
@@ -214,7 +232,7 @@ test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/�
     );
   }
 
-  const portCases = [
+  const portCases: [PortRef, 'output' | 'input', PortRef, 'output' | 'input', DropOnNode][] = [
     // [拖的那一头, 方向, 松手处的端口, 它的哪一侧, 期望]
     [
       P('g', 'cloud'),
@@ -269,7 +287,7 @@ test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/�
 });
 
 test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/Any与声明顺序', () => {
-  const ictx = {
+  const ictx: GraphContext = {
     ...ctx,
     operatorsById: new Map([
       ...ctx.operatorsById,
@@ -292,12 +310,12 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
     ]),
     typesByName: new Map([...ctx.typesByName, ['Indices', { name: 'Indices', color: '#5' }]]),
   };
-  const idoc = {
+  const idoc: GraphDoc = {
     ...doc,
     nodes: [...doc.nodes, node('m', 'merge'), node('p', 'pass'), node('r3', 'reroute')],
   };
-  const line = doc.edges[0]; // g.cloud → v1.cloud
-  const cases = [
+  const line = doc.edges[0]!; // g.cloud → v1.cloud
+  const cases: [string, string, { inPort: string; outPort: string } | null][] = [
     ['一进一出的体素', 'v3', { inPort: 'cloud', outPort: 'cloud' }],
     ['两个输出只有一个接得上下游（直通滤波那种）', 'p', { inPort: 'cloud', outPort: 'cloud' }],
     ['reroute（Any）', 'r3', { inPort: 'in', outPort: 'out' }],
@@ -309,7 +327,7 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
     assert.deepEqual(insertPortsFor(ictx, idoc, line, nodeId), want, name);
   }
 
-  const pctx = {
+  const pctx: GraphContext = {
     ...ctx,
     operatorsById: new Map([
       ...ctx.operatorsById,
@@ -344,13 +362,13 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
       ['Plane', { name: 'Plane', color: '#6' }],
     ]),
   };
-  const pdoc = {
+  const pdoc: GraphDoc = {
     ...doc,
     nodes: [...doc.nodes, node('ra', 'ransac'), node('x', 'extract'), node('r9', 'reroute')],
   };
-  const P = (n, p) => ({ node: n, port: p });
-  const O = (id) => pctx.operatorsById.get(id);
-  const pendingCases = [
+  const P = (n: string, p: string): PortRef => ({ node: n, port: p });
+  const O = (id: string) => pctx.operatorsById.get(id)!;
+  const pendingCases: [string, PortRef, 'output' | 'input', string, string | null][] = [
     // [拖出的那一头, 哪一侧, 新算子, 期望]
     ['点云 → 提取索引：cloud', P('g', 'cloud'), 'output', 'extract', 'cloud'],
     [
@@ -381,14 +399,14 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
 
 // 映射层（lib/mapping）与上面共用这一个夹具：连线颜色、虚线、Any 类型都是从类型推导来的
 test('toReactFlow：连线按源端口的实际类型着色（隔着 reroute 也对）、惰性输入画虚线、节点带推导出的 Any 类型；没变的对象复用', () => {
-  const lazyCtx = {
+  const lazyCtx: GraphContext = {
     ...ctx,
     operatorsById: new Map([
       ...ctx.operatorsById,
       ['fallback', op('fallback', [{ ...port('alt', 'PointCloud'), lazy: true }], [])],
     ]),
   };
-  const withLazy = {
+  const withLazy: GraphDoc = {
     ...doc,
     nodes: [...doc.nodes, node('f', 'fallback')],
     edges: [...doc.edges, edge('v2', 'cloud', 'f', 'alt')],
@@ -397,33 +415,33 @@ test('toReactFlow：连线按源端口的实际类型着色（隔着 reroute 也
   const { nodes, edges } = toReactFlow(withLazy, lazyCtx, undefined, undefined, undefined, cache);
   const byId = Object.fromEntries(edges.map((e) => [e.id, e]));
   assert.equal(
-    byId['r1.out-r2.in'].style.stroke,
+    byId['r1.out-r2.in']!.style!.stroke,
     '#1',
     'reroute 的输出推成了 PointCloud，颜色跟着源走',
   );
-  assert.equal(byId['g.cloud-v1.cloud'].style.stroke, '#1');
-  assert.equal(byId['v2.cloud-f.alt'].data.lazy, true);
-  assert.equal(byId['v2.cloud-f.alt'].style.strokeDasharray, '6 4');
-  assert.equal(byId['g.cloud-v1.cloud'].data.lazy, false);
-  assert.equal(nodes.find((n) => n.id === 'r2').data.anyType, 'PointCloud');
-  assert.equal(nodes.find((n) => n.id === 'ghost').data.anyType, null);
+  assert.equal(byId['g.cloud-v1.cloud']!.style!.stroke, '#1');
+  assert.equal(byId['v2.cloud-f.alt']!.data!.lazy, true);
+  assert.equal(byId['v2.cloud-f.alt']!.style!.strokeDasharray, '6 4');
+  assert.equal(byId['g.cloud-v1.cloud']!.data!.lazy, false);
+  assert.equal(nodes.find((n) => n.id === 'r2')!.data.anyType, 'PointCloud');
+  assert.equal(nodes.find((n) => n.id === 'ghost')!.data.anyType, null);
   // 同样的输入再映射一次：节点与连线数组整个复用（React Flow 靠引用不变走快路径）
   const again = toReactFlow(withLazy, lazyCtx, undefined, undefined, undefined, cache);
   assert.equal(again.nodes, nodes);
   assert.equal(again.edges, edges);
   // 只挪了一个节点的位置：它是新对象（位置变了），data 沿用原来那个 —— 节点组件按引用比 data，
   // 全选拖几百个节点时不该每帧整个重渲；没挪的节点整个复用
-  const moved = {
+  const moved: GraphDoc = {
     ...withLazy,
     nodes: withLazy.nodes.map((n) =>
       n.id === 'v1' ? { ...n, ui: { position: { x: 999, y: 1 } } } : n,
     ),
   };
   const after = toReactFlow(moved, lazyCtx, undefined, undefined, undefined, cache);
-  const was = (id) => nodes.find((n) => n.id === id);
-  const now = (id) => after.nodes.find((n) => n.id === id);
+  const was = (id: string) => nodes.find((n) => n.id === id);
+  const now = (id: string) => after.nodes.find((n) => n.id === id);
   assert.notEqual(now('v1'), was('v1'));
-  assert.equal(now('v1').position.x, 999);
-  assert.equal(now('v1').data, was('v1').data);
+  assert.equal(now('v1')!.position.x, 999);
+  assert.equal(now('v1')!.data, was('v1')!.data);
   assert.equal(now('g'), was('g'));
 });

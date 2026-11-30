@@ -12,8 +12,20 @@ import {
 } from '../src/lib/imageFetch.ts';
 import { IMAGE_HEADER_BYTES, IMAGE_MAGIC } from '../src/types/execution.ts';
 
+interface Spec {
+  width: number;
+  height: number;
+  channels: number;
+  depth: 1 | 2 | 4;
+  level?: number;
+}
+
 /** 一段 LYIM 载荷：值 = 行号 × 100 + 列号 × channels + 通道（与像素位置一一对应，拼错一行就对不上）。 */
-function segment({ width, height, channels, depth, level = 0 }, rowOffset, rowCount) {
+function segment(
+  { width, height, channels, depth, level = 0 }: Spec,
+  rowOffset: number,
+  rowCount: number,
+): ArrayBuffer {
   const rows = Math.max(0, Math.min(rowCount, height - rowOffset));
   const rowBytes = width * channels * depth;
   const padded = (rows * rowBytes + 3) & ~3;
@@ -43,7 +55,7 @@ function segment({ width, height, channels, depth, level = 0 }, rowOffset, rowCo
   return buffer;
 }
 
-function expected({ width, height, channels, depth }) {
+function expected({ width, height, channels, depth }: Spec): number[] {
   return Array.from({ length: width * height * channels }, (_, i) => {
     const y = Math.floor(i / (width * channels));
     return (y * 100 + (i % (width * channels))) % (depth === 1 ? 256 : 65536);
@@ -51,9 +63,16 @@ function expected({ width, height, channels, depth }) {
 }
 
 /** 假的 getOutputImage：每次最多给 maxRows 行，记下被要了哪几段。 */
-function fakeGet(spec, maxRows) {
-  const asked = [];
-  const get = async (runId, nodeId, port, level, row, rows) => {
+function fakeGet(spec: Spec, maxRows: number) {
+  const asked: { row: number; rows: number; level: number }[] = [];
+  const get = async (
+    _runId: string,
+    _nodeId: string,
+    _port: string,
+    level: number,
+    row: number,
+    rows: number,
+  ) => {
     asked.push({ row, rows, level });
     return segment(spec, row, maxRows);
   };
@@ -61,7 +80,7 @@ function fakeGet(spec, maxRows) {
 }
 
 test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及实际级别回退', async () => {
-  for (const [name, spec, maxRows, requestedLevel, rows] of [
+  const cases: [string, Spec, number, number, number[]][] = [
     ['u8单通道分三段', { width: 5, height: 10, channels: 1, depth: 1 }, 4, 0, [0, 4, 8]],
     ['u16三通道分三段', { width: 3, height: 10, channels: 3, depth: 2 }, 4, 0, [0, 4, 8]],
     ['f32单通道分三段', { width: 4, height: 10, channels: 1, depth: 4 }, 4, 0, [0, 4, 8]],
@@ -72,7 +91,8 @@ test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及�
       9,
       [0],
     ],
-  ]) {
+  ];
+  for (const [name, spec, maxRows, requestedLevel, rows] of cases) {
     const { get, asked } = fakeGet(spec, maxRows);
     const img = await fetchImageLevel(get, 'r', 'n', 'image', requestedLevel);
     assert.deepEqual(
@@ -80,7 +100,7 @@ test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及�
         size: [img.width, img.height, img.channels],
         rows: asked.map((a) => a.row),
         level: img.level,
-        firstLevel: asked[0].level,
+        firstLevel: asked[0]!.level,
         type: img.pixels.constructor.name,
       },
       {
@@ -98,7 +118,7 @@ test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及�
 
 test('作废了就不再要后面几段：取第一段之后作废，抛 FetchAbandoned、只要过一次', async () => {
   // review 修正：从预览切回正式结果时，旧的那次取图（二十兆像素的 RGB 原图要四段）不该把剩下几段也要完
-  const spec = { width: 5, height: 10, channels: 1, depth: 1 };
+  const spec: Spec = { width: 5, height: 10, channels: 1, depth: 1 };
   const { get, asked } = fakeGet(spec, 4);
   let gone = false;
   const pending = fetchImageLevel(
@@ -119,14 +139,14 @@ test('作废了就不再要后面几段：取第一段之后作废，抛 FetchAb
   const second = [{ id: 'B', position: [6, 7], encoding: 'camera-unit-vector-xyz' }];
   let metadata = bindImageResults('A|node|image', 'node', first, true, null);
   let rendered = metadata.key;
-  let releaseMetadata;
-  let releasePixels;
-  const metadataB = new Promise((resolve) => {
+  let releaseMetadata!: () => void;
+  let releasePixels!: () => void;
+  const metadataB = new Promise<void>((resolve) => {
     releaseMetadata = resolve;
   }).then(() => {
     metadata = bindImageResults('B|node|image', 'node', second, true, metadata);
   });
-  const pixelsB = new Promise((resolve) => {
+  const pixelsB = new Promise<void>((resolve) => {
     releasePixels = resolve;
   }).then(() => {
     rendered = 'B|node|image';

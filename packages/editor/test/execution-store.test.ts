@@ -2,7 +2,6 @@
 // 开跑（run_started）之前视图照旧按上一次取；排队的那次没开跑就收场时，被抢占的那次留下的半截状态落成「已取消」。
 // 真排队、真抢占由 bridge/src/execution.rs 的单测与 e2e noderun.mjs 的抢占组走；这里只钉 store 怎么接事件。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { matchShortcut } from '../src/lib/keymap.ts';
@@ -27,24 +26,35 @@ import {
   aggregatedNodes,
   cancelCurrentRun,
   executionBusy,
+  judgedNodesOf,
   onNodeTransition,
   restartRun,
   runControlsOf,
   startRun,
   subscribeExecutionEvents,
   useExecutionStore,
+  type NodeExecution,
+  type RunPhase,
 } from '../src/store/execution.ts';
 import { useUiStore } from '../src/store/ui.ts';
-import { followTransport, setTransport } from '../src/transport/index.ts';
+import { followTransport } from '../src/transport/index.ts';
+import type { RunOptions, Transport } from '../src/transport/types.ts';
+import type { Diagnostic, ExecutionEvent, NodeState } from '../src/types/execution.ts';
+import type { GraphDoc, GraphNode } from '../src/types/graph.ts';
+import type { OperatorDesc } from '../src/types/manifest.ts';
+import { installTransport, readManifest } from './helpers.ts';
 
-let seqs = new Map();
-const ev = (runId, kind, rest = {}) => {
+type BeginArgs = Parameters<ReturnType<typeof useExecutionStore.getState>['beginRun']>;
+type RunControlsInput = Parameters<typeof runControlsOf>[0];
+
+let seqs = new Map<string, number>();
+const ev = (runId: string, kind: ExecutionEvent['kind'], rest: Record<string, unknown> = {}) => {
   const seq = seqs.get(runId) ?? 0;
   seqs.set(runId, seq + 1);
-  return { schemaVersion: 1, runId, seq, kind, ...rest };
+  return { schemaVersion: 1, runId, seq, kind, ...rest } as ExecutionEvent;
 };
-const apply = (e) => useExecutionStore.getState().apply(e);
-const stateOf = (id) => useExecutionStore.getState().nodes.get(id)?.state ?? null;
+const apply = (e: ExecutionEvent) => useExecutionStore.getState().apply(e);
+const stateOf = (id: string) => useExecutionStore.getState().nodes.get(id)?.state ?? null;
 
 /** 一次跑到一半的全图运行 A：n1 算完、n2 正在算 —— 接着发起的运行会抢占它，它后面的事件都认不到新 runId 上。
  *  preview = true：收场时不去刷缓存统计（那是一次 IPC）。node_state 按 16 ms 合并落库（BATCH_MS），
@@ -60,7 +70,7 @@ async function halfwayRun() {
 }
 
 test('运行结果生命周期：全图/targets/isolate归属、排队取消/失败与正式判定节点表', async () => {
-  const cases = [
+  const cases: [string, BeginArgs, string][] = [
     // [说明, beginRun 的参数, 发起后、开跑前的 resultRunId]
     ['预览（targets）', ['B', ['n2'], true], 'A'],
     ['单节点运行（isolate）', ['B', [], false, ['n2']], 'A'],
@@ -77,10 +87,10 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     assert.equal(useExecutionStore.getState().resultRunId, 'B', `${name}：run_started 之后`);
   }
 
-  const seen = [];
+  const seen: string[] = [];
   const off = onNodeTransition((t) => seen.push(`${t.nodeId}:${t.state}`));
   try {
-    for (const status of ['cancelled', 'error']) {
+    for (const status of ['cancelled', 'error'] as const) {
       await halfwayRun();
       seen.length = 0;
       useExecutionStore.getState().beginRun('B', ['n2'], true);
@@ -110,10 +120,9 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     off();
   }
 
-  const { judgedNodesOf } = await import('../src/store/execution.ts');
-  const formal = new Map([['j', { state: 'done', errors: [] }]]);
-  const later = new Map();
-  const base = {
+  const formal = new Map<string, NodeExecution>([['j', { state: 'done', errors: [] }]]);
+  const later = new Map<string, NodeExecution>();
+  const base: Parameters<typeof judgedNodesOf>[0] = {
     nodes: formal,
     preview: false,
     runId: 'r1',
@@ -122,7 +131,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     request: null,
   };
   assert.equal(judgedNodesOf(base), formal, '正式运行跑完：就是它');
-  const judgedCases = [
+  const judgedCases: [string, Parameters<typeof judgedNodesOf>[0]][] = [
     ['预览', { ...base, nodes: later, preview: true }],
     ['带 targets 的运行还没开跑（节点表还是上一次的）', { ...base, nodes: later, runId: 'r2' }],
     [
@@ -152,7 +161,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
   );
   useExecutionStore.getState().reset();
   seqs = new Map();
-  const refreshes = [];
+  const refreshes: RunPhase[] = [];
   const stop = useExecutionStore.subscribe((current, previous) => {
     if (resultBindingsChanged('bindings-live', current, previous))
       refreshes.push(current.runStatus);
@@ -238,27 +247,29 @@ const sgDoc = {
       params: [],
     },
   },
-};
-const sgOps = new Map([
-  ['filter.voxel_grid', { label: '体素降采样' }],
-  ['filter.statistical_outlier', { label: '统计离群点剔除' }],
-  ['lib.denoise', { label: '库去噪' }],
+} satisfies GraphDoc;
+const named = (label: string) => ({ label }) as OperatorDesc;
+const sgOps = new Map<string, OperatorDesc>([
+  ['filter.voxel_grid', named('体素降采样')],
+  ['filter.statistical_outlier', named('统计离群点剔除')],
+  ['lib.denoise', named('库去噪')],
 ]);
 
 test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；同一个传输不重订，换了就退旧订新，停掉后不再跟', async () => {
-  const log = [];
-  const host = (name, ready = Promise.resolve()) => ({
-    kind: 'fake',
-    onExecutionEvent() {
-      log.push(`sub ${name}`);
-      return ready.then(() => () => log.push(`unsub ${name}`));
-    },
-  });
+  const log: string[] = [];
+  const host = (name: string, ready = Promise.resolve()) =>
+    ({
+      kind: 'http',
+      onExecutionEvent() {
+        log.push(`sub ${name}`);
+        return ready.then(() => () => log.push(`unsub ${name}`));
+      },
+    }) satisfies Partial<Transport>;
   const listen = () => followTransport((h) => h.onExecutionEvent(() => {}));
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  let open;
-  setTransport(host('slow', new Promise((resolve) => (open = resolve))));
+  let open!: () => void;
+  installTransport(host('slow', new Promise<void>((resolve) => (open = resolve))));
   listen()();
   open();
   await tick();
@@ -266,20 +277,20 @@ test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；�
 
   log.length = 0;
   const a = host('a');
-  setTransport(a);
+  installTransport(a);
   const stop = listen();
   await tick();
-  setTransport(a);
-  setTransport(host('b'));
+  installTransport(a);
+  installTransport(host('b'));
   await tick();
   stop();
-  setTransport(a);
+  installTransport(a);
   await tick();
   assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
 });
 
 test('子图事件定位：路径与名称、错误来源聚合、重复定位保持路径并推进请求', () => {
-  const cases = [
+  const cases: [string, string[], string, string[], boolean][] = [
     // [事件 id, 路径（子图节点 id）, 选中, 名字, 落到的就是它本身]
     ['top', [], 'top', ['体素降采样'], true],
     ['a/v', ['a'], 'v', ['预处理', '体素降采样'], true],
@@ -296,18 +307,18 @@ test('子图事件定位：路径与名称、错误来源聚合、重复定位�
     );
   }
   assert.equal(locateEventNode(sgDoc, 'gone/x'), null, '节点被删了');
-  assert.deepEqual(locateEventNode(sgDoc, 'a/n/x').path, [
+  assert.deepEqual(locateEventNode(sgDoc, 'a/n/x')!.path, [
     { nodeId: 'a', subgraphId: 's1' },
     { nodeId: 'n', subgraphId: 's2' },
   ]);
 
-  const err = {
+  const err: Diagnostic = {
     phase: 'execute',
     code: 'bad_param',
     message: 'Leaf size 太小',
     paramPath: 'leafSize',
   };
-  const nodes = new Map([
+  const nodes = new Map<string, NodeExecution>([
     ['top', { state: 'done', errors: [] }],
     ['a/v', { state: 'done', errors: [] }],
     ['a/n/x', { state: 'error', errors: [err] }],
@@ -323,27 +334,27 @@ test('子图事件定位：路径与名称、错误来源聚合、重复定位�
   ]);
   const top = aggregatedNodes([], nodes);
   // 子图里全是 skipped：聚合出读数，而不是缺 stats（缺了节点上会误标成「未被需要」）
-  assert.deepEqual(top.get('d').stats, { outputsAvailable: true });
-  assert.deepEqual(top.get('e').stats, { outputsAvailable: false, reason: 'not_demanded' });
-  assert.equal(top.get('a').stats, undefined, '没全 skipped 不聚合读数');
+  assert.deepEqual(top.get('d')!.stats, { outputsAvailable: true });
+  assert.deepEqual(top.get('e')!.stats, { outputsAvailable: false, reason: 'not_demanded' });
+  assert.equal(top.get('a')!.stats, undefined, '没全 skipped 不聚合读数');
   assert.equal(top.get('top'), nodes.get('top'), '叶子节点原样复用');
   assert.deepEqual(
-    [top.get('a').state, top.get('a').errorSource, top.get('a').children],
+    [top.get('a')!.state, top.get('a')!.errorSource, top.get('a')!.children],
     ['error', 'a/n/x', { total: 2, finished: 1 }],
   );
   assert.deepEqual(
-    [top.get('b').errorSource, top.get('b').children],
+    [top.get('b')!.errorSource, top.get('b')!.children],
     ['b/only', { total: 1, finished: 0 }],
   );
   // 每一条错误都记着来源（检查器里逐条写明）：与 errors 一一对应
-  assert.deepEqual(top.get('a').errorSources, ['a/n/x']);
+  assert.deepEqual(top.get('a')!.errorSources, ['a/n/x']);
   assert.deepEqual(
-    [top.get('c').errors.length, top.get('c').errorSources],
+    [top.get('c')!.errors.length, top.get('c')!.errorSources],
     [3, ['c/p', 'c/q', 'c/q']],
   );
   // 进到 a 这一层：n 是它的子图节点，来源还是那个完整 id
   assert.equal(
-    aggregatedNodes([{ nodeId: 'a', subgraphId: 's1' }], nodes).get('n').errorSource,
+    aggregatedNodes([{ nodeId: 'a', subgraphId: 's1' }], nodes).get('n')!.errorSource,
     'a/n/x',
   );
 
@@ -360,11 +371,11 @@ test('子图事件定位：路径与名称、错误来源聚合、重复定位�
     [s.path, [...s.selectedNodes], s.focusedDiagnostic, s.revealRequest?.nodeId],
     [path, ['v'], { nodeId: 'v', paramPath: 'leafSize' }, 'v'],
   );
-  const seq = s.revealRequest.seq;
+  const seq = s.revealRequest!.seq;
   const samePath = s.path;
   useUiStore.getState().revealNode(path, 'v');
   s = useUiStore.getState();
-  assert.equal(s.revealRequest.seq, seq + 1);
+  assert.equal(s.revealRequest!.seq, seq + 1);
   assert.equal(s.path, samePath, '同一层不换路径对象');
 });
 
@@ -381,11 +392,11 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
       ['lib1', '库去噪', ''],
     ],
   );
-  assert.deepEqual(all[4].path, [
+  assert.deepEqual(all[4]!.path, [
     { nodeId: 'a', subgraphId: 's1' },
     { nodeId: 'n', subgraphId: 's2' },
   ]);
-  const ids = (q) => searchGraphNodes(all, q).map((h) => h.entry.id);
+  const ids = (q: string) => searchGraphNodes(all, q).map((h) => h.entry.id);
   assert.deepEqual(ids('离群'), ['a/n/x'], '起过标题的按标题找');
   assert.equal(
     searchGraphNodes(all, '统计').find((h) => h.entry.id === 'a/n/x')?.fieldIndex,
@@ -407,9 +418,13 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
     },
   };
   const muted = listGraphNodes(mutedDoc, sgOps);
-  const failed = (id) => id === 'a/n/x';
-  const tones = { 'a/v': 'ng', top: 'margin', 'a/n/x': 'ok' };
-  const filtered = [
+  const failed = (id: string) => id === 'a/n/x';
+  const tones: Record<string, 'ng' | 'margin' | 'ok'> = {
+    'a/v': 'ng',
+    top: 'margin',
+    'a/n/x': 'ok',
+  };
+  const filtered: [string, string[]][] = [
     // [查询, 期望]
     ['is:muted', ['top', 'a/v']],
     ['is:静音 体素', ['top', 'a/v']],
@@ -454,21 +469,32 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
   const vs = twice.filter((e) => e.localId === 'v');
   assert.deepEqual([vs.map((e) => e.id), new Set(vs.map(docNodeKey)).size], [['a/v', 'a2/v'], 1]);
   assert.notEqual(
-    docNodeKey(twice.find((e) => e.id === 'top')),
-    docNodeKey(vs[0]),
+    docNodeKey(twice.find((e) => e.id === 'top')!),
+    docNodeKey(vs[0]!),
     '顶层的节点与子图里的不混',
   );
 
-  const key = (k) => ({ key: k, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false });
+  const key = (k: string) => ({
+    key: k,
+    ctrlKey: true,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+  });
   assert.equal(matchShortcut(key('f'))?.id, 'findNode');
 });
 
 test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过已恢复的节点', () => {
-  const err = (paramPath) => ({ phase: 'execute', code: 'bad_param', message: '坏了', paramPath });
+  const err = (paramPath: string): Diagnostic => ({
+    phase: 'execute',
+    code: 'bad_param',
+    message: '坏了',
+    paramPath,
+  });
   useGraphStore.setState({ doc: sgDoc });
   useManifestStore.setState({ operatorsById: sgOps });
   useExecutionStore.setState({
-    nodes: new Map([
+    nodes: new Map<string, NodeExecution>([
       ['a/v', { state: 'error', errors: [err('leafSize')] }],
       [
         'a/n/x',
@@ -511,20 +537,21 @@ test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过
   // 被连带没执行的节点是因为谁：沿入边往上找最近的出错节点（l → m → n，旁支 j → k → n）
   const chain = {
     edges: [
-      { from: { node: 'l', port: 'o' }, to: { node: 'm', port: 'i' } },
-      { from: { node: 'm', port: 'o' }, to: { node: 'n', port: 'i' } },
-      { from: { node: 'k', port: 'o' }, to: { node: 'n', port: 'j' } },
-      { from: { node: 'j', port: 'o' }, to: { node: 'k', port: 'i' } },
+      { id: 'e1', from: { node: 'l', port: 'o' }, to: { node: 'm', port: 'i' } },
+      { id: 'e2', from: { node: 'm', port: 'o' }, to: { node: 'n', port: 'i' } },
+      { id: 'e3', from: { node: 'k', port: 'o' }, to: { node: 'n', port: 'j' } },
+      { id: 'e4', from: { node: 'j', port: 'o' }, to: { node: 'k', port: 'i' } },
     ],
   };
-  for (const [states, want, why] of [
+  const upstreamCases: [Partial<Record<string, NodeState>>, string | null, string][] = [
     [{ l: 'error', m: 'cancelled' }, 'l', '隔一层的根因'],
     [{ l: 'error', m: 'error' }, 'm', '两个都错：取最近的'],
     [{ l: 'done', m: 'cancelled', k: 'error' }, 'k', '旁支上的'],
     [{ l: 'done', m: 'cancelled' }, null, '这一层里找不到（根因在外面）'],
     // m 跑完了（flow.fallback 接住了 l 的错）：l 不是 n 没执行的原因，真正的在旁支上
     [{ l: 'error', m: 'done', k: 'cancelled', j: 'error' }, 'j', '不穿过跑完了的节点'],
-  ]) {
+  ];
+  for (const [states, want, why] of upstreamCases) {
     assert.equal(
       failedUpstream(chain, 'n', (id) => states[id]),
       want,
@@ -535,7 +562,7 @@ test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过
   useExecutionStore.setState({ nodes: new Map() });
   assert.equal(revealError(1), false, '没有出错的节点：什么都不做');
 
-  const key = (k, shiftKey) => ({
+  const key = (k: string, shiftKey: boolean) => ({
     key: k,
     ctrlKey: false,
     metaKey: false,
@@ -548,7 +575,7 @@ test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过
   );
 
   // 顶层 z（不相干的错，节点表里排第一）、p → S；S 里面 x 接的是 S 的入口（不是边），被 p 连带取消
-  const doc = {
+  const doc: GraphDoc = {
     schemaVersion: 1,
     id: 'd',
     nodes: [
@@ -568,12 +595,12 @@ test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过
       },
     },
   };
-  const upstream = {
+  const upstream: Diagnostic = {
     phase: 'execute',
     code: 'upstream_failed',
     message: '上游节点 p 失败，未执行',
   };
-  const nodes = new Map([
+  const nodes = new Map<string, NodeExecution>([
     ['z', { state: 'error', errors: [{ phase: 'execute', code: 'bad_param', message: '坏了' }] }],
     ['p', { state: 'error', errors: [{ phase: 'execute', code: 'bad_param', message: '坏了' }] }],
     ['S/x', { state: 'cancelled', errors: [upstream] }],
@@ -582,21 +609,31 @@ test('错误导航：F8往返、最近上游根因与跨子图追溯，不穿过
   const c = culpritOf(doc, inner, 'x', nodes);
   assert.deepEqual([c?.path.length, c?.id], [0, 'p']);
   assert.equal(
-    culpritOf(doc, [], 'z', new Map([['z', { state: 'cancelled', errors: [upstream] }]])),
+    culpritOf(
+      doc,
+      [],
+      'z',
+      new Map<string, NodeExecution>([['z', { state: 'cancelled', errors: [upstream] }]]),
+    ),
     null,
     '哪一层都没有',
   );
 });
 
 test('运行控制生命周期：手动/预览/自动状态，取消去重与失败撤回、重跑沿用或回退范围', async () => {
-  const base = { runStatus: 'running', preview: false, cancelling: false, request: {} };
-  const cases = [
+  const base: RunControlsInput = {
+    runStatus: 'running',
+    preview: false,
+    cancelling: false,
+    request: {},
+  };
+  const cases: [string, RunControlsInput, string[]][] = [
     ['没在跑', { ...base, runStatus: 'idle' }, ['run', 'off']],
     ['人发起的运行', base, ['rerun', 'on']],
     ['预览运行（拖参数）：按钮不闪', { ...base, preview: true }, ['run', 'on']],
     ['松手后补的那一次', { ...base, request: { targets: ['n'], auto: true } }, ['run', 'on']],
     ['取消发出去了', { ...base, cancelling: true }, ['rerun', 'cancelling']],
-    ...['ok', 'error', 'cancelled'].map((st) => [
+    ...(['ok', 'error', 'cancelled'] as const).map((st): [string, RunControlsInput, string[]] => [
       `收场：${st}`,
       { ...base, runStatus: st },
       ['run', 'off'],
@@ -607,11 +644,11 @@ test('运行控制生命周期：手动/预览/自动状态，取消去重与失
     assert.deepEqual([c.run, c.cancel], want, name);
   }
 
-  const calls = [];
-  const cancels = [];
+  const calls: (RunOptions | undefined)[] = [];
+  const cancels: string[] = [];
   let failCancel = false;
-  setTransport({
-    kind: 'fake',
+  installTransport({
+    kind: 'http',
     async runGraph(_doc, _path, opts) {
       calls.push(opts);
       return `R${calls.length}`;
@@ -620,7 +657,7 @@ test('运行控制生命周期：手动/预览/自动状态，取消去重与失
       cancels.push(id);
       if (failCancel) throw new Error('断了');
     },
-  });
+  } satisfies Partial<Transport>);
   useExecutionStore.getState().reset();
   seqs = new Map();
   useGraphStore.setState({ doc: sgDoc });
@@ -639,11 +676,11 @@ test('运行控制生命周期：手动/预览/自动状态，取消去重与失
   await restartRun(sgDoc, null);
   s = useExecutionStore.getState();
   assert.deepEqual(
-    [calls[1].targets, calls[1].force, calls[1].mode, s.runId, s.cancelling],
+    [calls[1]?.targets, calls[1]?.force, calls[1]?.mode, s.runId, s.cancelling],
     [['a/n/x'], ['a/n/x'], 'full', 'R2', false],
     '重跑：同样的范围；取消中到此为止',
   );
-  assert.equal('auto' in calls[1], false, 'auto 不交给 core');
+  assert.equal('auto' in calls[1]!, false, 'auto 不交给 core');
   apply(ev('R2', 'run_finished', { status: 'ok' }));
   assert.deepEqual(
     [useExecutionStore.getState().runStatus, useExecutionStore.getState().cancelling],
@@ -658,52 +695,48 @@ test('运行控制生命周期：手动/预览/自动状态，取消去重与失
 
   await startRun(sgDoc, null, { targets: ['a/gone'] });
   await restartRun(sgDoc, null);
-  assert.equal(calls.at(-1).targets, undefined, '要跑到的节点删掉了：退回整张图');
+  assert.equal(calls.at(-1)!.targets, undefined, '要跑到的节点删掉了：退回整张图');
 
   // 范围被忘掉（换了一张图时编辑器清掉它）：还在跑也只是运行整张图
   await startRun(sgDoc, null, { targets: ['a/n/x'] });
   useExecutionStore.setState({ request: null });
   assert.equal(runControlsOf(useExecutionStore.getState()).run, 'rerun', '按钮照旧是重跑');
   await restartRun(sgDoc, null);
-  assert.equal(calls.at(-1).targets, undefined, '没有范围可沿用：整张图');
+  assert.equal(calls.at(-1)!.targets, undefined, '没有范围可沿用：整张图');
 });
 
 test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；没跑过不补、跑着时排着的照补；拖动松手并进那一次；换图、关掉撤掉；整图运行撤掉、带 targets 的并进来', async () => {
   const { autoRunOnCommit, endPreview, skipAutoRunFor } = await import('../src/lib/preview.ts');
   const { onCommitted } = await import('../src/store/graph.ts');
-  const manifest = JSON.parse(
-    readFileSync(
-      new URL('../../../schema/examples/manifest.example.json', import.meta.url),
-      'utf8',
-    ),
-  );
-  useManifestStore.getState().replaceBundle(manifest, 1);
-  const calls = [];
-  const requests = [];
-  setTransport({
+  useManifestStore.getState().replaceBundle(readManifest(), 1);
+  const calls: (string[] | null)[] = [];
+  const requests: (RunOptions | undefined)[] = [];
+  installTransport({
     kind: 'tauri',
     async runGraph(_doc, _path, opts) {
-      calls.push(opts.targets ?? null);
+      calls.push(opts?.targets ?? null);
       requests.push(opts);
       return `auto${calls.length}`;
     },
-  });
-  const voxel = (id) => ({ id, op: 'filter.voxel_grid', params: {} });
-  const base = {
+  } satisfies Partial<Transport>);
+  const voxel = (id: string): GraphNode => ({ id, op: 'filter.voxel_grid', params: {} });
+  const base: GraphDoc = {
     schemaVersion: 1,
     id: 'd',
     nodes: [voxel('n1'), voxel('n2')],
     edges: [{ id: 'e', from: { node: 'n1', port: 'cloud' }, to: { node: 'n2', port: 'cloud' } }],
   };
   const g = () => useGraphStore.getState();
-  const ran = (states, status = 'ok') =>
+  const ran = (states: Record<string, NodeState>, status: RunPhase = 'ok') =>
     useExecutionStore.setState({
       runStatus: status,
       runId: 'r0',
-      nodes: new Map(Object.entries(states).map(([id, state]) => [id, { state, errors: [] }])),
+      nodes: new Map<string, NodeExecution>(
+        Object.entries(states).map(([id, state]) => [id, { state, errors: [] }]),
+      ),
     });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 330));
-  const leaf = (v) => [v, v, v];
+  const leaf = (v: number) => [v, v, v];
   useUiStore.setState({
     autoRun: true,
     previewing: false,
@@ -794,9 +827,9 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
       [['n2', 'n3']],
       '精确运行两个选中目标：不追加钉住的未选中下游，也不让旧定时器另跑一次',
     );
-    assert.equal(requests.at(-1).isolate, undefined, '保留 targets 语义，由 core 计算所需上游');
-    assert.equal('exactTargets' in requests.at(-1), false, '范围标记只在编辑器内部使用');
-    assert.equal(useExecutionStore.getState().request.exactTargets, true, '重跑需保留精确范围');
+    assert.equal(requests.at(-1)!.isolate, undefined, '保留 targets 语义，由 core 计算所需上游');
+    assert.equal('exactTargets' in requests.at(-1)!, false, '范围标记只在编辑器内部使用');
+    assert.equal(useExecutionStore.getState().request!.exactTargets, true, '重跑需保留精确范围');
 
     g().setParam('n4', 'leafSize', leaf(0.11));
     await restartRun(g().doc, null);
@@ -820,37 +853,40 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
 
 // 放在最后：执行事件订阅是进程级单例，订上之后每次 setTransport 都会清空运行状态。
 test('运行中换传输：旧后端的运行作废、回到空闲，取消不把旧 runId 发给新后端，迟到的发起回复不落地', async () => {
-  const cancels = [];
-  let answer;
-  const host = (name) => ({
-    kind: 'fake',
-    async onExecutionEvent() {
-      return () => {};
-    },
-    async runGraph() {
-      return name === 'late' ? new Promise((resolve) => (answer = resolve)) : `${name}-R1`;
-    },
-    async cancelRun(id) {
-      cancels.push(`${name}:${id}`);
-    },
-  });
+  const cancels: string[] = [];
+  let answer!: (id: string) => void;
+  const host = (name: string) =>
+    ({
+      kind: 'http',
+      async onExecutionEvent() {
+        return () => {};
+      },
+      async runGraph() {
+        return name === 'late'
+          ? new Promise<string>((resolve) => (answer = resolve))
+          : `${name}-R1`;
+      },
+      async cancelRun(id) {
+        cancels.push(`${name}:${id}`);
+      },
+    }) satisfies Partial<Transport>;
   useExecutionStore.getState().reset();
   useGraphStore.setState({ doc: sgDoc });
   useManifestStore.setState({ operatorsById: sgOps });
-  setTransport(host('a'));
+  installTransport(host('a'));
   await subscribeExecutionEvents();
 
   await startRun(sgDoc, null, {});
   assert.equal(useExecutionStore.getState().runStatus, 'running');
-  setTransport(host('b'));
+  installTransport(host('b'));
   let s = useExecutionStore.getState();
   assert.deepEqual([s.runStatus, s.runId, executionBusy()], ['idle', null, false]);
   await cancelCurrentRun();
   assert.deepEqual(cancels, [], '没有在跑的运行：什么都不发');
 
-  setTransport(host('late'));
+  installTransport(host('late'));
   const pending = startRun(sgDoc, null, {});
-  setTransport(host('c'));
+  installTransport(host('c'));
   answer('late-R1');
   await pending;
   s = useExecutionStore.getState();

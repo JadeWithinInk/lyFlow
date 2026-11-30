@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { BufferGeometry, Line, LineBasicMaterial } from 'three';
+
 import {
   formatOutputValue,
   readingsOf,
@@ -10,9 +12,20 @@ import {
   verdictTally,
   worstTone,
 } from '../src/lib/outputs.ts';
-import { compareContentFor, viewerContentFor } from '../src/lib/viewRule.ts';
+import { compareContentFor, viewerContentFor, type ViewerContent } from '../src/lib/viewRule.ts';
 import { poseLines } from '../src/lib/resultShapes.ts';
+import type { ViewPreset } from '../src/lib/viewFit.ts';
+import type { ManualRanges, ViewerPrefs } from '../src/lib/viewPrefs.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+import type {
+  CloudPayload,
+  OutputState,
+  OutputStat,
+  OutputValue,
+  SummaryOutput,
+} from '../src/types/execution.ts';
 import { decodeIndices } from '../src/types/execution.ts';
+import type { OperatorDesc, Port } from '../src/types/manifest.ts';
 
 const bundles = [
   { kind: 'gap.ScanPair', fields: [{ name: 'primary', type: 'PointCloud' }] },
@@ -33,7 +46,7 @@ const bundles = [
 ];
 
 test('预览内容选择：主视图按可画端口优先，对比两侧只有值才用表格', () => {
-  const cases = [
+  const cases: [string, string[], ViewerContent, string[]?][] = [
     // [说明, 输出类型, 期望, 输入类型（可选）]
     ['点云', ['PointCloud'], 'cloud'],
     ['只有 2D 几何：叠在上游借来的底图上', ['Box2D', 'Line2D'], 'cloud'],
@@ -63,14 +76,16 @@ test('预览内容选择：主视图按可画端口优先，对比两侧只有�
     .filter(([, got, want]) => got !== want);
   assert.deepEqual(wrong, [], '说明 / 实际 / 期望');
 
-  const got = [
-    ['cloud', 'cloud'],
-    ['cloud', 'value'],
-    ['value', 'cloud'],
-    ['value', 'value'],
-  ].map(([a, b]) => compareContentFor(a, b));
+  const got = (
+    [
+      ['cloud', 'cloud'],
+      ['cloud', 'value'],
+      ['value', 'cloud'],
+      ['value', 'value'],
+    ] satisfies [ViewerContent, ViewerContent][]
+  ).map(([a, b]) => compareContentFor(a, b));
   assert.deepEqual(got, ['cloud', 'cloud', 'cloud', 'value']);
-  const pose = {
+  const pose: OutputStat = {
     port: 'instances',
     type: 'Record',
     elementCount: 1,
@@ -89,16 +104,16 @@ test('预览内容选择：主视图按可画端口优先，对比两侧只有�
   };
   assert.equal(viewerContentFor(['Record'], undefined, [], [pose]), 'cloud');
   assert.equal(viewerContentFor(['Record'], undefined, ['Image'], [pose]), 'image');
-  const lines = poseLines([pose], null);
+  const lines = poseLines([pose], null) as Line<BufferGeometry, LineBasicMaterial>[];
   assert.equal(lines.length, 4);
-  const x = lines[0].geometry.getAttribute('position');
+  const x = lines[0]!.geometry.getAttribute('position');
   assert.ok(
     Math.abs(x.getX(1) - x.getX(0) - 0.001) < 1e-9,
     'local geometry retains mm extent at a 1024 m origin',
   );
-  assert.equal(lines[0].userData.frame, 'world');
+  assert.equal(lines[0]!.userData.frame, 'world');
   assert.equal(
-    poseLines([pose], { sourceCloudId: '1' }).length,
+    poseLines([pose], { sourceCloudId: '1' } as CloudPayload).length,
     0,
     'unframed clouds cannot silently align poses',
   );
@@ -116,9 +131,16 @@ test('预览内容选择：主视图按可画端口优先，对比两侧只有�
 // 换了一片云要不要重新取景（lib/viewFit）。修前每片新云都取景：重跑、在链上逐个点节点都把视角拉回斜 45°
 test('取景几何：坐标系变化、网格档位与标准视角保持转心和距离', async () => {
   const { sameFrame, gridSpec, ISO_DIR, presetPosition } = await import('../src/lib/viewFit.ts');
-  const box = (x0, y0, z0, x1, y1, z1) => [x0, y0, z0, x1, y1, z1];
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => [
+    x0,
+    y0,
+    z0,
+    x1,
+    y1,
+    z1,
+  ];
   const base = box(0, 0, 0, 10, 10, 2);
-  const frameCases = [
+  const frameCases: [string, number[], boolean][] = [
     ['同一片', base, true],
     ['抽稀之后小一圈', box(0.2, 0.1, 0, 9.8, 9.9, 1.9), true],
     ['只截了一部分（大小差 3 倍）', box(0, 0, 0, 3.5, 3.5, 1), true],
@@ -129,7 +151,7 @@ test('取景几何：坐标系变化、网格档位与标准视角保持转心�
   ];
   for (const [name, other, want] of frameCases) assert.equal(sameFrame(base, other), want, name);
 
-  const gridCases = [
+  const gridCases: [string, ArrayLike<number>, number | null, number, string][] = [
     // [说明, 包围盒, 上一次的格子, 期望的格子, 期望的文字]
     ['1.2 m 的云', [0, 0, 0, 1.2, 0.5, 0.25], null, 0.1, '格 100 mm'],
     [
@@ -152,7 +174,7 @@ test('取景几何：坐标系变化、网格档位与标准视角保持转心�
     ['没重新取景：云上还有 6–40 格就不换档', [0, 0, 0, 0.0999, 0.05, 0], 0.01, 0.01, '格 10 mm'],
     ['没重新取景：差太远了照样换档', [0, 0, 0, 0.8, 0.5, 0], 0.01, 0.05, '格 50 mm'],
   ];
-  const wrong = [];
+  const wrong: unknown[] = [];
   for (const [name, b, keep, cell, text] of gridCases) {
     const g = gridSpec(b, keep);
     if (!g || Math.abs(g.cell - cell) > cell * 1e-9 || g.text !== text) {
@@ -163,24 +185,24 @@ test('取景几何：坐标系变化、网格档位与标准视角保持转心�
     const onCell = g.center.every((c) => Math.abs(c / g.cell - Math.round(c / g.cell)) < 1e-6);
     const half = (g.cell * g.divisions) / 2;
     const covers =
-      g.center[0] - half <= b[0] - g.cell + 1e-9 &&
-      g.center[0] + half >= b[3] + g.cell - 1e-9 &&
-      g.center[1] - half <= b[1] - g.cell + 1e-9 &&
-      g.center[1] + half >= b[4] + g.cell - 1e-9;
-    const under = g.z <= b[2] && g.z >= b[2] - g.cell / 100;
+      g.center[0] - half <= b[0]! - g.cell + 1e-9 &&
+      g.center[0] + half >= b[3]! + g.cell - 1e-9 &&
+      g.center[1] - half <= b[1]! - g.cell + 1e-9 &&
+      g.center[1] + half >= b[4]! + g.cell - 1e-9;
+    const under = g.z <= b[2]! && g.z >= b[2]! - g.cell / 100;
     if (!onCell || g.divisions % 2 !== 0 || !covers || !under) wrong.push([name, g, '不变式']);
   }
   assert.deepEqual(wrong, [], '说明 / 实际 / 期望');
   assert.equal(gridSpec([NaN, 0, 0, 1, 1, 1]), null, 'NaN：不动');
 
-  const target = [1, 2, 3];
-  const from = [4, -2, 3]; // 离转心 5
-  const unit = (v) => {
+  const target: [number, number, number] = [1, 2, 3];
+  const from: [number, number, number] = [4, -2, 3]; // 离转心 5
+  const unit = (v: readonly number[]) => {
     const n = Math.hypot(...v);
     return v.map((x) => x / n);
   };
   const iso = unit(ISO_DIR);
-  const presetCases = [
+  const presetCases: [ViewPreset, number[]][] = [
     // [视角, 期望的方向（从转心指向相机）]
     ['front', [0, -1, 0]],
     ['side', [1, 0, 0]],
@@ -190,15 +212,15 @@ test('取景几何：坐标系变化、网格档位与标准视角保持转心�
     const p = presetPosition(view, target, from);
     const got = unit([p[0] - target[0], p[1] - target[1], p[2] - target[2]]);
     assert.ok(
-      got.every((v, i) => Math.abs(v - dir[i]) < 1e-9),
-      `${view}：${got}`,
+      got.every((v, i) => Math.abs(v - dir[i]!) < 1e-9),
+      `${view}：${got.join(',')}`,
     );
     assert.ok(Math.abs(Math.hypot(p[0] - 1, p[1] - 2, p[2] - 3) - 5) < 1e-9, `${view}：距离不变`);
   }
   const top = presetPosition('top', target, from);
   assert.ok(
     top[0] === 1 && top[1] < 2 && top[1] > 1.99 && top[2] > 7.99,
-    `俯视：正上方、往 −Y 偏一丝（屏幕上方 = +Y）：${top}`,
+    `俯视：正上方、往 −Y 偏一丝（屏幕上方 = +Y）：${top.join(',')}`,
   );
 });
 
@@ -214,8 +236,8 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     roundTo,
     VIEWER_PREFS_KEY,
   } = await import('../src/lib/viewPrefs.ts');
-  const good = { shading: 'height', ramp: 'jet', pointSize: 2.4, maxPoints: 500_000 };
-  const cases = [
+  const good: ViewerPrefs = { shading: 'height', ramp: 'jet', pointSize: 2.4, maxPoints: 500_000 };
+  const cases: [string, string | null, ViewerPrefs][] = [
     ['没存过', null, d],
     ['不是 JSON', '{oops', d],
     ['是数组', '[1,2]', d],
@@ -248,9 +270,9 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   ];
   for (const [name, raw, want] of cases) assert.deepEqual(parseViewerPrefs(raw), want, name);
 
-  const autoI = [0, 255];
-  const autoH = [-1, 3];
-  let m = {};
+  const autoI: [number, number] = [0, 255];
+  const autoH: [number, number] = [-1, 3];
+  let m: ManualRanges = {};
   assert.deepEqual(rangeFor(m, 'intensity', autoI), { range: autoI, auto: true });
   m = withRangeEnd(m, 'intensity', 1, 100, autoI);
   assert.deepEqual(
@@ -280,7 +302,7 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     [-0.0003, 0.0004, 7],
     [5, 5, 3],
     [0, Infinity, 3],
-  ]) {
+  ] satisfies [number, number, number][]) {
     assert.equal(rangeDigits(lo, hi), want, `${lo}–${hi}`);
   }
   const digits = rangeDigits(0.0101, 0.0104);
@@ -290,11 +312,15 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   const mem = new Map([[VIEWER_PREFS_KEY, JSON.stringify(stored)]]);
   const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   let restoreUi = () => {};
-  globalThis.localStorage = {
-    getItem: (k) => mem.get(k) ?? null,
-    setItem: (k, v) => mem.set(k, String(v)),
-    removeItem: (k) => mem.delete(k),
-  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: unknown) => mem.set(k, String(v)),
+      removeItem: (k: string) => mem.delete(k),
+    },
+    configurable: true,
+    writable: true,
+  });
   try {
     // 这个文件里别处没引过 ui store：这里才第一次加载，初值就从上面这份存储里读
     const { useUiStore } = await import('../src/store/ui.ts');
@@ -302,48 +328,43 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     restoreUi = () => useUiStore.setState(uiBefore, true);
     assert.deepEqual(useUiStore.getState().viewerPrefs, stored);
     useUiStore.getState().setViewerPrefs({ pointSize: 2 });
-    assert.deepEqual(JSON.parse(mem.get(VIEWER_PREFS_KEY)), { ...stored, pointSize: 2 });
+    assert.deepEqual(JSON.parse(mem.get(VIEWER_PREFS_KEY)!), { ...stored, pointSize: 2 });
   } finally {
     restoreUi();
     if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
-    else delete globalThis.localStorage;
+    else Reflect.deleteProperty(globalThis, 'localStorage');
   }
 });
 
 // 预览选看哪个点云输出（lib/basecloud）：列出全部点云口；几何节点的底图跟着它接的那个口走
 test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段；底图沿边取它接的那个口；出错节点的输入先取报错指着的那个口', async () => {
   const { cloudPortsOf, findBaseCloud } = await import('../src/lib/basecloud.ts');
-  const port = (name, type) => ({ name, type });
-  const ops = new Map([
+  const port = (name: string, type: string): Port => ({ name, type });
+  const op = (id: string, inputs: Port[], outputs: Port[]): OperatorDesc => ({
+    id,
+    version: '1',
+    label: id,
+    category: 'test',
+    inputs,
+    outputs,
+    params: [],
+  });
+  const ops = new Map(
     [
-      'seg.extract',
-      {
-        id: 'seg.extract',
-        inputs: [port('cloud', 'PointCloud')],
-        outputs: [port('selected', 'PointCloud'), port('rest', 'PointCloud')],
-      },
-    ],
-    [
-      'io.pair',
-      {
-        id: 'io.pair',
-        inputs: [],
-        outputs: [port('info', 'Record'), port('pair', 'Bundle<t.ScanPair>')],
-      },
-    ],
-    [
-      'fit.line',
-      { id: 'fit.line', inputs: [port('cloud', 'PointCloud')], outputs: [port('line', 'Line2D')] },
-    ],
-    [
-      'm.flush',
-      {
-        id: 'm.flush',
-        inputs: [port('base', 'PointCloud'), port('ref', 'PointCloud'), port('hint', 'Line2D')],
-        outputs: [port('value', 'Measurement')],
-      },
-    ],
-  ]);
+      op(
+        'seg.extract',
+        [port('cloud', 'PointCloud')],
+        [port('selected', 'PointCloud'), port('rest', 'PointCloud')],
+      ),
+      op('io.pair', [], [port('info', 'Record'), port('pair', 'Bundle<t.ScanPair>')]),
+      op('fit.line', [port('cloud', 'PointCloud')], [port('line', 'Line2D')]),
+      op(
+        'm.flush',
+        [port('base', 'PointCloud'), port('ref', 'PointCloud'), port('hint', 'Line2D')],
+        [port('value', 'Measurement')],
+      ),
+    ].map((o) => [o.id, o] as const),
+  );
   const bundles = [
     {
       kind: 't.ScanPair',
@@ -359,12 +380,13 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     ['io.pair', ['pair.primary', 'pair.merged']],
     ['fit.line', []],
     ['no.such', []],
-  ]) {
+  ] satisfies [string, string[]][]) {
     assert.deepEqual(cloudPortsOf(ops, opId, bundles), want, opId);
   }
 
-  const doc = (fromPort) => ({
+  const doc = (fromPort: string): GraphDoc => ({
     schemaVersion: 1,
+    id: 'g',
     nodes: [
       { id: 'x', op: 'seg.extract', params: {} },
       { id: 'f', op: 'fit.line', params: {} },
@@ -379,8 +401,9 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
   assert.equal(findBaseCloud(doc('selected'), [], 'f', ops, bundles)?.resolved.port, 'selected');
 
   // 两个点云输入的量测节点出错：报错指着哪个口就画那个口接的云；没指、指的口没接东西都照旧按声明顺序取第一个
-  const two = {
+  const two: GraphDoc = {
     schemaVersion: 1,
+    id: 'g',
     nodes: [
       { id: 'a', op: 'seg.extract', params: {} },
       { id: 'b', op: 'seg.extract', params: {} },
@@ -397,7 +420,7 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     ['base', 'a.selected'],
     ['hint', 'a.selected'],
     ['nope', 'a.selected'],
-  ]) {
+  ] satisfies [string | undefined, string][]) {
     const hit = findBaseCloud(two, [], 'm', ops, bundles, via)?.resolved;
     assert.equal(hit ? `${hit.nodeId}.${hit.port}` : null, want, `viaPort=${via}`);
   }
@@ -412,8 +435,9 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     true,
     'f 的 cloud 口直接接着 x.rest',
   );
-  const hop = {
+  const hop: GraphDoc = {
     schemaVersion: 1,
+    id: 'g',
     nodes: [
       { id: 'x', op: 'seg.extract', params: {} },
       { id: 'f', op: 'fit.line', params: {} },
@@ -432,8 +456,9 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     ['x', false],
     'g 的输入是 f 的直线：找到的 x 的云隔了一跳',
   );
-  const pair = {
+  const pair: GraphDoc = {
     schemaVersion: 1,
+    id: 'g',
     nodes: [
       { id: 'p', op: 'io.pair', params: {} },
       { id: 'f', op: 'fit.line', params: {} },
@@ -451,13 +476,13 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
 });
 
 test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬停有全文；运行收尾里有问题的在上', () => {
-  const m = (port, value, extra = {}) => ({
+  const m = (port: string, value: number | null, extra: Partial<OutputValue> = {}): OutputStat => ({
     port,
     type: 'Measurement',
     elementCount: 1,
     value: { kind: 'Measurement', value, unit: 'mm', ok: true, ...extra },
   });
-  const outputs = [
+  const outputs: OutputStat[] = [
     { port: 'cloud', type: 'PointCloud', elementCount: 1200 },
     m('gap', 3.78381, { verdict: 'ok', nominal: 3.5, lower: 3, upper: 4 }),
     m('flush', 9.25, { verdict: 'high' }),
@@ -472,7 +497,7 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
     ['raw', '0.1235 mm', null, null],
   ]);
   assert.equal(
-    readingsOf(outputs)[0].title,
+    readingsOf(outputs)[0]!.title,
     'gap = 3.78381 mm（ok）；标称 3.5，下限 3，上限 4',
     '悬停是六位有效数字与上下限',
   );
@@ -487,11 +512,11 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
     '运行收尾里的输出可能不带元素数',
   );
 
-  const summary = (state, verdict) => ({
+  const summary = (state: OutputState, verdict?: string): SummaryOutput => ({
     state,
     node: 'n',
     port: 'p',
-    value: verdict ? { kind: 'Measurement', value: 1, verdict } : undefined,
+    ...(verdict ? { value: { kind: 'Measurement', value: 1, verdict } } : {}),
   });
   const order = sortSummaryOutputs([
     ['a', summary('value', 'ok')],
@@ -509,7 +534,7 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
   );
 
   // 工具栏的判定计数与查找节点的 is:ng：一个节点取最差的那个判定
-  const rd = (value, verdict) => ({ value, verdict });
+  const rd = (value: number | null, verdict: string | null) => ({ value, verdict });
   assert.deepEqual(
     verdictTally([
       rd(1, 'ok'),
@@ -526,7 +551,7 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
     [
       worstTone(outputs),
       worstTone([m('a', 1, { verdict: 'ok' }), m('b', 2, { verdict: 'margin' })]),
-      worstTone([outputs[0]]),
+      worstTone([outputs[0]!]),
     ],
     ['ng', 'margin', null],
   );

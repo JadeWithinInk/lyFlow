@@ -675,7 +675,11 @@ test(
         [...Buffer.from(picture?.data ?? '', 'base64').subarray(1, 4)],
         [0x50, 0x4e, 0x47],
       );
-      const meta = JSON.parse(viewed.content.find((c) => c.type === 'text')?.text ?? '{}');
+      const meta = JSON.parse(viewed.content.find((c) => c.type === 'text')?.text ?? '{}') as {
+        size: number[];
+        channels: number;
+        depth: string;
+      };
       assert.deepEqual([meta.size, meta.channels, meta.depth], [[64, 48], 1, 'u8']);
       await tuningWorkflow(client, workspace);
 
@@ -697,7 +701,9 @@ test(
         events.addEventListener('error', reject, { once: true });
       });
       const frames: { kind?: string; status?: string; runId?: string }[] = [];
-      events.addEventListener('message', (e) => frames.push(JSON.parse(String(e.data))));
+      events.addEventListener('message', (e) =>
+        frames.push(JSON.parse(String(e.data)) as (typeof frames)[number]),
+      );
       const abort = new AbortController();
       const call = client.callTool(
         { name: 'run_graph', arguments: { graphPath: stallFile } },

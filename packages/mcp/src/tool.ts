@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -85,8 +86,8 @@ export function rowProgress(
   return (line) => {
     if (line.value['kind'] !== rowKind) return;
     rows += 1;
-    const sample = String(line.value['sample'] ?? '-');
-    const status = String(line.value['status'] ?? '');
+    const sample = asText(line.value['sample'] ?? '-');
+    const status = asText(line.value['status'] ?? '');
     extra
       .sendNotification({
         method: 'notifications/progress',

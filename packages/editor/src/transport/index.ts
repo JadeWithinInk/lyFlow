@@ -75,7 +75,7 @@ export const transport: Transport = new Proxy({} as Transport, {
   get(_target, prop) {
     const active = activeTransport() as unknown as Record<string | symbol, unknown>;
     const value = active[prop];
-    return typeof value === 'function' ? value.bind(active) : value;
+    return typeof value === 'function' ? (value.bind(active) as unknown) : value;
   },
   has(_target, prop) {
     return prop in (activeTransport() as unknown as object);

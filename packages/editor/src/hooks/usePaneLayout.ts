@@ -4,6 +4,7 @@
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { fitSidePanes } from '../lib/panes';
 import { readStoredNumber, writeStoredNumber } from '../lib/prefs';
 import { rootOf } from '../lib/root';
 import { useDragFraction } from './useDragFraction';
+import { useLatest } from './useLatest';
 
 const kMinCanvasWidth = 320;
 /** 工作区内边距、四处间距与分栏把手共占的宽。 */
@@ -53,8 +55,7 @@ function useDragSplit(
     Math.max(min, Math.min(max, storedWidth(persistKey, initial))),
   );
   const dragging = useRef<{ x: number; width: number } | null>(null);
-  const latest = useRef(width);
-  latest.current = width;
+  const latest = useLatest(width);
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -76,7 +77,7 @@ function useDragSplit(
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
-  }, [container, min, max, reserve, persistKey, side]);
+  }, [container, min, max, reserve, persistKey, side, latest]);
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
@@ -90,19 +91,19 @@ function useDragSplit(
       // 挂在这个编辑器的根上而不是 body：同一页面的别的东西不该跟着禁掉指针事件
       rootOf(container.current)?.classList.add('lyflow-is-resizing');
     },
-    [container, side],
+    [container, side, latest],
   );
 
   return { width, onPointerDown };
 }
 
 /** 编辑器这一行有多宽（跟着窗口 / 宿主容器变），给 fitSidePanes 用。只在窄到放不下 wanted 时才让 Workspace 重画：
- *  宽的时候窗口怎么拖都不重渲染整棵树。量到的值放在 ref 里，面板开关、拖分栏引起的重渲染照样读到最新的。 */
+ *  宽的时候窗口怎么拖都不重渲染整棵树，返回 0（fitSidePanes 原样给出想要的宽度）。量到的宽度放在 ref 里，
+ *  面板开关、拖分栏改了 wanted 时在 layout effect 里按它重新判断，绘制之前就换成让过之后的宽。 */
 function useRowWidth(container: RefObject<HTMLElement | null>, wanted: number): number {
   const width = useRef(0);
-  const wantedRef = useRef(wanted);
-  wantedRef.current = wanted;
-  const [, setTight] = useState<number | null>(null);
+  const wantedRef = useLatest(wanted);
+  const [tight, setTight] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = container.current;
     if (!el) return;
@@ -115,8 +116,11 @@ function useRowWidth(container: RefObject<HTMLElement | null>, wanted: number): 
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [container]);
-  return width.current;
+  }, [container, wantedRef]);
+  useLayoutEffect(() => {
+    setTight(width.current < wanted ? width.current : null);
+  }, [wanted]);
+  return tight ?? 0;
 }
 
 interface PaneLayout {
@@ -178,7 +182,9 @@ export function usePaneLayout(
   );
   // 窗口窄了两侧先让（右栏先缩），画布至少留 kMinCanvasWidth；拖分栏时的上限也按让过之后的宽算
   const fitted = fitSidePanes(rowWidth - reservedWidth, leftWanted, rightWanted, kMinCanvasWidth);
-  widths.current = { palette: fitted.left, right: fitted.right };
+  useInsertionEffect(() => {
+    widths.current = { palette: fitted.left, right: fitted.right };
+  });
 
   // 右栏里预览与下面（检查器 / 参数面板）之间可以上下拖，两种模式各记各的比例（参数面板开着时下面要的地方多）
   const rightCol = useRef<HTMLElement | null>(null);
