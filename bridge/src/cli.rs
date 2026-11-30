@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::CStr;
+use std::ffi::{c_char, c_void};
 use std::io::Write;
-use std::os::raw::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
@@ -477,10 +477,7 @@ unsafe extern "C" fn on_event(event_json: *const c_char, user: *mut c_void) {
 }
 
 /// 正在跑的那几次（`eval --jobs` 同时有好几次）。Ctrl+C 的处理器在别的线程上，只能从这里拿句柄。
-fn active_runs() -> &'static Mutex<Vec<Arc<RunHandle>>> {
-    static ACTIVE: OnceLock<Mutex<Vec<Arc<RunHandle>>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(Vec::new()))
-}
+static ACTIVE_RUNS: Mutex<Vec<Arc<RunHandle>>> = Mutex::new(Vec::new());
 
 /// 一起收场的一批运行（`eval --jobs` 的那几个线程）。`cancel()` 取消已经在跑的，之后才登记上的
 /// 一登记就取消 —— Ctrl+C 的那一刻正好在两次运行之间的线程，起的下一次也逃不掉。
@@ -534,7 +531,7 @@ mod console {
 
     unsafe extern "system" fn on_break(_kind: u32) -> i32 {
         let delivery_cancelled = super::delivery::cancel_active();
-        if let Ok(runs) = super::active_runs().lock()
+        if let Ok(runs) = super::ACTIVE_RUNS.lock()
             && !runs.is_empty()
         {
             for run in runs.iter() {
@@ -991,7 +988,7 @@ fn execute_frame(
         }
         .map_err(|e| e.to_string())?,
     );
-    if let Ok(mut runs) = active_runs().lock() {
+    if let Ok(mut runs) = ACTIVE_RUNS.lock() {
         runs.push(Arc::clone(&handle));
     }
     if let Some(group) = req.group {
@@ -1001,7 +998,7 @@ fn execute_frame(
     if let Some(group) = req.group {
         group.leave(&handle);
     }
-    if let Ok(mut runs) = active_runs().lock() {
+    if let Ok(mut runs) = ACTIVE_RUNS.lock() {
         runs.retain(|r| !Arc::ptr_eq(r, &handle));
     }
     // join 返回后 core 保证不再回调，这时读收集到的事件才是安全的

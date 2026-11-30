@@ -12,14 +12,11 @@ mod wire;
 const MAX_INDEX: u64 = 8 * 1024 * 1024;
 const DEFAULT_BYTES: u64 = 1024 * 1024 * 1024;
 
-fn active() -> &'static Mutex<Vec<Weak<AtomicBool>>> {
-    static ACTIVE: OnceLock<Mutex<Vec<Weak<AtomicBool>>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(Vec::new()))
-}
+static ACTIVE: Mutex<Vec<Weak<AtomicBool>>> = Mutex::new(Vec::new());
 
 pub(super) fn cancel_active() -> bool {
     let mut any = false;
-    if let Ok(mut flags) = active().lock() {
+    if let Ok(mut flags) = ACTIVE.lock() {
         flags.retain(|weak| {
             if let Some(flag) = weak.upgrade() {
                 flag.store(true, Ordering::SeqCst);
@@ -41,7 +38,7 @@ impl Cancellation {
     fn new() -> Self {
         console::install();
         let flag = Arc::new(AtomicBool::new(false));
-        active()
+        ACTIVE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(Arc::downgrade(&flag));
