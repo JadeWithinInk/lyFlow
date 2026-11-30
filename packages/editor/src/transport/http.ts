@@ -41,6 +41,14 @@ const CORE_RELOAD_FAILED = 'core_reload_failed';
 /** 断线后的重连退避，毫秒。 */
 const RECONNECT_MS = [200, 500, 1000, 2000, 4000];
 
+class HttpStatusError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 type Listener = (frame: Record<string, unknown>) => void;
 
 function joinUrl(base: string, path: string): string {
@@ -53,10 +61,6 @@ export interface HttpTransportOptions {
   /** 事件流的地址。宿主的 WebSocket 不在 HTTP 端口上时给这一项；
    *  缺省是 baseUrl 换成 ws(s) 之后加 `/lyflow/events`。 */
   eventsUrl?: string;
-  /** 握手时请求的子协议。缺省是 `lyflow.v1` 加上带 token 的那一项，也是契约的正路。
-   *  历史兼容：后端的 WebSocket 库不会回 `Sec-WebSocket-Protocol` 时（浏览器会因此拒绝握手）
-   *  给 `[]`，并把鉴权放进 `eventsUrl` 自己。新后端不要走这一条。 */
-  eventsProtocols?: string[];
 }
 
 export class HttpTransport implements Transport {
@@ -64,7 +68,6 @@ export class HttpTransport implements Transport {
   readonly baseUrl: string;
   readonly token: string | undefined;
   readonly eventsUrl: string;
-  readonly eventsProtocols: string[] | undefined;
 
   #socket: WebSocket | null = null;
   #listeners = new Set<Listener>();
@@ -76,7 +79,6 @@ export class HttpTransport implements Transport {
     this.token = token;
     this.eventsUrl =
       options?.eventsUrl ?? joinUrl(this.baseUrl, '/lyflow/events').replace(/^http/, 'ws');
-    this.eventsProtocols = options?.eventsProtocols;
   }
 
   // ---- 底层 ---------------------------------------------------------------
@@ -101,7 +103,10 @@ export class HttpTransport implements Transport {
       } catch {
         /* 不是 JSON 就原样用 */
       }
-      throw new Error(message || `${init.method ?? 'GET'} ${path} 失败（HTTP ${res.status}）`);
+      throw new HttpStatusError(
+        message || `${init.method ?? 'GET'} ${path} 失败（HTTP ${res.status}）`,
+        res.status,
+      );
     }
     return res;
   }
@@ -130,11 +135,13 @@ export class HttpTransport implements Transport {
   getCoreInfo(): Promise<CoreInfo> {
     return this.#get<CoreInfo>('/lyflow/core-info');
   }
+  /** 可选路由：后端没实现（404）就是没有任何运行时能力；401、500、断网等错误照实抛出。 */
   async getRuntimeCapabilities(): Promise<RuntimeCapabilities> {
     try {
       return await this.#get<RuntimeCapabilities>('/lyflow/runtime-capabilities');
-    } catch {
-      return { schemaVersion: 1, resultBindings: false, frames: false, sessions: false };
+    } catch (error) {
+      if (error instanceof HttpStatusError && error.status === 404) return { schemaVersion: 1 };
+      throw error;
     }
   }
   getRunBindings(runId: string): Promise<RunBindings> {
@@ -312,13 +319,8 @@ export class HttpTransport implements Transport {
   #ensureSocket(): void {
     if (this.#socket || this.#closed) return;
     // token 走子协议而不是查询串：查询串会进日志和 Referer
-    const protocols =
-      this.eventsProtocols ??
-      (this.token ? ['lyflow.v1', `lyflow-token.${this.token}`] : ['lyflow.v1']);
-    const socket =
-      protocols.length > 0
-        ? new WebSocket(this.eventsUrl, protocols)
-        : new WebSocket(this.eventsUrl);
+    const protocols = this.token ? ['lyflow.v1', `lyflow-token.${this.token}`] : ['lyflow.v1'];
+    const socket = new WebSocket(this.eventsUrl, protocols);
     this.#socket = socket;
     socket.addEventListener('open', () => {
       this.#attempt = 0;
