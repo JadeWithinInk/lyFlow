@@ -11,7 +11,7 @@
 | 入口 | 验证内容 |
 | --- | --- |
 | `pnpm check` | 校验随包 manifest 和公共图、事件、配方等 schema 夹具。构建独立客户端、CLI、桌面和 React 示例，运行 Rust、编辑器、可视化与 MCP 测试。 |
-| `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend、mcp 步骤。MCP 集成测试需要先构建 debug CLI。 |
+| `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend、mcp 步骤。schema 步骤另外重新生成 `@lyflow/contract` 的契约类型，与提交的生成物逐字比对并做类型检查。MCP 集成测试需要先构建 debug CLI。 |
 | `pnpm lint`、`pnpm typecheck` | `lint` 对 app、packages、examples 跑 ESLint（typescript-eslint 类型规则与 react-hooks 规则），不允许警告。`typecheck` 对编辑器、MCP、桌面和 React 宿主示例做 strict 类型检查，含编辑器与 MCP 的测试代码；共用的 strict 选项在根目录 `tsconfig.base.json`。 |
 | `cargo test --locked -p lyflow-client` | Rust 客户端的加载契约：不同主、次版本系列的运行库在绑定业务导出前被拒绝；同系列运行库须导出全部 C ABI 符号，缺任何一个都报 `MissingSymbol` 并拒绝加载，不会推迟到调用时。 |
 | `cargo test --locked -p lyflow-app` | SDK DLL 的加载、ABI 封送、命令行执行、缓存、宿主注入与 Python 节点。配方规则（文件读写、配方目录、specDigest、四类失配与修复建议）只在这一层对着 `schema/fixtures/recipes/` 断言，编辑器单测只测调用、状态与显示。跨进程缓存按首次运行实际落盘的节点核对命中。热重载在独立测试进程中替换 DLL，其他并行用例继续使用自己的引擎状态。 |

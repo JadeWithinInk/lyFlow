@@ -90,6 +90,15 @@ if (Want "schema") {
   if ($LASTEXITCODE -ne 0) { throw "标注样本不符合 schema" }
   python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/eval-sample.invalid.json") (Join-Path $root "schema/eval-sample.schema.json") --expect-fail
   if ($LASTEXITCODE -ne 0) { throw "标注样本负例没有被拒绝" }
+
+  Step "契约类型 vs schema"
+  Push-Location $root
+  try {
+    pnpm --filter "@lyflow/contract" check
+    if ($LASTEXITCODE -ne 0) { throw "@lyflow/contract 的生成物与 schema 不一致" }
+    pnpm --filter "@lyflow/contract" typecheck
+    if ($LASTEXITCODE -ne 0) { throw "@lyflow/contract 类型检查失败" }
+  } finally { Pop-Location }
 }
 
 if (Want "bridge") {

@@ -40,6 +40,7 @@
   },
   "oneOf": [
     {
+      "title": "PlanExtendedEvent",
       "properties": {
         "kind": {
           "const": "plan_extended"
@@ -66,6 +67,7 @@
       ]
     },
     {
+      "title": "RunStartedEvent",
       "properties": {
         "kind": {
           "const": "run_started"
@@ -117,6 +119,7 @@
           "type": "array",
           "description": "GraphDoc 顶层 outputs 的编译结果（ADR-0017）。宿主 run_finished 之后按名字取值。",
           "items": {
+            "title": "GraphOutputRef",
             "type": "object",
             "required": [
               "name",
@@ -153,6 +156,7 @@
       ]
     },
     {
+      "title": "NodeStateEvent",
       "properties": {
         "kind": {
           "const": "node_state"
@@ -162,6 +166,7 @@
           "description": "**展开后**的节点路径，用 / 分隔：`outer/inner/leaf`。前端按当前所在层级的前缀聚合到那一层的节点上（F2）。"
         },
         "state": {
+          "title": "NodeState",
           "enum": [
             "idle",
             "pending",
@@ -198,6 +203,7 @@
       ]
     },
     {
+      "title": "NodeProgressEvent",
       "properties": {
         "kind": {
           "const": "node_progress"
@@ -222,11 +228,13 @@
       ]
     },
     {
+      "title": "RunFinishedEvent",
       "properties": {
         "kind": {
           "const": "run_finished"
         },
         "status": {
+          "title": "RunStatus",
           "enum": [
             "ok",
             "error",
@@ -243,6 +251,7 @@
           "type": "array",
           "description": "run 级、但各自指着一个节点的诊断。目前只有单节点运行的 upstream_not_ready（node-run R2）：每个缺当前 cacheKey 结果的上游一条，nodeId 指它。这些节点并没有失败，所以不发 node_state；error 是第一条的快捷方式。",
           "items": {
+            "title": "RunDiagnostic",
             "type": "object",
             "required": [
               "nodeId",
@@ -260,11 +269,7 @@
                 ]
               },
               "phase": {
-                "enum": [
-                  "validate",
-                  "compile",
-                  "execute"
-                ]
+                "$ref": "#/$defs/error/properties/phase"
               },
               "code": {
                 "type": "string"
@@ -300,6 +305,7 @@
       ]
     },
     {
+      "title": "LogEvent",
       "properties": {
         "kind": {
           "const": "log"
@@ -329,6 +335,7 @@
   ],
   "$defs": {
     "summary": {
+      "title": "RunSummary",
       "type": "object",
       "description": "一次运行的结构化收尾（ADR-0022）。由执行器产出——只有它同时握着全部节点状态、声明输出与结果仓。消费方不得从 node_state 事件重建这份对象。",
       "required": [
@@ -344,6 +351,7 @@
           "type": "string"
         },
         "status": {
+          "title": "SummaryStatus",
           "enum": [
             "ok",
             "degraded",
@@ -358,6 +366,7 @@
           "type": "object",
           "description": "节点 id（展开后的路径）-> 它的收尾状态。",
           "additionalProperties": {
+            "title": "SummaryNode",
             "type": "object",
             "required": [
               "state"
@@ -402,6 +411,7 @@
           "type": "object",
           "description": "图级命名输出（ADR-0017）的三态。名字 -> 状态。",
           "additionalProperties": {
+            "title": "SummaryOutput",
             "type": "object",
             "required": [
               "state",
@@ -410,6 +420,7 @@
             ],
             "properties": {
               "state": {
+                "title": "OutputState",
                 "enum": [
                   "value",
                   "inactive",
@@ -431,16 +442,8 @@
                 "type": "integer"
               },
               "value": {
-                "type": "object",
-                "description": "非点云输出的可读值，与 node_state.stats.outputs[].value 同一份（Data::valueJson）。带 kind 字段，等于端口类型名。",
-                "required": [
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/$defs/outputValue",
+                "description": "非点云输出的可读值，与 node_state.stats.outputs[].value 同一份（Data::valueJson）。带 kind 字段，等于端口类型名。"
               },
               "reason": {
                 "type": "string",
@@ -473,6 +476,7 @@
           "type": "object",
           "description": "全图每一个类型为 FallbackChoice 的 Record 输出（ADR-0022 H4）。按 Record 的 type 收，不按算子 id——任何包的决策算子照这个类型声明就自动进来。键是节点 id（同一节点有第二个时退成 <node>:<port>），值是那份 Record 的字段外加 port 与 type。",
           "additionalProperties": {
+            "title": "SummaryDecision",
             "type": "object",
             "required": [
               "type",
@@ -492,6 +496,7 @@
           "type": "array",
           "description": "端口契约违反（ADR-0024）。执行器在输入绑定时检查 manifest 端口上的 contract，违反时该节点 error、code 是 contract_violation，同时在这里留一条「期望 vs 实际」——Status 只留得下一句话。按拓扑序排，两次运行逐字节一样。没有违反时是空数组，而不是这一项不出现。",
           "items": {
+            "title": "ContractViolation",
             "type": "object",
             "required": [
               "node",
@@ -521,6 +526,7 @@
       }
     },
     "planNode": {
+      "title": "RunPlanNode",
       "type": "object",
       "required": [
         "id",
@@ -546,6 +552,7 @@
       }
     },
     "stats": {
+      "title": "NodeStats",
       "type": "object",
       "description": "节点完成后的产出规模。节点上直接显示「12.3 万点」靠它。",
       "properties": {
@@ -580,6 +587,7 @@
         "outputs": {
           "type": "array",
           "items": {
+            "title": "OutputStat",
             "type": "object",
             "required": [
               "port",
@@ -599,16 +607,7 @@
                 "type": "integer"
               },
               "value": {
-                "type": "object",
-                "description": "非点云输出的可读值（几何参数、Measurement 数值）。点云与 Indices 走二进制通道，没有这个字段。带 kind 字段，等于端口类型名（Bundle 是 \"Bundle\"，另带 bundleKind 与 fields：每个字段的 name / type / elementCount / value?）。",
-                "required": [
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/$defs/outputValue"
               },
               "sourceCloudId": {
                 "type": "string",
@@ -620,6 +619,7 @@
       }
     },
     "error": {
+      "title": "Diagnostic",
       "type": "object",
       "required": [
         "phase",
@@ -628,6 +628,7 @@
       ],
       "properties": {
         "phase": {
+          "title": "Phase",
           "enum": [
             "validate",
             "compile",
@@ -646,6 +647,19 @@
           "description": "出错的参数名。让前端把红框直接标到那个输入框上。"
         },
         "portName": {
+          "type": "string"
+        }
+      }
+    },
+    "outputValue": {
+      "title": "OutputValue",
+      "type": "object",
+      "description": "非点云输出的可读值（几何参数、Measurement 数值）。点云与 Indices 走二进制通道，没有这个字段。带 kind 字段，等于端口类型名（Bundle 是 \"Bundle\"，另带 bundleKind 与 fields：每个字段的 name / type / elementCount / value?）。",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
           "type": "string"
         }
       }

@@ -59,6 +59,7 @@
       "type": "object",
       "description": "图级命名输出（ADR-0017）。宿主用 lyflow_run_outputs 按名字取值，不认节点 id。子图内部的端口写展开后的路径 id（`outer/inner`）。",
       "additionalProperties": {
+        "title": "GraphOutput",
         "type": "object",
         "required": ["node", "port"],
         "additionalProperties": false,
@@ -105,6 +106,7 @@
   },
   "$defs": {
     "node": {
+      "title": "GraphNode",
       "type": "object",
       "required": ["id", "op"],
       "additionalProperties": false,
@@ -117,7 +119,7 @@
           "description": "对应 OperatorManifest.id；`sub:<subgraphId>` 引用本文档的子图，`lib.<id>` 引用库目录里的子图（ADR-0010）。"
         },
         "opVersion": {
-          "$ref": "#/$defs/semver",
+          "$ref": "operator-manifest.schema.json#/$defs/semver",
           "description": "保存时的算子版本，用于迁移提示。"
         },
         "bypass": {
@@ -171,6 +173,7 @@
       }
     },
     "edge": {
+      "title": "GraphEdge",
       "type": "object",
       "required": ["id", "from", "to"],
       "additionalProperties": false,
@@ -203,6 +206,7 @@
       }
     },
     "group": {
+      "title": "GraphGroup",
       "type": "object",
       "required": ["id", "nodes"],
       "additionalProperties": false,
@@ -229,11 +233,8 @@
       "minLength": 1,
       "pattern": "^[A-Za-z0-9_.:-]+$"
     },
-    "semver": {
-      "type": "string",
-      "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$"
-    },
     "subgraph": {
+      "title": "SubgraphDef",
       "type": "object",
       "required": ["nodes", "edges"],
       "additionalProperties": false,
@@ -250,7 +251,7 @@
           "description": "库算子在面板里的分类，前缀 Library/ 由 core 加。"
         },
         "version": {
-          "$ref": "#/$defs/semver"
+          "$ref": "operator-manifest.schema.json#/$defs/semver"
         },
         "keywords": {
           "type": "array",
@@ -393,6 +394,7 @@
         "binds": {
           "type": "array",
           "items": {
+            "title": "SubParamBind",
             "type": "object",
             "required": ["node", "param"],
             "additionalProperties": false,
