@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "engineVersion": "2.0.7",
+  "sourceRevision": "ea568db0c43c85ea5d13069be502a8b99ce8e3c9",
+  "sha256": "3e6c1255e8b644a1df8c42762902e0cab8795bc076bcafbe14df737ff9879a66",
+  "sourceRepository": "https://github.com/liangyuR/lyflow-engine",
+  "url": "https://github.com/liangyuR/lyFlow/releases/download/engine-assets-v2.0.7/lyflow-native-sdk-win-x64-v2.0.7.zip",
+  "runtime": {
+    "url": "https://github.com/liangyuR/lyFlow/releases/download/engine-assets-v2.0.7/lyflow-runtime-win-x64-v2.0.7.zip",
+    "sha256": "dd39b993b828e275726c3370f8ee8f854dd9b6dee8a99daf93cae28ce13739d1"
+  },
+  "nuget": {
+    "url": "https://github.com/liangyuR/lyFlow/releases/download/engine-assets-v2.0.7/LyFlow.Runtime.win-x64.2.0.7.nupkg",
+    "sha256": "9cb0583a976e96d7c06e68dac6f5795c4025231af9e31e33c5eb5b901053ace6"
+  }
+}
