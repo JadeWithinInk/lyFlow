@@ -7,6 +7,10 @@
 - Rust 宿主（`lyflow-client`）启动运行改用 `RunHandle::start_with(core, spec, |event_json| …)` 和 `Core::run_with_frame(spec, frame, bindings, |event_json| …)`：传一个闭包接收每条事件的 JSON 文本，不再需要 `unsafe` 和 `extern "C"` 回调。原来带裸函数指针和 `user` 指针的 `unsafe RunHandle::start` / `run_with_frame` 已移除。
 - `lyflow-client` 的 `self_check`、`cache_set_dir`、`output_save`、`import`、`migrate` 改为返回 `CoreError`，与其余接口一致。core 给出的失败原因在 `CoreError::Rejected`，导入或迁移的诊断数组在 `CoreError::Diagnostics`，错误文本不变；宿主原来按 `String` 处理的地方改用 `e.to_string()` 或匹配这两个变体。
 - Rust 构建改为仓库根的 Cargo workspace，本地构建产物从 `bridge/target/` 移到根目录 `target/`，例如 CLI 位于 `target/release/lyflow.exe`。以 git 依赖 `lyflow-app` 或 `lyflow-client` 的 Rust 宿主需要 Rust 1.97 及以上。
+- 引擎 2.0.7：旧图按当前契约校验，需要迁移的节点（旧主版本，或用了已改名、已删除的参数、端口、算子 ID）不能再直接运行。诊断标出问题节点，写明要改成什么、含义是否变化以及需要确认的行为差异，由用户手动修改；`lyflow migrate` 只处理图级契约升级，不再改写旧节点。
+- 编辑器打开旧图（包括从自动备份恢复）时不再自动迁移，也不再提示“迁移了 N 个（保存后生效）”：图保持原样，不标为未保存，也不多一条撤销记录。需要迁移的节点在画布上标红，检查器的“校验”栏列出手动修改说明；改好之前不能运行。
+- `lyflow migrate --write` 只写入图级契约升级的结果，不再改写旧节点。报告里的迁移诊断只作为手动修改说明，不会让命令失败；原图仍用着已删除或改名的参数、端口时照常报错。
+- 打开图的回包（Tauri 命令 `load_graph` / `read_backup`，HTTP `GET /lyflow/files/graph` 与 `/lyflow/files/backup`）不再带 `migrations`。`@lyflow/editor` 的 `LoadedGraph` 只剩 `doc`，移除导出的 `isMigration` 与类型 `MigrationAction`、`MigrationEdits`，`GraphDiagnostic` 新增可选的 `notes`。自定义 Transport 的 `loadGraph` / `readBackup` 只需返回 `{ doc }`。
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
 - `@lyflow/editor` 的 `EditorDialogs` 移除早已不再调用的 `confirmDiscard`。仍在对象字面量里写着它的外部宿主删掉这一项即可，运行行为不变。
 - 公共 schema 按 2.0.x core 的实际输出收紧：`run_started` 必带 `isolate` 与 `force`，`node_state.stats` 必带 `outputsAvailable`，`run_finished` 的 `attached` 与 `attachedStale` 同时出现，`run_finished.diagnostics[]` 必带 `severity` 与 `phase`；子图对外参数（`subgraphs.*.params[]`）与 manifest 片段的节点、边、端口提示改按算子参数与片段文件的同一份定义校验，拼错或多出的字段不再放过。输出值（`value`）列出各类型的字段。core 产出的事件与 manifest 不受影响；自己构造事件或 manifest 的宿主、测试桩需要补上这些字段。

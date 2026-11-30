@@ -10,7 +10,7 @@ M4b 随产品 1.4.4 增加 10 项公共算子：6 项 Profile 能力、3 项度�
 | `profile.crop_box`       | 米制 ROI 与同空间上下文成对输入，选择已有观测，输出实际索引。                               |
 | `profile.radius_outlier` | 显式 PCL 半径滤波，复用标准点云数值实现并保持 Profile 采样槽；没有后端时不注册占位入口。    |
 
-std-profile 0.5.0 / std-metrology 0.4.0 删除了来源集合、`profile.CompositeSources.v1`、全部 `provenance` 端口及内容/配方/绑定指纹。涉及的算子升为 2.0.0，旧图经 `lyflow migrate` 删除连到已退役输入（`provenance`、`aProvenance`/`bProvenance`、`referenceGeometry`/`referenceContext`）的边，`profile.merge` 同时删除 `roleA`/`roleB` 参数。信息 Record 去掉内嵌轮廓上下文与指纹并升版本，例如 `profile.LineFit.v2`、`profile.Selection.v2`、`profile.SampleSelection.v2`、`profile.LineFitRobust.v2`、`metrology.FlushPointLine.v2`。
+std-profile 0.5.0 / std-metrology 0.4.0 删除了来源集合、`profile.CompositeSources.v1`、全部 `provenance` 端口及内容/配方/绑定指纹。涉及的算子升为 2.0.0。旧图仍连到已退役输入（`provenance`、`aProvenance`/`bProvenance`、`referenceGeometry`/`referenceContext`）或给 `profile.merge` 写了已删除的 `roleA`/`roleB` 参数时，校验报 `unknown_port`/`unknown_param` 并附删除提示，图不能运行，需手动删掉这些连线和参数。信息 Record 去掉内嵌轮廓上下文与指纹并升版本，例如 `profile.LineFit.v2`、`profile.Selection.v2`、`profile.SampleSelection.v2`、`profile.LineFitRobust.v2`、`metrology.FlushPointLine.v2`。
 
 ## 注册与依赖
 

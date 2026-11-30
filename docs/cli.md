@@ -29,7 +29,7 @@ lyflow plan     graph.lyflow.json [--to nodeId]... [--base-dir d] [--set ...] [-
 lyflow params   graph.lyflow.json [--node nodeId]... [--only explicit|default|bound|graph]
                                   [--set nodeId.param=<json>]... [--recipe ...] [--param name=<json>]...
                                   [--base-dir d] [--json]
-lyflow migrate  graph.lyflow.json [--write]
+lyflow migrate  graph.lyflow.json [--request req.json] [--write]
 lyflow manifest [--check]
 lyflow info
 lyflow samples  [<样本集>]

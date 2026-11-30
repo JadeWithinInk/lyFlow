@@ -55,19 +55,6 @@ const EDIT_SAMPLES: {
       g.moveNodes([{ id: 'n_load', position: { x: 10, y: 20 } }]);
       g.setBypass(['n_voxel'], true);
       g.markGraphOutput({ node: 'n_plane', port: 'inliers' }, 'floor');
-      g.applyMigrations([
-        {
-          kind: 'migration',
-          nodeId: 'n_load',
-          severity: 'warning',
-          phase: 'validate',
-          code: 'migration',
-          message: '节点已迁移',
-          op: 'io.load_pcd',
-          opVersion: '1.0.0',
-          params: { path: 'samples/other.pcd' },
-        },
-      ]);
       const edited = saved();
       assert.equal(edited.name, '改个名', '编辑确实生效了');
       assert.equal(edited.nodes.find((n) => n.id === 'n_plane')!.params!.maxIterations, 500);
@@ -118,7 +105,7 @@ const EDIT_SAMPLES: {
   },
 ];
 
-test('图参数往返生命周期：多目标、完整规格与无params三种图的打开/编辑/迁移/撤销重做', () => {
+test('图参数往返生命周期：多目标、完整规格与无params三种图的打开/编辑/撤销重做', () => {
   assert.ok(example.params && Object.keys(example.params).length > 0, '样例图带顶层params');
   assert.equal(Object.keys(fixture().params!).length, 2, '多目标夹具有两个图参数');
   useManifestStore.getState().replaceBundle(manifest, 1);

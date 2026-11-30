@@ -21,7 +21,7 @@ export { modalHostReady } from './lib/modal';
 export type * from './types/graph';
 export type * from './types/manifest';
 export type * from './types/execution';
-export { isMigration, decodeCloud, CLOUD_MAGIC } from './types/execution';
+export { decodeCloud, CLOUD_MAGIC } from './types/execution';
 export {
   decodeProfile,
   parseProfileDescriptor,

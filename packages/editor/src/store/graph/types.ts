@@ -3,7 +3,6 @@ import type { Mismatch, RecipeEntry, RecipeSet } from '../../lib/recipes';
 import type { ComposeResult, SubPath } from '../../lib/subgraph';
 import type { ReplacePlan } from '../../lib/replace';
 import type { ConnectVerdict } from '../../lib/typecheck';
-import type { MigrationAction } from '../../types/execution';
 import type { ParamSpec, SnippetDesc } from '../../types/manifest';
 import type { GraphDoc, GraphNode, NodeUi, PortRef, SubgraphDef } from '../../types/graph';
 
@@ -145,13 +144,6 @@ export interface GraphState {
   /** 原地复制选中节点（Ctrl+D）。keepInputs：副本的输入接到原件的同一个上游、输出空着（Shift+D，并排调两组参数比一比）；
    *  在子图里，从子图入口进来的那几条（不是边，是 inputs[].to）也接上。一条撤销。 */
   duplicateNodes(ids: readonly string[], opts?: { keepInputs?: boolean }): PasteResult;
-  /** 把 C++ 给的迁移动作写回 doc（ADR-0008）。返回真正改动的节点数。 */
-  /** relayout 给了、迁移又往图里加了节点时，在同一步里按它重排（打开一张一个坐标都没有的图时：加出来的节点按 near 摆，
-   *  会压在刚排好的那一列上）。 */
-  applyMigrations(
-    actions: readonly MigrationAction[],
-    relayout?: (doc: GraphDoc) => readonly { id: string; position: { x: number; y: number } }[],
-  ): number;
 
   // -- 子图（ADR-0010）-----------------------------------------------------
   /** 把选中的节点合成一个子图。返回新节点与子图的 id。 */

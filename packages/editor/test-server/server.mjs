@@ -935,7 +935,7 @@ async function route(req, res, url) {
     const file = resolveWorkspace(q.get('path') ?? '');
     if (req.method === 'GET') {
       const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return send(res, 200, { doc, migrations: [] });
+      return send(res, 200, { doc });
     }
     if (req.method === 'PUT') {
       const body = await json();
@@ -960,7 +960,7 @@ async function route(req, res, url) {
       });
     }
     if (req.method === 'GET') {
-      return send(res, 200, { doc: JSON.parse(fs.readFileSync(file, 'utf8')), migrations: [] });
+      return send(res, 200, { doc: JSON.parse(fs.readFileSync(file, 'utf8')) });
     }
     if (req.method === 'PUT') {
       const body = await json();

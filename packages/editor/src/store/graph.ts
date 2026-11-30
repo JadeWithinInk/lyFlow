@@ -9,7 +9,6 @@ import type { GraphDoc } from '../types/graph';
 import { createSliceContext, TOPOLOGY_LOCKED } from './graph/context';
 import { createGraphParamSlice } from './graph/graphParams';
 import { createHistorySlice, emptyDoc } from './graph/history';
-import { createMigrationSlice } from './graph/migrations';
 import { createNodeSlice } from './graph/nodes';
 import { createOutputSlice } from './graph/outputs';
 import { createParamSlice } from './graph/params';
@@ -42,7 +41,6 @@ export const useGraphStore = create<GraphState>((set, get) => {
     ...createHistorySlice(kit),
     ...createNodeSlice(kit),
     ...createParamSlice(kit),
-    ...createMigrationSlice(kit),
     ...createSubgraphSlice(kit),
     ...createGraphParamSlice(kit),
     ...createRecipeSlice(kit),

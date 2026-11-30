@@ -843,17 +843,16 @@ fn diff_merges_defaults_before_comparing() {
     assert_eq!(r.first()["empty"], true, "{}", r.out);
 }
 
-/// ADR-0008：迁移只是诊断；--write 才落盘，落完再跑一次就没有迁移了。
+/// 旧节点只报手动修改说明：迁移诊断不让 migrate 失败，--write 也不改写旧节点。
 #[test]
 fn migrate_reports_and_optionally_writes() {
     let dir = workspace("migrate");
     let doc = json!({
         "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TCF",
         "nodes": [
-            {"id": "g", "op": "gen.synthetic", "opVersion": "1.0.0",
-             "params": {"pointCount": 1000}},
+            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 1000}},
             {"id": "s", "op": "filter.random_sample", "opVersion": "1.0.0",
-             "params": {"count": 250, "seed": 3}}
+             "params": {"keepCount": 250, "seed": 3}}
         ],
         "edges": [
             {"id": "e", "from": {"node": "g", "port": "cloud"},
@@ -861,30 +860,21 @@ fn migrate_reports_and_optionally_writes() {
         ]
     });
     let file = dir.path().join("old.lyflow.json");
-    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let before = serde_json::to_string_pretty(&doc).unwrap();
+    std::fs::write(&file, &before).unwrap();
     let path = file.to_string_lossy().into_owned();
 
-    let r = cli(&["migrate", &path]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let report = r.first();
-    assert_eq!(report["migrations"].as_array().unwrap().len(), 1);
-    assert_eq!(report["written"], Value::Null);
-    // 没有 --write 就一个字节都不许改
-    assert!(
-        std::fs::read_to_string(&file)
-            .unwrap()
-            .contains("\"count\"")
-    );
-
-    let w = cli(&["migrate", &path, "--write"]);
-    assert_eq!(w.code, EXIT_OK, "{}", w.err);
-    assert!(w.first()["written"].is_string());
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.contains("keepCount"), "{text}");
-    assert!(text.ends_with('\n'));
-
-    let again = cli(&["migrate", &path]);
-    assert_eq!(again.first()["migrations"].as_array().unwrap().len(), 0);
+    for args in [vec!["migrate", &path], vec!["migrate", &path, "--write"]] {
+        let r = cli(&args);
+        assert_eq!(r.code, EXIT_OK, "{}", r.err);
+        let report = r.first();
+        let migrations = report["migrations"].as_array().unwrap();
+        assert_eq!(migrations.len(), 1, "{report}");
+        assert_eq!(migrations[0]["nodeId"], "s");
+        assert!(!migrations[0]["notes"].as_array().unwrap().is_empty());
+        assert_eq!(report["written"], Value::Null);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
 }
 
 /// 子图在 compile 前展开，CLI 看见的事件里只有路径式 id。

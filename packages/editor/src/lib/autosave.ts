@@ -11,7 +11,6 @@ import {
 import { useGraphStore } from '../store/graph';
 import { recipesDirty } from '../store/recipe';
 import { discardRecipeAutosave, writeRecipeAutosave } from '../store/recipeFiles';
-import { isMigration } from '../types/execution';
 import { dialogs } from './dialogs';
 import {
   backupStatus,
@@ -101,8 +100,6 @@ export async function findUntitledBackup(): Promise<UntitledBackup | null> {
  *  备份留着，直到存了盘或者被新建 / 打开换掉。 */
 export function restoreUntitled(backup: UntitledBackup): void {
   useGraphStore.getState().loadDoc(backup.loaded.doc, null);
-  const migrations = backup.loaded.migrations.filter(isMigration);
-  if (migrations.length > 0) useGraphStore.getState().applyMigrations(migrations);
   useGraphStore.getState().markUnsaved();
 }
 

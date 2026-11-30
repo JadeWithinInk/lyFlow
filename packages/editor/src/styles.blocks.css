@@ -63,6 +63,24 @@
   color: var(--warn);
 }
 
+/* 迁移诊断：消息下面逐条列出手动修改说明 */
+.insp__errbody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.insp__errors .insp__notes {
+  gap: 2px;
+  padding-left: 14px;
+  list-style: disc;
+}
+
+.insp__errors .insp__notes li {
+  display: list-item;
+}
+
 /* ---------------------------------------------------------- 片段库（L14） */
 
 .op-row--snippet .op-row__glyph,

@@ -385,10 +385,11 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 `GET /lyflow/files/graph?path=a/b.lyflow.json`：
 
 ```json
-{ "doc": { /* GraphDoc */ }, "migrations": [ /* MigrationAction[] */ ] }
+{ "doc": { /* GraphDoc */ } }
 ```
 
-`migrations` 是 C++ 给出的迁移动作（ADR-0008），前端自己写回 doc；没有就给 `[]`。
+`doc` 是读盘后过了结构校验的原图，不改写。需要迁移的旧节点由 `/lyflow/validate` 报
+`kind: "migration"` 的 error 诊断，用户手动修改。备份（`GET /lyflow/files/backup`）同一形状。
 
 `PUT /lyflow/files/graph?path=…`：请求体 `{ "doc": {…} }`，返回 `{}`。
 
@@ -498,7 +499,6 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
   的视图写进响应体。
 - **取张量与取下标返回 501**：这两样没有像 PCD 那样的落盘格式，一个没有常驻结果仓的
   桩服务器拿不到它们（ADR-0019 的「代价」）。
-- **`loadGraph` 的 `migrations` 恒为 `[]`**：桩不跑 `lyflow migrate`。
 - **`saveAsLibrary` 返回 501**。
 - **`/lyflow/cache/evict` 恒为 `removed: 0`**：没有常驻结果仓，没东西可清；`nodes` 原样回给的 id。
 - **`/lyflow/snippets` 扫的是工作区的 `snippets/` 与 `LYFLOW_SNIPPET_DIRS`**；Tauri 侧扫的是 app data 下的 `snippets/`。
