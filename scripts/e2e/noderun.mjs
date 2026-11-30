@@ -32,6 +32,7 @@ import {
   runAndWait,
   select,
   selectAndReadViewer,
+  tokenColor,
 } from './page.mjs';
 
 // ------------------------------------------------------------ 页面侧的小工具
@@ -127,17 +128,13 @@ async function smallChain(cdp) {
   return ids;
 }
 
-/** 一个跑得够久的节点：三百万点过一道极细的体素栅格。 */
-async function slowPair(cdp) {
+/** 一个跑得够久的节点：pointCount 个点过一道极细的体素栅格（几乎每个点自成一格，耗时随点数线性涨）。 */
+async function slowPair(cdp, pointCount = 3_000_000) {
   await newDoc(cdp);
   const ids = await buildGraph(
     cdp,
     [
-      {
-        key: 'gen',
-        op: 'gen.synthetic',
-        params: { pointCount: 3_000_000, seed: (Date.now() % 9973) + 1 },
-      },
+      { key: 'gen', op: 'gen.synthetic', params: { pointCount, seed: (Date.now() % 9973) + 1 } },
       { key: 'slow', op: 'filter.voxel_grid', params: { leafSize: [0.0006, 0.0006, 0.0006] } },
     ],
     [{ from: ['gen', 'cloud'], to: ['slow', 'cloud'] }],
@@ -630,13 +627,11 @@ async function suiteIsolateOnly(cdp, report) {
   const toast = await cdp.eval(`
     const t = document.querySelector('[data-testid="toast"]');
     if (!t) return null;
-    // 类名对了还不够：样式表里那条规则曾经被批量改名改成 .toast--lyflow-warn，类名对得上、却一直没上色
-    const probe = document.createElement('span');
-    probe.style.color = getComputedStyle(t).getPropertyValue('--lyflow-warn').trim();
-    document.body.appendChild(probe);
-    const want = getComputedStyle(probe).color;
-    probe.remove();
-    return { text: t.textContent, warn: t.classList.contains('toast--warn'), styled: getComputedStyle(t).color === want };
+    // 类名对了还不够：样式表里的选择器曾经被批量改名，类名对得上、却一直没上色。
+    // 警告提示用 warn 容器色（底色 --warn-container），对它的计算值比
+    const want = ${tokenColor('--warn-container', 'backgroundColor')};
+    return { text: t.textContent, warn: t.classList.contains('warn'), styled: getComputedStyle(t).backgroundColor === want,
+             background: getComputedStyle(t).backgroundColor, want };
   `);
   await cdp
     .waitFor(
@@ -658,7 +653,7 @@ async function suiteIsolateOnly(cdp, report) {
     JSON.stringify(finished && { error: finished.error, diagnostics: finished.diagnostics }),
   );
   report.ok(
-    'warn 级 toast（真的是警告色），文案是「上游 … 还没有可用结果」',
+    'warn 级 toast（底色真的是警告容器色），文案是「上游 … 还没有可用结果」',
     toast?.warn && toast.styled && /还没有可用结果/.test(toast.text) && toast.text.includes(ids.a),
     JSON.stringify(toast),
   );
@@ -696,13 +691,31 @@ async function suiteStopAndPreempt(cdp, report) {
   );
   await installMotionProbe(cdp);
   await installRecorder(cdp);
-  const ids = await slowPair(cdp);
-  const full = await runAndWait(cdp, () => pressF5(cdp));
-  const slowMs = full.nodes[ids.slow]?.durationMs ?? 0;
+  // 下面「看到 running 再真鼠标点一下」「抢占后右键菜单仍在运行中」都要 slow 跑够 300 ms。机器与引擎快慢不一，
+  // 先按默认点数跑一遍，不够慢就按实测耗时线性放大点数（目标取两倍余量），最多到 gen.synthetic 的上限
+  const floorMs = 300;
+  const maxPoints = await cdp.eval(`
+    return window.__lyflow.stores.manifest.getState().operatorsById.get('gen.synthetic')
+      ?.params.find((p) => p.name === 'pointCount')?.max ?? null;
+  `);
+  let points = 3_000_000;
+  let ids = await slowPair(cdp, points);
+  let full = await runAndWait(cdp, () => pressF5(cdp));
+  let slowMs = full.nodes[ids.slow]?.durationMs ?? 0;
+  for (
+    let tries = 0;
+    tries < 3 && full.status === 'ok' && slowMs < floorMs * 2 && maxPoints && points < maxPoints;
+    tries += 1
+  ) {
+    points = Math.min(maxPoints, Math.ceil((points * floorMs * 2.2) / Math.max(slowMs, 1)));
+    ids = await slowPair(cdp, points);
+    full = await runAndWait(cdp, () => pressF5(cdp));
+    slowMs = full.nodes[ids.slow]?.durationMs ?? 0;
+  }
   mustOk(
-    full.status === 'ok' && slowMs >= 300,
-    `全图运行 ok，slow 节点够慢（${Math.round(slowMs)} ms ≥ 300）`,
-    { status: full.status, slow: full.nodes[ids.slow] },
+    full.status === 'ok' && slowMs >= floorMs,
+    `全图运行 ok，slow 节点够慢（${points} 点，${Math.round(slowMs)} ms ≥ ${floorMs}）`,
+    { status: full.status, points, maxPoints, slow: full.nodes[ids.slow] },
   );
 
   // 自己发起的那次：running + ■，再点一下 = 停止。全图刚跑过，单击只会命中缓存，所以用 Shift 强制真跑
@@ -957,8 +970,9 @@ async function suitePreemptStalled(cdp, report) {
     JSON.stringify(seen),
   );
 
-  // 工具栏：人发起的运行在跑时「▶ 运行」变「↻ 重跑」；按 Esc 取消之后写「取消中…」（停不下来的算子要等它自己跑完，
-  // 以前取消按钮看着跟没按一样）；取消中点「↻ 重跑」：同样的范围再来一次，取消按钮当场回到「■ 取消」
+  // 工具栏：人发起的运行在跑时运行按钮变「重跑」；按 Esc 取消之后取消按钮进入「取消中」并变灰（停不下来的算子要等它自己跑完，
+  // 以前取消按钮看着跟没按一样）；取消中点「重跑」：同样的范围再来一次，取消按钮当场回到可点的「取消」。
+  // 取消按钮是图标按钮，状态看 data-mode / data-cancelling / aria-label，不看文字
   await cdp.eval(
     `window.__lyflow.stores.graph.getState().setParam(${lit(ids.stall)}, 'ms', 2000); return true;`,
   );
@@ -973,8 +987,9 @@ async function suitePreemptStalled(cdp, report) {
     cdp.eval(`
     const run = document.querySelector('[data-testid="run-button"]');
     const cancel = document.querySelector('[data-testid="cancel-button"]');
-    return { run: run.textContent, runDisabled: run.disabled, cancel: cancel.textContent, cancelDisabled: cancel.disabled,
-             status: window.__lyflow.stores.execution.getState().runStatus };
+    return { run: run.getAttribute('data-mode'), runDisabled: run.disabled,
+             cancel: cancel.getAttribute('aria-label'), cancelling: cancel.getAttribute('data-cancelling') === '1',
+             cancelDisabled: cancel.disabled, status: window.__lyflow.stores.execution.getState().runStatus };
   `);
   const running = await bar();
   await pressEscape(cdp);
@@ -986,11 +1001,14 @@ async function suitePreemptStalled(cdp, report) {
     .catch(() => {});
   const cancelling = await bar();
   report.ok(
-    '运行中工具栏是「↻ 重跑」；按 Esc 后取消按钮写「取消中…」变灰，停不下来的算子还在跑',
-    running.run === '↻ 重跑' &&
+    '运行中运行按钮是「重跑」、取消可点；按 Esc 后取消按钮进入「取消中」并变灰，停不下来的算子还在跑',
+    running.run === 'rerun' &&
       !running.runDisabled &&
-      running.cancel === '■ 取消' &&
-      cancelling.cancel === '取消中…' &&
+      running.cancel === '取消' &&
+      !running.cancelling &&
+      !running.cancelDisabled &&
+      cancelling.cancel === '取消中' &&
+      cancelling.cancelling &&
       cancelling.cancelDisabled &&
       cancelling.status === 'running',
     JSON.stringify({ running, cancelling }),
@@ -1013,11 +1031,13 @@ async function suitePreemptStalled(cdp, report) {
     return { r1: status(${lit(r1)}), r2: status(${lit(r2)}) };
   `);
   report.ok(
-    '取消中点「↻ 重跑」：取消按钮当场回到「■ 取消」；被停的那次以 cancelled 收场、重跑的跑完；之后回到「▶ 运行」、取消变灰',
-    afterRerun.cancel === '■ 取消' &&
+    '取消中点「重跑」：取消按钮当场回到可点的「取消」；被停的那次以 cancelled 收场、重跑的跑完；之后回到「运行」、取消变灰',
+    afterRerun.cancel === '取消' &&
+      !afterRerun.cancelling &&
+      !afterRerun.cancelDisabled &&
       fin.r1 === 'cancelled' &&
       fin.r2 === 'ok' &&
-      done.run === '▶ 运行' &&
+      done.run === 'run' &&
       done.cancelDisabled,
     JSON.stringify({ afterRerun, fin, done }),
   );

@@ -30,6 +30,7 @@ import {
   newDoc,
   nextFrames,
   placeAtScreen,
+  rightPaneFill,
   pressCtrl,
   pressF5,
   pressKey,
@@ -379,7 +380,7 @@ async function suiteLayout(cdp, report) {
   const width0 = d.right.w;
   report.ok('默认宽度比 Inspector 宽（≥ 560）', width0 >= 560, `${width0}px`);
 
-  // 拖宽：真鼠标拖分栏把手 120 px。窗口不够宽时（上限 = 工作区 − 算子面板 − 最小画布）往窄里拖
+  // 拖宽：真鼠标拖分栏把手 120 px。画布最窄留 320，画布让不出 120 时往窄里拖
   const handle = await cdp.eval(`
     const b = document.querySelector('[data-testid="right-splitter"]').getBoundingClientRect();
     return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
@@ -414,15 +415,15 @@ async function suiteLayout(cdp, report) {
     [true, false, false],
   );
 
-  const limit = d.body.w - 280 - 320;
-  const delta = width0 + 120 <= limit ? 120 : -120;
+  const room = d.canvas.w - 320;
+  const delta = room >= 120 + 6 ? 120 : -120;
   await dragMouse(cdp, handle, { x: handle.x - delta, y: handle.y }, { steps: 10 });
   d = await dom();
   const width1 = d.right.w;
   report.ok(
     `真鼠标拖分栏：面板宽度变了约 ${delta} px`,
     Math.abs(width1 - width0 - delta) <= 6,
-    `${width0} → ${width1}（上限 ${limit}）`,
+    `${width0} → ${width1}（画布可让 ${room}）`,
   );
   const stored = Number(await cdp.eval(`return localStorage.getItem(${lit(PANEL_WIDTH_KEY)});`));
   report.ok(
@@ -587,10 +588,11 @@ async function suiteLayout(cdp, report) {
     d.canvas.w <= 1 && (d.sidebar === null || d.sidebar.w === 0),
     JSON.stringify(d),
   );
+  const fill = await rightPaneFill(cdp);
   report.ok(
-    '最大化：面板宽度 ≈ 整个工作区',
-    Math.abs(d.right.w - d.body.w) <= 4,
-    `${d.right.w} vs ${d.body.w}`,
+    '最大化：面板占满导航栏右侧的整个工作区',
+    fill.others.length === 0 && Math.abs(fill.rightGap) <= 1,
+    JSON.stringify(fill),
   );
   await cdp.eval(`document.querySelector('[data-testid="pp-maximize"]').click(); return true;`);
   await cdp

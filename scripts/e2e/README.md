@@ -177,8 +177,9 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   node_state 也不落进 store（它们的状态与耗时不变），所以「计划里有谁、isolate 是什么」只能从
   `run_started` 读：分组在页面里另挂一个 `transport.onExecutionEvent` 记下 run_started / run_finished。
   「只有 b 变了」看 `window.__lyflow.transitions` —— 它来自事件，被忽略的那些节点一条都不会有。
-- **要一个跑得够久的节点**（停止、抢占、进度环）：三百万点过一道 0.0006 的体素栅格，
-  本机约 1.7 s。等「按钮进入 running」要在页面里逐帧看（`waitButton`），从 Node 侧轮询会错过。
+- **要一个跑得够久的节点**（停止、抢占、进度环）：几百万点过一道 0.0006 的体素栅格，几乎每个点自成一格，耗时随点数线性涨。
+  机器快慢不一，`noderun.mjs` 的 `suiteStopAndPreempt` 先按三百万点跑一遍，不到 600 ms 就按实测耗时放大点数
+  （最多到 `gen.synthetic` 的上限），最后要求至少 300 ms。等「按钮进入 running」要在页面里逐帧看（`waitButton`），从 Node 侧轮询会错过。
 - **同名的输入、输出端口 testid 相同**（voxel 的 `cloud` 进 `cloud` 出都是 `port-<id>-cloud`）。按侧别挑要加
   `.node-port--input` / `.node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
 - **图参数的「运行结果逐位相同」看 cacheKey**（`params-graph.mjs`）。结果仓按内容寻址，cacheKey 相同就是同一份结果；

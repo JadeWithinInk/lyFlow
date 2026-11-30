@@ -38,6 +38,7 @@ import {
   saveGraphTo,
   snap,
   undoByKey,
+  tokenColor,
 } from './page.mjs';
 
 // ------------------------------------------------------------ 小工具
@@ -401,11 +402,12 @@ async function suiteEditSemantics(cdp, report, ws) {
   const row = await cdp.eval(`
     const r = document.querySelector('[data-testid="pp-gp-cutMax"]');
     return { override: r?.getAttribute('data-recipe-override'), tag: document.querySelector('[data-testid="pp-recipe-tag-gp-cutMax"]')?.textContent ?? null,
-             stripe: r ? getComputedStyle(r.querySelector('.prow__stripe')).backgroundColor : null };
+             stripe: r ? getComputedStyle(r.querySelector('.prow__stripe')).backgroundColor : null,
+             recipe: ${tokenColor('--lyflow-recipe')} };
   `);
   report.ok(
-    '① 被当前配方覆盖的行：橙色竖条 +「配方 · 基础 1.2」标签',
-    row.override === '1' && row.tag === '配方 · 基础 1.2' && row.stripe === 'rgb(224, 160, 48)',
+    '① 被当前配方覆盖的行：配方色竖条（--lyflow-recipe）+「配方 · 基础 1.2」标签',
+    row.override === '1' && row.tag === '配方 · 基础 1.2' && row.stripe === row.recipe,
     JSON.stringify(row),
   );
   await saveByKey(cdp);
@@ -728,12 +730,12 @@ async function suiteMatrix(cdp, report, ws) {
   const invalidState = await stateAt('meanK', B);
   const redTitle = await cdp.eval(`
     const el = document.querySelector(${lit(cell('meanK', B))});
-    return { title: el.getAttribute('title'), color: getComputedStyle(el).color };
+    return { title: el.getAttribute('title'), color: getComputedStyle(el).color, danger: ${tokenColor('--lyflow-danger')} };
   `);
   report.ok(
-    '越界的单元格是红的（invalid、红字），悬停写原因（越界：不能小于 2）',
+    '越界的单元格是红的（invalid、字色为 --lyflow-danger），悬停写原因（越界：不能小于 2）',
     invalidState === 'invalid' &&
-      redTitle.color === 'rgb(229, 72, 77)' &&
+      redTitle.color === redTitle.danger &&
       /越界.*不能小于 2/.test(redTitle.title),
     JSON.stringify({ state: invalidState, ...redTitle }),
   );

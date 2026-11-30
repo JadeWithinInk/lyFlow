@@ -571,17 +571,30 @@ async function suiteTensorPeek(cdp, report) {
 
   await newDoc(cdp);
   await resetPeek(cdp);
+  // profile_tensor 吃两路同一传感器空间的 1280 原槽 XZ 轮廓：合成云按点序当采样序，显式声明成轮廓
+  const sensorProfile = (sourceId) => ({
+    frame: 'e2e.sensor',
+    unit: 'm',
+    plane: 'XZ',
+    handedness: 'right',
+    sampleOrder: 'acquisition',
+    sourceId,
+  });
   const ids = await buildGraph(
     cdp,
     [
       { key: 'a', op: 'gen.synthetic', params: { pointCount: 1280, seed: 5 } },
       { key: 'b', op: 'gen.synthetic', params: { pointCount: 1280, seed: 6 }, row: 1 },
+      { key: 'pa', op: 'profile.from_cloud', params: sensorProfile('e2e.primary') },
+      { key: 'pb', op: 'profile.from_cloud', params: sensorProfile('e2e.secondary'), row: 1 },
       { key: 't', op: 'gap.profile_tensor' },
       { key: 'rr', op: 'util.reroute' },
     ],
     [
-      { from: ['a', 'cloud'], to: ['t', 'primary'] },
-      { from: ['b', 'cloud'], to: ['t', 'secondary'] },
+      { from: ['a', 'cloud'], to: ['pa', 'cloud'] },
+      { from: ['b', 'cloud'], to: ['pb', 'cloud'] },
+      { from: ['pa', 'profile'], to: ['t', 'primary'] },
+      { from: ['pb', 'profile'], to: ['t', 'secondary'] },
       { from: ['t', 'tensor'], to: ['rr', 'in'] },
     ],
   );
@@ -590,8 +603,10 @@ async function suiteTensorPeek(cdp, report) {
   await placeAtScreen(cdp, {
     [ids.a]: { x: 12, y: 44 },
     [ids.b]: { x: 12, y: 190 },
-    [ids.t]: { x: Math.round(box.w * 0.38), y: 110 },
-    [ids.rr]: { x: Math.round(box.w * 0.72), y: 110 },
+    [ids.pa]: { x: Math.round(box.w * 0.24), y: 44 },
+    [ids.pb]: { x: Math.round(box.w * 0.24), y: 190 },
+    [ids.t]: { x: Math.round(box.w * 0.5), y: 110 },
+    [ids.rr]: { x: Math.round(box.w * 0.76), y: 110 },
   });
 
   const run = await runAndWait(cdp, () => pressF5(cdp));

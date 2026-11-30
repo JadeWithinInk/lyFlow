@@ -9,6 +9,7 @@ import { ROOT } from './harness.mjs';
 import {
   profile,
   roiGeometry,
+  SCAN_DECL,
   screenOf,
   setCamera,
   waitValidated,
@@ -166,18 +167,7 @@ async function openTemplateScene(cdp, ws) {
   const ids = await buildGraph(
     cdp,
     [
-      {
-        key: 'read',
-        op: 'gap.read_scan',
-        params: {
-          dir: scene.point,
-          unit: 'm',
-          fileFrame: 'gap.sensor-files',
-          sensorFrame: 'gap.sensor',
-          measurementFrame: 'gap.measurement',
-          handedness: 'right',
-        },
-      },
+      { key: 'read', op: 'gap.read_scan', params: { dir: scene.point, ...SCAN_DECL } },
       { key: 'locate', op: 'gap.locate_template', params: locateParams },
     ],
     [{ from: ['read', 'scan'], to: ['locate', 'scan'] }],
@@ -441,7 +431,7 @@ async function suiteSlot3WrongSide(cdp, report, ws) {
   await dragMouse(cdp, g.boxes.template3DatumRoi.center, screenOf(g.map, 12 + shift, 160.5), {
     steps: 10,
   });
-  // 标红与「同一侧」的措辞由 measure-build.mjs 的 suiteDragWrongSide 验过；这里要的是诊断落在槽 3 上并写明「模板 3」
+  // 标红与诊断贴在控件下由 measure-build.mjs 的 suiteDragWrongSide 验过；这里要的是诊断落在槽 3 上并写明「模板 3」
   const bad = await waitValidated(cdp, locate, true, 3000);
   const diag = (bad?.diags ?? []).find((d) => d.paramPath === 'template3DatumRoi');
   report.ok('诊断指到 template3DatumRoi', diag !== undefined, JSON.stringify(bad?.diags));
