@@ -793,9 +793,11 @@ export async function startRun(
     // 当前配方有 ①–③ 失配时不能运行（P3.7）：配方里多出来的名字 core 根本看不见（只交声明着的），
     // 类型不符、越界的 core 会报 bad_param，但原因在配方文件里，这里先说清楚是哪个配方的哪几处。
     // 显式给了 params 的（验收脚本整份替换取值）不受当前配方约束
-    if (!request.params) {
-      const blocker = currentRecipeBlocker(doc);
-      if (blocker) throw new Error(blocker);
+    const blocker = request.params ? null : currentRecipeBlocker(doc);
+    if (blocker) {
+      const why = await blocker;
+      if (ticket !== runTicket) return; // 等报告的时候又发起了一次运行，这次作废
+      if (why) throw new Error(why);
     }
     const params = request.params ?? runParamsOf(doc);
     const runId = await transport.runGraph(doc, graphPath, {

@@ -7,7 +7,12 @@ import { useEffect, useState } from 'react';
 
 import { baseNameOf, KIND_LABEL, recipeFileName, type Mismatch } from '../lib/recipes';
 import { useGraphStore } from '../store/graph';
-import { selectRecipe, useRecipeReports, useRecipeStore } from '../store/recipe';
+import {
+  selectRecipe,
+  useRecipeReportError,
+  useRecipeReports,
+  useRecipeStore,
+} from '../store/recipe';
 
 import {
   deleteRecipeInteractive,
@@ -27,6 +32,7 @@ export function RecipeManager() {
   const status = useRecipeStore((s) => s.status);
   const problems = useRecipeStore((s) => s.problems);
   const reports = useRecipeReports(doc);
+  const reportError = useRecipeReportError();
   const [picked, setPicked] = useState<string | null>(current);
 
   // 选中的配方没了（删掉、改名）就退回当前配方或第一个
@@ -222,7 +228,11 @@ export function RecipeManager() {
             </header>
 
             <h4 className="mg-section">失配报告</h4>
-            {!report || report.items.length === 0 ? (
+            {!report ? (
+              <p className="mg-ok" data-testid="mg-checking">
+                {reportError ? `失配检查失败：${reportError}` : '正在检查失配…'}
+              </p>
+            ) : report.items.length === 0 ? (
               <p className="mg-ok" data-testid="mg-no-mismatch">
                 没有失配：配方里每个值都对得上当前图的图参数规格。
               </p>

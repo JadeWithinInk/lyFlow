@@ -23,6 +23,8 @@ import type {
   ManifestUpdated,
   RecentEntry,
   RecipeDirListing,
+  RecipeRulesRequest,
+  RecipeRulesResponse,
   RunOptions,
   SnippetScan,
   Transport,
@@ -259,6 +261,12 @@ export class TauriTransport implements Transport {
   async untitledBackupPath(): Promise<string> {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<string>('untitled_backup_path');
+  }
+  async recipeRules<R extends RecipeRulesRequest>(
+    request: R,
+  ): Promise<RecipeRulesResponse[R['op']]> {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<RecipeRulesResponse[R['op']]>('recipe_rules', { request });
   }
   async listRecipeDir(dir: string): Promise<RecipeDirListing> {
     const { invoke } = await import('@tauri-apps/api/core');

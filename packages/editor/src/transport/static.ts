@@ -145,7 +145,10 @@ export class StaticTransport implements Transport {
   async discardBackup(): Promise<void> {
     /* 同上 */
   }
-  // 配方文件（param-recipe P3.2）：静态模式只读。没有盘就没有目录可列；读按 URL 取（宿主把配方文件放在静态资源里时能看）
+  // 配方：规则只在后端（Rust）里，静态模式没有；文件只读。没有盘就没有目录可列；读按 URL 取
+  async recipeRules(): Promise<never> {
+    return browserOnly('处理配方');
+  }
   async listRecipeDir(): Promise<RecipeDirListing> {
     return { exists: false, files: [] };
   }

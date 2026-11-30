@@ -25,11 +25,11 @@ import { newDocId, newLocalId } from '../lib/ids';
 import {
   applyFixes,
   findRecipe,
-  graphRefOf,
   newRecipeId,
   recipeNameProblem,
   renameParamInSet,
   replaceRecipe,
+  stampOf,
   touch,
   withoutValue,
   withValue,
@@ -1949,7 +1949,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         name,
         values: source ? structuredClone(source.values) : {},
         note: source?.note,
-        graph: graphRefOf(doc),
+        graph: stampOf(doc),
         updatedAt: nowIso(),
       };
       transact(

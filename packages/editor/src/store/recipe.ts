@@ -6,15 +6,25 @@
 //   所以改配方的动作都在 graph store 里（它握着历史），这里只提供读与整份替换；
 // - current：当前配方。**不进撤销栈**（切换配方不算一步撤销），也不进 doc；
 // - 存盘簿记（saved / savedFiles / diskText）与 K6 ② 的「刚在基础上改过的行」：纯运行时状态。
+// 失配报告由后端算（lib/recipeRules.ts），结果放在另一个小 store 里（useRecipeReports）。
 //
 // 读值一律经 runParamsOf / useGraphParamOverrides。这个模块不 import graph store：graph store 要反过来读它。
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 
 import { effectiveGraphValues } from '../lib/graphParams';
-import { EMPTY_SET, findRecipe, KIND_LABEL, recipeReport, type RecipeSet } from '../lib/recipes';
+import { recipeReports } from '../lib/recipeRules';
+import {
+  EMPTY_SET,
+  findRecipe,
+  KIND_LABEL,
+  type RecipeEntry,
+  type RecipeReport,
+  type RecipeSet,
+} from '../lib/recipes';
 import type { SubPath } from '../lib/subgraph';
+import { holdTransport } from '../transport';
 import type { GraphDoc } from '../types/graph';
 
 const NONE: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -141,29 +151,106 @@ export function useRecipesDirty(): boolean {
   return useRecipeStore((s) => s.set !== s.saved);
 }
 
-/** 当前配方的 ①–③ 失配（P3.7：有它们的配方不能运行）。拼成一句给运行入口报错；没有返回 null。 */
-export function currentRecipeBlocker(doc: GraphDoc): string | null {
+// ------------------------------------------------------------ 失配报告
+
+interface ReportState {
+  /** 已经落地的报告对着的图（id 与图参数对象）。 */
+  docId: string | null;
+  params: GraphDoc['params'] | null;
+  /** 配方的内存 id → 算报告时的那个配方与它的报告。改名、改值之后新报告回来之前，显示的还是上一份。 */
+  byId: ReadonlyMap<string, { entry: RecipeEntry; report: RecipeReport }>;
+  /** 最近一次请求失败的原因。 */
+  error: string | null;
+}
+
+const useReportStore = create<ReportState>(() => ({
+  docId: null,
+  params: null,
+  byId: new Map(),
+  error: null,
+}));
+
+function landed(doc: GraphDoc, entry: RecipeEntry): RecipeReport | undefined {
+  const s = useReportStore.getState();
+  if (s.docId !== doc.id || s.params !== doc.params) return undefined;
+  const hit = s.byId.get(entry.id);
+  return hit?.entry === entry ? hit.report : undefined;
+}
+
+// 同一时刻只有一个请求在路上。路上时又来了新的要求，回包就作废（过期的不落地），接着算最新的那份：
+// 后发的赢。换了传输（宿主切换后端）的回包同样丢掉。
+let wanted: { doc: GraphDoc; set: RecipeSet } | null = null;
+let pumping = false;
+
+async function pumpReports(): Promise<void> {
+  pumping = true;
+  try {
+    while (wanted) {
+      const { doc, set } = wanted;
+      wanted = null;
+      if (set.recipes.every((e) => landed(doc, e))) continue;
+      const host = holdTransport();
+      try {
+        const reports = await recipeReports(doc, set.recipes);
+        if (wanted || !host.current()) continue;
+        useReportStore.setState({
+          docId: doc.id,
+          params: doc.params,
+          byId: new Map(set.recipes.map((e, i) => [e.id, { entry: e, report: reports[i]! }])),
+          error: null,
+        });
+      } catch (e) {
+        if (!wanted && host.current())
+          useReportStore.setState({ error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+  } finally {
+    pumping = false;
+  }
+}
+
+/** 要这张图上每个配方的报告（已经有了就什么都不做）。 */
+export function requestRecipeReports(doc: GraphDoc, set: RecipeSet): void {
+  if (!pumping && set.recipes.every((e) => landed(doc, e))) return;
+  wanted = { doc, set };
+  if (!pumping) void pumpReports();
+}
+
+/** 当前配方的 ①–③ 失配（P3.7：有它们的配方不能运行），拼成一句给运行入口报错。没选配方（基础）返回 null，
+ *  不用等；否则拿已经落地的那份报告，没有就当场问一次后端。 */
+export function currentRecipeBlocker(doc: GraphDoc): Promise<string | null> | null {
   const s = useRecipeStore.getState();
   const entry = findRecipe(s.set, s.current);
   if (!entry) return null;
-  const report = recipeReport(doc, entry);
-  if (report.blocking === 0) return null;
-  const first = report.items.filter((m) => m.kind !== 'spec').slice(0, 3);
-  const detail = first.map((m) => `${m.param}（${KIND_LABEL[m.kind]}：${m.message}）`).join('；');
-  const more = report.blocking > first.length ? ` 等 ${report.blocking} 处` : '';
-  return `配方「${entry.name}」有 ${report.blocking} 处失配，不能运行：${detail}${more}。到「配方管理」按建议修复，或切到别的配方`;
+  return (async () => {
+    const report = landed(doc, entry) ?? (await recipeReports(doc, [entry]))[0]!;
+    if (report.blocking === 0) return null;
+    const first = report.items.filter((m) => m.kind !== 'spec').slice(0, 3);
+    const detail = first.map((m) => `${m.param}（${KIND_LABEL[m.kind]}：${m.message}）`).join('；');
+    const more = report.blocking > first.length ? ` 等 ${report.blocking} 处` : '';
+    return `配方「${entry.name}」有 ${report.blocking} 处失配，不能运行：${detail}${more}。到「配方管理」按建议修复，或切到别的配方`;
+  })();
 }
 
-/** 每个配方的失配报告，按 doc 与 set 缓存（面板、下拉框、矩阵都要，doc 每变一次各算一遍不划算）。 */
-export function useRecipeReports(
-  doc: GraphDoc,
-): ReadonlyMap<string, ReturnType<typeof recipeReport>> {
+/** 每个配方（按名字）的失配报告。doc 或配方集合变了就向后端要新的；回来之前照旧显示上一份，
+ *  从没算过的配方没有条目。 */
+export function useRecipeReports(doc: GraphDoc): ReadonlyMap<string, RecipeReport> {
   const set = useRecipeStore((s) => s.set);
+  const byId = useReportStore((s) => s.byId);
+  useEffect(() => requestRecipeReports(doc, set), [doc, set]);
   return useMemo(() => {
-    const out = new Map<string, ReturnType<typeof recipeReport>>();
-    for (const r of set.recipes) out.set(r.name, recipeReport(doc, r));
+    const out = new Map<string, RecipeReport>();
+    for (const r of set.recipes) {
+      const hit = byId.get(r.id);
+      if (hit) out.set(r.name, hit.report);
+    }
     return out;
-  }, [doc, set]);
+  }, [set, byId]);
+}
+
+/** 最近一次算失配报告失败的原因（没失败是 null）。 */
+export function useRecipeReportError(): string | null {
+  return useReportStore((s) => s.error);
 }
 
 /** 载入、换图时把一切清零。 */

@@ -68,15 +68,10 @@ export {
   writeRecipeAutosave,
   restoreRecipeAutosave,
 } from './store/recipeFiles';
-// 配方（param-recipe P3）的纯函数：文件格式、目录约定、规格摘要、四类失配。P4 的 CLI 在 Rust 里照同一份规则再实现
+// 配方（param-recipe P3）：规则只在后端（Rust）实现，serializeRecipes 经 transport 调；这里导出类型与文件名约定
+export { serializeRecipes } from './lib/recipeRules';
 export {
-  recipeDirOf,
   recipeFileName,
-  specDigest,
-  specCanonical,
-  recipeReport,
-  serializeRecipe,
-  parseRecipeText,
   type RecipeEntry,
   type RecipeSet,
   type RecipeReport,
