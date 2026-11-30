@@ -10,6 +10,7 @@ import path from "node:path";
 import { Cdp, sleep, waitForTarget } from "./cdp.mjs";
 import { findBrowser, killTree, ROOT, Report } from "./harness.mjs";
 import { buildGraph, lit, mustOk, newDoc, pressCtrl, runAndWait, selectAndReadViewer } from "./page.mjs";
+import { resultViewerSuites } from "./result-viewer.mjs";
 
 const API_PORT = Number(process.env.LYFLOW_HTTP_PORT ?? 8788);
 const HOST_PORT = Number(process.env.LYFLOW_HOST_PORT ?? 5174);
@@ -683,6 +684,8 @@ async function main() {
       await suiteImageOverHttp(cdp, report);
       await suiteGraphParamsOverHttp(cdp, report);
       await suiteRecipesOverHttp(cdp, report, ws);
+      // 合成夹具会替换页面上的传输方法，排在要用真实后端的分组之后
+      for (const suite of resultViewerSuites) await suite(cdp, report, ws);
     }
 
     report.section("控制台");
@@ -702,7 +705,7 @@ async function main() {
     await Promise.all([browser, host, server].filter(Boolean).map(killTree));
     for (const dir of [ws, profile]) {
       try {
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       } catch {
         console.log(`（没能删掉 ${dir}，手动清理即可）`);
       }
