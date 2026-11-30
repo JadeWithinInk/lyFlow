@@ -15,7 +15,8 @@ import { patchArgv } from './argv.js';
 import { runCli } from './cli.js';
 import { readGraphDoc } from './graph.js';
 import { digest } from './hash.js';
-import { ok, tool } from './tool.js';
+import { ok, output, readOnly, tool, writes } from './tool.js';
+import { artifactRefSchema } from './artifacts.js';
 
 const decisionTruth = z.object({ output: z.string().min(1), ok: z.boolean() }).passthrough();
 const measurementTruth = z
@@ -518,7 +519,17 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         sample: z.string().optional(),
         paramSet: z.number().int().nonnegative().optional(),
       },
-      annotations: { readOnlyHint: true },
+      outputSchema: output({
+        evaluationId: z.string(),
+        status: z.string(),
+        rows: z.array(z.record(z.unknown())),
+        total: z.number(),
+        offset: z.number(),
+        truncated: z.boolean(),
+        snapshot: z.record(z.unknown()),
+        snapshotArtifact: artifactRefSchema,
+      }),
+      annotations: readOnly,
     },
     tool(async ({ evaluationId, ...options }) => {
       return ok(await store.describe(evaluationId, options));
@@ -539,7 +550,23 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         constraints: z.array(constraintSchema).default([]),
         group: z.string().optional(),
       },
-      annotations: { readOnlyHint: true },
+      outputSchema: output({
+        baselineId: z.string(),
+        candidateId: z.string(),
+        baselineParamSet: z.number(),
+        candidateParamSet: z.number(),
+        group: z.string(),
+        baseline: z.record(z.unknown()),
+        candidate: z.record(z.unknown()),
+        improved: z.number(),
+        degraded: z.number(),
+        unchanged: z.number(),
+        unpaired: z.number(),
+        comparable: z.boolean(),
+        examples: z.array(z.record(z.unknown())),
+        artifact: artifactRefSchema,
+      }),
+      annotations: readOnly,
     },
     tool(async (a) => {
       return ok(
@@ -568,7 +595,14 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         format: z.enum(['graph', 'recipe']).default('graph'),
         out: z.string().optional(),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      outputSchema: output({
+        out: z.string(),
+        provenancePath: z.string(),
+        baseDir: z.string(),
+        targetGraph: z.string(),
+        artifact: artifactRefSchema,
+      }),
+      annotations: writes({ destructive: false, idempotent: false }),
     },
     tool(async (a, extra) => {
       const { snapshot, state } = store.load(a.evaluationId);
@@ -693,7 +727,18 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         timeoutMs: z.number().int().min(100).max(3600000).default(600000),
         jobs: z.number().int().min(1).max(16).default(1),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      outputSchema: output({
+        jobId: z.string(),
+        evaluationId: z.string(),
+        status: z.literal('running'),
+        candidateCount: z.number(),
+        sampleCount: z.number(),
+        plannedRuns: z.number(),
+        maxRuns: z.number(),
+        timeoutMs: z.number(),
+        partition: z.literal('train'),
+      }),
+      annotations: writes({ destructive: false, idempotent: false }),
     },
     tool(async (a, extra) => {
       if (!a.samples && !a.samplesPath) throw new Error('调参需要带工件标签的样本集');
@@ -778,7 +823,16 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       description:
         '返回状态、预算消耗、约束合格的训练集候选与单因素敏感度；验证集与留出集仍需单独 eval。',
       inputSchema: { jobId: z.string() },
-      annotations: { readOnlyHint: true },
+      outputSchema: output({
+        evaluationId: z.string(),
+        status: z.string(),
+        candidates: z.array(z.record(z.unknown())).optional(),
+        candidateCount: z.number().optional(),
+        ranking: z.array(z.record(z.unknown())).optional(),
+        sensitivity: z.array(z.record(z.unknown())).optional(),
+        validationArgs: z.record(z.unknown()).nullable().optional(),
+      }),
+      annotations: readOnly,
     },
     tool(async ({ jobId }) => {
       const result = await store.describe(jobId, { limit: 0 }),
@@ -869,7 +923,12 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '取消后台任务',
       description: '终止 CLI 子进程，已经落盘的行保留；查询状态确认收尾。',
       inputSchema: { jobId: z.string() },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      outputSchema: output({
+        jobId: z.string(),
+        cancellationRequested: z.boolean(),
+        status: z.string(),
+      }),
+      annotations: writes({ destructive: false, idempotent: true }),
     },
     tool(async ({ jobId }) => {
       const { state } = store.load(jobId),
@@ -893,7 +952,12 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         additionalRuns: z.number().int().positive().max(100000).optional(),
         additionalMs: z.number().int().positive().max(3600000).optional(),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      outputSchema: output({
+        jobId: z.string(),
+        status: z.literal('running'),
+        resumed: z.literal(true),
+      }),
+      annotations: writes({ destructive: false, idempotent: false }),
     },
     tool(async ({ jobId, ...grant }) => {
       const { snapshot, state } = store.load(jobId);

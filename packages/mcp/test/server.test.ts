@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -6,6 +7,8 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
+import pkg from '../package.json' with { type: 'json' };
+import { ArtifactStore } from '../src/artifacts.js';
 import { loadConfig } from '../src/config.js';
 import { createServer } from '../src/server.js';
 
@@ -109,7 +112,48 @@ test('工具面和输入 schema 的必填项对得上', async () => {
     patch_graph: ['graphPath'],
   };
   for (const [name, fields] of Object.entries(want)) assert.deepEqual(required(name), fields, name);
+
+  // 写工具：会改后端运行状态、工作区外的文件或后台任务；其余只读
+  const writers = [
+    'run_graph',
+    'eval',
+    'perturb',
+    'patch_graph',
+    'export_candidate',
+    'start_tuning',
+    'cancel_job',
+    'resume_job',
+  ];
+  for (const t of listed.tools) {
+    const a = t.annotations ?? {};
+    assert.equal(a.readOnlyHint, !writers.includes(t.name), t.name);
+    assert.equal(a.openWorldHint, false, t.name);
+    if (!a.readOnlyHint) {
+      assert.equal(typeof a.destructiveHint, 'boolean', t.name);
+      assert.equal(typeof a.idempotentHint, 'boolean', t.name);
+    }
+    assert.equal(t.outputSchema?.type, 'object', t.name);
+    assert.notEqual(t.outputSchema?.['additionalProperties'], false, t.name);
+  }
+  assert.equal(client.getServerVersion()?.version, pkg.version);
   await client.close();
+});
+
+test('结构化结果过 SDK 的 outputSchema 校验', async (t) => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-mcp-out-'));
+  t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  const ref = new ArtifactStore(workDir).put({ rows: [1, 2, 3] });
+  const client = await connect({
+    LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
+    LYFLOW_WORK_DIR: workDir,
+  });
+  t.after(() => client.close());
+  const result = await client.callTool({
+    name: 'read_artifact',
+    arguments: { artifactId: ref.artifactId, limit: 2 },
+  });
+  assert.notEqual(result.isError, true, text(result));
+  assert.equal((result.structuredContent as { sha256: string }).sha256, ref.sha256);
 });
 
 test('resource 清单里有 manifest、图/样本/叠画 schema、调参文档与图样例', async () => {

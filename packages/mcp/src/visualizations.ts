@@ -12,7 +12,7 @@ import { fetchImage, toPicture, encodePng } from './image.js';
 import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.js';
 import { object } from './summary.js';
 import { digest } from './hash.js';
-import { image, ok, tool } from './tool.js';
+import { image, ok, output, readOnly, tool } from './tool.js';
 
 export const captureSchema = z
   .object({
@@ -70,6 +70,12 @@ const sceneInput = {
   layers: z.array(layerSchema).min(1),
   view: viewSchema.optional(),
   maxPoints: z.number().int().min(1).default(50000),
+};
+const savedFiles = {
+  imagePath: z.string(),
+  scenePath: z.string(),
+  svgPath: z.string(),
+  bytes: z.number(),
 };
 type LayerInput = z.infer<typeof layerSchema>;
 type ViewInput = {
@@ -407,6 +413,15 @@ export function registerVisualizationTools(
       description:
         '从同次运行保存的点云、图像和实际几何输出原生渲染。必须声明坐标系、单位及投影轴；不重新执行或重新拟合。缺失输出明确列出。直接返回PNG与高清文件、SceneSpec。',
       inputSchema: { snapshotId: z.string(), ...sceneInput },
+      outputSchema: output({
+        snapshotId: z.string(),
+        ...savedFiles,
+        missing: z.array(z.unknown()),
+        statistics: z.array(z.unknown()),
+        assessments: z.array(z.unknown()),
+        metadata: z.unknown(),
+      }),
+      annotations: readOnly,
     },
     tool(async (a) => {
       const r = await visuals.view(a.snapshotId, a);
@@ -428,6 +443,19 @@ export function registerVisualizationTools(
         maxPoints: sceneInput.maxPoints,
         layout: z.enum(['side-by-side', 'overlay']).default('side-by-side'),
       },
+      outputSchema: output({
+        a: z.string(),
+        b: z.string(),
+        inputIdentity: z.string(),
+        ...savedFiles,
+        effectiveParams: z.record(z.unknown()),
+        summary: z.record(z.unknown()),
+        missing: z.record(z.unknown()),
+        statistics: z.record(z.unknown()),
+        assessments: z.record(z.unknown()),
+        bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+      }),
+      annotations: readOnly,
     },
     tool(async (a) => {
       let [left, right] = await Promise.all([
@@ -524,6 +552,23 @@ export function registerVisualizationTools(
         offset: z.number().int().nonnegative().default(0),
         limit: z.number().int().min(1).default(8),
       },
+      outputSchema: output({
+        evaluationId: z.string(),
+        status: z.string(),
+        total: z.number(),
+        offset: z.number(),
+        limit: z.number(),
+        nextOffset: z.number().nullable(),
+        metric: z.string().nullable(),
+        sortMeaning: z.string(),
+        entries: z.array(z.record(z.unknown())),
+        imagePath: z.string().optional(),
+        scenePath: z.string().optional(),
+        svgPath: z.string().optional(),
+        bytes: z.number().optional(),
+        metricPlot: z.record(z.unknown()).optional(),
+      }),
+      annotations: readOnly,
     },
     tool(async (a) => {
       const { state } = evaluations.load(a.evaluationId),

@@ -1,5 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+import pkg from '../package.json' with { type: 'json' };
+
 import type { Config } from './config.js';
 import { LyFlowHttp } from './http.js';
 import { registerResources } from './resources.js';
@@ -18,7 +20,7 @@ const INSTRUCTIONS =
 export function createServer(config: Config): McpServer {
   const http = new LyFlowHttp(config.httpBase, config.token);
   const server = new McpServer(
-    { name: 'lyflow', version: '1.1.0' },
+    { name: 'lyflow', version: pkg.version },
     { instructions: INSTRUCTIONS },
   );
   registerTools(server, config, http);

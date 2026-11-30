@@ -105,7 +105,9 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 
 ## 工具
 
-输出以压紧的 JSON 文本为主，常用工具同时返回 structuredContent；`view_output_image` 返回 PNG 和元信息。Agent 每一次调用都在花上下文，
+成功时返回压紧的 JSON 文本，并带同一份 structuredContent；出图工具另加 PNG。每个工具都声明 `outputSchema`（列出主要字段，允许附加字段）与 `annotations`：
+`run_graph`、`eval`、`perturb`、`patch_graph`、`export_candidate`、`start_tuning`、`cancel_job`、`resume_job` 是写工具，其余只读；
+`eval` / `perturb` 给了 `csv` 会覆写该文件、`patch_graph` 会覆写图文件，所以标为破坏性。Agent 每一次调用都在花上下文，
 点云、逐行结果这些大东西要么变成统计量，要么落盘给路径。
 
 | 工具 | 输入 | 底下是什么 | 返回 |

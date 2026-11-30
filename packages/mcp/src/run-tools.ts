@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { ArtifactStore } from './artifacts.js';
+import { ArtifactStore, artifactRefSchema } from './artifacts.js';
 import { decodeCloud, decodeIndices, decodeTensor, summarizeCloud } from './cloud.js';
 import type { Config } from './config.js';
 import { resolveGraph } from './graph.js';
@@ -12,7 +12,7 @@ import { drawOverlays } from './overlay.js';
 import { recipeItems, recipeParams, type RecipeRow } from './recipe.js';
 import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.js';
 import { assessment, projectValue, type Projection } from './summary.js';
-import { bad, ok, tool } from './tool.js';
+import { bad, image, ok, output, readOnly, tool, writes } from './tool.js';
 import type { OutputInfo } from './types.js';
 import { captureSchema, visualizationCapability } from './visualizations.js';
 
@@ -33,6 +33,8 @@ export function registerRunTools(
       title: '校验图',
       description: '图合法时返回空数组，否则原样返回诊断。跑之前先校验。',
       inputSchema: graphInput,
+      outputSchema: output({ diagnostics: z.array(z.unknown()), ok: z.boolean() }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       const g = resolveGraph(args);
@@ -56,6 +58,8 @@ export function registerRunTools(
         ...graphInput,
         targets: z.array(z.string()).optional().describe('只编译到这些节点的上游闭包'),
       },
+      outputSchema: output({ plan: z.unknown() }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       const g = resolveGraph(args);
@@ -118,6 +122,24 @@ export function registerRunTools(
           .optional()
           .describe(`等 run_finished 的上限，默认 ${DEFAULT_RUN_TIMEOUT_MS}`),
       },
+      outputSchema: output({
+        runId: z.string().nullable(),
+        status: z.string(),
+        runStatus: z.string(),
+        durationMs: z.number().nullable().optional(),
+        outputs: z.unknown(),
+        nodes: z.unknown(),
+        diagnostics: z.array(z.unknown()),
+        snapshotId: z.string().nullable().optional(),
+        snapshotStatus: z.enum(['pending', 'ready', 'unavailable']).optional(),
+        executionStatus: z.string().optional(),
+        assessments: z.record(z.unknown()).optional(),
+        decisions: z.record(z.unknown()).optional(),
+        contractViolations: z.array(z.unknown()).optional(),
+        artifact: artifactRefSchema.optional(),
+        recipe: z.record(z.unknown()).optional(),
+      }),
+      annotations: writes({ destructive: false, idempotent: false }),
     },
     tool(async (args, extra) => {
       const graph = resolveGraph(args);
@@ -259,6 +281,11 @@ export function registerRunTools(
         runId: z.string(),
         nodeId: z.string(),
       },
+      outputSchema: output({
+        snapshotId: z.string().nullable(),
+        outputs: z.array(z.record(z.unknown())),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       try {
@@ -318,6 +345,16 @@ export function registerRunTools(
           .optional()
           .describe('复杂值每个数组的分页大小，默认 8'),
       },
+      outputSchema: output({
+        runId: z.string(),
+        nodeId: z.string(),
+        port: z.string(),
+        type: z.string(),
+        elementCount: z.number().nullable(),
+        kind: z.string(),
+        artifact: artifactRefSchema.optional(),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       const infos = await http.nodeOutputs(args.runId, args.nodeId);
@@ -392,6 +429,22 @@ export function registerRunTools(
           .optional()
           .describe(`PNG 的长边上限（像素），默认 ${DEFAULT_IMAGE_EDGE}`),
       },
+      outputSchema: output({
+        runId: z.string(),
+        nodeId: z.string(),
+        port: z.string(),
+        size: z.tuple([z.number(), z.number()]),
+        previewScale: z.number().optional(),
+        channels: z.number(),
+        depth: z.enum(['u8', 'u16', 'f32']),
+        shown: z.tuple([z.number(), z.number()]),
+        origin: z.tuple([z.number(), z.number()]),
+        pixelScale: z.tuple([z.number(), z.number()]),
+        overlayItems: z.number(),
+        labels: z.array(z.unknown()),
+        note: z.string(),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       const infos = await http.nodeOutputs(args.runId, args.nodeId);
@@ -480,12 +533,7 @@ export function registerRunTools(
         labels: drawn.labels,
         note: '坐标：左上角原点、y 向下；原图像素 = origin + PNG 像素 × pixelScale。缩放仅用于展示。编号文字见 labels。',
       };
-      return {
-        content: [
-          { type: 'image', data: encodePng(pic).toString('base64'), mimeType: 'image/png' },
-          { type: 'text', text: JSON.stringify(meta) },
-        ],
-      };
+      return image(encodePng(pic), meta);
     }),
   );
 }

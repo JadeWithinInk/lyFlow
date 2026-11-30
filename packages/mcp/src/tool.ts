@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
 
 import type { JsonLine } from './cli.js';
 import type { Config } from './config.js';
@@ -14,6 +15,19 @@ export type ToolResult = {
   isError?: boolean;
   structuredContent?: Record<string, unknown>;
 };
+
+export const output = (shape: z.ZodRawShape) => z.object(shape).passthrough();
+
+export const readOnly = { readOnlyHint: true, openWorldHint: false };
+
+export function writes(hints: { destructive: boolean; idempotent: boolean }) {
+  return {
+    readOnlyHint: false,
+    destructiveHint: hints.destructive,
+    idempotentHint: hints.idempotent,
+    openWorldHint: false,
+  };
+}
 
 export function ok(value: Record<string, unknown>): ToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };

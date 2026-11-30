@@ -347,6 +347,15 @@ async function tuningWorkflow(client: Client, workspace: string): Promise<void> 
   assert.ok(nativeScene.layers.some((l) => l.kind === 'image'));
   assert.ok(nativeScene.layers.some((l) => l.kind !== 'image'));
   assert.ok(nativeScene.layers.every((l) => l.source.snapshotId === rerun['snapshotId']));
+  const again = await call('run_graph', replay);
+  const imageLayer = [{ nodeId: 'n_load', port: 'image', frame: imageFrame }];
+  const compared = await call('compare_views', {
+    a: { snapshotId: rerun['snapshotId'], layers: imageLayer },
+    b: { snapshotId: again['snapshotId'], layers: imageLayer },
+    frame: imageFrame,
+    view: { width: 640, height: 480 },
+  });
+  assert.ok(fs.existsSync(String(compared['imagePath'])));
   const summary = await call('summarize_output', {
     runId: rerun['runId'],
     nodeId: 'n_width',
@@ -464,6 +473,8 @@ test(
       assert.equal(op['id'], 'gen.synthetic');
       assert.ok(Array.isArray(op['params']));
       assert.ok(Array.isArray(op['outputs']));
+      const portTypes = payload(await client.callTool({ name: 'list_port_types', arguments: {} }));
+      assert.ok((portTypes['types'] as { name: string }[]).some((t) => t.name === 'PointCloud'));
 
       const validated = payload(
         await client.callTool({ name: 'validate_graph', arguments: { graphPath: graphFile } }),
@@ -536,6 +547,19 @@ test(
         metricPaths.includes('nodes.voxel.elementCount') && metricPaths.includes('run.durationMs'),
         JSON.stringify(metrics),
       );
+
+      const perturbed = await client.callTool({
+        name: 'perturb',
+        arguments: {
+          graphPath: graphFile,
+          after: 'gen:cloud',
+          region: { kind: 'halfspace', point: [0, 0, 0], normal: [1, 0, 0] },
+          axis: 'x=-0.01:0.01:3',
+          metric: ['nodes.voxel.cloud.elementCount'],
+        },
+      });
+      assert.notEqual(perturbed.isError, true, JSON.stringify(perturbed));
+      assert.equal(payload(perturbed)['exitCode'], 0, JSON.stringify(perturbed));
 
       const axis = 'voxel.leafSize=0.01:0.05:5',
         axisMetric = 'nodes.voxel.cloud.elementCount';
@@ -949,6 +973,11 @@ test(
           .default,
         123,
       );
+      const diffed = await client.callTool({
+        name: 'diff_graphs',
+        arguments: { a: graphFile, b: patchedFile },
+      });
+      assert.notEqual(diffed.isError, true, JSON.stringify(diffed));
       const paired = payload(
         await client.callTool({
           name: 'eval',

@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
 
+import { z } from 'zod';
+
 import { hashFile } from './hash.js';
 import { projectValue, type Projection } from './summary.js';
 
@@ -13,6 +15,14 @@ export interface ArtifactRef {
   bytes: number;
   sha256: string;
 }
+
+export const artifactRefSchema = z.object({
+  artifactId: z.string(),
+  path: z.string(),
+  kind: z.enum(['json', 'jsonl']),
+  bytes: z.number(),
+  sha256: z.string(),
+});
 
 export class ArtifactStore {
   readonly dir: string;

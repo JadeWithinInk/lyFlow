@@ -16,7 +16,17 @@ import {
   MAX_FAILURES,
   RECIPE_FIELD,
 } from './inputs.js';
-import { bad, CLI_MISSING, ok, rowProgress, tool, workRun } from './tool.js';
+import {
+  bad,
+  CLI_MISSING,
+  ok,
+  output,
+  readOnly,
+  rowProgress,
+  tool,
+  workRun,
+  writes,
+} from './tool.js';
 import { captureSchema } from './visualizations.js';
 
 function limited<T>(items: T[], limit: number): { shown: T[]; truncated: boolean } {
@@ -141,6 +151,23 @@ export function registerBatchTools(
               '一维 bundle 就 6 KB，51 帧 × 8 组参数 2.5 MB —— 要逐样本的三态判定时才打开',
           ),
       },
+      outputSchema: output({
+        evaluationId: z.string(),
+        status: z.string(),
+        exitCode: z.number().optional(),
+        timedOut: z.boolean(),
+        cancelled: z.boolean(),
+        argv: z.array(z.string()).optional(),
+        compact: z.boolean(),
+        summaries: z.array(z.record(z.unknown())),
+        rowsPath: z.string(),
+        csvPath: z.string().optional(),
+        failureCount: z.number(),
+        failures: z.array(z.unknown()),
+        failuresTruncated: z.boolean(),
+        stderrTail: z.string(),
+      }),
+      annotations: writes({ destructive: true, idempotent: false }),
     },
     tool(async (args, extra) => {
       if (!config.cli) return bad(CLI_MISSING);
@@ -211,6 +238,23 @@ export function registerBatchTools(
             '同时跑几次（CLI --jobs，默认 1）。行的顺序与内容不变，只是更快；内存大约是 jobs 倍',
           ),
       },
+      outputSchema: output({
+        exitCode: z.number(),
+        timedOut: z.boolean(),
+        cancelled: z.boolean().optional(),
+        argv: z.array(z.string()),
+        summaries: z.array(z.record(z.unknown())),
+        sampleCount: z.number(),
+        samplesPath: z.string(),
+        rowsPath: z.string(),
+        csvPath: z.string().optional(),
+        failureCount: z.number(),
+        failures: z.array(z.unknown()),
+        failuresTruncated: z.boolean(),
+        stderrTail: z.string(),
+        stderr: z.string().optional(),
+      }),
+      annotations: writes({ destructive: true, idempotent: false }),
     },
     tool(async (args, extra) => {
       if (!config.cli) return bad(CLI_MISSING);
@@ -269,6 +313,13 @@ export function registerBatchTools(
         baseDir: z.string().optional(),
         graphParams: graphInput.graphParams,
       },
+      outputSchema: output({
+        exitCode: z.number(),
+        sample: z.unknown(),
+        count: z.number(),
+        paths: z.array(z.string()),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);

@@ -9,10 +9,10 @@ import type { LyFlowHttp } from './http.js';
 import { resolveGraph } from './graph.js';
 import { paramsArgv } from './argv.js';
 import { runCli } from './cli.js';
-import { ArtifactStore } from './artifacts.js';
+import { ArtifactStore, artifactRefSchema } from './artifacts.js';
 import { digest } from './hash.js';
 import { object } from './summary.js';
-import { ok, tool } from './tool.js';
+import { ok, output, readOnly, tool } from './tool.js';
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {
   const remote = await http.manifest();
@@ -62,7 +62,16 @@ export function registerInspectionTools(
       title: '检查执行环境',
       description: '核对 HTTP/CLI 算子清单、构建身份与启用的包；不返回鉴权凭据。',
       inputSchema: {},
-      annotations: { readOnlyHint: true },
+      outputSchema: output({
+        http: z.record(z.unknown()),
+        cli: z.record(z.unknown()),
+        compatible: z.boolean(),
+        buildVerified: z.boolean(),
+        warnings: z.array(z.string()),
+        packs: z.array(z.string()),
+        workDir: z.string(),
+      }),
+      annotations: readOnly,
     },
     tool(async () => {
       return ok(await environment(config, http));
@@ -83,7 +92,19 @@ export function registerInspectionTools(
         set: z.record(z.unknown()).optional(),
         recipe: z.string().optional(),
       },
-      annotations: { readOnlyHint: true },
+      outputSchema: output({
+        id: z.unknown(),
+        graphHash: z.string(),
+        graphParams: z.record(z.unknown()),
+        nodes: z.array(z.record(z.unknown())),
+        edges: z.array(z.unknown()),
+        outputs: z.unknown(),
+        params: z.array(z.record(z.unknown())),
+        dependencies: z.array(z.record(z.unknown())),
+        artifact: artifactRefSchema,
+        note: z.string(),
+      }),
+      annotations: readOnly,
     },
     tool(async (args, extra) => {
       if (!config.cli) throw new Error('inspect_graph 的生效参数需要配置 LYFLOW_CLI');

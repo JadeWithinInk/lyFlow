@@ -6,7 +6,7 @@ import { DEFAULT_CLI_TIMEOUT_MS, runCli, stderrTail } from './cli.js';
 import type { Config } from './config.js';
 import { graphInput, RECIPE_FIELD } from './inputs.js';
 import { recipeItems, type RecipeRow } from './recipe.js';
-import { bad, CLI_MISSING, ok, tool } from './tool.js';
+import { bad, CLI_MISSING, ok, output, readOnly, tool, writes } from './tool.js';
 
 export function registerGraphTools(server: McpServer, config: Config): void {
   server.registerTool(
@@ -15,6 +15,8 @@ export function registerGraphTools(server: McpServer, config: Config): void {
       title: '比两张图',
       description: 'lyflow diff --json 的原样输出：加了哪些节点、删了哪些、参数改了什么。',
       inputSchema: { a: z.string(), b: z.string() },
+      outputSchema: output({ exitCode: z.number(), diff: z.record(z.unknown()) }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
@@ -56,6 +58,14 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         baseDir: z.string().optional(),
         graphParams: graphInput.graphParams,
       },
+      outputSchema: output({
+        exitCode: z.number(),
+        argv: z.array(z.string()),
+        count: z.number(),
+        params: z.array(z.record(z.unknown())),
+        stderrTail: z.string(),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
@@ -105,6 +115,18 @@ export function registerGraphTools(server: McpServer, config: Config): void {
       inputSchema: {
         graphPath: z.string().describe('图文件路径，CLI 直接读它；配方目录按它的文件名找'),
       },
+      outputSchema: output({
+        exitCode: z.number(),
+        dir: z.unknown(),
+        exists: z.unknown(),
+        default: z.unknown(),
+        count: z.number(),
+        recipes: z.array(z.record(z.unknown())),
+        problems: z.unknown(),
+        graphId: z.unknown(),
+        specDigest: z.unknown(),
+      }),
+      annotations: readOnly,
     },
     tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
@@ -190,6 +212,12 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         out: z.string().optional().describe('写到别的路径（要配 dryRun:false）；不给就原地覆写'),
         baseDir: z.string().optional(),
       },
+      outputSchema: output({
+        exitCode: z.number(),
+        argv: z.array(z.string()),
+        stderrTail: z.string(),
+      }),
+      annotations: writes({ destructive: true, idempotent: true }),
     },
     tool(async (args) => {
       if (!config.cli) return bad(CLI_MISSING);
