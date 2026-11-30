@@ -12,6 +12,8 @@
       "n_save"
     ],
     "targets": [],
+    "isolate": [],
+    "force": [],
     "nodes": [
       {
         "id": "n_load",
@@ -240,6 +242,8 @@
     "targets": [
       "n_clean"
     ],
+    "isolate": [],
+    "force": [],
     "nodes": [
       {
         "id": "n_load",
@@ -303,6 +307,8 @@
     "maxParallel": 4,
     "plan": ["n_model", "n_fb"],
     "targets": [],
+    "isolate": [],
+    "force": [],
     "nodes": [
       { "id": "n_model", "cacheKey": "1f2e3d4c5b6a79880011223344556677", "level": 0 },
       { "id": "n_fb", "cacheKey": "aabbccddeeff00112233445566778899", "level": 1 }
@@ -590,6 +596,7 @@
         "message": "上游 n_gen 还没有可用结果，先运行它或运行到此"
       }
     ],
-    "attached": []
+    "attached": [],
+    "attachedStale": []
   }
 ]

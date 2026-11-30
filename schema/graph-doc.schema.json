@@ -381,16 +381,17 @@
     "subParam": {
       "type": "object",
       "required": ["name", "type", "default", "binds"],
-      "additionalProperties": true,
-      "description": "一份 manifest 的 param 声明（type/default/min/max/options… 原样）加一组绑定。",
+      "description": "一份 manifest 的 param 声明（name + 同一份 paramSpec，见 operator-manifest.schema.json）加一组绑定。",
+      "allOf": [
+        {
+          "$ref": "operator-manifest.schema.json#/$defs/paramSpec"
+        }
+      ],
+      "unevaluatedProperties": false,
       "properties": {
         "name": {
           "type": "string"
         },
-        "type": {
-          "type": "string"
-        },
-        "default": {},
         "binds": {
           "type": "array",
           "items": {

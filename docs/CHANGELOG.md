@@ -9,6 +9,7 @@
 - Rust 构建改为仓库根的 Cargo workspace，本地构建产物从 `bridge/target/` 移到根目录 `target/`，例如 CLI 位于 `target/release/lyflow.exe`。以 git 依赖 `lyflow-app` 或 `lyflow-client` 的 Rust 宿主需要 Rust 1.97 及以上。
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
 - `@lyflow/editor` 的 `EditorDialogs` 移除早已不再调用的 `confirmDiscard`。仍在对象字面量里写着它的外部宿主删掉这一项即可，运行行为不变。
+- 公共 schema 按 2.0.x core 的实际输出收紧：`run_started` 必带 `isolate` 与 `force`，`node_state.stats` 必带 `outputsAvailable`，`run_finished` 的 `attached` 与 `attachedStale` 同时出现，`run_finished.diagnostics[]` 必带 `severity` 与 `phase`；子图对外参数（`subgraphs.*.params[]`）与 manifest 片段的节点、边、端口提示改按算子参数与片段文件的同一份定义校验，拼错或多出的字段不再放过。输出值（`value`）列出各类型的字段。core 产出的事件与 manifest 不受影响；自己构造事件或 manifest 的宿主、测试桩需要补上这些字段。
 
 ## 2.0.5（已发布）
 

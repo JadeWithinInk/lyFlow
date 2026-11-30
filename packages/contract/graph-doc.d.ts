@@ -196,15 +196,13 @@ export type GraphParam = ParamSpec &
   };
 
 /**
- * 一份 manifest 的 param 声明（type/default/min/max/options… 原样）加一组绑定。
+ * 一份 manifest 的 param 声明（name + 同一份 paramSpec，见 operator-manifest.schema.json）加一组绑定。
  */
-export interface SubParam {
-  name: string;
-  type: string;
-  default: unknown;
-  binds: SubParamBind[];
-  [k: string]: unknown;
-}
+export type SubParam = ParamSpec &
+  Required<Pick<ParamSpec, 'type' | 'default'>> & {
+    name: string;
+    binds: SubParamBind[];
+  };
 
 export interface GraphOutput {
   /**

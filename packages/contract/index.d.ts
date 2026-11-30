@@ -2,4 +2,5 @@
 
 export type * from './graph-doc.js';
 export type * from './operator-manifest.js';
+export type * from './snippet.js';
 export type * from './execution-event.js';

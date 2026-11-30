@@ -16,45 +16,46 @@
     "label": { "type": "string", "minLength": 1, "description": "面板上显示的名字。" },
     "category": { "type": "string", "description": "面板里的分组。" },
     "doc": { "type": "string" },
-    "nodes": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["id", "op"],
-        "additionalProperties": false,
-        "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "op": { "type": "string", "minLength": 1 },
-          "opVersion": { "$ref": "operator-manifest.schema.json#/$defs/semver" },
-          "params": { "type": "object", "description": "稀疏参数，与 GraphDoc 相同。" },
-          "ui": {
-            "type": "object",
-            "properties": {
-              "position": {
-                "type": "object",
-                "required": ["x", "y"],
-                "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
-              },
-              "title": { "type": "string" }
-            }
+    "nodes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
+    "ports": { "$ref": "#/$defs/ports" }
+  },
+  "$defs": {
+    "node": {
+      "title": "SnippetNode",
+      "type": "object",
+      "required": ["id", "op"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "op": { "type": "string", "minLength": 1 },
+        "opVersion": { "$ref": "operator-manifest.schema.json#/$defs/semver" },
+        "params": { "type": "object", "description": "稀疏参数，与 GraphDoc 相同。" },
+        "ui": {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "object",
+              "required": ["x", "y"],
+              "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
+            },
+            "title": { "type": "string" }
           }
         }
       }
     },
-    "edges": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["from", "to"],
-        "additionalProperties": false,
-        "properties": {
-          "from": { "$ref": "#/$defs/portRef" },
-          "to": { "$ref": "#/$defs/portRef" }
-        }
+    "edge": {
+      "title": "SnippetEdge",
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "$ref": "#/$defs/portRef" },
+        "to": { "$ref": "#/$defs/portRef" }
       }
     },
     "ports": {
+      "title": "SnippetPorts",
       "type": "object",
       "description": "对外端口提示。inputs = 插入时要自动连线的输入（片段里没接边的那些）；outputs = 片段对外给出的输出，只作说明。",
       "additionalProperties": false,
@@ -62,16 +63,16 @@
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/hint" } },
         "outputs": { "type": "array", "items": { "$ref": "#/$defs/hint" } }
       }
-    }
-  },
-  "$defs": {
+    },
     "portRef": {
+      "title": "SnippetPortRef",
       "type": "object",
       "required": ["node", "port"],
       "additionalProperties": false,
       "properties": { "node": { "type": "string" }, "port": { "type": "string" } }
     },
     "hint": {
+      "title": "SnippetPortHint",
       "type": "object",
       "required": ["node", "port"],
       "additionalProperties": false,

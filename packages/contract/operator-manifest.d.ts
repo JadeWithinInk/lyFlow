@@ -1,5 +1,7 @@
 // 由 packages/contract/scripts/generate.mjs 从 schema/operator-manifest.schema.json 生成，不要手改。
 
+import type { SnippetEdge, SnippetNode, SnippetPorts } from './snippet.js';
+
 /**
  * C++ 算子注册表导出的全量描述。前端据此生成节点面板、参数表单与类型校验，不硬编码任何算子。
  */
@@ -25,7 +27,7 @@ export interface OperatorManifestBundle {
   /**
    * 算子包随附的片段（m8-plan L14）：一组节点 + 边 + 对外端口提示，插入就是带自动连线的粘贴。节点与边的写法与 GraphDoc 相同，文件格式见 schema/snippet.schema.json。没有任何片段时这一项不出现。
    */
-  snippets?: SnippetDesc[];
+  snippets?: ManifestSnippet[];
 }
 
 export interface BundleDesc {
@@ -266,21 +268,15 @@ export interface CurveValue {
 /**
  * 算子包随附的片段（m8-plan L14），即包目录 snippets/ 下的 *.lyflow-snippet.json（schema/snippet.schema.json），构建时编进包里。
  */
-export interface SnippetDesc {
+export interface ManifestSnippet {
   id: string;
   label: string;
   category?: string;
   doc?: string;
   pack?: string;
-  nodes: {
-    [k: string]: unknown;
-  }[];
-  edges?: {
-    [k: string]: unknown;
-  }[];
-  ports?: {
-    [k: string]: unknown;
-  };
+  nodes: SnippetNode[];
+  edges?: SnippetEdge[];
+  ports?: SnippetPorts;
 }
 
 /**
