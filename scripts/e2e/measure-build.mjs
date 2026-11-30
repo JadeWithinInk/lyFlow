@@ -14,6 +14,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   pressCtrl,
   pressEscape,
   pressF5,
@@ -227,14 +228,14 @@ async function dragBoxTo(cdp, name, target) {
   await dragMouse(cdp, g.boxes[name].center, screenOf(g.map, (x0 + x1) / 2, (y0 + y1) / 2), {
     steps: 10,
   });
-  await sleep(150);
+  await nextFrames(cdp);
   g = await roiGeometry(cdp);
   // 屏幕 y 向下：右下角是 (xMax, yMin)，左上角是 (xMin, yMax)
   await dragMouse(cdp, g.boxes[name].handles.se, screenOf(g.map, x1, y0), { steps: 8 });
-  await sleep(150);
+  await nextFrames(cdp);
   g = await roiGeometry(cdp);
   await dragMouse(cdp, g.boxes[name].handles.nw, screenOf(g.map, x0, y1), { steps: 8 });
-  await sleep(150);
+  await nextFrames(cdp);
   g = await roiGeometry(cdp);
   return g.boxes[name].value;
 }
@@ -259,8 +260,25 @@ export async function waitValidated(cdp, nodeId, wantInvalid, timeoutMs = 5000) 
   return last;
 }
 
+/** 拖框层的「米 → 屏幕」映射连着几帧不变：预览换了尺寸之后 WebGL 与拖框层都重新量过了。 */
+async function steadyRoiMap(cdp) {
+  await cdp.eval(`
+    const read = () => document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map') ?? null;
+    const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    let last = read();
+    for (let same = 0, i = 0; same < 3 && i < 300; i += 1) {
+      await frames();
+      const now = read();
+      same = now !== null && now === last ? same + 1 : 0;
+      last = now;
+    }
+    return true;
+  `);
+}
+
 async function fitCanvas(cdp) {
   await cdp.eval(`document.querySelector('.react-flow__controls-fitview')?.click(); return true;`);
+  // 适配视图的视口过渡（d3 过渡）播完，画面上没有可等的标记
   await sleep(500);
 }
 
@@ -442,14 +460,14 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   const pastNudge = await pastNow();
   await pressKey(cdp, 'ArrowRight', 39);
   await pressKey(cdp, 'ArrowUp', 38, ['shift']);
-  await sleep(150);
+  await nextFrames(cdp);
   const nudged = {
     value: await roiValue('template1DatumRoi'),
     steps: (await pastNow()) - pastNudge,
   };
   await pressCtrl(cdp, 'z');
   await pressCtrl(cdp, 'z');
-  await sleep(150);
+  await nextFrames(cdp);
   report.ok(
     '焦点在框上按 → 挪 0.1 mm、Shift+↑ 挪 1 mm，各一条撤销；Ctrl+Z 两下回去',
     JSON.stringify(nudged) ===
@@ -462,7 +480,11 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   // 拖到一半按 Esc：放弃这一段，框回到原处、不记撤销。预览最大化着做 —— Esc 归框，不拿去还原预览（也不退子图、不取消运行）
   {
     await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(true); return true;`);
-    await sleep(400);
+    await cdp.waitFor(`document.querySelector('.app__body')?.getAttribute('data-viewer-max') === '1'`, {
+      timeoutMs: 5000,
+      what: '预览最大化',
+    });
+    await steadyRoiMap(cdp);
     const g0 = await roiGeometry(cdp);
     const c = g0.boxes.template1DatumRoi.center;
     const common = { button: 'left', buttons: 1, clickCount: 1 };
@@ -476,6 +498,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
         y: c.y,
         ...common,
       });
+      // 真鼠标的拖动节奏
       await sleep(30);
     }
     const midway = await roiValue('template1DatumRoi');
@@ -486,7 +509,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
       y: c.y,
       ...common,
     });
-    await sleep(150);
+    await nextFrames(cdp);
     const stillMax = await cdp.eval(`return window.__lyflow.stores.ui.getState().viewerMaximized;`);
     report.ok(
       '预览最大化着拖到一半按 Esc：放弃这一段，框回到原处、不记撤销，预览还最大化着（Esc 归框）',
@@ -497,7 +520,10 @@ async function suiteBuildFromBlank(cdp, report, ws) {
       JSON.stringify({ v0, midway, stillMax }),
     );
     await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(false); return true;`);
-    await sleep(300);
+    await cdp.waitFor(`!document.querySelector('.app__body[data-viewer-max]')`, {
+      timeoutMs: 5000,
+      what: '预览还原',
+    });
   }
   report.eq(
     '从空白拼图拖框（节点没跑过）不补运行',
@@ -580,7 +606,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
         }),
       );
       await pressCtrl(cdp, 'z');
-      await sleep(150);
+      await nextFrames(cdp);
     }
   }
 
@@ -588,7 +614,14 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   report.eq('全程没有手连一条边（connect / 改接 / 插到线上一次都没调）', manual, []);
 
   // 最终画布：样本云与变换后的框（只读）也叠上了
-  await sleep(600);
+  await cdp
+    .waitFor(
+      `(() => { const v = document.querySelector('.viewer');
+              return window.__lyflow.stores.execution.getState().runStatus !== 'running'
+                && Number(v?.getAttribute('data-overlay')) >= 4 && v?.getAttribute('data-view') === 'cloud'; })()`,
+      { timeoutMs: 5000, what: '样本云上叠着变换后的框' },
+    )
+    .catch(() => {});
   const view = await cdp.eval(`
     const v = document.querySelector('.viewer');
     return { overlay: Number(v.getAttribute('data-overlay')), view: v.getAttribute('data-view'),
@@ -604,7 +637,10 @@ async function suiteBuildFromBlank(cdp, report, ws) {
     [...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === '整理')?.click();
     return true;
   `);
-  await sleep(400);
+  await cdp.waitFor(`!document.querySelector('.canvas[data-layout-moving]')`, {
+    timeoutMs: 5000,
+    what: '整理布局的过渡结束',
+  });
   await fitCanvas(cdp);
   const shotPath = process.env.LYFLOW_E2E_SCREENSHOT;
   if (shotPath) {
@@ -801,7 +837,12 @@ async function suiteAutoConnect(cdp, report) {
     .map((n) => n.id)
     .find((id) => id !== locate1);
   report.eq('两个候选（read_scan#2.scan、locate_template#1.scan）：不连', doc.edges.length, 1);
-  await sleep(150);
+  await cdp
+    .waitFor(
+      `!!document.querySelector('[data-testid="port-' + ${lit(locate2)} + '-scan"].node-port--input[data-auto-hint]')`,
+      { timeoutMs: 5000, what: '没连上的输入标出待选' },
+    )
+    .catch(() => {});
   // locate_template 的输入与输出都叫 scan：按侧挑元素
   const marks = await cdp.eval(`
     const mark = (node, port, side) => document.querySelector(
@@ -853,9 +894,15 @@ async function suiteAutoConnect(cdp, report) {
       button: 'left',
       buttons: 1,
     });
+    // 真鼠标的拖动节奏
     await sleep(15);
   }
-  await sleep(120);
+  await cdp
+    .waitFor(`!!document.querySelector('[data-port-verdict]')`, {
+      timeoutMs: 5000,
+      what: '拖线时端口标出能不能落',
+    })
+    .catch(() => {});
   const verdicts = await cdp.eval(`
     const v = (node, port) => document.querySelector(
       '[data-testid="port-' + node + '-' + port + '"].node-port--input')?.getAttribute('data-port-verdict') ?? null;
@@ -870,7 +917,7 @@ async function suiteAutoConnect(cdp, report) {
     buttons: 1,
     clickCount: 1,
   });
-  await sleep(200);
+  await nextFrames(cdp);
   await pressEscape(cdp);
   report.eq('从 ScanPair 输出拖线：role_line.scan 可落', verdicts.scan, 'compatible');
   report.eq('RoiSet 输入置灰', verdicts.rois, 'incompatible');
@@ -924,7 +971,14 @@ async function suiteAlignTemplateBackdrop(cdp, report, ws) {
         status: document.querySelector('[data-testid="viewer3d-status"]')?.textContent ?? '',
       };
     `);
-  await sleep(400);
+  await cdp
+    .waitFor(
+      `(() => { const v = document.querySelector('.viewer');
+              return Number(v?.getAttribute('data-roi-edit')) === 4
+                && /先运行一次/.test(document.querySelector('[data-testid="viewer3d-status"]')?.textContent ?? ''); })()`,
+      { timeoutMs: 5000, what: '四个框进了拖框、底图说明要先运行一次' },
+    )
+    .catch(() => {});
   const before = await read();
   report.ok(
     '没跑过：四个框进了拖框，底图为空并说明要先运行一次',
@@ -993,7 +1047,10 @@ async function suitePalette(cdp, report) {
     ],
     [{ from: ['gen', 'cloud'], to: ['vox', 'cloud'] }],
   );
-  await sleep(250);
+  await cdp.waitFor(
+    `document.querySelector('.react-flow__edge .react-flow__edge-interaction')?.getTotalLength() > 0`,
+    { timeoutMs: 5000, what: 'gen → vox 那条线画出来' },
+  );
   const mid = await cdp.eval(`
     const p = document.querySelector('.react-flow__edge .react-flow__edge-interaction');
     if (!p) return null;
@@ -1003,7 +1060,12 @@ async function suitePalette(cdp, report) {
   mustOk(mid != null, '画布上有 gen → vox 那条线', mid);
   const past0 = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   const dropped = await dropFromPalette(cdp, '.palette [data-op-id="filter.passthrough"]', mid);
-  await sleep(200);
+  await cdp
+    .waitFor(
+      `window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.op === 'filter.passthrough')`,
+      { timeoutMs: 5000, what: '直通滤波落到画布上' },
+    )
+    .catch(() => {});
   const wired = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     const pass = g.doc.nodes.find((n) => n.op === 'filter.passthrough')?.id ?? null;
@@ -1022,7 +1084,7 @@ async function suitePalette(cdp, report) {
 
   // 双击空白处的搜索里也有片段：真双击、打「测点骨架」、回车 —— 插入整个片段（与面板里双击同一条路），Ctrl+Z 一次全撤
   await newDoc(cdp);
-  await sleep(200);
+  await nextFrames(cdp);
   const corner =
     await cdp.eval(`const r = document.querySelector('.react-flow__pane').getBoundingClientRect();
     return { x: Math.round(r.right - 80), y: Math.round(r.top + 80) };`);
@@ -1044,9 +1106,18 @@ async function suitePalette(cdp, report) {
       clickCount,
     });
   }
-  await sleep(250);
+  await cdp.waitFor(`!!document.activeElement?.closest('.search-popup')`, {
+    timeoutMs: 5000,
+    what: '双击空白处弹出搜索、焦点在输入框',
+  });
   await cdp.send('Input.insertText', { text: '测点骨架' });
-  await sleep(250);
+  await cdp
+    .waitFor(
+      `document.querySelector('.search-popup__row.is-active')?.dataset.snippetId === 'gap.measure_skeleton'
+        && !!document.querySelector('[data-testid="search-detail"]')`,
+      { timeoutMs: 5000, what: '搜索结果第一行是测点骨架片段' },
+    )
+    .catch(() => {});
   const first = await cdp.eval(`
     const row = document.querySelector('.search-popup__row.is-active');
     return { snippet: row?.dataset.snippetId ?? null, note: row?.querySelector('.search-popup__port')?.textContent ?? null,
@@ -1056,12 +1127,22 @@ async function suitePalette(cdp, report) {
     `return window.__lyflow.stores.manifest.getState().bundle.snippets.find((s) => s.id === 'gap.measure_skeleton')?.nodes.length ?? -1;`,
   );
   await pressKey(cdp, 'Enter', 13);
-  await sleep(300);
+  await cdp
+    .waitFor(`window.__lyflow.stores.graph.getState().doc.nodes.length > 0`, {
+      timeoutMs: 5000,
+      what: '回车插入片段',
+    })
+    .catch(() => {});
   const inserted = await cdp.eval(
     `return window.__lyflow.stores.graph.getState().doc.nodes.length;`,
   );
   await pressCtrl(cdp, 'z');
-  await sleep(200);
+  await cdp
+    .waitFor(`window.__lyflow.stores.graph.getState().doc.nodes.length === 0`, {
+      timeoutMs: 5000,
+      what: 'Ctrl+Z 撤掉整个片段',
+    })
+    .catch(() => {});
   const afterUndo = await cdp.eval(
     `return window.__lyflow.stores.graph.getState().doc.nodes.length;`,
   );
@@ -1158,10 +1239,18 @@ async function suiteImageMainView(cdp, report) {
     deltaX: 0,
     deltaY: -120,
   });
-  await sleep(150);
+  await nextFrames(cdp);
   const zoomed = await canvasWidth();
   const rerun = await runAndWait(cdp, () => pressF5(cdp));
-  await sleep(400);
+  await cdp
+    .waitFor(
+      `(() => { const v = document.querySelector('.viewer');
+              const img = v?.querySelector('[data-testid="viewer-image"]');
+              return v?.getAttribute('data-run') === ${lit(rerun.runId)} && img?.getAttribute('data-stale') === '0'
+                && Number(img.getAttribute('data-w')) > 0; })()`,
+      { timeoutMs: 15_000, what: '主预览换上新一次运行的图' },
+    )
+    .catch(() => {});
   const after = await canvasWidth();
   report.ok(
     '放大后再运行一次：缩放保持（同一张图的新结果不重新适配）',
@@ -1298,7 +1387,7 @@ async function suiteImagePreviewScale(cdp, report) {
       deltaX: 0,
       deltaY: -120,
     });
-    await sleep(150);
+    await nextFrames(cdp);
   };
   const setLevel = (value) =>
     cdp.eval(`

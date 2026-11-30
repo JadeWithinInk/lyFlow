@@ -9,6 +9,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   normalizeZoom,
   placeAtScreen,
   pressEscape,
@@ -86,7 +87,6 @@ async function doubleClickAt(cdp, point) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, buttons: 0 });
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...common });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...common });
-  await sleep(320);
 }
 
 async function openByDoubleClick(cdp, report, edgeId, label) {
@@ -96,6 +96,10 @@ async function openByDoubleClick(cdp, report, edgeId, label) {
     `edge=${edgeId} point=${JSON.stringify(point)}`);
   const before = await peekWindows(cdp);
   await doubleClickAt(cdp, point);
+  await cdp
+    .waitFor(`window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(edgeId)})`,
+      { timeoutMs: 5000, what: `${label}：这条边上有查看窗` })
+    .catch(() => {});
   const after = await peekWindows(cdp);
   const win = after.find((w) => !before.some((b) => b.id === w.id)) ?? null;
   return { point, before, after, win };
@@ -112,7 +116,7 @@ async function park(cdp) {
     }));
     return ids.length;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
 }
 
 function readPeek(cdp, peekId) {
@@ -201,7 +205,10 @@ function clickIn(cdp, peekId, selector) {
 
 async function inspectorOutput(cdp, nodeId, port) {
   await select(cdp, nodeId);
-  await sleep(220);
+  await cdp
+    .waitFor(`!!document.querySelector('[data-testid="output-${port}"] .insp-out__value')`,
+      { timeoutMs: 5000, what: `Inspector 列出 ${port} 输出` })
+    .catch(() => {});
   return cdp.eval(`
     const row = document.querySelector('[data-testid="output-${port}"]');
     if (!row) return null;
@@ -367,7 +374,10 @@ async function suiteCloudPeek(cdp, report, fixture) {
 
   // 「在主 3D 视图打开」按钮在不在、点不点得动，由下面主视图钉没钉住来判
   await clickIn(cdp, opened.win.id, '[data-testid="peek-open-main"]');
-  await sleep(400);
+  await cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().pinnedNode !== null && document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`,
+      { timeoutMs: 5000, what: "主 3D 视图钉住" })
+    .catch(() => {});
   const pinState = await cdp.eval(`
     const v = document.querySelector('.viewer');
     return {
@@ -384,7 +394,9 @@ async function suiteCloudPeek(cdp, report, fixture) {
     (again?.after ?? []).map((w) => w.id), [opened.win.id]);
 
   await pressEscape(cdp);
-  await sleep(250);
+  await cdp
+    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, { timeoutMs: 5000, what: "Esc 关掉浮窗" })
+    .catch(() => {});
   const afterEscape = await peekWindows(cdp);
   report.eq("没有运行在跑时 Esc 关掉最前面的浮窗", afterEscape.length, 0);
 
@@ -618,7 +630,7 @@ async function suiteImagePeek(cdp, report) {
     window.__lyflow.stores.peek.getState().move(${lit(opened.win.id)}, { x: ${box.x + 30}, y: ${box.y + 30} });
     return true;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
   report.eq("运行时类型 Image、默认视图 image", [opened.win.type, opened.win.view], ["Image", "image"]);
 
   let dom = null;
@@ -650,7 +662,10 @@ async function suiteImagePeek(cdp, report) {
 
   const at = { x: Math.round(dom.stage.x + dom.stage.w / 2), y: Math.round(dom.stage.y + dom.stage.h / 2) };
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y, buttons: 0 });
-  await sleep(200);
+  await cdp
+    .waitFor(`/^\\(\\d+, \\d+\\) = \\[/.test(document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${opened.win.id}"] [data-testid="peek-image-readout"]`)})?.textContent ?? '')`,
+      { timeoutMs: 5000, what: "悬停出了像素读数" })
+    .catch(() => {});
   dom = await readImagePeek(cdp, opened.win.id);
   const m = /^\((\d+), (\d+)\) = \[(\d+), (\d+), (\d+)\]$/.exec(dom?.readout ?? "");
   mustOk(Boolean(m), "悬停出了读数", String(dom?.readout));
@@ -730,7 +745,10 @@ async function suiteLockPeek(cdp, report) {
   const runBefore = await cdp.eval(`return window.__lyflow.stores.execution.getState().runId;`);
   // 锁定按钮在不在，由下一条「窗上标出了已锁定」来判
   await clickIn(cdp, a.win.id, '[data-testid="peek-lock"]');
-  await sleep(250);
+  await cdp
+    .waitFor(`document.querySelector(${lit(`[data-testid="edge-peek"][data-peek-id="${a.win.id}"]`)})?.getAttribute('data-locked') === '1'`,
+      { timeoutMs: 5000, what: "窗口锁定" })
+    .catch(() => {});
   const afterClick = await readPeek(cdp, a.win.id);
   report.eq("窗上标出了「已锁定」", afterClick?.locked ?? null, "1");
   report.ok("标题栏出现了「已锁定 · runId 末段」的标记",
@@ -803,7 +821,10 @@ async function suiteLifecyclePeek(cdp, report) {
     window.__lyflow.stores.graph.getState().disconnect([${lit(doomed)}]);
     return true;
   `);
-  await sleep(350);
+  await cdp
+    .waitFor(`!window.__lyflow.snapshot().peek.some((w) => w.edgeId === ${lit(doomed)})`,
+      { timeoutMs: 5000, what: "删掉的边上的窗关掉" })
+    .catch(() => {});
   const left = await peekWindows(cdp);
   report.eq("删掉边之后只剩另一条边的窗", left.map((w) => w.edgeId), [kept]);
 
@@ -813,6 +834,7 @@ async function suiteLifecyclePeek(cdp, report) {
     return b.stores.graph.getState().composeSubgraph([${lit(ids.gen)}]);
   `);
   mustOk(Boolean(composed?.nodeId), "把孤立的生成节点合成了一个子图", JSON.stringify(composed));
+  // 反向断言：合成子图后 250 ms 内不相干那条边的窗不该被关
   await sleep(250);
   const stillTop = await peekWindows(cdp);
   report.eq("合成子图不碰到不相干的那条边，它的窗还在", stillTop.length, 1);
@@ -822,11 +844,14 @@ async function suiteLifecyclePeek(cdp, report) {
                                                          subgraphId: ${lit(composed.subgraphId)} });
     return true;
   `);
-  await sleep(350);
+  await cdp
+    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, { timeoutMs: 5000, what: "进子图后顶层的窗消失" })
+    .catch(() => {});
   const inside = await peekWindows(cdp);
   report.eq("进了子图，顶层的窗消失了", inside.length, 0);
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
+  // 反向断言：退回顶层后 300 ms 内关掉的窗不该回来
   await sleep(300);
   const back = await peekWindows(cdp);
   report.eq("退回顶层也不会把关掉的窗变回来", back.length, 0);
@@ -863,6 +888,7 @@ async function suiteEdgeMenu(cdp, report) {
     btn.click();
     return true;
   `);
+  // 反向断言：插 Reroute 之后 300 ms 内不该冒出浮窗
   await sleep(300);
 
   const windows = await peekWindows(cdp);

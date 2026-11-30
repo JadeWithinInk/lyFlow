@@ -173,7 +173,8 @@ async function suiteCompareFreeze(cdp, report) {
   `);
   const before = (await readCompare(cdp)).cameraPos;
   await dragMouse(cdp, box, { x: box.x + 60, y: box.y + 20 });
-  await sleep(300);
+  await cdp.waitFor(`document.querySelector('.viewer .viewer__canvas')?.getAttribute('data-camera-pos') !== ${lit(before)}`,
+    { what: "拖动之后相机位置变了", timeoutMs: 5_000 }).catch(() => {});
   const dragged = await readCompare(cdp);
   report.ok("在 A 栏拖动，相机动了", Boolean(before) && dragged.cameraPos !== before,
     `${before} → ${dragged.cameraPos}`);
@@ -226,6 +227,7 @@ async function suiteCompareFollow(cdp, report) {
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().setPinnedNode(${lit(ids.pass)}); return true;`);
   await select(cdp, ids.gen);
+  // 反向断言：选中换了之后留 300 ms，确认钉住的 A 不跟着换
   await sleep(300);
   const pinned = await readCompare(cdp);
   report.eq("钉住后再点别的：A 不换", pinned.a, ids.pass);
@@ -275,7 +277,10 @@ async function suiteCompareExits(cdp, report) {
     document.activeElement?.blur?.();
     return true;
   `);
-  await sleep(300);
+  await cdp.waitFor(
+    `!!document.querySelector('[data-testid="pp-list"]') && !!document.querySelector('.app__viewer.is-collapsed')`,
+    { what: "参数面板打开、预览收起", timeoutMs: 10_000 },
+  );
   await pressCtrl(cdp, "D", ["shift"]);
   const byKey = await waitCompare(cdp, (c) => c.on === "1", "Ctrl+Shift+D 进入对比");
   const viewerOpen = await cdp.eval(`return window.__lyflow.stores.ui.getState().paramPanel.viewerOpen;`);

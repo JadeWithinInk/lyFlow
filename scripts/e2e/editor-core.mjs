@@ -19,6 +19,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   pressCtrl,
   pressEscape,
   pressF5,
@@ -60,11 +61,11 @@ async function waitForNodes(cdp, ids) {
        const rendered = [...document.querySelectorAll('[data-testid^="node-n_"]')]
          .map(el => el.getAttribute('data-testid').slice(5));
        return rendered.length === ${list.length} &&
-              ${lit(list)}.every(id => rendered.includes(id));
+              ${lit(list)}.every(id => rendered.includes(id)) && ${shown(list)};
      })()`,
     { timeoutMs: 8000, what: "画布重建完成" },
   );
-  await sleep(150);
+  await nextFrames(cdp);
 }
 
 const domOf = (cdp, selector, expr) =>
@@ -73,6 +74,65 @@ const domOf = (cdp, selector, expr) =>
     if (!el) return null;
     return (${expr});
   `);
+
+const PAST = "window.__lyflow.stores.graph.getState().past.length";
+const SELECTED = "window.__lyflow.stores.ui.getState().selectedNodes";
+// 搜索弹层开着、拿到焦点、查询已清空（弹层重开时先按上次的查询画一遍，再在 effect 里清空）
+const SEARCH_READY = "document.activeElement?.classList.contains('search-popup__input') === true && document.activeElement.value === '' && !!document.querySelector('.search-popup__row')";
+const NODE_MENU = "document.querySelector('[data-testid=\"node-context-menu\"]')";
+
+/** 这些节点都画出来了：React Flow 量出尺寸之前节点是 visibility: hidden。 */
+function shown(ids) {
+  return `${lit(ids)}.every((id) => { const el = document.querySelector('[data-testid="node-' + id + '"]');
+    return !!el && getComputedStyle(el).visibility === 'visible'; })`;
+}
+
+/** 检查器正显示这个节点。 */
+const inspecting = (id) => `document.querySelector('[data-testid="inspector-node-id"]')?.textContent === ${lit(`#${id}`)}`;
+
+/** 等页面里的条件成立。等不到不中断这一组：交给紧跟着的断言报出实际值。 */
+async function settle(cdp, expression, what, timeoutMs = 5000) {
+  try {
+    await cdp.waitFor(expression, { timeoutMs, what });
+    return true;
+  } catch (e) {
+    if (String(e?.message).startsWith("等待超时")) return false;
+    throw e;
+  }
+}
+
+/** 做一个改图的动作（按键、点菜单、拖动），等撤销栈长度变了、界面画完。 */
+async function edited(cdp, act, what) {
+  const before = await cdp.eval(`return ${PAST};`);
+  await act();
+  const ok = await settle(cdp, `${PAST} !== ${before}`, what);
+  await nextFrames(cdp);
+  return ok;
+}
+
+/** 等元素停稳（隔两帧位置不变）、中心点上点到的就是它，返回中心点。 */
+async function steadyCenter(cdp, selector, what) {
+  await settle(cdp, `(async () => {
+    const at = () => { const el = document.querySelector(${lit(selector)}); if (!el) return null; const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), el }; };
+    const a = at();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const b = at();
+    return !!a && !!b && a.x === b.x && a.y === b.y && b.el.contains(document.elementFromPoint(b.x, b.y)); })()`, what);
+  return centerOf(cdp, selector);
+}
+
+/** 往搜索弹层里打字，等结果列表换成这次查询的、第一行是高亮行（回车选的就是它）。 */
+async function typeQuery(cdp, text) {
+  const rows = `[...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId).join(',')`;
+  await settle(cdp, SEARCH_READY, "搜索弹层就绪");
+  await nextFrames(cdp);
+  const before = await cdp.eval(`return ${rows};`);
+  await cdp.send("Input.insertText", { text });
+  await settle(cdp, `document.querySelector('.search-popup__input')?.value === ${lit(text)} && ${rows} !== ${lit(before)} &&
+    document.querySelector('.search-popup__row')?.classList.contains('is-active') === true`, `搜索「${text}」的结果列表更新`);
+  await nextFrames(cdp);
+}
 
 // ------------------------------------------------------------- 缓存复用
 
@@ -159,7 +219,8 @@ async function suiteCache(cdp, report) {
 
   // 抽屉里的缓存统计 + 清空缓存
   await cdp.eval(`window.__lyflow.stores.ui.getState().toggleDrawer('cache'); return true;`);
-  await sleep(200);
+  await settle(cdp, `Number(document.querySelector('[data-testid="cache-entries"]')?.textContent) > 0 &&
+    !!document.querySelector('[data-testid="statusbar-cache"]')?.textContent`, "抽屉里读到缓存统计", 10_000);
   const entries = await domOf(cdp, '[data-testid="cache-entries"]', "el.textContent");
   report.ok("抽屉里的缓存条目数 > 0", Number(entries) > 0, `entries=${entries}`);
   report.ok(
@@ -168,7 +229,7 @@ async function suiteCache(cdp, report) {
   );
 
   await cdp.eval(`document.querySelector('[data-testid="cache-clear"]').click(); return true;`);
-  await sleep(400);
+  await settle(cdp, `document.querySelector('[data-testid="cache-entries"]')?.textContent === '0'`, "清空缓存后条目归零", 10_000);
   report.eq(
     "清空缓存之后条目归零",
     await domOf(cdp, '[data-testid="cache-entries"]', "el.textContent"),
@@ -251,7 +312,7 @@ async function suiteBypassReroute(cdp, report) {
   // Ctrl+M 静音。这是 change 动作，要进撤销栈。
   await select(cdp, ids.voxel);
   await pressCtrl(cdp, "M");
-  await sleep(150);
+  await settle(cdp, `document.querySelector('[data-testid="node-${ids.voxel}"]')?.getAttribute('data-bypass') === '1'`, "Ctrl+M 之后节点标成静音");
   report.eq(
     "静音写进了 doc 的 bypass 字段",
     await cdp.eval(
@@ -276,7 +337,7 @@ async function suiteBypassReroute(cdp, report) {
   report.eq("下游拿到的是原始点数", muted.nodes[ids.tail]?.elementCount, rawCount);
 
   await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
-  await sleep(150);
+  await nextFrames(cdp);
   report.ok(
     "撤销把静音撤掉了",
     !(await cdp.eval(
@@ -314,7 +375,10 @@ async function suiteBypassReroute(cdp, report) {
     return 'ok';
   `);
   mustOk(menu === "ok", "边的右键菜单里有「在此插入 Reroute」", menu);
-  await sleep(250);
+  await settle(cdp, `(() => { const r = window.__lyflow.snapshot().doc.nodes.filter((n) => n.op === 'util.reroute' && n.id !== ${lit(ids.tail)});
+    return r.length > 0 && r.every((n) => !!document.querySelector('[data-testid="port-' + n.id + '-out"] .react-flow__handle')); })()`,
+  "插进去的 reroute 画出来了");
+  await nextFrames(cdp);
   const doc = await cdp.eval(`return window.__lyflow.snapshot().doc;`);
   const reroutes = doc.nodes.filter((n) => n.op === "util.reroute");
   report.ok("右键菜单插入了一个 reroute", reroutes.length === 2, `${reroutes.length} 个 reroute 节点`);
@@ -341,8 +405,7 @@ async function suiteBypassReroute(cdp, report) {
   }
 
   // 加 reroute 与插进连线一条撤销：以前两条，Ctrl+Z 一次连线回来了、reroute 还孤零零地留着
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉插入的 reroute");
   const undoneReroute = await cdp.eval(`
     const d = window.__lyflow.snapshot().doc;
     return { reroutes: d.nodes.filter((n) => n.op === 'util.reroute').length, edge: d.edges.some((e) => e.id === ${lit(edgeId)}),
@@ -350,8 +413,7 @@ async function suiteBypassReroute(cdp, report) {
   `);
   report.eq("Ctrl+Z 一次：插进去的 reroute 没了、原来那条边回来，撤销栈回到插入之前", undoneReroute,
     { reroutes: 1, edge: true, past: pastBeforeReroute });
-  await pressCtrl(cdp, "y");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "y"), "Ctrl+Y 重做插入 reroute");
 
   // 接不兼容的类型要被拒
   const verdict = await cdp.eval(`
@@ -381,7 +443,7 @@ async function suiteBypassReroute(cdp, report) {
   await normalizeZoom(cdp, 0.6);
   const insBox = await canvasBox(cdp);
   await placeAtScreen(cdp, { [ins.gen]: { x: 16, y: 60 }, [ins.sor]: { x: Math.round(insBox.w * 0.7), y: 60 } });
-  await sleep(250);
+  await nextFrames(cdp);
   const chainOf = () => cdp.eval(`
     const d = window.__lyflow.snapshot().doc;
     const op = (id) => d.nodes.find((n) => n.id === id)?.op;
@@ -395,33 +457,28 @@ async function suiteBypassReroute(cdp, report) {
   // 1) 真右键连线 → 插入算子…
   const pastMenu = await pastNow();
   await clickAt(cdp, mid, { button: "right" });
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="edge-ctx-insert"]')`, "连线右键菜单弹出来");
   const insertItem = await centerOf(cdp, '[data-testid="edge-ctx-insert"]');
   mustOk(Boolean(insertItem), "连线右键菜单里有「插入算子…」", insertItem);
   await clickAt(cdp, insertItem);
-  await sleep(200);
+  await settle(cdp, SEARCH_READY, "「插入算子…」打开搜索弹层");
   const offered = await cdp.eval(`
     const r = document.querySelector('.search-popup__row');
     return { note: r?.querySelector('.search-popup__port')?.textContent ?? null,
              placeholder: document.querySelector('.search-popup__input')?.placeholder ?? null };
   `);
-  await cdp.send("Input.insertText", { text: "voxel" });
-  await sleep(200);
-  await pressKey(cdp, "Enter", 13);
-  await sleep(250);
+  await typeQuery(cdp, "voxel");
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车把体素插到线上");
   const viaMenu = { chain: await chainOf(), steps: (await pastNow()) - pastMenu };
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉插入");
   const undoneInsert = await chainOf();
   // 2) 真点选连线 → Tab
   await clickAt(cdp, mid);
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().selectedEdges.size === 1`, "真点选中了那条连线");
   await pressKey(cdp, "Tab", 9);
-  await sleep(200);
-  await cdp.send("Input.insertText", { text: "voxel" });
-  await sleep(200);
-  await pressKey(cdp, "Enter", 13);
-  await sleep(250);
+  await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
+  await typeQuery(cdp, "voxel");
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车把体素插到选中的线上");
   report.eq("连线右键「插入算子…」与选中连线按 Tab：搜索里插得进的排前面并写着进出端口，选体素插到 gen 与 sor 中间，一条撤销",
     { note: offered.note !== null, between: /之间/.test(offered.placeholder ?? ""), viaMenu, undoneInsert, viaTab: await chainOf() },
     { note: true, between: true, viaMenu: { chain: insertedChain, steps: 1 }, undoneInsert: ["gen.synthetic>filter.statistical_outlier"], viaTab: insertedChain });
@@ -429,40 +486,35 @@ async function suiteBypassReroute(cdp, report) {
   // Ctrl+Delete：删掉中间的体素、gen 接回 sor（规则与静音透传一致），一条撤销。以前只能 Delete，上下游全断开
   const voxId = await cdp.eval(`return window.__lyflow.snapshot().doc.nodes.find((n) => n.op === 'filter.voxel_grid')?.id ?? null;`);
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .node__head`));
-  await sleep(150);
+  await settle(cdp, `${SELECTED}.has(${lit(voxId)})`, "真点选中了体素");
   const pastHeal = await pastNow();
-  await pressKey(cdp, "Delete", 46, ["ctrl"]);
-  await sleep(250);
+  await edited(cdp, () => pressKey(cdp, "Delete", 46, ["ctrl"]), "Ctrl+Delete 删掉体素");
   const healed = { chain: await chainOf(), steps: (await pastNow()) - pastHeal };
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回 Ctrl+Delete");
   report.eq("选中中间的体素按 Ctrl+Delete：删掉它、gen 接回 sor，一条撤销；Ctrl+Z 一次回来",
     { ...healed, undone: await chainOf() },
     { chain: ["gen.synthetic>filter.statistical_outlier"], steps: 1, undone: insertedChain });
 
   // 节点右键「换成别的算子…」：搜索里不列它自己、占位字写着换谁；选随机采样之后进出两条线照旧、id 不变，一条撤销
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .node__head`), { button: "right" });
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="ctx-replace-op"]')`, "节点右键菜单弹出来");
   const replaceItem = await centerOf(cdp, '[data-testid="ctx-replace-op"]');
   mustOk(Boolean(replaceItem), "节点右键菜单里有「换成别的算子…」", replaceItem);
   await clickAt(cdp, replaceItem);
-  await sleep(200);
+  await settle(cdp, SEARCH_READY, "「换成别的算子…」打开搜索弹层");
   const replacing = await cdp.eval(`
     return { self: !!document.querySelector('.search-popup__row[data-op-id="filter.voxel_grid"]'),
              named: /换成/.test(document.querySelector('.search-popup__input')?.placeholder ?? '') };
   `);
   const pastReplace = await pastNow();
-  await cdp.send("Input.insertText", { text: "随机采样" });
-  await sleep(200);
-  await pressKey(cdp, "Enter", 13);
-  await sleep(300);
+  await typeQuery(cdp, "随机采样");
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车换成随机采样");
   const replaced = {
     chain: await chainOf(),
     steps: (await pastNow()) - pastReplace,
     kept: await cdp.eval(`return window.__lyflow.snapshot().doc.nodes.find((n) => n.id === ${lit(voxId)})?.op ?? null;`),
   };
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 换回体素");
   report.eq("节点右键「换成别的算子…」：搜索不列它自己、占位字写着换谁；选随机采样后进出两条线照旧、id 不变，一条撤销；Ctrl+Z 换回体素",
     { ...replacing, ...replaced, undone: await chainOf() },
     { self: false, named: true, chain: ["filter.random_sample>filter.statistical_outlier", "gen.synthetic>filter.random_sample"],
@@ -484,15 +536,19 @@ async function suiteBypassReroute(cdp, report) {
              focused: document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') ?? null };
   `);
   const overlaps = (a, b) => a && b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  // 新节点选中了、焦点给了它（编辑器在取景动画播完之后才给焦点）
+  const tabPicked = (prev) => settle(cdp, `(() => { const s = window.__lyflow.snapshot();
+    const id = s.selected.length === 1 ? s.selected[0] : null;
+    return id !== null && id !== ${lit(prev)} && document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') === id; })()`,
+  "回车加的新节点选中并拿到焦点");
   const pastBranch = await pastNow();
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${genId}"] .node__head`));
-  await sleep(150);
+  await settle(cdp, `${SELECTED}.has(${lit(genId)})`, "真点选中了 gen");
   await pressKey(cdp, "Tab", 9);
-  await sleep(200);
+  await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
   const branchNote = await cdp.eval(`return document.querySelector('.search-popup__input')?.placeholder ?? null;`);
   const moreBefore = await cdp.eval(`return document.querySelector('[data-testid="search-more"]')?.textContent ?? null;`);
-  await cdp.send("Input.insertText", { text: "随机采样" });
-  await sleep(200);
+  await typeQuery(cdp, "随机采样");
   // 搜索弹层底下写着当前那一行的算子说明与进出端口；列不下的写「还有 N 个」
   const detail = await cdp.eval(`
     const d = document.querySelector('[data-testid="search-detail"]');
@@ -506,7 +562,7 @@ async function suiteBypassReroute(cdp, report) {
       /^输入 .*（PointCloud）.*→输出 .*（PointCloud）/.test(detail.io ?? "") && detail.more === null,
     JSON.stringify({ moreBefore, detail }));
   await pressKey(cdp, "Enter", 13);
-  await sleep(500);
+  await tabPicked(genId);
   const t1 = await tabState();
   const [genBox, voxBox, t1Box] = [await boxOf(genId), await boxOf(voxId), await boxOf(t1.id)];
   report.ok("选中 gen 按 Tab 选随机采样：接在 gen.cloud 后面，放在 gen 右边、不压着已有的体素（并出一条分支），选中它、焦点在它上面",
@@ -514,11 +570,10 @@ async function suiteBypassReroute(cdp, report) {
       t1Box && genBox && t1Box.l > genBox.r && !overlaps(t1Box, voxBox) && /^接到 .+ 的算子/.test(branchNote ?? ""),
     JSON.stringify({ branchNote, t1, genBox, voxBox, t1Box }));
   await pressKey(cdp, "Tab", 9);
-  await sleep(200);
-  await cdp.send("Input.insertText", { text: "voxel" });
-  await sleep(200);
+  await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
+  await typeQuery(cdp, "voxel");
   await pressKey(cdp, "Enter", 13);
-  await sleep(500);
+  await tabPicked(t1.id);
   const t2 = await tabState();
   const t2Box = await boxOf(t2.id);
   report.ok("接着按 Tab 选体素：从刚加的随机采样接出、放在它右边，选中它、焦点在它上面",
@@ -528,25 +583,23 @@ async function suiteBypassReroute(cdp, report) {
   // 框选会把相连的线一起选上，照样算「只选中了一个节点」
   const t1Now = await boxOf(t1.id);
   await dragSelection(cdp, { x: t1Now.l - 10, y: t1Now.t - 10 }, { x: t1Now.r + 10, y: t1Now.b + 10 }, { steps: 8 });
-  await sleep(200);
+  await settle(cdp, `${SELECTED}.size === 1 && ${SELECTED}.has(${lit(t1.id)}) && window.__lyflow.stores.ui.getState().selectedEdges.size >= 1`,
+    "框选选上了随机采样");
   const boxed = await cdp.eval(`
     const ui = window.__lyflow.stores.ui.getState();
     return { nodes: [...ui.selectedNodes], edges: ui.selectedEdges.size };
   `);
   await pressKey(cdp, "Tab", 9);
-  await sleep(200);
-  await cdp.send("Input.insertText", { text: "voxel" });
-  await sleep(200);
+  await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
+  await typeQuery(cdp, "voxel");
   await pressKey(cdp, "Enter", 13);
-  await sleep(500);
+  await tabPicked(t1.id);
   const t3 = await tabState();
   const t3Box = await boxOf(t3.id);
   const branchSteps = (await pastNow()) - pastBranch;
   for (let i = 0; i < 3; i += 1) {
-    await pressCtrl(cdp, "z");
-    await sleep(150);
+    await edited(cdp, () => pressCtrl(cdp, "z"), `Ctrl+Z 第 ${i + 1} 下`);
   }
-  await sleep(100);
   report.ok("框选随机采样（连着的线一起选上）再按 Tab：照样从它接出；右边已有下游，新节点往下让到它下面、不压着；三次各一条撤销，Ctrl+Z 三下回到原样",
     boxed.nodes.length === 1 && boxed.nodes[0] === t1.id && boxed.edges >= 1 && t3.from === `${t1.id}.cloud` && t3Box && t2Box && t3Box.l > t1Box.r && t3Box.t >= t2Box.b && !overlaps(t3Box, t2Box) &&
       branchSteps === 3 && JSON.stringify(await chainOf()) === JSON.stringify(insertedChain),
@@ -594,6 +647,7 @@ async function suiteMigration(cdp, report, ws) {
 
   const loaded = await cdp.eval(`
     const b = window.__lyflow;
+    b.stores.ui.getState().closeSearch();
     const out = await b.transport.loadGraph(${lit(fixture)});
     b.stores.graph.getState().loadDoc(out.doc, ${lit(fixture)});
     return out.migrations;
@@ -685,7 +739,7 @@ async function suiteParamLinkage(cdp, report) {
     [{ from: ["gen", "cloud"], to: ["rs", "cloud"] }],
   );
   await select(cdp, ids.rs);
-  await sleep(200);
+  await settle(cdp, inspecting(ids.rs), "检查器换成随机采样");
 
   const byMode = async () =>
     cdp.eval(`
@@ -701,7 +755,8 @@ async function suiteParamLinkage(cdp, report) {
     window.__lyflow.stores.graph.getState().setParam(${lit(ids.rs)}, 'mode', 'ratio');
     return true;
   `);
-  await sleep(200);
+  await settle(cdp, `!document.querySelector('[data-testid="param-keepCount"]') && !!document.querySelector('[data-testid="param-keepRatio"]')`,
+    "换成 ratio 后检查器重画");
   report.eq("换成 ratio 后只显示 keepRatio", await byMode(), { keepCount: false, keepRatio: true });
 
   // C++ 侧：隐藏的 path 参数不报「还没有选择文件」
@@ -720,7 +775,7 @@ async function suiteParamLinkage(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([id], []);
     return id;
   `);
-  await sleep(250);
+  await settle(cdp, inspecting(pass), "检查器换成直通滤波");
   // keepOrganized 在「高级」组里：Inspector 默认收起（与参数面板同一规则），展开才看得到
   const folded = await cdp.eval(`
     return {
@@ -861,8 +916,7 @@ async function suiteReconnect(cdp, report) {
     report.fail("找不到新的落点端口", "");
     return;
   }
-  await dragMouse(cdp, anchor, newTarget, { steps: 18 });
-  await sleep(250);
+  await edited(cdp, () => dragMouse(cdp, anchor, newTarget, { steps: 18 }), "拖线头改接");
 
   const after = await cdp.eval(`
     const s = window.__lyflow.snapshot();
@@ -883,8 +937,7 @@ async function suiteReconnect(cdp, report) {
     return { x: Math.round(r.left + r.width * 0.6), y: Math.round(r.top + r.height * 0.6) };
   `);
   const pastBeforeBody = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-  await dragMouse(cdp, anchor2, voxelBody, { steps: 18 });
-  await sleep(250);
+  await edited(cdp, () => dragMouse(cdp, anchor2, voxelBody, { steps: 18 }), "线头松在体素的身子上");
   const onBody = await cdp.eval(`
     const s = window.__lyflow.snapshot();
     return { edges: s.doc.edges.map((e) => e.from.node + '>' + e.to.node + '.' + e.to.port), undoLabel: s.undoLabel,
@@ -900,19 +953,18 @@ async function suiteReconnect(cdp, report) {
     return id;
   `);
   await placeAtScreen(cdp, { [gen2]: { x: 16, y: Math.round(box.h * 0.55) } });
-  await sleep(250);
+  await settle(cdp, shown([gen2]), "新加的 gen2 画出来了");
+  await nextFrames(cdp);
   const genEdge = await cdp.eval(`return window.__lyflow.snapshot().doc.edges.find((e) => e.from.node === ${lit(ids.gen)}).id;`);
   const anchor3 = await centerOf(cdp, `.react-flow__edge[data-id="${genEdge}"] .react-flow__edgeupdater-target`);
   const cropIn = await centerOf(cdp, `[data-testid="port-${ids.crop}-cloud"] .react-flow__handle`);
   mustOk(anchor3 != null && cropIn != null, "gen→voxel 的线头与 crop 的输入都找得到", { anchor3, cropIn });
   const pastBeforeSwap = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-  await dragMouse(cdp, anchor3, cropIn, { steps: 18 });
-  await sleep(250);
+  await edited(cdp, () => dragMouse(cdp, anchor3, cropIn, { steps: 18 }), "线头改接到 crop 上");
   const edgesNow = () => cdp.eval(`return window.__lyflow.snapshot().doc.edges.map((e) => e.from.node + '>' + e.to.node + '.' + e.to.port).sort();`);
   const swapped = { edges: await edgesNow(), added: (await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`)) - pastBeforeSwap,
     rejected: await cdp.eval(`const t = window.__lyflow.stores.ui.getState().toast; return t && /已有连线/.test(t.text) ? t.text : null;`) };
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回换来源");
   report.eq("线头改接到已接着线的 crop 上：顶掉 gen2→crop、一条撤销、不弹「已有连线」；Ctrl+Z 一次两条都回来",
     { ...swapped, undone: await edgesNow() },
     { edges: [`${ids.gen}>${ids.crop}.cloud`], added: 1, rejected: null, undone: [`${gen2}>${ids.crop}.cloud`, `${ids.gen}>${ids.voxel}.cloud`].sort() });
@@ -946,7 +998,7 @@ async function suiteInsertOnEdge(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.free)}], []);
     return true;
   `);
-  await sleep(200);
+  await nextFrames(cdp);
 
   // 命中判定在**画布坐标**里，用的是直线段而不是渲染出来的贝塞尔。落点按 doc 的
   // 位置 + 量测尺寸算准再换算成屏幕像素 —— 照视觉中点拖会差十几个像素。
@@ -981,8 +1033,7 @@ async function suiteInsertOnEdge(cdp, report) {
   }
   const freeAt = await cdp.eval(`return window.__lyflow.snapshot().doc.nodes.find((n) => n.id === ${lit(ids.free)}).ui.position;`);
   const pastBeforeDrag = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-  await dragMouse(cdp, plan.grab, plan.drop, { steps: 20 });
-  await sleep(400);
+  await edited(cdp, () => dragMouse(cdp, plan.grab, plan.drop, { steps: 20 }), "把节点拖到连线上");
 
   const edges = await cdp.eval(`return window.__lyflow.snapshot().doc.edges;`);
   const inserted =
@@ -996,8 +1047,7 @@ async function suiteInsertOnEdge(cdp, report) {
     JSON.stringify(edges),
   );
   // 拖动与插入一条撤销：以前先记「移动节点」再记一条插入，Ctrl+Z 一次节点还插在线上
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回拖到线上");
   const back = await cdp.eval(`
     const d = window.__lyflow.snapshot().doc;
     return { edges: d.edges.map((e) => e.from.node + '>' + e.to.node), at: d.nodes.find((n) => n.id === ${lit(ids.free)}).ui.position,
@@ -1020,12 +1070,12 @@ export async function checkOperatorSearch(cdp, report) {
   }
   for (const query of ["体素 降采样", "voxl", "grid 降采样"]) {
     await setQuery('.palette__search input', query);
-    await sleep(120);
+    await nextFrames(cdp);
     const paletteFirst = await cdp.eval(`return document.querySelector('.palette .op-row')?.dataset.opId;`);
     await cdp.eval(`window.__lyflow.stores.ui.getState().openSearch({ screen: { x: 500, y: 180 }, flow: { x: 0, y: 0 } });`);
-    await sleep(120);
+    await settle(cdp, `!!document.querySelector('.search-popup__input')`, "画布搜索弹层打开");
     await setQuery('.search-popup__input', query);
-    await sleep(120);
+    await nextFrames(cdp);
     const popupFirst = await cdp.eval(`return document.querySelector('.search-popup__row')?.dataset.opId;`);
     report.eq(`算子库与画布搜索「${query}」返回一致的专业算子`, { paletteFirst, popupFirst },
       { paletteFirst: 'filter.voxel_grid', popupFirst: 'filter.voxel_grid' });
@@ -1039,7 +1089,7 @@ export async function checkOperatorSearch(cdp, report) {
     await pressEscape(cdp);
   }
   await setQuery('.palette__search input', 'voxel');
-  await sleep(120);
+  await nextFrames(cdp);
   report.eq("侧栏搜索的输入法确认不会触发算子详情选择", await cdp.eval(`
     const before = window.__lyflow.stores.ui.getState().inspectedOperator;
     const event = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true });
@@ -1070,7 +1120,7 @@ async function suiteDropToSearch(cdp, report) {
   }
   const pastBeforePick = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await dragMouse(cdp, source, { x: source.x + 320, y: source.y + 160 }, { steps: 14 });
-  await sleep(250);
+  await settle(cdp, `!!document.querySelector('.search-popup')`, "松手在空白处弹出搜索面板");
   report.ok(
     "松手在空白处弹出了搜索面板",
     await cdp.eval(`return !!document.querySelector('.search-popup');`),
@@ -1089,13 +1139,13 @@ async function suiteDropToSearch(cdp, report) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   `);
-  await sleep(200);
+  await nextFrames(cdp);
   await cdp.eval(`
     const row = document.querySelector('.search-popup__row');
     if (row) row.click();
     return true;
   `);
-  await sleep(250);
+  await nextFrames(cdp);
 
   const doc = await cdp.eval(`return window.__lyflow.snapshot().doc;`);
   report.eq("选中算子后落了一个新节点", doc.nodes.length, 2);
@@ -1105,8 +1155,7 @@ async function suiteDropToSearch(cdp, report) {
     JSON.stringify(doc.edges),
   );
   // 加节点与接线一条撤销：以前两条，Ctrl+Z 一次线没了、节点还在
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉新节点与连线");
   report.eq("Ctrl+Z 一次：新节点与那条线一起撤掉，撤销栈回到加之前",
     await cdp.eval(`const d = window.__lyflow.snapshot().doc; return { nodes: d.nodes.length, edges: d.edges.length, past: window.__lyflow.stores.graph.getState().past.length };`),
     { nodes: 1, edges: 0, past: pastBeforePick });
@@ -1114,14 +1163,14 @@ async function suiteDropToSearch(cdp, report) {
   // 再打开搜索面板（空查询）：刚用过的那个排在第一，标着「最近」；面板顶上也多了一组
   const added = doc.nodes.find((n) => n.id !== ids.gen)?.op;
   await cdp.eval(`window.__lyflow.stores.ui.getState().openSearch({ screen: { x: 300, y: 200 }, flow: { x: 0, y: 0 } }); return true;`);
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('.search-popup__row')`, "空查询的搜索面板打开");
   const first = await cdp.eval(`
     const row = document.querySelector('.search-popup__row');
     return row ? { op: row.dataset.opId, tag: row.querySelector('.search-popup__why')?.textContent ?? null } : null;
   `);
   report.eq("空查询时刚用过的算子排第一、标着「最近」", first, { op: added, tag: "最近" });
   await pressEscape(cdp);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('.search-popup')`, "Esc 收起搜索面板");
   // 拖线松在节点的身子上（没对准端口）：接上它唯一能接的那个输入，不弹搜索面板；能接的不止一个（合并点云的 a、b）
   // 时提示对准端口、什么也不接。以前两种都当成松在空白处，弹「添加算子」
   const extra = await cdp.eval(`
@@ -1135,25 +1184,26 @@ async function suiteDropToSearch(cdp, report) {
     [extra.voxel]: { x: Math.round(dropBox.w * 0.5), y: 40 },
     [extra.merge]: { x: Math.round(dropBox.w * 0.5), y: Math.round(dropBox.h * 0.45) },
   });
-  await sleep(250);
+  await settle(cdp, shown([ids.gen, extra.voxel, extra.merge]), "体素与合并点云画出来了");
+  await nextFrames(cdp);
   const bodyOf = (id) => cdp.eval(`
     const r = document.querySelector('[data-testid="node-${id}"]').getBoundingClientRect();
     return { x: Math.round(r.left + r.width * 0.6), y: Math.round(r.top + r.height * 0.6) };
   `);
   const genPort = () => centerOf(cdp, `[data-testid="port-${ids.gen}-cloud"] .react-flow__handle`);
   const wired = () => cdp.eval(`return window.__lyflow.snapshot().doc.edges.map((e) => e.from.node + '>' + e.to.node + '.' + e.to.port);`);
-  await dragMouse(cdp, await genPort(), await bodyOf(extra.voxel), { steps: 14 });
-  await sleep(250);
+  await edited(cdp, async () => dragMouse(cdp, await genPort(), await bodyOf(extra.voxel), { steps: 14 }), "拖线松在体素身子上");
   report.eq("拖线松在体素节点的身子上：接上它唯一的输入，不弹搜索面板",
     { edges: await wired(), search: await cdp.eval(`return !!document.querySelector('.search-popup');`) },
     { edges: [`${ids.gen}>${extra.voxel}.cloud`], search: false });
   await dragMouse(cdp, await genPort(), await bodyOf(extra.merge), { steps: 14 });
-  await sleep(250);
+  await settle(cdp, `/端口能接/.test(window.__lyflow.stores.ui.getState().toast?.text ?? '')`, "松在合并点云身上弹出提示");
   report.eq("松在合并点云的身子上（a、b 都能接）：什么也不接，提示对准端口",
     { edges: await wired(), search: await cdp.eval(`return !!document.querySelector('.search-popup');`),
       toast: await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`) },
     { edges: [`${ids.gen}>${extra.voxel}.cloud`], search: false, toast: `${mergeLabel} 上有 2 个端口能接，拖到要接的那个端口上` });
   // 长一点的提示停得够读完（按字数算，警告至少 4 秒）。以前一律 2.6 秒，这一句没读完就收了
+  // 反向断言：固定等过 3 秒多，看提示还在
   await sleep(3200);
   report.eq("这条提示 3 秒多之后还在（以前 2.6 秒就收了）",
     await cdp.eval(`return document.querySelector('[data-testid="toast"]')?.textContent ?? null;`),
@@ -1162,7 +1212,7 @@ async function suiteDropToSearch(cdp, report) {
   // 松在一个已接着线的输入上（合并的 a 已经接着 gen）：给它换来源 —— 顶掉 gen→a、接上体素→a，一条撤销；拖到它附近时
   // 端口亮成「替换」。以前当成松在节点身上、在整个节点里另找能接的：体素悄悄接进了隔壁的 b，没有任何提示
   await cdp.eval(`window.__lyflow.stores.graph.getState().connect({ node: ${lit(ids.gen)}, port: 'cloud' }, { node: ${lit(extra.merge)}, port: 'a' }); return true;`);
-  await sleep(200);
+  await nextFrames(cdp);
   const voxOut = await centerOf(cdp, `[data-testid="port-${extra.voxel}-cloud"].node-port--output .react-flow__handle`);
   const mergeA = await centerOf(cdp, `[data-testid="port-${extra.merge}-a"] .react-flow__handle`);
   mustOk(voxOut != null && mergeA != null, "找得到体素的输出端口与合并的 a", { voxOut, mergeA });
@@ -1174,18 +1224,18 @@ async function suiteDropToSearch(cdp, report) {
     for (let i = 1; i <= 12; i += 1) {
       const t = i / 12;
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(voxOut.x + (mergeA.x - voxOut.x) * t), y: Math.round(voxOut.y + (mergeA.y - voxOut.y) * t), ...held });
+      // 拖动的节奏：每一步之间留一点间隔，与 dragMouse 一样
       await sleep(15);
     }
   }
   const verdictMid = await cdp.eval(`return {
     a: document.querySelector('[data-testid="port-${extra.merge}-a"]')?.dataset.portVerdict ?? null,
     b: document.querySelector('[data-testid="port-${extra.merge}-b"]')?.dataset.portVerdict ?? null };`);
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: mergeA.x, y: mergeA.y, button: "left", buttons: 0, clickCount: 1 });
-  await sleep(250);
+  await edited(cdp, () => cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: mergeA.x, y: mergeA.y, button: "left", buttons: 0, clickCount: 1 }),
+    "松在合并的 a 上换来源");
   const replaced = { edges: (await wired()).filter((e) => e.includes(extra.merge)),
     past: await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`) };
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回换来源");
   report.eq("松在已接着线的合并.a 上：拖到附近时 a 亮成「替换」；松手换成体素→a、b 不碰、一条撤销；Ctrl+Z 一次回到 gen→a",
     { verdictMid, edges: replaced.edges, steps: replaced.past - pastBeforeReplace, undone: (await wired()).filter((e) => e.includes(extra.merge)) },
     { verdictMid: { a: "replace", b: "compatible" }, edges: [`${extra.voxel}>${extra.merge}.a`], steps: 1, undone: [`${ids.gen}>${extra.merge}.a`] });
@@ -1203,12 +1253,13 @@ async function suiteDropToSearch(cdp, report) {
   `);
   const ransacLabel = await cdp.eval(`return window.__lyflow.stores.manifest.getState().operatorsById.get('segment.ransac_plane').label;`);
   await placeAtScreen(cdp, { [ransac]: { x: 40, y: Math.round(dropBox.h * 0.6) } });
-  await sleep(250);
+  await settle(cdp, shown([ransac]), "RANSAC 平面画出来了");
+  await nextFrames(cdp);
   const inliers = await centerOf(cdp, `[data-testid="port-${ransac}-inliers"] .react-flow__handle`);
   mustOk(inliers != null, "找得到 RANSAC 平面的 inliers 端口", inliers);
   const pastBeforeTyped = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await dragMouse(cdp, inliers, { x: inliers.x + 260, y: inliers.y + 40 }, { steps: 14 });
-  await sleep(250);
+  await settle(cdp, SEARCH_READY, "从 inliers 拖到空白处弹出搜索面板");
   const listed = await cdp.eval(`
     const rows = [...document.querySelectorAll('.search-popup__row')];
     const extract = rows.find((r) => r.dataset.opId === 'segment.extract_indices');
@@ -1218,10 +1269,8 @@ async function suiteDropToSearch(cdp, report) {
              sep: document.querySelector('[data-testid="search-incompatible-sep"]')?.textContent ?? null,
              placeholder: document.querySelector('.search-popup__input')?.placeholder ?? null };
   `);
-  await cdp.send("Input.insertText", { text: "提取" });
-  await sleep(200);
-  await pressKey(cdp, "Enter", 13);
-  await sleep(250);
+  await typeQuery(cdp, "提取");
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车接上提取");
   const typedWire = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     const t = window.__lyflow.stores.ui.getState().toast;
@@ -1254,8 +1303,7 @@ async function suiteLayout(cdp, report) {
   // 拖一下：落点必须吸到 8 的倍数上
   const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
   mustOk(Boolean(head), "拿到了要拖的节点", JSON.stringify(head));
-  await dragMouse(cdp, head, { x: head.x + 61, y: head.y + 37 }, { steps: 14 });
-  await sleep(250);
+  await edited(cdp, () => dragMouse(cdp, head, { x: head.x + 61, y: head.y + 37 }, { steps: 14 }), "拖动体素");
   const pos = await cdp.eval(`
     return window.__lyflow.snapshot().doc.nodes.find(n => n.id === ${lit(ids.voxel)}).ui.position;
   `);
@@ -1267,8 +1315,7 @@ async function suiteLayout(cdp, report) {
 
   // Ctrl+L 整理整图（Ctrl+G 是「合成子图」）
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
-  await pressCtrl(cdp, "L");
-  await sleep(400);
+  await edited(cdp, () => pressCtrl(cdp, "L"), "Ctrl+L 整理整图");
   const laid = await cdp.eval(`
     const doc = window.__lyflow.snapshot().doc;
     return {
@@ -1299,34 +1346,34 @@ async function suiteEditing(cdp, report) {
   report.ok("真点空画布的添加按钮打开算子搜索", await cdp.eval(`return !!document.querySelector('.search-popup__input');`));
   await pressEscape(cdp);
   const ids = await buildGraph(cdp, CHAIN_NODES, CHAIN_EDGES);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="canvas-empty-hint"]')`, "有了节点空画布提示消失");
   report.eq("有了节点提示就消失", await hint(), null);
   await select(cdp, ids.voxel);
-  await sleep(200);
+  await nextFrames(cdp);
 
   // 折叠
   await pressCtrl(cdp, "E");
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="node-collapsed-${ids.voxel}"]')`, "Ctrl+E 折叠节点");
   report.ok(
     "Ctrl+E 折叠了节点",
     await cdp.eval(`return !!document.querySelector('[data-testid="node-collapsed-${ids.voxel}"]');`),
   );
   await pressCtrl(cdp, "E");
-  await sleep(200);
+  await settle(cdp, `!document.querySelector('[data-testid="node-collapsed-${ids.voxel}"]')`, "再按 Ctrl+E 展开节点");
   report.ok(
     "再按一次展开",
     !(await cdp.eval(`return !!document.querySelector('[data-testid="node-collapsed-${ids.voxel}"]');`)),
   );
 
   // 双击标题重命名
-  const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
+  const head = await steadyCenter(cdp, `[data-testid="node-${ids.voxel}"] .node__head`, "展开后的体素标题停稳、点得着");
   if (head) {
     for (const type of ["mousePressed", "mouseReleased"]) {
       await cdp.send("Input.dispatchMouseEvent", {
         type, x: head.x, y: head.y, button: "left", clickCount: 2, buttons: 1,
       });
     }
-    await sleep(250);
+    await settle(cdp, `!!document.querySelector('[data-testid="node-rename-${ids.voxel}"]')`, "双击标题打开改名框");
     const renamed = await cdp.eval(`
       const input = document.querySelector('[data-testid="node-rename-${ids.voxel}"]');
       if (!input) return null;
@@ -1343,13 +1390,13 @@ async function suiteEditing(cdp, report) {
   // F2 也能改名（选中一个节点时，与双击标题同一个改名框）。改名框里什么都不改就回车：不记撤销、标题不变 ——
   // 以前双击标题再点走，节点就被写上一个等于算子名的自定义标题，图标成改过、多一条「重命名节点」
   await select(cdp, ids.gen);
-  await sleep(150);
+  await nextFrames(cdp);
   const pastBeforeF2 = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await pressKey(cdp, "F2", 113);
-  await sleep(200);
+  await settle(cdp, `document.activeElement?.getAttribute('data-testid') === 'node-rename-${ids.gen}'`, "F2 打开改名框并拿到焦点");
   const renameFocus = await cdp.eval(`return document.activeElement?.getAttribute('data-testid') ?? null;`);
   await pressKey(cdp, "Enter", 13);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="node-rename-${ids.gen}"]')`, "回车收起改名框");
   const afterF2 = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { past: g.past.length, title: g.doc.nodes.find((n) => n.id === ${lit(ids.gen)}).ui?.title ?? null,
@@ -1361,7 +1408,7 @@ async function suiteEditing(cdp, report) {
 
   // 参数右键菜单
   await select(cdp, ids.voxel);
-  await sleep(200);
+  await settle(cdp, `${inspecting(ids.voxel)} && !!document.querySelector('[data-testid="param-leafSize"]')`, "检查器换成体素");
   const menu = await cdp.eval(`
     const row = document.querySelector('[data-testid="param-leafSize"]');
     if (!row) return 'no-row';
@@ -1399,12 +1446,12 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []);
     return true;
   `);
-  await sleep(250);
+  await settle(cdp, `${inspecting(ids.gen)} && document.querySelector('[data-testid="param-drag-pointCount"]')?.value === '30000'`,
+    "检查器换成 gen、点数是 30000");
   const dragTarget = await centerOf(cdp, '[data-testid="param-drag-pointCount"]');
   if (dragTarget) {
     const undoBefore = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-    await dragMouse(cdp, dragTarget, { x: dragTarget.x + 80, y: dragTarget.y }, { steps: 16 });
-    await sleep(200);
+    await edited(cdp, () => dragMouse(cdp, dragTarget, { x: dragTarget.x + 80, y: dragTarget.y }, { steps: 16 }), "拖动数字框改值");
     const after = await cdp.eval(`
       const g = window.__lyflow.stores.graph.getState();
       return {
@@ -1415,8 +1462,7 @@ async function suiteEditing(cdp, report) {
     report.ok("水平拖动改了数值", after.value !== 30000, `pointCount=${after.value}`);
     report.eq("整段拖动只记一条撤销", after.past - undoBefore, 1);
     // 拖完紧接着按 Ctrl+Z：撤得掉，框里也回到原值。以前拖完焦点留在框里，Ctrl+Z 落进输入框、什么也没撤
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "拖完按 Ctrl+Z");
     const undoneDrag = await cdp.eval(`
       const g = window.__lyflow.stores.graph.getState();
       const el = document.querySelector('[data-testid="param-drag-pointCount"]');
@@ -1447,7 +1493,7 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}, id], []);
     return id;
   `);
-  await sleep(250);
+  await settle(cdp, `!!document.querySelector('[data-testid="inspector-multi"] [data-testid="multi-param-pointCount"]')`, "检查器换成多选表单");
   report.ok("选中两个同算子节点：检查器换成一起改的表单，点数那一行标着「不同」",
     await cdp.eval(`return !!document.querySelector('[data-testid="inspector-multi"] [data-testid="multi-param-pointCount"][data-mixed="1"]');`));
 
@@ -1459,15 +1505,14 @@ async function suiteEditing(cdp, report) {
   `);
   const n0 = await counts();
   await clickAt(cdp, await centerOf(cdp, '[data-testid="multi-param-pointCount"] [data-testid="param-drag-pointCount"]'));
-  await sleep(100);
+  await settle(cdp, `document.activeElement?.matches('[data-testid="multi-param-pointCount"] [data-testid="param-drag-pointCount"]') === true`,
+    "多选表单的点数框拿到焦点");
   await pressCtrl(cdp, "a");
   await cdp.send("Input.insertText", { text: "＊２０００" });
-  await pressKey(cdp, "Enter", 13);
-  await sleep(250);
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车提交「＊２０００」");
   const n1 = await counts();
   const toastText = await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`);
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回乘法");
   const n2 = await counts();
   const capped = (n) => Math.min(n * 2000, 20000000);
   report.ok("多选里打全角「＊２０００」回车：各乘各的、超上限的夹住并提示，一条撤销；Ctrl+Z 两个都回去",
@@ -1477,8 +1522,7 @@ async function suiteEditing(cdp, report) {
   const multiDrag = await centerOf(cdp, '[data-testid="multi-param-pointCount"] [data-testid="param-drag-pointCount"]');
   if (multiDrag) {
     const undoBefore = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-    await dragMouse(cdp, multiDrag, { x: multiDrag.x + 60, y: multiDrag.y }, { steps: 12 });
-    await sleep(200);
+    await edited(cdp, () => dragMouse(cdp, multiDrag, { x: multiDrag.x + 60, y: multiDrag.y }, { steps: 12 }), "多选里拖动数字框");
     const both = await cdp.eval(`
       const g = window.__lyflow.stores.graph.getState();
       const of = (id) => g.doc.nodes.find((n) => n.id === id).params.pointCount;
@@ -1492,8 +1536,9 @@ async function suiteEditing(cdp, report) {
 
   // F：把视图对准选中的节点 —— 选中的那个落到画布中间附近
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(twin)}], []); return true;`);
-  await sleep(100);
+  await nextFrames(cdp);
   await pressKey(cdp, "f", 70);
+  // 视口动画：F 隔一拍才开始取景动画，没有可等的「播完」信号
   await sleep(600);
   const framed = await cdp.eval(`
     const pane = document.querySelector('.react-flow__pane').getBoundingClientRect();
@@ -1507,20 +1552,18 @@ async function suiteEditing(cdp, report) {
   // 挪节点都进撤销栈：选中节点按方向键（React Flow 的键盘挪动）每按一下一条；拖框选出来的那个选区整段一条。
   // 以前这两种挪动都直接写进 doc、撤销栈里没有 —— Ctrl+Z 撤掉的是上一步
   await pressCtrl(cdp, "f", ["shift"]);  // 先看全图：gen 与 voxel 都在屏幕上
+  // 视口动画：看全图的取景动画，没有可等的「播完」信号
   await sleep(500);
   const posOf = (id) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(id)}).ui.position;`);
   const pastLen = () => cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`));
   const k0 = { pos: await posOf(ids.gen), past: await pastLen() };
   for (let i = 0; i < 2; i += 1) {
-    await pressKey(cdp, "ArrowRight", 39);
-    await sleep(80);
+    await edited(cdp, () => pressKey(cdp, "ArrowRight", 39), `第 ${i + 1} 下 →`);
   }
-  await sleep(150);
   const k1 = { pos: await posOf(ids.gen), past: await pastLen() };
   report.ok("选中节点按两下 →：挪了，撤销栈多两条", k1.pos.x > k0.pos.x && k1.past - k0.past === 2, JSON.stringify({ k0, k1 }));
-  await pressCtrl(cdp, "z");
-  await sleep(150);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉最后那一下");
   const k2 = await posOf(ids.gen);
   report.ok("Ctrl+Z 只撤掉最后那一下", k2.x < k1.pos.x && k2.x > k0.pos.x, JSON.stringify({ k0: k0.pos, k1: k1.pos, k2 }));
 
@@ -1538,18 +1581,17 @@ async function suiteEditing(cdp, report) {
     return n.ui?.title ?? window.__lyflow.stores.manifest.getState().operatorsById.get(n.op).label;
   `);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="history-toggle"]'));
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="history-menu"] [data-testid="history-row"]')`, "撤销历史菜单展开");
   const h0 = await histState();
   const current = h0.rows.find((r) => r.kind === "current");
   const redoRow = h0.rows.find((r) => r.kind === "future");
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="history-row"][data-steps="-2"]'));
-  await sleep(200);
+  await edited(cdp, async () => clickAt(cdp, await centerOf(cdp, '[data-testid="history-row"][data-steps="-2"]')), "点历史一行撤 2 步");
   const h1 = await histState();
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="history-row"][data-steps="2"]'));
-  await sleep(200);
+  await edited(cdp, async () => clickAt(cdp, await centerOf(cdp, '[data-testid="history-row"][data-steps="2"]')), "点历史一行重做 2 步");
   const h2 = await histState();
   await pressEscape(cdp);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="history-menu"]') && document.activeElement?.getAttribute('data-testid') === 'history-toggle'`,
+    "Esc 收起撤销历史、焦点回到 ▾");
   const h3 = await histState();
   report.ok("撤销历史：▾ 列出每一步（现在这步写着「移动 gen」、能重做的那步也在），点一行一次撤 2 步、再点回来一次重做 2 步，Esc 收起回到 ▾",
     h0.open && current?.text === `移动 ${genName}` && redoRow?.text === `移动 ${genName}` &&
@@ -1580,7 +1622,7 @@ async function suiteEditing(cdp, report) {
   // 以前框选只选上先碰到的那一个、选区也不出来：onSelectionChange 与 onNodesChange/onEdgesChange
   // 来回改连线的选中，控制台报 Maximum update depth exceeded（那条红字由 run.mjs 收尾的「控制台无报错」兜住）
   await dragSelection(cdp, box.from, box.to);
-  await sleep(200);
+  await settle(cdp, `${SELECTED}.has(${lit(ids.gen)}) && ${SELECTED}.has(${lit(ids.voxel)})`, "框选选上 gen 与 voxel");
   const boxed = await cdp.eval(`return [...window.__lyflow.stores.ui.getState().selectedNodes];`);
   report.ok("框选：gen 与 voxel 都选上了", boxed.includes(ids.gen) && boxed.includes(ids.voxel), JSON.stringify(boxed));
   // 框选之后选中的节点照样点得着：以前 React Flow 的选区框盖在它们上面，端口拖不出线、运行按钮点不着、右键双击都没反应
@@ -1594,20 +1636,17 @@ async function suiteEditing(cdp, report) {
   report.eq("框选之后选中节点的标题、输出端口照样点得着（不被选区框盖住）", reach, { head: "node", port: "node" });
   const genHeadSel = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`);
   const b0 = { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel), past: await pastLen() };
-  await dragMouse(cdp, genHeadSel, { x: genHeadSel.x + 48, y: genHeadSel.y + 32 }, { steps: 12 });
-  await sleep(200);
+  await edited(cdp, () => dragMouse(cdp, genHeadSel, { x: genHeadSel.x + 48, y: genHeadSel.y + 32 }, { steps: 12 }), "拖选中的节点");
   const b1 = { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel), past: await pastLen() };
   report.ok("拖其中一个选中的节点：两个一起挪了，整段只记一条撤销",
     b1.gen.x !== b0.gen.x && b1.voxel.x !== b0.voxel.x && b1.past - b0.past === 1, JSON.stringify({ b0, b1 }));
-  await pressCtrl(cdp, "z");
-  await sleep(150);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回拖动");
   report.eq("Ctrl+Z 一次两个都回去", { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel) }, { gen: b0.gen, voxel: b0.voxel });
 
   // 多选批量删除，真按 Delete（删除只走键表；框选把相连的边也选上了，以前断边、删节点记成两条）
   const docCount = () => cdp.eval(`const d = window.__lyflow.stores.graph.getState().doc; return { nodes: d.nodes.length, edges: d.edges.length };`);
   const beforeDel = { ...(await docCount()), past: await pastLen() };
-  await pressKey(cdp, "Delete", 46);
-  await sleep(200);
+  await edited(cdp, () => pressKey(cdp, "Delete", 46), "Delete 删掉框选的节点");
   const del = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { gone: [${lit(ids.gen)}, ${lit(ids.voxel)}].every((id) => !g.doc.nodes.some((n) => n.id === id)),
@@ -1615,8 +1654,7 @@ async function suiteEditing(cdp, report) {
   `);
   report.ok("Delete：框选的节点连同相连的边一起删掉，只记一条撤销，选中清空",
     del.gone && del.edges < beforeDel.edges && del.past - beforeDel.past === 1 && del.selected === 0, JSON.stringify({ beforeDel, del }));
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回删除");
   report.eq("Ctrl+Z 一次都回来", await docCount(), { nodes: beforeDel.nodes, edges: beforeDel.edges });
 
   // Ctrl 框选替换选中，Ctrl+Shift 框选追加；追加后拖节点，原来的选中也一起移动。
@@ -1626,23 +1664,21 @@ async function suiteEditing(cdp, report) {
   const genHead0 = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`);
   await clickAt(cdp, genHead0);
   await dragSelection(cdp, voxelBox.from, voxelBox.to);
-  await sleep(200);
+  await settle(cdp, `${SELECTED}.has(${lit(ids.voxel)}) && !${SELECTED}.has(${lit(ids.gen)})`, "Ctrl 框选换成只选 voxel");
   const replaced = await selectedNow();
   await clickAt(cdp, genHead0);
   await dragSelection(cdp, voxelBox.from, voxelBox.to, { append: true });
-  await sleep(200);
+  await settle(cdp, `${SELECTED}.has(${lit(ids.voxel)}) && ${SELECTED}.has(${lit(ids.gen)})`, "Ctrl+Shift 框选追加上 voxel");
   const added = await selectedNow();
   const voxelHead = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
   const m0 = { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel) };
-  await dragMouse(cdp, voxelHead, { x: voxelHead.x + 40, y: voxelHead.y + 24 }, { steps: 12 });
-  await sleep(200);
+  await edited(cdp, () => dragMouse(cdp, voxelHead, { x: voxelHead.x + 40, y: voxelHead.y + 24 }, { steps: 12 }), "拖追加选中的 voxel");
   const m1 = { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel) };
   report.ok("Ctrl+左键框选替换选中；Ctrl+Shift+左键框选追加，拖新框的那个、原来选的跟着走",
     !replaced.includes(ids.gen) && replaced.includes(ids.voxel) && added.includes(ids.gen) && added.includes(ids.voxel) &&
       m1.gen.x !== m0.gen.x && m1.voxel.x !== m0.voxel.x,
     JSON.stringify({ replaced, added, m0, m1 }));
-  await pressCtrl(cdp, "z");
-  await sleep(150);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回拖动");
 
   // 左键从空白处平移；右键只打开菜单，不移动画布或节点。
   const vpAt = () => cdp.eval(`
@@ -1670,29 +1706,31 @@ async function suiteEditing(cdp, report) {
   const genHead = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`);
   const beforeRight = { viewport: await vpAt(), node: await posOf(ids.gen) };
   await dragMouse(cdp, genHead, { x: genHead.x + 60, y: genHead.y + 40 }, { steps: 8, button: "right" });
+  // 反向断言：等一会儿确认画布与节点都没动
   await sleep(200);
   report.eq("右键在节点上拖：画布与节点位置都不变", { viewport: await vpAt(), node: await posOf(ids.gen) }, beforeRight);
   await pressEscape(cdp);
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), { button: "right" });
-  await sleep(200);
+  await settle(cdp, `!!${NODE_MENU}`, "右键单击节点弹出节点菜单");
   report.ok("右键单击节点照样弹节点菜单", await cdp.eval(`return !!document.querySelector('[data-testid="node-context-menu"]');`));
   // 右键菜单：Esc 收起；在菜单外面（检查器上）按下鼠标也收起。以前 Esc 不管它，只有点画布才收
   await pressEscape(cdp);
-  await sleep(100);
+  await settle(cdp, `!${NODE_MENU}`, "Esc 收起节点菜单");
   const menuAfterEsc = await anyMenu();
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), { button: "right" });
-  await sleep(200);
+  await settle(cdp, `!!${NODE_MENU}`, "右键单击节点弹出节点菜单");
   const inspCorner = await cdp.eval(`const r = document.querySelector('.insp').getBoundingClientRect(); return { x: Math.round(r.left + 6), y: Math.round(r.top + 6) };`);
   await clickAt(cdp, inspCorner);
-  await sleep(150);
+  await settle(cdp, `!${NODE_MENU}`, "在检查器上点一下收起节点菜单");
   report.eq("右键菜单：Esc 收起，在菜单外面（检查器上）点一下也收起", { esc: menuAfterEsc, outside: await anyMenu() }, { esc: false, outside: false });
   // 右键菜单摆进窗口：画布下沿的节点上右键，菜单翻到鼠标上面、整个在窗口里。以前照鼠标位置往下摆，
   // 二十来项的菜单大半截跑到窗口外面点不着。节点放在左下（右下角是小地图，窗口正中下方是提示）
   const flowBox = await cdp.eval(`const r = document.querySelector('.react-flow').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) };`);
   await placeAtScreen(cdp, { [ids.gen]: { x: 80, y: flowBox.h - 70 } });
-  await sleep(200);
+  await nextFrames(cdp);
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), { button: "right" });
-  await sleep(200);
+  await settle(cdp, `!!${NODE_MENU}`, "画布下沿的节点上右键弹出菜单");
+  await nextFrames(cdp);
   const menuBox = await cdp.eval(`
     const m = document.querySelector('[data-testid="node-context-menu"]');
     if (!m) return null;
@@ -1702,7 +1740,7 @@ async function suiteEditing(cdp, report) {
   report.ok("画布下沿的节点上右键：菜单整个在窗口里",
     menuBox != null && menuBox.left >= 0 && menuBox.top >= 0 && menuBox.right <= menuBox.vw && menuBox.bottom <= menuBox.vh, JSON.stringify(menuBox));
   await pressEscape(cdp);
-  await sleep(100);
+  await settle(cdp, `!${NODE_MENU}`, "Esc 收起节点菜单");
 
   // 右键菜单的基本编辑（以前二十来项里偏偏没有删除、复制、改名）；混选时检查器里点一种算子收窄选区；空白处右键也有
   // 菜单（以前毫无反应）
@@ -1710,13 +1748,14 @@ async function suiteEditing(cdp, report) {
     const head = (id) => centerOf(cdp, `[data-testid="node-${id}"] .node__head`);
     const rightClickOn = async (id) => {
       await clickAt(cdp, await head(id), { button: "right" });
-      await sleep(200);
+      await settle(cdp, `!!${NODE_MENU}`, "节点右键菜单弹出来");
     };
-    const pick = async (testId) => {
+    // until 缺省：点过的那一项（连同菜单）收起来了
+    const pick = async (testId, until = `!document.querySelector('[data-testid="${testId}"]')`) => {
       const p = await centerOf(cdp, `[data-testid="${testId}"]`);
       mustOk(p != null, `菜单里有 ${testId}`, p);
       await clickAt(cdp, p);
-      await sleep(200);
+      await settle(cdp, until, `点了 ${testId} 之后`);
     };
     const graphState = () => cdp.eval(`
       const g = window.__lyflow.stores.graph.getState();
@@ -1725,23 +1764,21 @@ async function suiteEditing(cdp, report) {
     `);
     const s0 = await graphState();
     await rightClickOn(ids.voxel);
-    await pick("ctx-disconnect");
+    await edited(cdp, () => pick("ctx-disconnect"), "右键断开全部连线");
     const disc = await graphState();
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回断开");
     await rightClickOn(ids.gen);
-    await pick("ctx-select-same");
+    await pick("ctx-select-same", `!${NODE_MENU} && ${SELECTED}.has(${lit(twin)})`);
     const same = (await graphState()).selected;
     await rightClickOn(ids.gen);
-    await pick("ctx-rename");
+    await pick("ctx-rename", `document.activeElement?.getAttribute('data-testid') === 'node-rename-${ids.gen}'`);
     const renaming = await cdp.eval(`return document.activeElement?.getAttribute('data-testid') ?? null;`);
     await pressEscape(cdp);
-    await sleep(150);
+    await settle(cdp, `!document.querySelector('[data-testid="node-rename-${ids.gen}"]')`, "Esc 收起改名框");
     await rightClickOn(ids.voxel);
-    await pick("ctx-delete");
+    await edited(cdp, () => pick("ctx-delete"), "右键删除");
     const del = await graphState();
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回删除");
     // Shift+D / 右键「复制并保留输入」：副本接着 gen 的输出、自己的输出空着（并排调两组参数）
     const wired = () => cdp.eval(`
       const g = window.__lyflow.stores.graph.getState();
@@ -1753,27 +1790,29 @@ async function suiteEditing(cdp, report) {
                drawn: into.length > 0 && into.every((e) => !!document.querySelector('.react-flow__edge[data-id="' + e.id + '"]')),
                steps: g.past.length - ${s0.past} };
     `);
+    // 副本选中了、进它的线画出来了
+    const copyDrawn = `(() => { const g = window.__lyflow.stores.graph.getState(); const sel = [...${SELECTED}];
+      const into = sel.length === 1 && sel[0] !== ${lit(ids.voxel)} ? g.doc.edges.filter((e) => e.to.node === sel[0]) : [];
+      return into.length > 0 && into.every((e) => !!document.querySelector('.react-flow__edge[data-id="' + e.id + '"]')); })()`;
     await clickAt(cdp, await head(ids.voxel));
-    await sleep(150);
+    await settle(cdp, `${SELECTED}.size === 1 && ${SELECTED}.has(${lit(ids.voxel)})`, "真点选中体素");
     await pressKey(cdp, "D", 68, ["shift"]);
-    await sleep(250);
+    await settle(cdp, copyDrawn, "Shift+D 的副本画出来了");
     const byKey = await wired();
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉副本");
     const undone = (await graphState()).nodes === s0.nodes;
     await rightClickOn(ids.voxel);
-    await pick("ctx-duplicate-wired");
-    await sleep(100);
+    await pick("ctx-duplicate-wired", copyDrawn);
     const byMenu = await wired();
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉副本");
     const wiredWant = { copy: true, into: [`${ids.gen}.cloud>cloud`], out: 0, drawn: true, steps: 1 };
     report.eq("Shift+D 与右键「复制并保留输入」：副本接着 gen 的输出、自己的输出空着、画出了那条线、各一条撤销",
       { byKey, undone, byMenu }, { byKey: wiredWant, undone: true, byMenu: wiredWant });
     // 混选（两个合成点云 + 体素）：检查器里点「2 × 合成点云」→ 只留它们，一起改参数的表单出来
     await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}, ${lit(twin)}, ${lit(ids.voxel)}], []); return true;`);
-    await sleep(200);
-    await pick("multi-pick-gen.synthetic");
+    await settle(cdp, `!!document.querySelector('[data-testid="multi-pick-gen.synthetic"]')`, "混选时检查器列出各种算子");
+    await pick("multi-pick-gen.synthetic", `${SELECTED}.size === 2 && !${SELECTED}.has(${lit(ids.voxel)}) &&
+      !!document.querySelector('[data-testid="inspector-multi"] [data-testid="multi-param-pointCount"]')`);
     const narrowed = { selected: (await graphState()).selected,
       form: await cdp.eval(`return !!document.querySelector('[data-testid="inspector-multi"] [data-testid="multi-param-pointCount"]');`) };
     // 空白处：在画布上找一块空的（不在节点、连线、按钮、小地图上）
@@ -1788,12 +1827,12 @@ async function suiteEditing(cdp, report) {
     `);
     mustOk(blank != null, "画布上找得到一块空白", blank);
     await clickAt(cdp, blank, { button: "right" });
-    await sleep(200);
+    await settle(cdp, `!!document.querySelector('[data-testid="pane-context-menu"]')`, "空白处右键弹出菜单");
     const paneMenu = await cdp.eval(`return !!document.querySelector('[data-testid="pane-context-menu"]');`);
-    await pick("pane-ctx-add");
+    await pick("pane-ctx-add", `!!document.querySelector('.search-popup')`);
     const popupAt = await cdp.eval(`const b = document.querySelector('.search-popup')?.getBoundingClientRect(); return b ? { x: Math.round(b.left), y: Math.round(b.top) } : null;`);
     await pressEscape(cdp);
-    await sleep(150);
+    await settle(cdp, `!document.querySelector('.search-popup')`, "Esc 收起搜索面板");
     report.eq("右键菜单：断开全部连线、选中同一种算子、改名、删除（各一条撤销）；混选时点检查器里的一种收窄；空白处右键 → 添加算子在右键处开搜索",
       { disc: { edges: disc.edges < s0.edges, nodes: disc.nodes === s0.nodes, steps: disc.past - s0.past },
         same, renaming, del: { nodes: s0.nodes - del.nodes, steps: del.past - s0.past },
@@ -1814,7 +1853,7 @@ async function suiteEditing(cdp, report) {
       window.__lyflow.stores.ui.getState().setSelection([${lit(twin)}, ${lit(ids.voxel)}], []);
       return true;
     `);
-    await sleep(150);
+    await nextFrames(cdp);
     const genParams = await paramsOf(ids.gen);
     const twinBefore = await paramsOf(twin);
     const voxelBefore = await paramsOf(ids.voxel);
@@ -1824,19 +1863,17 @@ async function suiteEditing(cdp, report) {
     const keptSel = (await graphState()).selected;
     const p0 = (await graphState()).past;
     await rightClickOn(twin);
-    await pick("ctx-paste-params");
+    await edited(cdp, () => pick("ctx-paste-params"), "右键粘贴参数");
     const pasted = { twin: await paramsOf(twin), voxel: await paramsOf(ids.voxel), steps: (await graphState()).past - p0 };
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回粘贴参数");
     const pasteUndone = await paramsOf(twin);
     await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
-    await sleep(100);
+    await nextFrames(cdp);
     const p1 = (await graphState()).past;
     await rightClickOn(twin);
-    await pick("ctx-reset-params");
+    await edited(cdp, () => pick("ctx-reset-params"), "右键全部恢复默认");
     const reset = { twin: await paramsOf(twin), steps: (await graphState()).past - p1 };
-    await pressCtrl(cdp, "z");
-    await sleep(200);
+    await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤回恢复默认");
     report.eq("右键复制参数（选区不变）→ 在选中的两个上粘贴：同一种算子照着改、体素不动、一条撤销；全部恢复默认：一条撤销",
       { keptSel, pasted, undone: pasteUndone, reset },
       { keptSel: [twin, ids.voxel].sort(), pasted: { twin: genParams, voxel: voxelBefore, steps: 1 }, undone: twinBefore,
@@ -1851,9 +1888,10 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}, ${lit(twin)}], []);
     return true;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
+  const clipHasNodes = `(() => { try { return JSON.parse(window.__lyClip).kind === 'lyflow.nodes'; } catch { return false; } })()`;
   await pressCtrl(cdp, "c");
-  await sleep(200);
+  await settle(cdp, clipHasNodes, "Ctrl+C 写进剪贴板");
   const copied = await cdp.eval(`
     try { const v = JSON.parse(window.__lyClip); return { kind: v.kind, nodes: v.nodes.length }; } catch { return null; }
   `);
@@ -1862,21 +1900,18 @@ async function suiteEditing(cdp, report) {
   const before = await countNodes();
   // 清掉应用内的那一份：粘进来的只能是系统剪贴板里的
   await cdp.eval(`window.__lyflow.stores.ui.setState({ clipboard: null }); return true;`);
-  await pressCtrl(cdp, "v");
-  await sleep(300);
+  await edited(cdp, () => pressCtrl(cdp, "v"), "Ctrl+V 粘回两个节点");
   report.eq("Ctrl+V 从系统剪贴板粘回两个节点（应用内的那份已经清掉）", (await countNodes()) - before, 2);
   // 文本编辑器里复制来的整张图也认
   await cdp.eval(`
     window.__lyClip = JSON.stringify({ schemaVersion: 1, id: 'clip', nodes: [{ id: 'p', op: 'gen.synthetic', ui: { position: { x: 0, y: 0 } } }], edges: [] });
     return true;
   `);
-  await pressCtrl(cdp, "v");
-  await sleep(300);
+  await edited(cdp, () => pressCtrl(cdp, "v"), "Ctrl+V 粘进整张图的 JSON");
   report.eq("整张图的 JSON 也粘得进来", (await countNodes()) - before, 3);
   // 粘进来的那个是选中的；撤销掉这次粘贴，它没了，选中里也不该还挂着它的 id
   const pastedSel = await cdp.eval(`return [...window.__lyflow.stores.ui.getState().selectedNodes];`);
-  await pressCtrl(cdp, "z");
-  await sleep(200);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉粘贴");
   const afterUndo = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     const stale = [...window.__lyflow.stores.ui.getState().selectedNodes].filter((id) => !g.doc.nodes.some((n) => n.id === id));
@@ -1893,25 +1928,26 @@ async function suiteEditing(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, clipHasNodes, "Ctrl+C 写进剪贴板");
   await cdp.eval(`window.__lyClip = 'D:/scans/frame_0001.pcd'; return true;`);
   const beforeText = await countNodes();
   await pressCtrl(cdp, "v");
-  await sleep(250);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().toast?.text === '剪贴板里不是节点'`, "Ctrl+V 提示剪贴板里不是节点");
   report.eq("复制节点之后又复制了一段字：Ctrl+V 不粘旧节点，提示剪贴板里不是节点",
     { added: (await countNodes()) - beforeText, toast: await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`) },
     { added: 0, toast: "剪贴板里不是节点" });
   // 鼠标停在检查器上按 Ctrl+V：节点落在画布里（画布中间），不落到检查器底下。以前照鼠标的位置算，粘出来看不见
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, clipHasNodes, "Ctrl+C 写进剪贴板");
   const inspAt = await cdp.eval(`
     const r = document.querySelector('.insp')?.getBoundingClientRect();
     return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 40) } : null;
   `);
   mustOk(inspAt != null, "检查器在屏幕上", inspAt);
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: inspAt.x, y: inspAt.y, buttons: 0 });
-  await pressCtrl(cdp, "v");
-  await sleep(250);
+  await edited(cdp, () => pressCtrl(cdp, "v"), "鼠标在检查器上按 Ctrl+V");
+  await settle(cdp, `(() => { const el = document.querySelector('[data-testid="node-' + [...${SELECTED}][0] + '"]');
+    return !!el && getComputedStyle(el).visibility === 'visible'; })()`, "粘出来的节点画出来了");
   const landed = await cdp.eval(`
     const pane = document.querySelector('.react-flow').getBoundingClientRect();
     const id = [...window.__lyflow.stores.ui.getState().selectedNodes][0];
@@ -1925,13 +1961,13 @@ async function suiteEditing(cdp, report) {
   // Ctrl+Z 照样撤销。以前 Tab / Space 一律开搜索（键盘按不了工具栏的按钮），勾选框、滑块又当成输入框，快捷键全被拦
   await cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
   await pressKey(cdp, "Tab", 9);
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('.search-popup')`, "空白处 Tab 打开搜索");
   report.ok("空白处按 Tab：开算子搜索", await cdp.eval(`return !!document.querySelector('.search-popup');`));
   await pressEscape(cdp);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('.search-popup')`, "Esc 收起搜索");
   await cdp.eval(`document.querySelector('[data-testid="library-toggle"]').focus(); return true;`);
   await pressKey(cdp, " ", 32);
-  await sleep(250);
+  await settle(cdp, `!!document.querySelector('[data-testid="library-menu"]')`, "Space 按下工具栏按钮");
   report.eq("焦点在工具栏按钮上按 Space：按下它，不开算子搜索",
     await cdp.eval(`return { menu: !!document.querySelector('[data-testid="library-menu"]'), search: !!document.querySelector('.search-popup') };`),
     { menu: true, search: false });
@@ -1940,7 +1976,7 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []);
     return true;
   `);
-  await sleep(250);
+  await settle(cdp, `${inspecting(ids.gen)} && !document.querySelector('[data-testid="library-menu"]')`, "检查器换成 gen、库菜单收起");
   await cdp.eval(`
     for (const el of document.querySelectorAll('[data-testid^="inspector-advanced-"]')) {
       const s = el.matches('summary, button') ? el : el.querySelector('summary, button');
@@ -1948,18 +1984,16 @@ async function suiteEditing(cdp, report) {
     }
     return true;
   `);
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="param-withIntensity"] input[type="checkbox"]')`, "高级组展开、勾选框出来");
   const checkOf = () => cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { value: g.doc.nodes.find((n) => n.id === ${lit(ids.gen)}).params.withIntensity ?? null, past: g.past.length };
   `);
   const c0 = await checkOf();
   await cdp.eval(`document.querySelector('[data-testid="param-withIntensity"] input[type="checkbox"]').focus(); return true;`);
-  await pressKey(cdp, " ", 32);
-  await sleep(150);
+  await edited(cdp, () => pressKey(cdp, " ", 32), "Space 勾掉勾选框");
   const c1 = await checkOf();
-  await pressKey(cdp, "z", 90, ["ctrl"]);
-  await sleep(150);
+  await edited(cdp, () => pressKey(cdp, "z", 90, ["ctrl"]), "焦点在勾选框上按 Ctrl+Z");
   const c2 = await checkOf();
   report.ok("焦点在勾选框上：Space 勾掉它，Ctrl+Z 撤回来",
     c1.value === false && c1.past === c0.past + 1 && c2.value === c0.value && c2.past === c0.past, JSON.stringify({ c0, c1, c2 }));
@@ -1972,7 +2006,7 @@ async function suiteEditing(cdp, report) {
     return true;
   `);
   await pressQuestion(cdp);
-  await sleep(250);
+  await settle(cdp, `!!document.querySelector('[data-testid="shortcut-panel"]')`, "? 打开快捷键面板");
   const sheet = await cdp.eval(`
     const el = document.querySelector('[data-testid="shortcut-panel"]');
     if (!el) return null;
@@ -2070,13 +2104,13 @@ async function suitePanels(cdp, report, ws) {
   await runAndWait(cdp, () => pressF5(cdp));
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().toggleDrawer('diagnostics'); return true;`);
-  await sleep(250);
+  await settle(cdp, `!!document.querySelector('[data-testid="diag-${ids.voxel}"]')`, "诊断抽屉列出那条错误");
   report.ok(
     "诊断抽屉列出了那条错误",
     await cdp.eval(`return !!document.querySelector('[data-testid="diag-${ids.voxel}"]');`),
   );
   await cdp.eval(`document.querySelector('[data-testid="diag-${ids.voxel}"]').click(); return true;`);
-  await sleep(250);
+  await settle(cdp, `JSON.stringify(window.__lyflow.snapshot().selected) === ${lit(JSON.stringify([ids.voxel]))}`, "点诊断选中那个节点");
   report.eq(
     "点诊断定位到了那个节点",
     await cdp.eval(`return window.__lyflow.snapshot().selected;`),
@@ -2096,7 +2130,8 @@ async function suitePanels(cdp, report, ws) {
   };
   await showWorkflows();
   await cdp.eval(`document.querySelector('[data-testid="library-refresh-recent"]').click(); return true;`);
-  await sleep(300);
+  await settle(cdp, `[...document.querySelectorAll('[data-testid="library-recent-document"]')].some((b) => b.title === ${lit(graphPath)})`,
+    "最近文件刷新出刚存的那个", 10_000);
   const recent = await cdp.eval(`return [...document.querySelectorAll('[data-testid="library-recent-document"]')].map(b => b.title);`);
   report.ok("左侧最近文件里有刚存的那个", recent.includes(graphPath), JSON.stringify(recent));
   report.ok("文件入口分工：工具栏没有名称、新建、打开和最近文件重复入口，保留保存按钮",
@@ -2106,19 +2141,20 @@ async function suitePanels(cdp, report, ws) {
   report.ok("保存菜单包含另存为和重命名", await cdp.eval(`const menu=document.querySelector('[data-testid="save-menu"]'); return /另存为/.test(menu.textContent) && /重命名/.test(menu.textContent);`));
   const saveMenuOpen = () => cdp.eval(`return !!document.querySelector('[data-testid="save-menu"]');`);
   await pressEscape(cdp);
-  await sleep(100);
+  await settle(cdp, `!document.querySelector('[data-testid="save-menu"]')`, "Esc 收起保存菜单");
   const afterEsc = await saveMenuOpen();
   await cdp.eval(`document.querySelector('[data-testid="save-menu-toggle"]').click(); return true;`);
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="save-menu"]')`, "保存菜单再展开");
   const paneCorner = await cdp.eval(`const r = document.querySelector('.react-flow__pane').getBoundingClientRect(); return { x: Math.round(r.right - 30), y: Math.round(r.bottom - 30) };`);
   await clickAt(cdp, paneCorner);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="save-menu"]')`, "点画布收起保存菜单");
   report.eq("保存菜单：Esc 收起，点它外面（画布上）也收起", { esc: afterEsc, outside: await saveMenuOpen() }, { esc: false, outside: false });
   await cdp.eval(`document.querySelector('[data-testid="nav-flows"]').click(); return true;`);
 
   // 新建之后空画布上直接列出最近打开的（以前只藏在工具栏 16 px 宽的 ▾ 里）：别处双击照样开算子搜索，点一条打开它
   await cdp.eval(`window.__lyflow.stores.graph.getState().newDoc(); return true;`);
-  await sleep(400);
+  await settle(cdp, `[...document.querySelectorAll('[data-testid="empty-recent-item"]')].some((b) => b.title === ${lit(graphPath)})`,
+    "空画布列出最近打开的", 10_000);
   const emptyRecent = await cdp.eval(`return [...document.querySelectorAll('[data-testid="empty-recent-item"]')].map((b) => b.title);`);
   // 右上角：左下角是缩放按钮、右下角是小地图
   const corner = await cdp.eval(`const r = document.querySelector('.react-flow__pane').getBoundingClientRect(); return { x: Math.round(r.right - 60), y: Math.round(r.top + 60) };`);
@@ -2126,10 +2162,10 @@ async function suitePanels(cdp, report, ws) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: corner.x, y: corner.y, button: "left", buttons: 1, clickCount });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: corner.x, y: corner.y, button: "left", buttons: 0, clickCount });
   }
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('.search-popup')`, "空画布别处双击开搜索");
   const searchOnDbl = await cdp.eval(`return !!document.querySelector('.search-popup');`);
   await pressEscape(cdp);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('.search-popup')`, "Esc 收起搜索");
   const recentItem = await centerOf(cdp, `[data-testid="empty-recent-item"][title="${graphPath.replace(/\\/g, "\\\\")}"]`);
   mustOk(recentItem != null, "空画布的最近打开里有刚存的那个", emptyRecent);
   await clickAt(cdp, recentItem);
@@ -2152,15 +2188,17 @@ async function suitePanels(cdp, report, ws) {
   report.ok("备份比正文新时被认出来", status.exists && status.newer, JSON.stringify(status));
   // 从空画布的最近打开里点它：编辑器里问恢复 / 丢弃 / 取消。真按 Esc = 取消：不打开、备份留着（以前原生的「否」直接删了）；
   // 再点一次选「丢弃备份，打开上次保存的」才删、打开正文
+  const recentSel = `[data-testid="empty-recent-item"][title="${graphPath.replace(/\\/g, "\\\\")}"]`;
   const openRecentAndAsk = async () => {
     await newDoc(cdp);
-    await sleep(200);
-    await clickAt(cdp, await centerOf(cdp, `[data-testid="empty-recent-item"][title="${graphPath.replace(/\\/g, "\\\\")}"]`));
+    await settle(cdp, `!!document.querySelector(${lit(recentSel)})`, "空画布列出最近打开的", 10_000);
+    await clickAt(cdp, await centerOf(cdp, recentSel));
     return cdp.waitFor(`document.querySelector('[data-testid="modal"][data-kind="choice"]')?.textContent ?? null`,
       { timeoutMs: 10_000, what: "恢复备份那一问" });
   };
   const asked = await openRecentAndAsk();
   await pressEscape(cdp);
+  // 反向断言：Esc 之后等一会儿，确认没有打开图、也没删备份
   await sleep(300);
   const backupEsc = await cdp.eval(`return { path: window.__lyflow.stores.graph.getState().filePath,
     modal: !!document.querySelector('[data-testid="modal"]') };`);
@@ -2176,11 +2214,14 @@ async function suitePanels(cdp, report, ws) {
 
   // 打开一张缺坐标的图（脚本生成的那种）：打开就排好；这一下不算一步撤销、不算改动（2026-10-04 拍板）
   const openFromEmpty = async (file) => {
+    const item = `[data-testid="empty-recent-item"][title="${file.replace(/\\/g, "\\\\")}"]`;
     await newDoc(cdp);
-    await sleep(300);
-    await clickAt(cdp, await centerOf(cdp, `[data-testid="empty-recent-item"][title="${file.replace(/\\/g, "\\\\")}"]`));
+    await settle(cdp, `!!document.querySelector(${lit(item)})`, `空画布列出 ${file}`, 10_000);
+    await clickAt(cdp, await centerOf(cdp, item));
     await cdp.waitFor(`window.__lyflow.stores.graph.getState().filePath === ${lit(file)}`, { timeoutMs: 10_000, what: `打开 ${file}` });
-    await sleep(200);
+    await settle(cdp, `(() => { const d = window.__lyflow.stores.graph.getState().doc;
+      return d.nodes.length > 0 && d.nodes.every((n) => Number.isFinite(n.ui?.position?.x)); })()`, `${file} 的节点都有了坐标`);
+    await nextFrames(cdp);
   };
   const bare = path.join(path.dirname(graphPath), "无坐标.lyflow.json");
   const bareDoc = await cdp.eval(`const d = structuredClone(window.__lyflow.stores.graph.getState().doc); for (const n of d.nodes) delete n.ui; return d;`);
@@ -2194,7 +2235,7 @@ async function suitePanels(cdp, report, ws) {
 
   // 参数框里打了字、没失焦就按 Ctrl+S：先提交再存（以前 Ctrl+S 在输入框里不响应，打的字也没进文件）
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`);
-  await sleep(250);
+  await settle(cdp, `${inspecting(ids.gen)} && !!document.querySelector('[data-testid="param-drag-pointCount"]')`, "检查器换成 gen");
   await cdp.eval(`document.querySelector('[data-testid="param-drag-pointCount"]').focus(); return true;`);
   await pressKey(cdp, "a", 65, ["ctrl"]);
   await cdp.send("Input.insertText", { text: "2468" });
@@ -2227,7 +2268,8 @@ async function suitePanels(cdp, report, ws) {
   await pressKey(cdp, "a", 65, ["ctrl"]);
   for (const ch of "门缝检测") await cdp.send("Input.insertText", { text: ch });
   await pressKey(cdp, "Enter", 13);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="modal"]')`, "回车关掉重命名对话框");
+  await nextFrames(cdp);
   const n1 = await nameState();
   report.eq("双击标签后逐字重命名、回车：标题同步，只记一条撤销", { name: n1.name, shown: n1.shown, added: n1.past - n0.past }, { name: "门缝检测", shown: "门缝检测", added: 1 });
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`);
@@ -2236,11 +2278,12 @@ async function suitePanels(cdp, report, ws) {
   await pressKey(cdp, "a", 65, ["ctrl"]);
   await cdp.send("Input.insertText", { text: "别的名字" });
   await pressKey(cdp, "Escape", 27);
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="modal"]')`, "Esc 关掉重命名对话框");
+  await nextFrames(cdp);
   report.eq("标签 F2 重命名时按 Esc：名字与撤销栈都不动", await nameState(), n1);
   // 检查器里的节点标题同一个框（CommitText）：一个字一个字地敲完回车，一条撤销
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`);
-  await sleep(200);
+  await settle(cdp, `${inspecting(ids.gen)} && !!document.querySelector('[data-testid="inspector-title"]')`, "检查器换成 gen");
   const titleState = () => cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { title: g.doc.nodes.find((n) => n.id === ${lit(ids.gen)}).ui?.title ?? null, past: g.past.length };
@@ -2248,8 +2291,7 @@ async function suitePanels(cdp, report, ws) {
   const t0 = await titleState();
   await cdp.eval(`document.querySelector('[data-testid="inspector-title"]').focus(); return true;`);
   for (const ch of "主点云") await cdp.send("Input.insertText", { text: ch });
-  await pressKey(cdp, "Enter", 13);
-  await sleep(150);
+  await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车提交节点标题");
   const t1 = await titleState();
   report.eq("检查器里一个字一个字地敲节点标题、回车：改了名，只记一条撤销", { title: t1.title, added: t1.past - t0.past }, { title: "主点云", added: 1 });
 
@@ -2258,7 +2300,7 @@ async function suitePanels(cdp, report, ws) {
     window.__lyflow.stores.graph.getState().setParam(${lit(ids.gen)}, 'seed', 9);
     return true;
   `);
-  await sleep(200);
+  await settle(cdp, `document.title.includes(' * ')`, "窗口标题标上未保存");
   const title = await cdp.eval(`return document.title;`);
   // 只有文件名（以前 Windows 的反斜杠路径没拆开，标题上是整条路径）
   report.ok("窗口标题是「文件名 * — LyFlow」", /^最近 文件\.lyflow\.json \* — LyFlow$/.test(title), title);
@@ -2311,7 +2353,7 @@ async function suitePanels(cdp, report, ws) {
   const tabButton = async (testId, id) => {
     const selector = `[data-testid="${testId}"][data-id="${id}"]`;
     await cdp.eval(`document.querySelector(${lit(selector)})?.scrollIntoView({ block: 'nearest', inline: 'center' }); return true;`);
-    await sleep(80);
+    await nextFrames(cdp);
     const at = await centerOf(cdp, selector);
     mustOk(at != null, `找到标签按钮 ${testId}`, id);
     await clickAt(cdp, at);
@@ -2341,6 +2383,7 @@ async function suitePanels(cdp, report, ws) {
   for (const clickCount of [1, 2]) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...inactivePoint, button: "left", buttons: 1, clickCount });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...inactivePoint, button: "left", buttons: 0, clickCount });
+    // 真人双击的节奏：两次按下之间隔一小会儿
     if (clickCount === 1) await sleep(80);
   }
   await cdp.waitFor(`!!document.querySelector('[data-testid="modal"][aria-label="重命名工作流"]')`, { what: "双击后台标签先切换再重命名" });
@@ -2356,20 +2399,20 @@ async function suitePanels(cdp, report, ws) {
       JSON.stringify(await tabIds()) === JSON.stringify([...beforeTabs, emptyTab]), JSON.stringify(backgroundClose));
   await selectTab(originalTab);
   report.eq("切回原标签：参数与撤销栈保留", await tabState(), beforeNew);
-  await pressCtrl(cdp, "z");
-  await sleep(150);
+  await edited(cdp, () => pressCtrl(cdp, "z"), "切回原标签后 Ctrl+Z");
   const tabUndo = await tabState();
   report.ok("切换后撤销仍作用于原文档", tabUndo.seed === 9 && tabUndo.past === beforeNew.past - 1, JSON.stringify(tabUndo));
-  await pressCtrl(cdp, "z", ["shift"]);
-  await sleep(150);
+  await edited(cdp, () => pressCtrl(cdp, "z", ["shift"]), "Ctrl+Shift+Z 重做");
   await selectTab(emptyTab);
   await selectTab(originalTab);
   report.eq("重做后再切换回来：原参数与撤销记录仍保留", await tabState(), beforeNew);
 
   const beforeDuplicate = await tabIds();
   await showWorkflows();
-  await sleep(150);
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="library-recent-document"][title="${graphPath.replace(/\\/g, "\\\\")}"]`));
+  const libraryItem = `[data-testid="library-recent-document"][title="${graphPath.replace(/\\/g, "\\\\")}"]`;
+  await settle(cdp, `!!document.querySelector(${lit(libraryItem)})`, "工作流库列出刚存的那个", 10_000);
+  await clickAt(cdp, await centerOf(cdp, libraryItem));
+  // 反向断言：等一会儿确认没有新开标签、没有重读文件
   await sleep(250);
   report.ok("再次打开同一路径：只激活已有标签，不重读文件或覆盖未保存参数",
     JSON.stringify(await tabIds()) === JSON.stringify(beforeDuplicate) && await activeTab() === originalTab &&
@@ -2377,7 +2420,8 @@ async function suitePanels(cdp, report, ws) {
 
   await tabButton("flow-tab-close", originalTab);
   await pickChoice("cancel");
-  await sleep(150);
+  await settle(cdp, `!document.querySelector('[data-testid="modal"]')`, "选取消关掉对话框");
+  await nextFrames(cdp);
   report.eq("关闭未保存标签选取消：标签和改动均保留", { ids: await tabIds(), state: await tabState() },
     { ids: beforeDuplicate, state: beforeNew });
   await tabButton("flow-tab-close", originalTab);
@@ -2409,10 +2453,12 @@ async function suitePanels(cdp, report, ws) {
   // 整个 app 重新载入（真按键探过：页面里的标记没了），没存的图、撤销栈、运行结果全没了，关窗口前那一问也拦不住
   await cdp.eval(`window.__lyReloadMark = 7; return true;`);
   await pressKey(cdp, "r", 82, ["ctrl"]);
+  // 反向断言：等过重新载入要花的时间，确认页面没换掉
   await sleep(1200);
   await cdp.eval(`window.__lyflow.stores.ui.getState().openSearch({ screen: { x: 400, y: 300 }, flow: { x: 0, y: 0 } }); return true;`);
-  await sleep(150);
+  await settle(cdp, SEARCH_READY, "搜索面板打开");
   await pressF5(cdp);
+  // 反向断言：等过重新载入要花的时间，确认页面没换掉
   await sleep(1200);
   report.eq("Ctrl+R、搜索面板开着时的 F5：页面没有重新载入", await cdp.eval(`return window.__lyReloadMark ?? null;`), 7);
   await pressEscape(cdp);
@@ -2607,13 +2653,14 @@ async function suiteViewerBody(cdp, report) {
 
   // 钉住：钉住 gen 之后选中 voxel，视图不该切过去
   await cdp.eval(`document.querySelector('[data-testid="viewer-pin"]').click(); return true;`);
-  await sleep(250);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`, "点钉住");
   report.eq(
     "钉住状态写进了 DOM",
     await domOf(cdp, ".viewer", "el.getAttribute('data-pinned')"),
     "1",
   );
   await select(cdp, ids.voxel);
+  // 反向断言：选了别的节点之后等一会儿，确认视图没切过去
   await sleep(600);
   report.eq(
     "钉住后选别的节点视图不切换",
@@ -2621,7 +2668,7 @@ async function suiteViewerBody(cdp, report) {
     ids.gen,
   );
   await cdp.eval(`document.querySelector('[data-testid="viewer-pin"]').click(); return true;`);
-  await sleep(600);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`, "取消钉住后视图跟到 voxel", 10_000);
   report.eq(
     "取消钉住后立刻跟随选中",
     await domOf(cdp, ".viewer", "el.getAttribute('data-node')"),
@@ -2631,7 +2678,7 @@ async function suiteViewerBody(cdp, report) {
   // 网格跟着云走：x = 1000 的云，网格居中在它下面、格子按云取；回到 gen，网格回到原点附近、格子不变
   const gridOf = async (nodeId) => {
     await selectAndReadViewer(cdp, nodeId);
-    await sleep(200);
+    await nextFrames(cdp);
     return cdp.eval(`
       const v = document.querySelector('.viewer');
       const g = (document.querySelector('[data-testid="viewer3d-canvas"] canvas')?.dataset.grid ?? '').split(',').map(Number);
@@ -2707,7 +2754,9 @@ async function suiteViewerBody(cdp, report) {
   // 检查器的「输出」里点云一行一个，真鼠标点 selected 那一行，预览改看它
   await cdp.eval(`document.querySelector('[data-testid="output-cloud-selected"]')?.scrollIntoView({ block: 'center' }); return true;`);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="output-cloud-selected"]'));
-  await sleep(400);
+  await settle(cdp, `document.querySelector('[data-testid="viewer-port"]')?.value === 'selected' &&
+    !!document.querySelector('.viewer .viewer__count')?.textContent.replace(/\\D/g, '').endsWith(${lit(String(nSel))})`,
+  "预览换成 selected 的点云", 10_000);
   report.eq("检查器里点 selected 那一行：预览改看 selected", await portView(), { port: "selected", total: nSel });
   const extSel = await extentNow();
   report.ok("栏上的包围盒尺寸跟着换成 selected 那片云的（与 data-cloud-bounds 的跨度一致、与 rest 时不同）",
@@ -2723,10 +2772,11 @@ async function suiteViewerBody(cdp, report) {
       screen: { x: 260, y: 160 }, view: 'cloud3d' });
     return true;
   `);
-  await sleep(300);
+  await settle(cdp, `!!document.querySelector('[data-testid="edge-peek"] [data-testid="peek-open-main"]')`, "连线查看器打开");
   await clickAt(cdp, await centerOf(cdp, '[data-testid="edge-peek"] [data-testid="peek-open-main"]'));
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
-  await sleep(500);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(sp.pick)} &&
+    document.querySelector('[data-testid="viewer-port"]')?.value === 'rest'`, "主视图钉住 pick、看 rest", 10_000);
   const mainView = await cdp.eval(`
     const v = document.querySelector('.viewer');
     return { node: v.getAttribute('data-node'), port: document.querySelector('[data-testid="viewer-port"]')?.value ?? null };
@@ -2798,7 +2848,8 @@ async function suiteMeasure(cdp, report) {
     JSON.stringify({ focus, cloudBox }));
 
   await pressKey(cdp, "m", 77);
-  await sleep(200);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-measuring') === '1' && !!document.querySelector('[data-testid="measure-readout"]')`,
+    "按 M 开测量工具");
   const on = await readMeasure(cdp);
   report.eq("按 M：测量工具开着、读数框出来", [on.on, on.readout, on.count], ["1", true, 0]);
 
@@ -2810,6 +2861,7 @@ async function suiteMeasure(cdp, report) {
     JSON.stringify(one.rows) === JSON.stringify(["p1"]), JSON.stringify(one));
 
   await dragMouse(cdp, { x: center.x + 40, y: center.y }, { x: center.x + 100, y: center.y + 30 });
+  // 反向断言：拖完等一会儿，确认没有多选出一个点
   await sleep(300);
   report.eq("拖动转视角不算选点", (await readMeasure(cdp)).count, 1);
 
@@ -2824,13 +2876,13 @@ async function suiteMeasure(cdp, report) {
     JSON.stringify({ two, expect }));
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMode("2d"); return true;`);
-  await sleep(300);
+  await settle(cdp, `!!document.querySelector('[data-testid="measure-readout"] .measure-readout__row[data-key="distXY"]')`, "2D 剖面下读数多一行");
   report.ok("2D 剖面下多一行 XY 平面距离", (await readMeasure(cdp)).rows.includes("distXY"));
   // 2D 剖面下左键拖是平移（转心跟着挪）：以前旋转关了之后左键什么也不干，只能右键拖着挪
   const targetOf = () => cdp.eval(`return document.querySelector('[data-testid="viewer3d-canvas"] canvas')?.dataset.target ?? null;`);
   const t2d0 = await targetOf();
   await dragMouse(cdp, { x: center.x + 30, y: center.y + 30 }, { x: center.x + 90, y: center.y + 60 });
-  await sleep(300);
+  await settle(cdp, `(document.querySelector('[data-testid="viewer3d-canvas"] canvas')?.dataset.target ?? null) !== ${lit(t2d0)}`, "2D 剖面下左键拖平移");
   const t2d1 = await targetOf();
   report.ok("2D 剖面下左键拖：平移（转心挪了），也不算选点",
     t2d0 !== null && t2d1 !== null && t2d0 !== t2d1 && (await readMeasure(cdp)).count === 2, JSON.stringify({ t2d0, t2d1 }));
@@ -2855,14 +2907,20 @@ async function suiteMeasure(cdp, report) {
   }
   await clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-maximize"]'));
   await cdp.waitFor(`!!document.querySelector('.app__body.is-viewer-max')`, { timeoutMs: 3000, what: "预览最大化" });
-  await sleep(350);
+  // WebGL 的缓冲跟上了显示区的大小（与最大化之前同一个比例）
+  const bufferFits = `(() => { const host = document.querySelector('[data-testid="viewer3d-canvas"]'); const c = host?.querySelector('canvas');
+    return !!c && Math.abs(c.width - host.getBoundingClientRect().width * ${beforeMax.buf / Math.max(1, beforeMax.view?.w ?? 1)}) <= 2; })()`;
+  await settle(cdp, bufferFits, "最大化后 WebGL 缓冲跟着变大");
+  await nextFrames(cdp);
   const maxed = await layoutNow();
   await pressKey(cdp, "Delete", 46);
+  // 反向断言：按 Delete 之后等一会儿，确认节点没被删
   await sleep(150);
   const keptNodes = (await layoutNow()).nodes;
   const measuredMax = (await readMeasure(cdp)).count;
   await pressEscape(cdp);
-  await sleep(350);
+  await settle(cdp, `!document.querySelector('.app__body.is-viewer-max') && ${bufferFits}`, "Esc 还原、WebGL 缓冲跟着变回去");
+  await nextFrames(cdp);
   const restored = await layoutNow();
   report.ok("预览最大化（真点按钮）：占满工作区、WebGL 跟着变大、2D 转心与测量点不动、Delete 不删看不见的节点；真按 Esc 还原到原来的宽度",
     Math.abs(maxed.view.w - beforeMax.body.w) <= 8 && maxed.canvas.w <= 1 && maxed.buf > beforeMax.buf * 1.5 &&
@@ -2872,8 +2930,9 @@ async function suiteMeasure(cdp, report) {
     JSON.stringify({ beforeMax, maxed, keptNodes, measuredMax, restored }));
   // 焦点在画布的节点上（真点一下）按 Shift+Space：最大化，选中不丢（React Flow 会把 Shift+空格当成多选里的取消选中）；Esc 还原
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`));
-  await sleep(150);
+  await settle(cdp, `${SELECTED}.has(${lit(ids.gen)})`, "真点选中 gen");
   await pressKey(cdp, " ", 32, ["shift"]);
+  // 相机阻尼：最大化后让 2D 拖动留下的阻尼尾巴走完，后面的视角断言要拿转心当基准（没有可等的信号）
   await sleep(300);
   const byKey = await cdp.eval(`
     return { max: !!document.querySelector('.app__body.is-viewer-max'),
@@ -2881,6 +2940,7 @@ async function suiteMeasure(cdp, report) {
              viewer: document.querySelector('.viewer')?.getAttribute('data-node') ?? null };
   `);
   await pressEscape(cdp);
+  // 相机阻尼：还原后让阻尼尾巴走完，后面的视角断言要拿转心当基准（没有可等的信号）
   await sleep(300);
   const afterEsc = await cdp.eval(`return { max: !!document.querySelector('.app__body.is-viewer-max'), selected: [...window.__lyflow.stores.ui.getState().selectedNodes] };`);
   report.eq("焦点在节点上按 Shift+Space 最大化、Esc 还原：选中与预览都不丢（React Flow 拿这两个键当取消选中）", { byKey, afterEsc },
@@ -2946,12 +3006,14 @@ async function suiteMeasure(cdp, report) {
   report.eq("同一节点重跑：两个点位留着、标「云已更新」", [stale.count, stale.stale], [2, "1"]);
   await cdp.waitFor(`(document.querySelector('.viewer')?.getAttribute('data-run') ?? '') !== ${lit(run0 ?? "")}`,
     { timeoutMs: 15_000, what: "预览换成了重跑的那片云" });
+  // 反向断言：新云画上之后等一会儿，确认相机没有重新取景
   await sleep(200);
   const cam1 = await cameraOf();
 
   await select(cdp, ids.voxel);
   await cdp.waitFor(`document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`,
     { timeoutMs: 15_000, what: "预览切到 voxel" });
+  // 反向断言：换节点之后等一会儿，确认相机没有重新取景
   await sleep(200);
   report.eq("换节点：测量清掉", (await readMeasure(cdp)).count, 0);
   const cam2 = await cameraOf();
@@ -2963,7 +3025,8 @@ async function suiteMeasure(cdp, report) {
     JSON.stringify({ cam0, cam1, cam2 }));
 
   await pressKey(cdp, "m", 77);
-  await sleep(200);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-measuring') === '0' && !document.querySelector('[data-testid="measure-readout"]')`,
+    "再按 M 关掉测量工具");
   const off = await readMeasure(cdp);
   report.eq("再按 M 关掉工具、读数框收起", [off.on, off.readout], ["0", false]);
 }

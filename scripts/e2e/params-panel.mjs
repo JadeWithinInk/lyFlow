@@ -28,6 +28,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   placeAtScreen,
   pressCtrl,
   pressF5,
@@ -50,7 +51,7 @@ const paramsOf = async (cdp, id) => (await docOf(cdp)).nodes.find((n) => n.id ==
 async function openPanel(cdp) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().toggleParamPanel(true); return true;`);
   await cdp.waitFor(`!!document.querySelector('[data-testid="pp-list"]')`, { what: "参数面板挂上" });
-  await sleep(150);
+  await nextFrames(cdp);
 }
 
 /** 收尾：面板关掉、视图还原，别影响后面的分组。 */
@@ -64,7 +65,7 @@ async function resetPanel(cdp) {
     ui.setPath([]);
     return true;
   `);
-  await sleep(120);
+  await cdp.waitFor(`!document.querySelector('[data-testid="param-panel"]')`, { what: "参数面板关上", timeoutMs: 5_000 });
 }
 
 /** 在一行里的某个输入框里「打字」再失焦：原生 value setter + input 事件（React 才看得见），失焦才提交。 */
@@ -97,7 +98,7 @@ async function typeThenEscape(cdp, selector, text) {
   await pressKey(cdp, "a", 65, ["ctrl"]);
   await cdp.send("Input.insertText", { text });
   await pressKey(cdp, "Escape", 27);
-  await sleep(150);
+  await nextFrames(cdp);
   return cdp.eval(`return document.querySelector(${lit(selector)})?.value ?? null;`);
 }
 
@@ -133,11 +134,16 @@ async function mouseClick(cdp, p) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y, buttons: 0 });
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...common });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...common });
-  await sleep(150);
+  await nextFrames(cdp);
 }
 
-const pressCtrlShiftP = (cdp) =>
-  pressKey(cdp, "P", 80, ["ctrl", "shift"]).then(() => sleep(200));
+const panelMounted = `!!document.querySelector('[data-testid="param-panel"]')`;
+
+async function pressCtrlShiftP(cdp) {
+  const was = await cdp.eval(`return ${panelMounted};`);
+  await pressKey(cdp, "P", 80, ["ctrl", "shift"]);
+  await cdp.waitFor(`${panelMounted} !== ${was}`, { what: "Ctrl+Shift+P 开合参数面板", timeoutMs: 5_000 }).catch(() => {});
+}
 
 const rowSel = (key) => `[data-testid="prow-${key}"]`;
 
@@ -173,7 +179,8 @@ async function suiteLayout(cdp, report) {
     await newDoc(cdp);
     const icp = await buildGraph(cdp, [{ key: "icp", op: "register.icp_2d" }, { key: "gen", op: "gen.synthetic" }], []);
     await select(cdp, icp.icp);
-    await sleep(300);
+    await cdp.waitFor(`!!document.querySelector('[data-testid="inspector-ports"]') && !!document.querySelector('[data-testid="inspector-doc-more"]')`,
+      { what: "Inspector 显示 ICP 的端口小节与「展开说明」", timeoutMs: 10_000 }).catch(() => {});
     const insp = () => cdp.eval(`
       const ports = document.querySelector('[data-testid="inspector-ports"]');
       const params = [...document.querySelectorAll('.app__inspector .insp-param')];
@@ -198,11 +205,11 @@ async function suiteLayout(cdp, report) {
     await clickAt(cdp, await centerOf(cdp, '[data-testid="inspector-ports-toggle"]'));
     // 取消选中：检查器整个卸掉，再选回来时端口小节重新挂上，开合只能从 localStorage 读回来
     await select(cdp, icp.gen);
-    await sleep(150);
+    await cdp.waitFor(`!!document.querySelector('[data-testid="param-pointCount"]')`, { what: "Inspector 换到 gen", timeoutMs: 10_000 });
     await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([], []); return true;`);
-    await sleep(200);
+    await cdp.waitFor(`!!document.querySelector('.insp--empty')`, { what: "取消选中后 Inspector 卸掉", timeoutMs: 10_000 });
     await select(cdp, icp.icp);
-    await sleep(250);
+    await cdp.waitFor(`!!document.querySelector('[data-testid="inspector-ports"]')`, { what: "Inspector 换回 ICP", timeoutMs: 10_000 });
     const c = await insp();
     report.ok("真鼠标收起端口小节：取消选中再选回来还收着，记进了 localStorage", c.open === false && c.stored === "0", JSON.stringify(c));
 
@@ -219,15 +226,17 @@ async function suiteLayout(cdp, report) {
     const d0 = await docs();
     await cdp.eval(`document.querySelector('[data-testid="inspector-param-docs"]').scrollIntoView({ block: 'center' }); return true;`);
     await clickAt(cdp, await centerOf(cdp, '[data-testid="inspector-param-docs"]'));
-    await sleep(150);
+    const docsPressed = (v) => `document.querySelector('[data-testid="inspector-param-docs"]')?.getAttribute('aria-pressed') === '${v}'`;
+    await cdp.waitFor(docsPressed(true), { what: "「参数说明」按下", timeoutMs: 5_000 }).catch(() => {});
     await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([], []); return true;`);
-    await sleep(200);
+    await cdp.waitFor(`!!document.querySelector('.insp--empty')`, { what: "取消选中后 Inspector 卸掉", timeoutMs: 10_000 });
     await select(cdp, icp.icp);
-    await sleep(250);
+    await cdp.waitFor(`!!document.querySelector('[data-testid="inspector-ports"]') && !!document.querySelector('.app__inspector .insp-param')`,
+      { what: "Inspector 换回 ICP 的参数", timeoutMs: 10_000 });
     const d1 = await docs();
     await cdp.eval(`document.querySelector('[data-testid="inspector-param-docs"]').scrollIntoView({ block: 'center' }); return true;`);
     await clickAt(cdp, await centerOf(cdp, '[data-testid="inspector-param-docs"]'));
-    await sleep(150);
+    await cdp.waitFor(docsPressed(false), { what: "「参数说明」收起", timeoutMs: 5_000 }).catch(() => {});
     const d2 = await docs();
     report.ok("参数说明默认收起；真点开：每个参数下面写说明与「默认 … · 范围 …」，取消选中再选回来还开着（记住）；再点收起",
       d0.shown === 0 && d0.pressed === "false" && d1.rows > 0 && d1.shown === d1.rows && d1.facts && d1.withDoc > 0 &&
@@ -284,7 +293,7 @@ async function suiteLayout(cdp, report) {
   d = await dom();
   report.eq("再按一次 Ctrl+Shift+P 关上，Inspector 回来", [d.panel, d.inspector], [false, true]);
   await cdp.eval(`document.querySelector('[data-testid="nav-parameters"]').click(); return true;`);
-  await sleep(200);
+  await cdp.waitFor(panelMounted, { what: "「参数」按钮打开面板", timeoutMs: 5_000 }).catch(() => {});
   d = await dom();
   report.eq("左侧导航「参数」按钮打开", [d.panel, d.inspector, d.pressed], [true, false, "true"]);
   const width0 = d.right.w;
@@ -306,7 +315,8 @@ async function suiteLayout(cdp, report) {
   `);
   const during = await resizing();
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...press });
-  await sleep(80);
+  await cdp.waitFor(`!document.querySelector('[data-lyflow-editor]').classList.contains('lyflow-is-resizing')`,
+    { what: "松手后撤掉拖动中的状态类", timeoutMs: 5_000 }).catch(() => {});
   const released = await resizing();
   report.eq("拖分栏的状态类挂在编辑器根上、不碰 body，松手就撤",
     [during.root, during.body, released.root], [true, false, false]);
@@ -321,7 +331,7 @@ async function suiteLayout(cdp, report) {
   report.ok("宽度记进了 localStorage", Math.abs(stored - width1) <= 2, `stored=${stored} width=${width1}`);
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().toggleParamPanel(false); return true;`);
-  await sleep(150);
+  await cdp.waitFor(`!${panelMounted}`, { what: "参数面板关上", timeoutMs: 5_000 }).catch(() => {});
   d = await dom();
   report.ok("关上面板：右侧回到 Inspector 的宽度", d.right.w < Math.min(width0, width1) - 100, `${d.right.w}px`);
 
@@ -335,30 +345,32 @@ async function suiteLayout(cdp, report) {
              viewerHandle: mid('[data-testid="viewer-splitter"]'), drawerHandle: mid('[data-testid="drawer-splitter"]'),
              stored: [localStorage.getItem('lyflow.viewer.fraction'), localStorage.getItem('lyflow.drawer.fraction')] };
   `);
-  const toggleLog = () => cdp.eval(`window.__lyflow.stores.ui.getState().toggleDrawer('log'); return true;`);
+  const drawerTab = `document.querySelector('[data-testid="drawer"]')?.getAttribute('data-tab') ?? ''`;
+  const toggleLog = async () => {
+    const was = await cdp.eval(`return ${drawerTab};`);
+    await cdp.eval(`window.__lyflow.stores.ui.getState().toggleDrawer('log'); return true;`);
+    await cdp.waitFor(`(${drawerTab}) !== ${lit(was)}`, { what: "日志抽屉开合", timeoutMs: 5_000 });
+  };
   const doubleClick = async (p) => {
     for (const clickCount of [1, 2]) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", buttons: 1, clickCount });
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", buttons: 0, clickCount });
     }
-    await sleep(150);
+    await nextFrames(cdp);
   };
   // 先双击两个把手回到默认：上一次跑到一半留下的比例不算
   const r0 = await rows();
   mustOk(r0.viewerHandle != null, "预览下沿有可拖的把手", r0);
   await doubleClick(r0.viewerHandle);
   await toggleLog();
-  await sleep(200);
   const r1 = await rows();
   mustOk(r1.drawerHandle != null, "抽屉打开后上沿有可拖的把手", r1);
   await doubleClick(r1.drawerHandle);
   await toggleLog();
-  await sleep(200);
   const v0 = await rows();
   await dragMouse(cdp, v0.viewerHandle, { x: v0.viewerHandle.x, y: v0.viewerHandle.y + 80 }, { steps: 10 });
   const v1 = await rows();
   await toggleLog();
-  await sleep(200);
   const d0 = await rows();
   await dragMouse(cdp, d0.drawerHandle, { x: d0.drawerHandle.x, y: d0.drawerHandle.y - 60 }, { steps: 10 });
   const d1 = await rows();
@@ -369,7 +381,6 @@ async function suiteLayout(cdp, report) {
   await doubleClick(d1.drawerHandle);
   const d2 = await rows();
   await toggleLog();
-  await sleep(200);
   const v2 = await rows();
   await doubleClick(v2.viewerHandle);
   const v3 = await rows();
@@ -382,13 +393,15 @@ async function suiteLayout(cdp, report) {
 
   // 窗口窄了（1920 屏半屏贴靠是 960，桌面窗口最小 900）：两侧面板让位，画布留够 320、面板不出窗口；
   // 拉回来还是记住的宽度。修前两侧都不缩：参数面板开着时画布挤成 0，面板右边一截跑到窗口外点不着
-  const vh = await cdp.eval(`return window.innerHeight;`);
+  const { w: vw0, h: vh } = await cdp.eval(`return { w: window.innerWidth, h: window.innerHeight };`);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 900, height: vh, deviceScaleFactor: 0, mobile: false });
-  await sleep(250);
+  await cdp.waitFor(`window.innerWidth === 900`, { what: "视口窄到 900", timeoutMs: 5_000 });
+  await nextFrames(cdp);
   const narrow = await dom();
   const vw = await cdp.eval(`return window.innerWidth;`);
   await cdp.send("Emulation.clearDeviceMetricsOverride");
-  await sleep(250);
+  await cdp.waitFor(`window.innerWidth === ${vw0}`, { what: "视口宽度复原", timeoutMs: 5_000 });
+  await nextFrames(cdp);
   d = await dom();
   report.ok("窗口窄到 900：画布留够 320、参数面板整个在窗口里；拉回来还是记住的宽度",
     narrow.canvas.w >= 318 && narrow.right.x + narrow.right.w <= vw + 1 && Math.abs(d.right.w - width1) <= 2,
@@ -396,7 +409,9 @@ async function suiteLayout(cdp, report) {
 
   // 最大化 → 画布收起；还原 → 画布回来，宽度不变
   await cdp.eval(`document.querySelector('[data-testid="pp-maximize"]').click(); return true;`);
-  await sleep(250);
+  await cdp.waitFor(`document.querySelector('[data-testid="param-panel"]')?.getAttribute('data-maximized') === '1'`,
+    { what: "面板最大化", timeoutMs: 5_000 }).catch(() => {});
+  await nextFrames(cdp);
   d = await dom();
   report.ok(
     "最大化：画布与算子面板收起，面板占满",
@@ -405,14 +420,16 @@ async function suiteLayout(cdp, report) {
   );
   report.ok("最大化：面板宽度 ≈ 整个工作区", Math.abs(d.right.w - d.body.w) <= 4, `${d.right.w} vs ${d.body.w}`);
   await cdp.eval(`document.querySelector('[data-testid="pp-maximize"]').click(); return true;`);
-  await sleep(250);
+  await cdp.waitFor(`document.querySelector('[data-testid="param-panel"]')?.getAttribute('data-maximized') === '0'`,
+    { what: "面板还原", timeoutMs: 5_000 }).catch(() => {});
+  await nextFrames(cdp);
   d = await dom();
   report.ok("还原：画布回来、面板回到记住的宽度", d.canvas.w > 300 && Math.abs(d.right.w - width1) <= 2,
     `画布 ${d.canvas.w}px，面板 ${d.right.w} vs ${width1}`);
 
   // 画布选中 → 面板滚过去并高亮。先把列表滚到底，再在画布上真鼠标点 s1
   await cdp.eval(`const l = document.querySelector('[data-testid="pp-list"]'); l.scrollTop = l.scrollHeight; return true;`);
-  await sleep(200);
+  await nextFrames(cdp);
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
   // 画布被面板挤得很窄：先把 s1 摆进画布左上角再点（placeAtScreen 的坐标相对画布容器，见 page.mjs）
   await placeAtScreen(cdp, { [ids.s1]: { x: 30, y: 80 } });
@@ -424,7 +441,13 @@ async function suiteLayout(cdp, report) {
     return { x, y, hit: top?.closest('[data-testid^="node-"]')?.getAttribute('data-testid') ?? (top ? top.tagName + '.' + top.className : null) };
   `);
   await mouseClick(cdp, nodeBox);
-  await sleep(350);
+  await cdp.waitFor(`(() => {
+      const head = document.querySelector('[data-testid="pp-node-${ids.s1}"]');
+      if (!head || head.getAttribute('data-focused') !== '1') return false;
+      const b = head.getBoundingClientRect();
+      const list = document.querySelector('[data-testid="pp-list"]').getBoundingClientRect();
+      return b.top >= list.top - 1 && b.bottom <= list.bottom + 1;
+    })()`, { what: "面板滚到 s1 那一节并高亮", timeoutMs: 5_000 }).catch(() => {});
   const located = await cdp.eval(`
     const head = document.querySelector('[data-testid="pp-node-${ids.s1}"]');
     const list = document.querySelector('[data-testid="pp-list"]').getBoundingClientRect();
@@ -441,6 +464,7 @@ async function suiteLayout(cdp, report) {
   const s5 = await reveal(cdp, `[data-testid="pp-node-title-${ids.s5}"]`);
   mustOk(Boolean(s5), "面板里 s5 那一节找得到");
   await cdp.eval(`document.querySelector('[data-testid="pp-node-title-${ids.s5}"]').click(); return true;`);
+  // 动画：画布居中 s5 是一段平移动画，等它播完再量位置
   await sleep(700);
   const centered = await cdp.eval(`
     const c = document.querySelector('.app__canvas').getBoundingClientRect();
@@ -525,12 +549,12 @@ async function suiteAllTypes(cdp, report, ws) {
   await clickIn(cdp, `[data-testid="pp-group-n:${ids.show}|g:高级|a"]`);
   const wrote = await clickIn(cdp, rowSel(`${ids.show}.writeFile`), 'input[type="checkbox"]');
   mustOk(wrote === "ok", "打开 Write File（path 行的 visibleWhen）", wrote);
-  await sleep(120);
+  await nextFrames(cdp);
 
   for (const c of typeCases(ids.show)) {
     if (c.reveal) await reveal(cdp, rowSel(`${ids.show}.${c.param}`));
     const how = await c.act(cdp);
-    await sleep(120);
+    await nextFrames(cdp);
     const v = (await paramsOf(cdp, ids.show))[c.param];
     const typeOk =
       c.type === "int" || c.type === "flags"
@@ -571,9 +595,11 @@ async function suiteAllTypes(cdp, report, ws) {
     `);
     for (let i = 0; i < 3; i += 1) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 120 });
+      // 输入节奏：三下滚轮分开发，像真的一格一格滚
       await sleep(60);
     }
     await cdp.eval(`document.activeElement?.blur(); return true;`);
+    // 反向断言：失焦后留 120 ms，确认值没被滚轮改掉
     await sleep(120);
     report.eq("聚焦的数字框上滚三下滚轮：值不变", (await paramsOf(cdp, ids.show)).iterations, before);
   }
@@ -586,10 +612,10 @@ async function suiteAllTypes(cdp, report, ws) {
     const before = (await paramsOf(cdp, ids.show)).weights[0];
     await cdp.eval(`document.querySelector(${lit(wSel)}).focus(); return true;`);
     await pressKey(cdp, "ArrowUp", 38);
-    await sleep(80);
+    await nextFrames(cdp);
     const shown = await cdp.eval(`return document.querySelector(${lit(wSel)}).value;`);
     await pressKey(cdp, "Enter", 13);
-    await sleep(150);
+    await nextFrames(cdp);
     const after = (await paramsOf(cdp, ids.show)).weights[0];
     report.ok("数字框里按 ↑ 走一格（weights 没声明 step：范围 0–1 的 1/200），回车提交",
       approxEq(Number(shown), before + 0.005) && approxEq(after, before + 0.005), JSON.stringify({ before, shown, after }));
@@ -603,10 +629,14 @@ async function suiteAllTypes(cdp, report, ws) {
     const before = { mode: (await paramsOf(cdp, ids.show)).mode, past: await pastNow() };
     await cdp.eval(`document.querySelector(${lit(modeSel)}).focus(); return true;`);
     await pressKey(cdp, "ArrowDown", 40);
-    await sleep(150);
+    await cdp.waitFor(`window.__lyflow.stores.graph.getState().past.length !== ${before.past}`,
+      { what: "下拉框换了一项（记一条撤销）", timeoutMs: 5_000 }).catch(() => {});
     const chosen = { mode: (await paramsOf(cdp, ids.show)).mode, past: await pastNow() };
     await pressCtrl(cdp, "z");
-    await sleep(200);
+    await cdp.waitFor(
+      `window.__lyflow.stores.graph.getState().past.length === ${before.past} && document.querySelector(${lit(modeSel)})?.value === ${lit(before.mode)}`,
+      { what: "Ctrl+Z 撤掉下拉框的改动", timeoutMs: 5_000 },
+    ).catch(() => {});
     const undone = { mode: (await paramsOf(cdp, ids.show)).mode, past: await pastNow(),
       shown: await cdp.eval(`return document.querySelector(${lit(modeSel)})?.value ?? null;`) };
     report.ok("下拉框里按 ↓ 换了一项，焦点还在上面就按 Ctrl+Z：撤掉、框里也回去",
@@ -620,22 +650,22 @@ async function suiteAllTypes(cdp, report, ws) {
   {
     const g = `window.__lyflow.stores.graph.getState()`;
     await cdp.eval(`${g}.setParam(${lit(ids.show)}, 'mode', 'custom'); ${g}.setParam(${lit(ids.show)}, 'customFactor', 0.5); return true;`);
-    await sleep(200);
+    await nextFrames(cdp);
     const cfSel = `${rowSel(`${ids.show}.customFactor`)} input.ctl--num`;
     await reveal(cdp, rowSel(`${ids.show}.customFactor`));
     await cdp.eval(`document.querySelector(${lit(cfSel)}).focus(); return true;`);
     await pressKey(cdp, "ArrowUp", 38);
     await pressKey(cdp, "Enter", 13);
-    await sleep(150);
+    await nextFrames(cdp);
     const stepped = (await paramsOf(cdp, ids.show)).customFactor;
     await cdp.eval(`${g}.setParam(${lit(ids.show)}, 'customFactor', 0.001); return true;`);
-    await sleep(200);
+    await nextFrames(cdp);
     const box = await cdp.eval(`
       const b = document.querySelector(${lit(cfSel)}).getBoundingClientRect();
       return { x: Math.round(b.left + 20), y: Math.round(b.top + b.height / 2) };
     `);
     await dragMouse(cdp, { x: box.x, y: box.y }, { x: box.x + 8, y: box.y }, { steps: 4 });
-    await sleep(150);
+    await nextFrames(cdp);
     const dragged = (await paramsOf(cdp, ids.show)).customFactor;
     report.ok("没范围的浮点按值的量级走：0.5 按 ↑ 是 0.501；1e-3 拖 8 px 还在 1e-3 量级",
       approxEq(stepped, 0.501) && dragged > 0.001 && dragged < 0.0011, JSON.stringify({ stepped, dragged }));
@@ -657,7 +687,7 @@ async function suiteAllTypes(cdp, report, ws) {
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     `);
-    await sleep(100);
+    await nextFrames(cdp);
     const tint = (await paramsOf(cdp, ids.show)).tint;
     report.ok("取色器拖着选（五次 input 再关上）：只记一条撤销，值是最后那个",
       (await pastNow()) - p0 === 1 && approxEq(tint, [0x50 / 255, 0x60 / 255, 0x70 / 255]), JSON.stringify({ added: (await pastNow()) - p0, tint }));
@@ -735,7 +765,7 @@ async function suiteAllTypes(cdp, report, ws) {
     b.stores.graph.getState().loadDoc(loaded.doc, ${lit(file)});
     return true;
   `);
-  await sleep(300);
+  await nextFrames(cdp);
   const reopened = await paramsOf(cdp, ids.show);
   report.eq("重开后 transform（pose）、curve（response、falloff）不变",
     { pose: reopened.pose, response: reopened.response, falloff: reopened.falloff },
@@ -772,7 +802,8 @@ async function suiteConditions(cdp, report) {
   let s = await state();
   report.eq("advanced 组（高级）默认收起，里面的行不挂", [s.advOpen, s.seed], ["0", false]);
   await clickIn(cdp, adv);
-  await sleep(120);
+  await cdp.waitFor(`document.querySelector(${lit(adv)})?.getAttribute('data-open') === '1' && !!document.querySelector('[data-testid="prow-${ids.show}.seed"]')`,
+    { what: "高级组展开、里面的行挂上", timeoutMs: 5_000 }).catch(() => {});
   s = await state();
   report.eq("点开标题：展开，行出来", [s.advOpen, s.seed], ["1", true]);
 
@@ -906,7 +937,7 @@ async function suiteSearchFilter(cdp, report) {
   report.ok("书签：doc 里出现了图参数 gain，绑着 show.gain；书签变成实心（已纳入）", gp?.binds?.[0] === `${ids.show}.gain` && bookmark === "1",
     JSON.stringify({ gp, bookmark }));
   await cdp.eval(`await window.__lyflow.validate(); return true;`);
-  await sleep(250);
+  await nextFrames(cdp);
 
   const { doc, ops, validation } = await cdp.eval(`
     const b = window.__lyflow;
@@ -933,14 +964,14 @@ async function suiteSearchFilter(cdp, report) {
     diag: rows.filter((r) => r.diag).length,
   });
 
-  const setChip = (c) => cdp.eval(`document.querySelector('[data-testid="pp-chip-${c}"]').click(); return true;`).then(() => sleep(150));
+  const setChip = (c) => cdp.eval(`document.querySelector('[data-testid="pp-chip-${c}"]').click(); return true;`).then(() => nextFrames(cdp));
   const setQuery = (q) =>
     cdp.eval(`
       const el = document.querySelector('[data-testid="pp-search"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${lit(q)});
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
-    `).then(() => sleep(150));
+    `).then(() => nextFrames(cdp));
 
   // 「全部」：过滤没生效时 advanced 组是收起的，一路滚一路点开，再逐行收齐
   report.eq("「全部」列出的行 = 期望（advanced 展开后）", await listedKeys(cdp, { expand: true }), want(() => true));
@@ -969,7 +1000,7 @@ async function suiteSearchFilter(cdp, report) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
   await setChip("modified");
   report.eq("类型 vec3f + 已改动 = 期望", await listedKeys(cdp), want((r) => r.type === "vec3f" && r.modified));
   const typeOpt = await cdp.eval(`
@@ -985,14 +1016,14 @@ async function suiteSearchFilter(cdp, report) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
   await reveal(cdp, rowSel(`${ids.show}.iterations`));
   const diagText = await cdp.eval(`return document.querySelector(${lit(rowSel(`${ids.show}.iterations`))})?.querySelector('.pp-diag')?.textContent ?? null;`);
   report.ok("诊断贴在 iterations 这一行下", (diagText ?? "").includes("1000"), diagText);
 
   // 图参数的诊断（nodeId 为空）贴在「图参数」分组那一行下：把 gain 的 default 设成越过它自己的 max
   await cdp.eval(`window.__lyflow.stores.graph.getState().setGraphParamDefault('gain', 50); await window.__lyflow.validate(); return true;`);
-  await sleep(250);
+  await nextFrames(cdp);
   await reveal(cdp, `[data-testid="pp-gp-gain"]`);
   const gpDiag = await cdp.eval(`
     const row = document.querySelector('[data-testid="pp-gp-gain"]');
@@ -1002,7 +1033,7 @@ async function suiteSearchFilter(cdp, report) {
     JSON.stringify(gpDiag));
   // 规格（⚙）里改名字再按 Esc：撤回，图参数不改名（以前改了，一条撤销）
   await cdp.eval(`document.querySelector('[data-testid="pp-spec-gain"]')?.click(); return true;`);
-  await sleep(150);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="pp-spec-gain-name"]')`, { what: "图参数规格展开、名字框出现", timeoutMs: 5_000 }).catch(() => {});
   const specShown = await typeThenEscape(cdp, '[data-testid="pp-spec-gain-name"]', "renamedGain");
   report.ok("图参数规格里改名字再按 Esc：不改名，框里回到 gain",
     specShown === "gain" && (await cdp.eval(`return Object.keys(window.__lyflow.stores.graph.getState().doc.params ?? {});`)).includes("gain"),
@@ -1024,7 +1055,7 @@ async function suiteSubgraphShared(cdp, report, ws) {
     window.__lyflow.stores.graph.getState().loadDoc(${lit(example)}, null);
     return true;
   `);
-  await sleep(300);
+  await nextFrames(cdp);
   const first = await runAndWait(cdp, () => pressF5(cdp));
   mustOk(first.status === "ok", "全类型示例图（examples/param-showcase.lyflow.json）跑通", first.status);
   const planKeys = async () => {
@@ -1123,7 +1154,12 @@ async function suiteRoi(cdp, report) {
 
   await cdp.eval(`document.querySelector('[data-testid="pp-roi-edit-${key}"]').click(); return true;`);
   await cdp.waitFor(`document.querySelector('[data-testid="roi-box-roi"]') !== null`, { what: "2D 拖框视图里出现 ROI 框", timeoutMs: 15_000 });
-  await sleep(600);
+  await cdp.waitFor(`(() => {
+      const v = document.querySelector('.viewer');
+      return !document.querySelector('.app__viewer')?.classList.contains('is-collapsed') && v?.getAttribute('data-camera') === '2d' &&
+        v.getAttribute('data-node') === ${lit(ids.show)} && Number(v.getAttribute('data-roi-edit')) === 1 &&
+        window.__lyflow.stores.ui.getState().selectedNodes.has(${lit(ids.show)});
+    })()`, { what: "视图展开、切 2D、选中节点、进入拖框", timeoutMs: 10_000 }).catch(() => {});
   const entered = await cdp.eval(`
     const v = document.querySelector('.viewer');
     return { collapsed: document.querySelector('.app__viewer').classList.contains('is-collapsed'),
@@ -1204,6 +1240,7 @@ async function suitePerf(cdp, report, ws) {
     b.stores.ui.getState().clearSelection();
     return true;
   `);
+  // 动画：计时之前等大图挂完、fitView 的平移动画播完，免得算进打开面板的耗时
   await sleep(800);
   const total = await cdp.eval(`
     const ops = window.__lyflow.stores.manifest.getState().operatorsById;
@@ -1256,8 +1293,10 @@ async function suitePerf(cdp, report, ws) {
   const scrollBefore = await cdp.eval(`return document.querySelector('[data-testid="pp-list"]').scrollTop;`);
   for (let i = 0; i < 60; i += 1) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 160 });
+    // 输入节奏：约每帧一下滚轮，帧率采样测的就是这一段
     await sleep(16);
   }
+  // 采样窗口：最后几下滚轮之后的帧也采进来
   await sleep(200);
   const fps = await cdp.eval(`
     window.__ppfps.stop = true;

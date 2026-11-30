@@ -5,10 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { sleep } from "./cdp.mjs";
 import { ROOT } from "./harness.mjs";
 import { profile, roiGeometry, screenOf, setCamera, waitValidated, writePcd } from "./measure-build.mjs";
-import { buildGraph, clickAt, dragMouse, lit, mustOk, newDoc, select } from "./page.mjs";
+import { buildGraph, clickAt, dragMouse, lit, mustOk, newDoc, nextFrames, select } from "./page.mjs";
 
 /** 三个槽的模板文件（槽 1 用默认文件名，槽 2 / 3 也是各自槽的默认值）与各自在 x 上的错位（毫米）。
  *  错开是为了让三片底图的包围盒不同 —— 切槽之后能断言底图真的换了。 */
@@ -52,6 +51,10 @@ const paramsOf = (cdp, nodeId) => cdp.eval(`
   return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(nodeId)}).params;
 `);
 
+/** 页面里取一个框参数的 JSON 串，给条件等待用。 */
+const roiOf = (nodeId, name) =>
+  `JSON.stringify(window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(nodeId)}).params[${lit(name)}])`;
+
 /** 切换条的状态：每个标签页的名字、key、是否选中；当前画了几个框、叫什么、底图包围盒。 */
 function frameState(cdp) {
   return cdp.eval(`
@@ -89,6 +92,10 @@ async function clickTab(cdp, index) {
     const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
     return t.contains(document.elementFromPoint(x, y)) && { x, y, key: t.getAttribute('data-frame') };
   })()`, { timeoutMs: 5000, what: `槽 ${index + 1} 的切换按钮可点击` });
+  const prev = await cdp.eval(`
+    const v = document.querySelector('.viewer');
+    return { frame: v?.getAttribute('data-roi-frame') ?? null, bounds: v?.getAttribute('data-backdrop-bounds') ?? null };
+  `);
   await clickAt(cdp, pt);
   await cdp.waitFor(
     `(() => { const v = document.querySelector('.viewer');
@@ -96,7 +103,13 @@ async function clickTab(cdp, index) {
                 && document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map'); })()`,
     { timeoutMs: 15_000, what: `切到第 ${index + 1} 个槽` },
   );
-  await sleep(250);
+  // 换槽之后底图是异步读的，读完之前 data-backdrop 还是上一槽的：等包围盒换掉
+  if (prev.frame !== pt.key) {
+    await cdp.waitFor(`document.querySelector('.viewer')?.getAttribute('data-backdrop-bounds') !== ${lit(prev.bounds)}`,
+      { timeoutMs: 15_000, what: `槽 ${index + 1} 的底图读完` }).catch(() => {});
+  }
+  // 框的位置由每帧的布局摆上去
+  await nextFrames(cdp, 3);
   return pt.key;
 }
 
@@ -191,7 +204,8 @@ async function suiteSlotSwitch(cdp, report, ws) {
   const cx = (d2.value[0] + d2.value[2]) / 2;
   const cy = (d2.value[1] + d2.value[3]) / 2;
   await dragMouse(cdp, d2.center, screenOf(g.map, cx + 1.5, cy - 0.5), { steps: 10 });
-  await sleep(200);
+  await cdp.waitFor(`${roiOf(locate, "template2DatumRoi")} !== ${lit(JSON.stringify(before.template2DatumRoi))}`,
+    { timeoutMs: 5000, what: "拖完槽 2 的 datum 写回参数" }).catch(() => {});
   const after = await paramsOf(cdp, locate);
   const changed = Object.keys({ ...before, ...after }).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   report.eq("拖槽 2 的 datum：只有 template2DatumRoi 变了", changed, ["template2DatumRoi"]);
@@ -210,7 +224,8 @@ async function suiteSlotSwitch(cdp, report, ws) {
   `);
   mustOk(copyAt !== null, "切换条上有「复制到其它槽」且可点");
   await clickAt(cdp, copyAt);
-  await sleep(200);
+  await cdp.waitFor(`${roiOf(locate, "template1DatumRoi")} !== ${lit(JSON.stringify(after.template1DatumRoi))}`,
+    { timeoutMs: 5000, what: "复制到其它槽写回参数" }).catch(() => {});
   const copied = await paramsOf(cdp, locate);
   for (const k of [1, 3]) {
     report.ok(`复制之后模板 ${k} 的四框与模板 2 相同`,
@@ -234,7 +249,9 @@ async function suiteSlotSwitch(cdp, report, ws) {
 
   // 关掉槽 3：切换条只剩两个
   await cdp.eval(`window.__lyflow.stores.graph.getState().setParam(${lit(locate)}, 'template3Enabled', false); return true;`);
-  await sleep(250);
+  await cdp.waitFor(`(() => { const tabs = document.querySelectorAll('[data-testid="roi-frame-tab"]');
+      return tabs.length === 2 && document.querySelector('.viewer')?.getAttribute('data-roi-frame') === tabs[0].getAttribute('data-frame'); })()`,
+    { timeoutMs: 5000, what: "关掉槽 3 之后切换条只剩两个、退回槽 1" }).catch(() => {});
   st = await frameState(cdp);
   report.eq("关掉槽 3 之后切换条只列两个槽", st.tabs.map((t) => t.label), ["模板 1 · f1", "模板 2 · f2"]);
   report.eq("所选的槽被关掉就退回槽 1", st.frame, st.tabs[0]?.key);
@@ -251,7 +268,9 @@ async function suiteLabelsApart(cdp, report, ws) {
     g.setParam(${lit(locate)}, 'template1TargetRoi', [4.6, 162.5, 15, 166]);
     return true;
   `);
-  await sleep(400);
+  await cdp.waitFor(`document.querySelector('[data-testid="roi-box-template1TargetRoi"]')?.getAttribute('data-roi')
+      ?.split(',').map(Number).join() === '4.6,162.5,15,166'`, { timeoutMs: 5000, what: "Target 框换成新值" }).catch(() => {});
+  await nextFrames(cdp, 3);
   const m = await cdp.eval(`
     const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
     const out = {};

@@ -126,6 +126,10 @@ export async function undoByKey(cdp) {
   await sleep(200);
 }
 
+/** 等页面再过 n 帧（默认 2）：React 提交并绘制完。只适合纯前端的同步更新；牵涉 IPC、定时器、防抖的要等具体条件。 */
+export const nextFrames = (cdp, n = 2) =>
+  cdp.eval(`for (let i = 0; i < ${Number(n)}; i += 1) await new Promise((r) => requestAnimationFrame(r)); return true;`);
+
 export const pressF5 = (cdp) => pressKey(cdp, "F5", 116);
 export const pressShiftF5 = (cdp) => pressKey(cdp, "F5", 116, ["shift"]);
 export const pressEscape = (cdp) => pressKey(cdp, "Escape", 27);

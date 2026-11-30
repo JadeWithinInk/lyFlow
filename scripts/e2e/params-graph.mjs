@@ -22,6 +22,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   openInspectorAdvanced,
   pressCtrl,
   pressF5,
@@ -137,7 +138,7 @@ async function suiteIncludeTopLevel(cdp, report) {
   const docBefore = await docOf(cdp);
 
   await select(cdp, ids.voxel);
-  await sleep(200);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="param-leafSize"]')`, { what: "Inspector 显示体素节点的参数", timeoutMs: 10_000 });
   const viaMenu = await paramMenu(cdp, "leafSize", "param-menu-include");
   mustOk(viaMenu === "ok", "走真实右键菜单「纳入配方」", viaMenu);
 
@@ -198,7 +199,7 @@ async function suiteIncludeTopLevel(cdp, report) {
   // ------------------------------------------------ 在被绑定的行上编辑
   report.section("在被绑定参数的行上编辑 = 改图参数的 default，不产生 param_conflict");
   await select(cdp, ids.gen);
-  await sleep(200);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="param-pointCount"]')`, { what: "Inspector 显示 gen 的参数", timeoutMs: 10_000 });
   const included = await paramMenu(cdp, "pointCount", "param-menu-include");
   mustOk(included === "ok", "纳入 gen.pointCount", included);
   const typed = await typeInto(cdp, "pointCount", "30000");
@@ -244,7 +245,10 @@ async function suiteIncludeTopLevel(cdp, report) {
   // ------------------------------------------------ 复制路径名
   report.section("参数右键：复制路径名带 nodeId");
   await select(cdp, ids.cut);
-  await sleep(200);
+  await cdp.waitFor(
+    `!!document.querySelector('[data-testid="param-max"]') && !document.querySelector('[data-testid="param-pointCount"]')`,
+    { what: "Inspector 显示直通滤波的参数", timeoutMs: 10_000 },
+  );
   // 主窗口放行了剪贴板读取（bridge/src/lib.rs 的 open_main_window）：真的 readText 马上回来，
   // 不弹「想要查看剪贴板」的框、不挂住。只看它回没回来，不看内容
   const realRead = await cdp.eval(`
@@ -257,13 +261,16 @@ async function suiteIncludeTopLevel(cdp, report) {
   await stubClipboard(cdp);
   const copied = await paramMenu(cdp, "max", "param-menu-path");
   mustOk(copied === "ok", "右键 → 复制路径名", copied);
-  await sleep(100);
+  await cdp.waitFor(`window.__lyClip !== ''`, { what: "复制路径名写进剪贴板", timeoutMs: 5_000 }).catch(() => {});
   report.eq("剪贴板里是「节点.参数」", await cdp.eval(`return window.__lyClip;`), `${ids.cut}.max`);
   // 粘贴值：点菜单读剪贴板只能走 readText（桌面壳给主窗口放行了剪贴板读取，不弹「想要查看剪贴板」的框）
   await cdp.eval(`window.__lyClip = '0.5'; return true;`);
   const pastedValue = await paramMenu(cdp, "max", "param-menu-paste");
   mustOk(pastedValue === "ok", "右键 → 粘贴值", pastedValue);
-  await sleep(100);
+  await cdp.waitFor(
+    `window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(ids.cut)}).params.max !== 0.8`,
+    { what: "粘贴值写进 max", timeoutMs: 5_000 },
+  ).catch(() => {});
   report.eq(
     "粘贴值：剪贴板里的 JSON 写进了这个参数",
     await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(ids.cut)}).params.max;`),
@@ -306,9 +313,9 @@ async function suiteIncludeInSubgraph(cdp, report, ws) {
     window.__lyflow.stores.ui.getState().enterSubgraph({ nodeId: ${lit(made.a)}, subgraphId: ${lit(made.subgraphId)} });
     return true;
   `);
-  await sleep(250);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="node-${ids.voxel}"]')`, { what: "画布进到子图里、内部的体素节点挂上", timeoutMs: 10_000 });
   await select(cdp, ids.voxel);
-  await sleep(200);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="param-leafSize"]')`, { what: "Inspector 显示子图里体素节点的参数", timeoutMs: 10_000 });
   // minPointsPerVoxel 在「高级」组里，Inspector 默认收起
   await openInspectorAdvanced(cdp);
   const includedInner = await paramMenu(cdp, "minPointsPerVoxel", "param-menu-include");
@@ -344,7 +351,7 @@ async function suiteIncludeInSubgraph(cdp, report, ws) {
   report.eq("而且可以在这里改（改的是图参数）", inner?.disabled, false);
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
-  await sleep(200);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="node-${made.a}"]')`, { what: "画布回到顶层", timeoutMs: 10_000 });
   const keysAfter = await planKeys(cdp);
   report.eq("纳入后两个实例的 cacheKey 都不变", [keysAfter[innerA] === keysBefore[innerA], keysAfter[innerB] === keysBefore[innerB]],
     [true, true]);
@@ -410,6 +417,7 @@ async function pressKeyCtrlEnter(cdp) {
   const base = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: 2 };
   await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  // 反向断言：按下之后留 250 ms，确认没有进到库算子里
   await sleep(250);
 }
 
@@ -448,7 +456,7 @@ async function suiteSpecAndCore(cdp, report, ws) {
   report.ok("default 越过硬限位（max 20000000）：bad_param，paramPath 是图参数名、nodeId 为空", Boolean(hit) && !hit.nodeId,
     JSON.stringify(bad));
   await cdp.eval(`await window.__lyflow.validate(); return true;`);
-  await sleep(100);
+  await nextFrames(cdp);
   const marked = await cdp.eval(`
     return document.querySelector('[data-testid="graph-param-pointCount"]')?.getAttribute('data-param-error') ?? null;
   `);
@@ -508,7 +516,7 @@ async function suiteDirtyAfterUndo(cdp, report, ws) {
     return 'n_s';
   `);
   await select(cdp, inst);
-  await sleep(250);
+  await nextFrames(cdp);
 
   // dirty：存盘 → 改 → Ctrl+Z 回到保存点 → dirty 复原；重做又脏
   const file = path.join(ws.dir, "图参数 保存点.lyflow.json");
@@ -522,7 +530,7 @@ async function suiteDirtyAfterUndo(cdp, report, ws) {
   const marker = () => cdp.eval(`return !!document.querySelector('.toolbar__dirty');`);
   const clean = [(await snap(cdp)).dirty, await marker()];
   await cdp.eval(`window.__lyflow.stores.graph.getState().setParam('n_gen', 'seed', 99); return true;`);
-  await sleep(100);
+  await nextFrames(cdp);
   report.eq("存盘之后不脏，改一下就脏（[dirty, ●]）", { saved: clean, edited: [(await snap(cdp)).dirty, await marker()] },
     { saved: [false, false], edited: [true, true] });
   await undoByKey(cdp);
@@ -532,7 +540,7 @@ async function suiteDirtyAfterUndo(cdp, report, ws) {
     return true;
   `);
   await pressCtrl(cdp, "Y");
-  await sleep(200);
+  await cdp.waitFor(`window.__lyflow.snapshot().dirty === true`, { what: "Ctrl+Y 重做之后变脏", timeoutMs: 5_000 }).catch(() => {});
   report.eq("Ctrl+Y 重做：又脏了", (await snap(cdp)).dirty, true);
 }
 

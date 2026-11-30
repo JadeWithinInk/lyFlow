@@ -269,7 +269,12 @@ async function suiteMeasurementOutputs(cdp, report) {
     window.__lyflow.stores.ui.setState({ drawer: 'diagnostics' });
     return true;
   `);
-  await sleep(200);
+  await cdp
+    .waitFor(`document.querySelectorAll('[data-testid="summary-outputs"] > li').length > 0`, {
+      timeoutMs: 5000,
+      what: '诊断抽屉列出运行收尾的输出',
+    })
+    .catch(() => {});
   const summaryRows = await cdp.eval(`
     return [...document.querySelectorAll('[data-testid="summary-outputs"] > li')].map((li) => ({
       name: li.dataset.testid.replace('summary-output-', ''),
@@ -299,7 +304,12 @@ async function suiteMeasurementOutputs(cdp, report) {
   );
   await select(cdp, ids.gen);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="summary-node-flush"]'));
-  await sleep(200);
+  await cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().selectedNodes.has(${lit(ids.pose)})`, {
+      timeoutMs: 5000,
+      what: '点收尾里的节点名后选中它',
+    })
+    .catch(() => {});
   report.eq(
     '点收尾里的节点名：打开到它（选中它）',
     await cdp.eval(`return [...window.__lyflow.stores.ui.getState().selectedNodes];`),
@@ -316,7 +326,12 @@ async function suiteMeasurementOutputs(cdp, report) {
               errors: [{ code: 'insufficient_points', message: '点太少', portName: 'cloud' }] });
     return true;
   `);
-  await sleep(200);
+  await cdp
+    .waitFor(`!document.querySelector('[data-testid="node-readings-' + ${lit(ids.gen)} + '"]')`, {
+      timeoutMs: 5000,
+      what: '出错之后底栏的读数撤掉',
+    })
+    .catch(() => {});
   report.eq(
     '出错之后底栏不写上一次的读数（不再挂着「6.414 mm OK」）',
     await cdp.eval(
@@ -334,20 +349,35 @@ async function suiteMeasurementOutputs(cdp, report) {
                 value: { kind: 'Measurement', value: 9.1, unit: 'mm', ok: true, verdict: 'high', nominal: 6.4, lower: 5.4, upper: 7.4 } }] } });
     return true;
   `);
-  await sleep(200);
+  await cdp
+    .waitFor(`!!document.querySelector('[data-testid="run-tally-ng"]')`, {
+      timeoutMs: 5000,
+      what: '工具栏出现 NG 计数',
+    })
+    .catch(() => {});
   const tally = await cdp.eval(`
     const t = (id) => document.querySelector('[data-testid="' + id + '"]')?.textContent ?? null;
     return { ng: t('run-tally-ng'), ok: t('run-tally-ok') };
   `);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="run-tally-ng"]'));
-  await sleep(200);
+  await cdp
+    .waitFor(`document.querySelectorAll('[data-testid="node-finder-row"]').length > 0`, {
+      timeoutMs: 5000,
+      what: '查找节点列出结果',
+    })
+    .catch(() => {});
   const listedNg = await cdp.eval(`
     return { query: document.querySelector('[data-testid="node-finder-input"]')?.value ?? null,
              rows: [...document.querySelectorAll('[data-testid="node-finder-row"]')]
                .map((r) => ({ id: r.dataset.id, tone: r.querySelector('.finder__tone')?.dataset.tone ?? null })) };
   `);
   await pressKey(cdp, 'Enter', 13);
-  await sleep(250);
+  await cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().selectedNodes.has(${lit(ids.plane)})`, {
+      timeoutMs: 5000,
+      what: '回车打开到判了 NG 的节点',
+    })
+    .catch(() => {});
   const ngPicked = await cdp.eval(
     `return [...window.__lyflow.stores.ui.getState().selectedNodes];`,
   );
@@ -371,6 +401,7 @@ async function suiteMeasurementOutputs(cdp, report) {
                 value: { kind: 'Measurement', value: 6.4, unit: 'mm', ok: true, verdict: 'ok', nominal: 6.4, lower: 5.4, upper: 7.4 } }] } });
     return true;
   `);
+  // 反向断言：预览运行灌进来之后 200 ms 内工具栏的计数不该变
   await sleep(200);
   const duringPreview = await cdp.eval(`
     return { ng: document.querySelector('[data-testid="run-tally-ng"]')?.textContent ?? null,
