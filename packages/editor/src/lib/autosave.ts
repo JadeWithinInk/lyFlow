@@ -3,11 +3,10 @@
 // 什么都不备份，崩溃、断电、被强杀就全没了。传输层没有 untitledBackupPath（HTTP、静态快照）时照旧不备份。
 
 import {
-  activeTransport,
-  transport,
+  holdTransport,
   type BackupStatus,
+  type HeldTransport,
   type LoadedGraph,
-  type Transport,
 } from '../transport';
 import { useGraphStore } from '../store/graph';
 import { recipesDirty } from '../store/recipe';
@@ -24,17 +23,17 @@ import {
 } from './files';
 import { askChoice, modalHostReady } from './modal';
 
-let cached: { owner: Transport; path: Promise<string | null> } | null = null;
+let cached: { owner: HeldTransport; path: Promise<string | null> } | null = null;
 
 /** 没存过盘的图的备份「正文」路径（备份在它旁边的 `~`）；传输层不支持时是 null。每个传输只问一次。 */
 export function untitledBackupPath(): Promise<string | null> {
-  const owner = activeTransport();
-  if (cached?.owner !== owner) {
+  if (!cached?.owner.current()) {
+    const owner = holdTransport();
     cached = {
       owner,
       path: (async () => {
         try {
-          return (await transport.untitledBackupPath?.()) ?? null;
+          return (await owner.host.untitledBackupPath?.()) ?? null;
         } catch {
           return null;
         }

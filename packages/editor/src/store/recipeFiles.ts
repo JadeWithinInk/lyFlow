@@ -23,7 +23,7 @@ import {
   type RecipeEntry,
   type RecipeSet,
 } from '../lib/recipes';
-import { activeTransport, transport } from '../transport';
+import { holdTransport, transport } from '../transport';
 import type { GraphDoc } from '../types/graph';
 import { rebaseHistoryRecipes, useGraphStore } from './graph';
 import { applyRecipeSet, recipeSet, resetRecipes, selectRecipe, useRecipeStore } from './recipe';
@@ -481,12 +481,12 @@ async function readRecipeForImport(path: string): Promise<RecipeEntry> {
 export function recipeFileOwner(): () => boolean {
   const ticket = loadTicket;
   const { doc, filePath, epoch } = useGraphStore.getState();
-  const host = activeTransport();
+  const host = holdTransport();
   return () => {
     const current = useGraphStore.getState();
     return (
       ticket === loadTicket &&
-      host === activeTransport() &&
+      host.current() &&
       current.epoch === epoch &&
       current.doc.id === doc.id &&
       current.filePath === filePath
@@ -520,10 +520,9 @@ export async function importRecipeFrom(path: string, name?: string): Promise<str
 
 /** 导出：把配方按当前格式另存到任意位置（立即写，不进撤销、不改内存里的配方）。 */
 export async function exportRecipeTo(name: string, path: string): Promise<void> {
-  const host = activeTransport();
   const doc = useGraphStore.getState().doc;
   const entry = recipeSet().recipes.find((r) => r.name === name);
   if (!entry) throw new Error(`没有配方 ${name}`);
   const text = serializeRecipe(entry, doc);
-  await host.writeRecipeFile(path, text);
+  await transport.writeRecipeFile(path, text);
 }

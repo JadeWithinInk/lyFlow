@@ -5,7 +5,7 @@ import { create } from 'zustand';
 
 import { flashNodesLocate } from '../lib/motion';
 import { localIdOf, locateEventNode, pathPrefix, type SubPath } from '../lib/subgraph';
-import { transport } from '../transport';
+import { followTransport, transport } from '../transport';
 import { refreshCacheStats, useCacheStore } from './cache';
 import { currentRecipeBlocker, runParamsOf, useRecipeStore } from './recipe';
 import { useRunHistoryStore } from './runHistory';
@@ -695,14 +695,22 @@ export function summarize(nodes: ReadonlyMap<string, NodeExecution>): {
 
 // 事件订阅 -------------------------------------------------------------------
 
-/** 订阅只能有一份，守卫必须是**这个 Promise** 而不是它的结果：unlisten 在
- *  await 之后才赋值，StrictMode 的两遍 effect 都看到 null（见 README）。 */
-let subscription: Promise<() => void> | null = null;
+/** 订阅只有一份，跟着当前传输走：宿主换了传输就退订旧的、在新的上重订。 */
+let following: (() => void) | null = null;
 
-/** 在 App 挂载时调一次。重复调用是幂等的。 */
+/** 在 App 挂载时调一次。重复调用是幂等的。宿主换了传输时，旧后端上的运行再也等不到 run_finished，
+ *  它的 runId 与结果在新后端上也不存在：作废还没回来的发起，运行状态回到空闲。 */
 export async function subscribeExecutionEvents(): Promise<void> {
-  subscription ??= transport.onExecutionEvent((e) => useExecutionStore.getState().apply(e));
-  await subscription;
+  if (following) return;
+  let bound = false;
+  following = followTransport((host) => {
+    if (bound) {
+      invalidateExecutionRequests();
+      useExecutionStore.getState().reset();
+    }
+    bound = true;
+    return host.onExecutionEvent((e) => useExecutionStore.getState().apply(e));
+  });
 }
 
 /** 本地的运行序号：让后发的那次赢，与桥接层「后来的请求抢占先来的」一致。Tauri 宿主里
