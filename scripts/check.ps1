@@ -128,8 +128,13 @@ if (Want "client") {
 }
 
 if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
-  $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
-  if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
+  # cargo metadata 输出 UTF-8（包描述里有中文），控制台代码页不是 UTF-8 时（如 GBK）解码后 JSON 会被破坏
+  $previousEncoding = [Console]::OutputEncoding
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  try {
+    $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
+  } finally { [Console]::OutputEncoding = $previousEncoding }
   $env:LYFLOW_CLI = Join-Path $metadata.target_directory "debug/lyflow.exe"
 }
 
