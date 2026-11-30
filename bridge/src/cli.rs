@@ -172,6 +172,9 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
   lyflow recipes  <graph> [--recipe <配方文件>]... [--json]
         图旁配方目录（<图名>.recipes/）里的配方：名字、值个数、四类失配与建议、默认配方。只读，退出码 0。
         给了 --recipe 就只看这几个文件，每个另带 params（合成好的图参数取值，给宿主 / MCP 用）。
+  lyflow recipe-rules <请求.json>
+        配方规则（HTTP 宿主替编辑器调）：请求 {\"op\": \"dir\"|\"report\"|\"parse\"|\"serialize\", …}，stdout 一行 JSON。
+        形状见 docs/http-transport.md「配方规则」。
   lyflow patch    <graph> [--remove-node <id|glob>]... [--add-node <json>]...
                           [--rewire <节点>:<端口>=<节点>:<端口>]... [--connect <节点>:<输出>=<节点>:<输入>]...
                           [--set <nodeId>.<param>=<json>]... [--recipe <配方文件>] [--param <名字>=<json>]...
@@ -2734,6 +2737,7 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         "diff" => cmd_diff(&parsed, out, err),
         "patch" => patch::cmd_patch(&parsed, out, err),
         "recipes" => recipe::cmd_recipes(&parsed, out, err),
+        "recipe-rules" => recipe::cmd_recipe_rules(&parsed, out, err),
         "cache" => crate::disk_cache::cmd_cache(&parsed, out, err),
         other => {
             line(err, &format!("不认识的子命令 {other}"));

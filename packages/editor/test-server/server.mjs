@@ -974,6 +974,18 @@ async function route(req, res, url) {
     }
   }
 
+  // 配方规则（解析、序列化、失配报告、配方目录）只在 Rust 里：请求原样交给 `lyflow recipe-rules`
+  if (req.method === 'POST' && p === '/lyflow/recipes/rules') {
+    const file = scratchFile('.recipe-rules.json');
+    fs.writeFileSync(file, await readBody(req));
+    const r = await runCli(['recipe-rules', file]);
+    fs.rmSync(file, { force: true });
+    const out = r.code === 0 ? lastJson(r.lines) : null;
+    if (out === null)
+      throw Object.assign(new Error(r.stderr.trim() || '配方规则失败'), { status: 400 });
+    return send(res, 200, out);
+  }
+
   if (req.method === 'GET' && p === '/lyflow/files/recipes') {
     const raw = q.get('dir') ?? '';
     if (raw.split(/[\\/]/).includes('..')) throw refuse(`路径里不能有 ..：${raw}`);

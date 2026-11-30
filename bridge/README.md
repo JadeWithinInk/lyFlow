@@ -184,10 +184,10 @@ lyflow run g.lyflow.json --param gapOffset=0.12 --param modelPath=D:/models/v12s
 ## 配方（`--recipe` 与 `lyflow recipes`，param-recipe P4）
 
 配方是顶层图参数的一组取值，存在图旁的 `<图名>.recipes/<名字>.lyflow-recipe.json`（格式与四类失配见
-[docs/recipe.md](../docs/recipe.md)）。实现在 `src/recipe.rs`：读文件、目录约定、specDigest、四类失配与修复建议 ——
-编辑器的 `packages/editor/src/lib/recipes.ts` 是另一份，两边对着 `schema/fixtures/recipes/` 的同一组夹具断言（摘要逐字节、
-每一条的类别 / 参数 / 建议 / 文案），`cargo test recipe` 就是这组断言。数字与 JSON 文本按 ECMAScript 的格式写（`js_number` /
-`js_json`），SHA-256 用 `sha2`。
+[docs/recipe.md](../docs/recipe.md)）。实现只有 `src/recipe.rs` 一份：读写文件、目录约定、specDigest、四类失配与修复建议。
+编辑器经 `recipe_rules` 命令（HTTP 宿主经 `lyflow recipe-rules`）调它；`cargo test recipe` 对着 `schema/fixtures/recipes/`
+断言（摘要逐字节、每一条的类别 / 参数 / 建议 / 文案）。摘要的规范形里数按 ECMAScript 的格式写（`canonical_number`），
+SHA-256 用 `sha2`。
 
 ```bash
 lyflow run      g.lyflow.json --recipe g.recipes/车型A.lyflow-recipe.json --param cutMax=2 --summary
