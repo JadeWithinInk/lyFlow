@@ -12,6 +12,25 @@ use serde_json::Value;
 pub(crate) const FILE_NAME: &str = "library-dirs.json";
 pub(crate) const ENV: &str = "LYFLOW_LIBRARY_DIRS";
 
+/// 桌面壳在 `tauri.conf.json` 里的 identifier，也是 app data 下的目录名。
+const APP_IDENTIFIER: &str = "com.lyflow.app";
+
+/// 桌面壳的 app data 目录（Tauri `app_data_dir` 的规则：系统数据目录下的 identifier）。
+/// CLI 没有 AppHandle，按同一规则自己算，两边才读写同一份设置。系统数据目录取不到时为 None。
+pub(crate) fn app_data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base =
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    base.map(|b| b.join(APP_IDENTIFIER))
+}
+
 pub(crate) fn settings_file(app_data: &Path) -> PathBuf {
     app_data.join(FILE_NAME)
 }
@@ -104,8 +123,11 @@ mod tests {
 
     #[test]
     fn settings_round_trip_and_merge_in_a_fixed_order_without_duplicates() {
-        let dir = std::env::temp_dir().join(format!("lyflow-libset-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::Builder::new()
+            .prefix("lyflow-libset-")
+            .tempdir()
+            .unwrap();
+        let dir = tmp.path().join("settings");
         assert!(read_extra(&dir).is_empty(), "文件不在当空");
 
         let written = write_extra(
@@ -141,6 +163,5 @@ mod tests {
 
         std::fs::write(settings_file(&dir), "not json").unwrap();
         assert!(read_extra(&dir).is_empty(), "读不懂当空");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

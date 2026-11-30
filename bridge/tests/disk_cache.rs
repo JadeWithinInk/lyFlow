@@ -3,7 +3,7 @@
 //! 放在集成测试而不是 cli.rs 的单元测试里：落盘开关是进程级的，单元测试和别的用例在同一个进程里
 //! 并行跑，打开它会让别的用例意外命中缓存。这里每次都是一个新进程 —— 这正是要验证的场景。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -45,11 +45,11 @@ fn lyflow(args: &[&str], env: &[(&str, &str)]) -> Ran {
     }
 }
 
-fn workspace(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lyflow-disk-cache-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn workspace(tag: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("lyflow-disk-cache-{tag}-"))
+        .tempdir()
+        .unwrap()
 }
 
 /// 合成点云并做体素降采样，实际耗时决定哪些节点写入磁盘。
@@ -91,8 +91,8 @@ fn lfc_files(dir: &Path) -> usize {
 #[test]
 fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
     let ws = workspace("reuse");
-    let g = graph(&ws);
-    let cache = ws.join("cache");
+    let g = graph(ws.path());
+    let cache = ws.path().join("cache");
     let cache_s = cache.to_string_lossy().into_owned();
 
     // 默认关：不给目录就什么都不写
@@ -189,8 +189,6 @@ fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
     let all = lyflow(&["cache", "clear", "--cache-dir", &cache_s], &[]);
     assert_eq!(all.code, 0, "{}", all.err);
     assert_eq!(lfc_files(&cache), 0);
-
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]

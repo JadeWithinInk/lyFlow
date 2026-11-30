@@ -139,6 +139,11 @@ if (Want "cli") {
     if ($LASTEXITCODE -ne 0) { throw "CLI 构建失败" }
     & $env:LYFLOW_CLI manifest --check | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "lyflow manifest --check 失败" }
+    # 各 solution 的场景测试经刚构建的 CLI 跑（solutions/*/tests/test_*.py，只用标准库）
+    foreach ($test in Get-ChildItem (Join-Path $root "solutions/*/tests/test_*.py")) {
+      python -I $test.FullName
+      if ($LASTEXITCODE -ne 0) { throw "场景测试失败: $($test.FullName)" }
+    }
   } finally { Pop-Location }
 }
 

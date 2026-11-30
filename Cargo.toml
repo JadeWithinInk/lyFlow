@@ -13,6 +13,7 @@ lyflow-client = { path = "crates/lyflow-client" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+tempfile = "3"
 
 # 只用 #[expect]：抑制失效时编译器会报出来，理由写在 reason 里。
 [workspace.lints.clippy]

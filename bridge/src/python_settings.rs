@@ -66,11 +66,9 @@ pub fn settings_file() -> PathBuf {
     if let Some(path) = std::env::var_os("LYFLOW_PYTHON_CONFIG") {
         return PathBuf::from(path);
     }
-    let base = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    base.join("com.lyflow.app").join("python-nodes.json")
+    crate::library_settings::app_data_dir()
+        .unwrap_or_default()
+        .join("python-nodes.json")
 }
 
 pub fn read_from(file: &Path) -> Result<PythonRuntimeConfig, String> {
@@ -127,11 +125,11 @@ mod tests {
 
     #[test]
     fn configuration_round_trip_validation_and_corruption() {
-        let root =
-            std::env::temp_dir().join(format!("lyflow-python-config-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let file = root.join("配置.json");
-        let _ = std::fs::remove_file(&file);
+        let root = tempfile::Builder::new()
+            .prefix("lyflow-python-config-")
+            .tempdir()
+            .unwrap();
+        let file = root.path().join("配置.json");
         assert_eq!(read_from(&file).unwrap(), PythonRuntimeConfig::default());
         let config = PythonRuntimeConfig {
             executable: " C:/Python/python.exe ".into(),
@@ -175,7 +173,5 @@ mod tests {
         assert_eq!(read_from(&file).unwrap(), updated);
         std::fs::write(&file, "{").unwrap();
         assert!(read_from(&file).is_err());
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_dir(&root);
     }
 }

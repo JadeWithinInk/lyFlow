@@ -3,11 +3,11 @@
 use super::*;
 use crate::cli::test_support::cli;
 
-fn workspace(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lyflow-patch-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn workspace(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("lyflow-patch-{name}-"))
+        .tempdir()
+        .unwrap()
 }
 
 /// 一张有「主路径 + 一个 b_ 开头的旁支」的图。b_alt 挂在 g 上（边 e3）、谁也不喂，
@@ -61,7 +61,7 @@ fn ids(v: &Value) -> Vec<String> {
 #[test]
 fn add_gives_a_new_node_a_corner_of_its_own() {
     let dir = workspace("add");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let r = cli(&[
         "patch",
         &path,
@@ -108,7 +108,7 @@ fn add_gives_a_new_node_a_corner_of_its_own() {
 #[test]
 fn rewire_moves_every_edge_off_the_left_port() {
     let dir = workspace("rewire");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let r = cli(&["patch", &path, "--rewire", "a:cloud=g:cloud", "--json"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     assert_eq!(
@@ -137,7 +137,7 @@ fn rewire_moves_every_edge_off_the_left_port() {
 #[test]
 fn set_writes_one_param_and_reports_it_in_the_diff() {
     let dir = workspace("set");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let r = cli(&[
         "patch",
         &path,
@@ -163,7 +163,7 @@ fn set_writes_one_param_and_reports_it_in_the_diff() {
 #[test]
 fn rewire_after_remove_cannot_point_at_the_removed_node() {
     let dir = workspace("order");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let before = std::fs::read_to_string(&path).unwrap();
     let r = cli(&[
         "patch",
@@ -182,7 +182,7 @@ fn rewire_after_remove_cannot_point_at_the_removed_node() {
 #[test]
 fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     let dir = workspace("idempotent");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let args = [
         "patch",
         &path,
@@ -221,7 +221,7 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
 
     // 同一件事用 diff 再问一遍：两次之后的文件与第一次之后的文件没有差别
-    let copy = dir.join("after-first.lyflow.json");
+    let copy = dir.path().join("after-first.lyflow.json");
     std::fs::write(&copy, &after_first).unwrap();
     let d = cli(&["diff", copy.to_str().unwrap(), &path, "--json"]);
     assert_eq!(d.code, EXIT_OK, "{}", d.err);
@@ -231,7 +231,7 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
 #[test]
 fn a_node_the_graph_outputs_still_point_at_is_not_removed() {
     let dir = workspace("outputs");
-    let path = graph(&dir, true);
+    let path = graph(dir.path(), true);
     let before = std::fs::read_to_string(&path).unwrap();
     let r = cli(&["patch", &path, "--remove-node", "sink", "--json"]);
     assert_eq!(r.code, EXIT_INVALID);
@@ -243,7 +243,7 @@ fn a_node_the_graph_outputs_still_point_at_is_not_removed() {
 #[test]
 fn dry_run_prints_the_same_diff_and_touches_nothing() {
     let dir = workspace("dryrun");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let before = std::fs::read_to_string(&path).unwrap();
     let r = cli(&[
         "patch",
@@ -274,7 +274,7 @@ fn dry_run_prints_the_same_diff_and_touches_nothing() {
     assert!(human.out.contains("leafSize"), "{}", human.out);
 
     // 真写一次，再对原图与写出来的图跑 diff，输出应当一模一样
-    let out_path = dir.join("patched.lyflow.json");
+    let out_path = dir.path().join("patched.lyflow.json");
     let wrote = cli(&[
         "patch",
         &path,
@@ -298,18 +298,18 @@ fn dry_run_prints_the_same_diff_and_touches_nothing() {
 #[test]
 fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
     let dir = workspace("atomic");
-    let dest = dir.join("out.lyflow.json");
+    let dest = dir.path().join("out.lyflow.json");
     std::fs::write(&dest, "老内容").unwrap();
     write_atomic(&dest, "新内容\n").unwrap();
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "新内容\n");
-    let left: Vec<String> = std::fs::read_dir(&dir)
+    let left: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(left, vec!["out.lyflow.json".to_string()], "{left:?}");
 
     // 目标目录还不存在时也要能写（-o 指到新目录下）
-    let nested = dir.join("sub").join("deep.lyflow.json");
+    let nested = dir.path().join("sub").join("deep.lyflow.json");
     write_atomic(&nested, "x").unwrap();
     assert_eq!(std::fs::read_to_string(&nested).unwrap(), "x");
 }
@@ -318,7 +318,7 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
 #[test]
 fn a_patch_that_breaks_the_shape_is_not_written() {
     let dir = workspace("invalid");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let before = std::fs::read_to_string(&path).unwrap();
     // e1 的源改成 a 自己 —— 自环，结构校验那一层就该拦住
     let loop_ = cli(&["patch", &path, "--rewire", "g:cloud=a:cloud", "--json"]);
@@ -351,7 +351,7 @@ fn a_patch_that_breaks_the_shape_is_not_written() {
 #[test]
 fn connect_wires_a_node_added_in_the_same_patch_and_is_idempotent() {
     let dir = workspace("connect");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let first = cli(&[
         "patch",
         &path,
@@ -382,12 +382,12 @@ fn connect_wires_a_node_added_in_the_same_patch_and_is_idempotent() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
 }
 
-/// 节点 id 的通配是大小写敏感的（m6-plan §10 第 6 条）：`N_FB_*` 配不上 `n_fb_*`，
+/// 节点 id 的通配是大小写敏感的：`N_FB_*` 配不上 `n_fb_*`，
 /// 于是这条命令是 no-op 而不是「悄悄把那个节点删了」。
 #[test]
 fn node_globs_are_case_sensitive() {
     let dir = workspace("case");
-    let path = graph(&dir, false);
+    let path = graph(dir.path(), false);
     let before = std::fs::read_to_string(&path).unwrap();
 
     let upper = cli(&["patch", &path, "--remove-node", "B_*", "--json"]);

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::cli::{
-    EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, Sink, core, defaults_by_op,
+    EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, Sink, defaults_by_op,
     diagnostics_of, diff_docs, fail, has_errors, json_line, line, load_graph, render_diff,
 };
 use crate::eval::wildcard_match_cs;
@@ -21,7 +21,7 @@ const CORNER_DX: f64 = 260.0;
 const CORNER_DY: f64 = 140.0;
 
 /// `--add-node` 的 JSON 里认哪些键。多一个键就报错 ——
-/// 「参数名拼错静默无效」是 M6 要消掉的那一类 bug，不该在这里新造一个。
+/// 「参数名拼错静默无效」正是参数校验要消掉的那一类 bug，不该在这里新造一个。
 const NODE_KEYS: &[&str] = &["id", "op", "opVersion", "bypass", "params", "ui"];
 
 #[derive(Default)]
@@ -79,8 +79,8 @@ type Step = fn(&mut GraphDoc, &[String], &mut Applied) -> Result<(), String>;
 
 // ------------------------------------------------------------------ 七个动作
 
-/// `--remove-node <id|glob>`：删节点与它的所有边。glob 只对 id，**大小写敏感**
-/// （m6-plan §10 第 6 条）：`N_FB_*` 不该配上 `n_fb_*`，多删一批比少删一个更难发现。
+/// `--remove-node <id|glob>`：删节点与它的所有边。glob 只对 id，**大小写敏感**：
+/// `N_FB_*` 不该配上 `n_fb_*`，多删一批比少删一个更难发现。
 /// 图级 `outputs` 还指着被删节点时报错 —— 静默删掉一个图输出是宿主端最难查的一类改动。
 pub(crate) fn apply_removes(
     doc: &mut GraphDoc,
@@ -317,7 +317,7 @@ pub(crate) fn apply_sets(
 }
 
 /// `--recipe <文件>`：把配方里的值写成对应图参数的 default 并落盘 —— 等于在编辑器里对这个配方的
-/// 每一行「写回基础」（param-recipe P4.1）。失配 ①–③ 整体不写（退出码 4），④ 在 stderr 提示；
+/// 每一行「写回基础」。失配 ①–③ 整体不写（退出码 4），④ 在 stderr 提示；
 /// 排在 `--param` 之前，所以同名的 `--param` 覆盖配方。全部同值是 no-op。
 pub(crate) fn apply_recipes(
     doc: &mut GraphDoc,
@@ -465,7 +465,7 @@ pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         return EXIT_USAGE;
     }
 
-    let core = match core() {
+    let core = match crate::core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };
