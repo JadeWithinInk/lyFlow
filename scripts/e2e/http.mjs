@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { Cdp, sleep, waitForTarget } from "./cdp.mjs";
-import { ROOT, Report } from "./harness.mjs";
+import { findBrowser, killTree, ROOT, Report } from "./harness.mjs";
 import { buildGraph, lit, mustOk, newDoc, pressCtrl, runAndWait, selectAndReadViewer } from "./page.mjs";
 
 const API_PORT = Number(process.env.LYFLOW_HTTP_PORT ?? 8788);
@@ -18,24 +18,6 @@ const TOKEN = process.env.LYFLOW_HTTP_TOKEN ?? crypto.randomBytes(12).toString("
 
 const CLI = process.env.LYFLOW_CLI ?? path.join(ROOT, "bridge", "target", "debug", "lyflow.exe");
 const installedHost = process.env.LYFLOW_PACKAGED_HOST;
-
-const BROWSERS = [
-  `${process.env["ProgramFiles"]}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env["ProgramFiles(x86)"]}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env["ProgramFiles(x86)"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
-  `${process.env["ProgramFiles"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
-];
-
-function findBrowser() {
-  if (process.env.LYFLOW_BROWSER) return process.env.LYFLOW_BROWSER;
-  for (const exe of BROWSERS) {
-    if (exe && fs.existsSync(exe)) return exe;
-  }
-  throw new Error(
-    "找不到 Chrome 或 Edge。装一个，或用 LYFLOW_BROWSER 指到浏览器可执行文件。",
-  );
-}
 
 function waitForHttp(url, timeoutMs, what) {
   const deadline = Date.now() + timeoutMs;
@@ -717,15 +699,7 @@ async function main() {
   } finally {
     report.summary();
     cdp?.close();
-    for (const child of [browser, host, server]) {
-      if (!child) continue;
-      if (process.platform === "win32") {
-        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } else {
-        child.kill("SIGTERM");
-      }
-    }
-    await sleep(1200);
+    await Promise.all([browser, host, server].filter(Boolean).map(killTree));
     for (const dir of [ws, profile]) {
       try {
         fs.rmSync(dir, { recursive: true, force: true });

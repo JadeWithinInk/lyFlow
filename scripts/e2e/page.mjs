@@ -115,6 +115,17 @@ export const answerPickPath = (cdp, answer) =>
 /** 从第 from 条起，文件对话框被要了哪几次（mode、filters、defaultPath）。 */
 export const pickRequests = (cdp, from = 0) => cdp.eval(`return window.__lyPicks.slice(${Number(from)});`);
 
+/** 键盘快捷键之前先把焦点从输入框里拿出来，否则 Ctrl+Z 之类进的是输入框自己的撤销。 */
+export const blurActive = (cdp) =>
+  cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
+
+/** 真按 Ctrl+Z（先 blurActive），等 200 ms 让界面跟上。 */
+export async function undoByKey(cdp) {
+  await blurActive(cdp);
+  await pressCtrl(cdp, "Z");
+  await sleep(200);
+}
+
 export const pressF5 = (cdp) => pressKey(cdp, "F5", 116);
 export const pressShiftF5 = (cdp) => pressKey(cdp, "F5", 116, ["shift"]);
 export const pressEscape = (cdp) => pressKey(cdp, "Escape", 27);
@@ -395,3 +406,9 @@ export async function clickUntilPicked(cdp, around, done, { step = 6, tries = 40
   }
   return null;
 }
+
+/** 当前图文档（graph store 的 doc）。 */
+export const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
+
+/** 窗口桥的 snapshot()：运行、缓存、配方等界面状态的只读快照。 */
+export const snap = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);

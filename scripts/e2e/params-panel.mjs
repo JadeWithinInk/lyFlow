@@ -19,21 +19,25 @@ import path from "node:path";
 import { sleep } from "./cdp.mjs";
 import { ROOT } from "./harness.mjs";
 import {
+  blurActive,
   buildGraph,
   centerOf,
   clickAt,
+  docOf,
   dragMouse,
   lit,
   mustOk,
   newDoc,
   placeAtScreen,
   pressCtrl,
-  pressKey,
   pressF5,
+  pressKey,
+  revealInList as reveal,
   runAndWait,
   saveGraphTo,
   select,
-  revealInList as reveal,
+  snap,
+  undoByKey,
 } from "./page.mjs";
 
 const SHOW = "test.param_showcase";
@@ -41,8 +45,6 @@ const PANEL_WIDTH_KEY = "lyflow.paramPanel.width";
 
 // ------------------------------------------------------------ 页面侧的小工具
 
-const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
-const snap = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);
 const paramsOf = async (cdp, id) => (await docOf(cdp)).nodes.find((n) => n.id === id)?.params ?? {};
 
 async function openPanel(cdp) {
@@ -132,16 +134,6 @@ async function mouseClick(cdp, p) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...common });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...common });
   await sleep(150);
-}
-
-async function blurActive(cdp) {
-  await cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
-}
-
-async function undoByKey(cdp) {
-  await blurActive(cdp);
-  await pressCtrl(cdp, "Z");
-  await sleep(200);
 }
 
 const pressCtrlShiftP = (cdp) =>

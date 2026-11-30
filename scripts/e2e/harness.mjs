@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Cdp, sleep, waitForTarget } from "./cdp.mjs";
+import { Cdp, waitForTarget } from "./cdp.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const CDP_PORT = Number(process.env.LYFLOW_CDP_PORT ?? 9222);
@@ -216,17 +216,42 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
       killing = true;
       if (child) {
         // tauri dev 会拉起 vite 和真正的 exe，光 kill 父进程会留下孤儿。
-        // Windows 上用 taskkill /T 整棵树带走。
-        if (process.platform === "win32") {
-          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-        } else {
-          child.kill("SIGTERM");
-        }
-        await sleep(1500);
+        await killTree(child);
       }
       if (!attach) unparkUntitledBackup();
     },
   };
+}
+
+// ------------------------------------------------------------ 进程与浏览器
+
+/** 连同子进程一起结束，返回的 Promise 在 taskkill 返回（整棵树已终止）后落定。
+ *  tauri dev、vite、浏览器都会再拉起子进程，光 kill 父进程会留下孤儿；Windows 上靠 taskkill /T。 */
+export function killTree(child) {
+  if (process.platform !== "win32") {
+    child.kill("SIGTERM");
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).once("exit", resolve);
+  });
+}
+
+const BROWSERS = [
+  `${process.env["ProgramFiles"]}\\Google\\Chrome\\Application\\chrome.exe`,
+  `${process.env["ProgramFiles(x86)"]}\\Google\\Chrome\\Application\\chrome.exe`,
+  `${process.env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe`,
+  `${process.env["ProgramFiles(x86)"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
+  `${process.env["ProgramFiles"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
+];
+
+/** 系统装的 Chrome 或 Edge。`LYFLOW_BROWSER` 指到可执行文件时直接用它。 */
+export function findBrowser() {
+  if (process.env.LYFLOW_BROWSER) return process.env.LYFLOW_BROWSER;
+  for (const exe of BROWSERS) {
+    if (exe && fs.existsSync(exe)) return exe;
+  }
+  throw new Error("找不到 Chrome 或 Edge。装一个，或用 LYFLOW_BROWSER 指到浏览器可执行文件。");
 }
 
 // -------------------------------------------------------------- 临时工作区

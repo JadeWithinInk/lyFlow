@@ -9,6 +9,7 @@ import { sleep } from './cdp.mjs';
 import { ROOT } from './harness.mjs';
 import {
   buildGraph,
+  docOf,
   dragMouse,
   lit,
   mustOk,
@@ -119,7 +120,6 @@ async function canvasRect(cdp) {
   `);
 }
 
-const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
 
 const nodeByOp = (doc, op) => doc.nodes.filter((n) => n.op === op);
 

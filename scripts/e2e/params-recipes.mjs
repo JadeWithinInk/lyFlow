@@ -20,8 +20,10 @@ import path from "node:path";
 
 import { sleep } from "./cdp.mjs";
 import {
+  blurActive,
   buildGraph,
   clickSelector,
+  docOf,
   lit,
   mustOk,
   newDoc,
@@ -33,17 +35,17 @@ import {
   revealInList as reveal,
   runAndWait,
   saveGraphTo,
+  snap,
+  undoByKey,
 } from "./page.mjs";
 
 // ------------------------------------------------------------ 小工具
 
-const snap = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);
 /** 当前配方与取值（snapshot().recipe）合上配方集合（snapshot().recipes）。 */
 const recipeState = async (cdp) => {
   const s = await snap(cdp);
   return { ...s.recipe, ...s.recipes };
 };
-const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
 const valuesOf = async (cdp, name) => (await recipeState(cdp)).recipes.find((r) => r.name === name)?.values ?? null;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const listDir = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
@@ -126,10 +128,6 @@ async function newRecipeFromMenu(cdp, name, { copy = false } = {}) {
   return answerText(cdp, name, { check: copy });
 }
 
-async function blurActive(cdp) {
-  await cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
-}
-
 /** 真按 Ctrl+S，等图与配方都存完（两个脏标记都落下）。 */
 async function saveByKey(cdp) {
   await blurActive(cdp);
@@ -139,12 +137,6 @@ async function saveByKey(cdp) {
     { what: "Ctrl+S 存完（图与配方都不脏）", timeoutMs: 20_000 },
   );
   await sleep(150);
-}
-
-async function undoByKey(cdp) {
-  await blurActive(cdp);
-  await pressCtrl(cdp, "Z");
-  await sleep(200);
 }
 
 async function redoByKey(cdp) {

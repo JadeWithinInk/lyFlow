@@ -18,6 +18,7 @@ import { sleep } from "./cdp.mjs";
 import { ROOT } from "./harness.mjs";
 import {
   buildGraph,
+  docOf,
   lit,
   mustOk,
   newDoc,
@@ -27,13 +28,13 @@ import {
   restoreClipboard,
   runAndWait,
   select,
+  snap,
   stubClipboard,
+  undoByKey,
 } from "./page.mjs";
 
 // ------------------------------------------------------------ 页面侧的小工具
 
-const snap = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);
-const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
 
 /** 在 Inspector 的参数行上右键，点菜单里的一项。返回 'ok' 或卡在哪一步。 */
 async function paramMenu(cdp, param, item) {
@@ -84,13 +85,6 @@ const rowOf = (cdp, param) =>
       disabled: row.querySelector('input')?.disabled ?? null,
     };
   `);
-
-/** 键盘快捷键之前先把焦点从输入框里拿出来，否则 Ctrl+Z 进的是输入框自己的撤销。 */
-async function undoByKey(cdp) {
-  await cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
-  await pressCtrl(cdp, "Z");
-  await sleep(200);
-}
 
 /** 立刻编一次计划，返回 { 展开后的 id: cacheKey }。 */
 async function planKeys(cdp) {
