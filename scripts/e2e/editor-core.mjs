@@ -121,8 +121,6 @@ async function typeQuery(cdp, text, firstOp = null) {
   const rows = `[...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId).join(',')`;
   await settle(cdp, SEARCH_READY, '搜索弹层就绪');
   await nextFrames(cdp);
-  // 列表行的 mouseenter 会把高亮挪到鼠标底下那一行：把鼠标移开，免得列表一重排高亮就被它抢走
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, buttons: 0 });
   const before = await cdp.eval(`return ${rows};`);
   await cdp.send('Input.insertText', { text });
   const listed =
@@ -598,6 +596,38 @@ async function suiteBypassReroute(cdp, report) {
     return { self: !!document.querySelector('.search-popup__row[data-op-id="filter.voxel_grid"]'),
              named: /换成/.test(document.querySelector('.search-popup__input')?.placeholder ?? '') };
   `);
+  // 鼠标停在列表上、按 ↓ 让列表滚动：滚过来的行从静止的鼠标底下经过，高亮只跟键盘走
+  const rowSel = (i) => `.search-popup__item:nth-child(${i + 1}) .search-popup__row`;
+  const hover = await centerOf(cdp, rowSel(1));
+  mustOk(hover !== null, '搜索弹层列着不止一行', hover);
+  for (const dx of [-4, 0]) {
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: hover.x + dx,
+      y: hover.y,
+      buttons: 0,
+    });
+  }
+  await settle(
+    cdp,
+    `document.querySelector(${lit(rowSel(1))})?.classList.contains('is-active') === true`,
+    '鼠标移到第二行，高亮跟过去',
+  );
+  const keyedTo = await cdp.eval(
+    `return Math.min(16, document.querySelectorAll('.search-popup__row').length - 1);`,
+  );
+  for (let i = 1; i < keyedTo; i += 1) await pressKey(cdp, 'ArrowDown', 40);
+  await nextFrames(cdp, 4);
+  const keyNav = await cdp.eval(`
+    const rows = [...document.querySelectorAll('.search-popup__row')];
+    const list = document.querySelector('.search-popup__list');
+    return { active: rows.findIndex((r) => r.classList.contains('is-active')), scrolled: list.scrollTop > 0 };
+  `);
+  report.eq(
+    '鼠标停在搜索列表上按 ↓：列表滚动后高亮仍是键盘选的那一行，不被鼠标底下滚过来的行抢走',
+    keyNav,
+    { active: keyedTo, scrolled: true },
+  );
   const pastReplace = await pastNow();
   await typeQuery(cdp, '随机采样', 'filter.random_sample');
   await edited(cdp, () => pressKey(cdp, 'Enter', 13), '回车换成随机采样');

@@ -32,6 +32,7 @@ import { estimateNodeHeight } from '../lib/placement';
 import { useGraphStore } from '../store/graph';
 import { useManifestStore, useSnippets } from '../store/manifest';
 import { useUiStore } from '../store/ui';
+import { usePointerHover } from '../hooks/usePointerHover';
 import { SUBGRAPH_OP_PREFIX } from '../types/graph';
 import type { OperatorDesc, SnippetDesc } from '../types/manifest';
 import { clamp } from '../lib/math';
@@ -212,6 +213,7 @@ export function NodeSearch() {
 
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
+  const hoverRow = usePointerHover(popup, setCursor);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -434,7 +436,7 @@ export function NodeSearch() {
                       data-snippet-id={hit.snippet.id}
                       data-testid="search-snippet"
                       className={`search-popup__row${active ? ' is-active' : ''}${hit.missing > 0 ? ' is-incompatible' : ''}`}
-                      onMouseEnter={() => setCursor(i)}
+                      onMouseMove={hoverRow(i)}
                       onClick={() => pickRow(hit)}
                     >
                       <span className="search-popup__label">
@@ -482,7 +484,7 @@ export function NodeSearch() {
                     data-port={port ?? undefined}
                     data-incompatible={greyed ? '1' : undefined}
                     className={`search-popup__row${active ? ' is-active' : ''}${greyed ? ' is-incompatible' : ''}`}
-                    onMouseEnter={() => setCursor(i)}
+                    onMouseMove={hoverRow(i)}
                     onClick={() => pickRow(hit)}
                   >
                     <span className="search-popup__label">{hit.op.label}</span>
