@@ -2,6 +2,8 @@
 // 现在跟着给动作 —— 没跑过 / 这次没跑到 → 「运行到此节点」；出错 → 错误原文 + 定位到出错的参数；
 // 被上游连带没执行 → 说是哪个节点出的错 + 定位过去。文字仍在 viewer3d-status 里（验收脚本读它），动作另起一行。
 
+import { useShallow } from 'zustand/react/shallow';
+
 import { keyHint } from '../lib/keymap';
 import { nodeLabel } from '../lib/nodeRun';
 import { culpritOf, revealError, revealNodeError } from '../lib/revealError';
@@ -82,14 +84,16 @@ export function ViewerStatus({
   const canRun = useManifestStore((s) => s.transportKind !== 'static');
   const baseOps = useManifestStore((s) => s.operatorsById);
   // 连带没执行的：沿入边往上找离它最近的出错节点；这一层找不到（子图的入口不是边）就从子图节点那里往外一层接着找。
-  // 结果是「第几层\n那一层的本地 id」，空串 = 哪一层都没找到。按字符串订阅，进度事件不让它算出新东西
-  const culprit = useExecutionStore((s) => {
-    if (!target) return null;
-    const me = aggregatedNodes(path, s.nodes).get(target);
-    if (me?.state !== 'cancelled' || me.errors[0]?.code !== 'upstream_failed') return null;
-    const c = culpritOf(doc, path, target, s.nodes);
-    return c ? `${c.path.length}\n${c.id}` : '';
-  });
+  // 结果是「第几层、那一层的本地 id」，'none' = 哪一层都没找到。浅比较订阅，进度事件不让它算出新东西
+  const culprit = useExecutionStore(
+    useShallow((s): { depth: number; id: string } | 'none' | null => {
+      if (!target) return null;
+      const me = aggregatedNodes(path, s.nodes).get(target);
+      if (me?.state !== 'cancelled' || me.errors[0]?.code !== 'upstream_failed') return null;
+      const c = culpritOf(doc, path, target, s.nodes);
+      return c ? { depth: c.path.length, id: c.id } : 'none';
+    }),
+  );
 
   const state = exec?.state;
   const first = exec?.errors[0];
@@ -109,8 +113,8 @@ export function ViewerStatus({
       </button>
     );
   } else if (target && culprit !== null) {
-    const [depth, hit] = culprit ? culprit.split('\n') : [];
-    const at = depth !== undefined ? path.slice(0, Number(depth)) : path;
+    const hit = culprit === 'none' ? undefined : culprit.id;
+    const at = culprit === 'none' ? path : path.slice(0, culprit.depth);
     const name = hit
       ? nodeLabel(levelOf(doc, at), hit, augmentOperators(baseOps, doc.subgraphs))
       : null;

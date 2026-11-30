@@ -31,6 +31,9 @@ export default defineConfig({
   resolve: {
     dedupe: ['react', 'react-dom', '@xyflow/react', 'three', 'zustand', 'qing-steel'],
   },
+  // 编辑器源码里的深层入口写进预构建：依赖缓存只按 lockfile 与配置判断是否失效，运行中才发现的入口会触发重新预构建，
+  // 页面重载前新旧两份 React 同时在场
+  optimizeDeps: { include: ['zustand/react/shallow'] },
   server: {
     port: 5173,
     strictPort: true, // 端口被占就报错，别静默换端口让 Tauri 加载到空白页

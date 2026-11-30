@@ -5,7 +5,8 @@
 // 按钮在 .node__head 里，不含端口（motion-plan A5 / A6）：hover 的放大画在它自己的 SVG 上，
 // 碰不到 React Flow 的端口量测。
 
-import { memo, useMemo, type SyntheticEvent } from 'react';
+import { memo, type SyntheticEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   ancestorsOf,
@@ -38,43 +39,38 @@ interface NodeRunButtonProps {
 /** 按下、点击、双击都不许冒泡（U1）：否则会选中节点、开始拖动、或进入改名。 */
 const swallow = (e: SyntheticEvent) => e.stopPropagation();
 
-const splitKey = (key: string) => (key ? key.split('\n') : []);
-
 function NodeRunButtonImpl({ id, exec, invalid }: NodeRunButtonProps) {
   const path = useUiStore((s) => s.path);
   const full = fullId(path, id);
-  // 祖先清单按字符串订阅：doc 的别处变了（拖别的节点、改参数）不让这个按钮重渲
-  const ancestorsKey = useGraphStore((s) => ancestorsOf(levelOf(s.doc, path), id).join('\n'));
-  const ancestors = useMemo(() => splitKey(ancestorsKey), [ancestorsKey]);
+  // 祖先清单浅比较订阅：doc 的别处变了（拖别的节点、改参数）不让这个按钮重渲
+  const ancestors = useGraphStore(useShallow((s) => ancestorsOf(levelOf(s.doc, path), id)));
   const stale = useStaleNodeIds();
   const plan = useCacheStore((s) => s.plan);
   const planUsable = useCacheStore((s) => !s.unavailable && s.plan.size > 0);
-  // 预判（V5）同样按字符串订阅：每 50 ms 一条的进度不让它重算出新引用
-  const forecastKey = useExecutionStore((s) => {
-    const input: RunForecastInput = {
-      path,
-      plan,
-      planUsable,
-      execs: aggregatedNodes(path, s.nodes),
-      stale,
-    };
-    const up = upstreamToRun(input, ancestors);
-    return `${willCompute(input, id) ? '1' : '0'}|${up.join('\n')}`;
+  // 预判（V5）同样浅比较订阅：每 50 ms 一条的进度不让它重算出新引用
+  const forecastOf = (s: { nodes: ReadonlyMap<string, NodeExecution> }): RunForecastInput => ({
+    path,
+    plan,
+    planUsable,
+    execs: aggregatedNodes(path, s.nodes),
+    stale,
   });
-  const [selfKey, upstreamKey = ''] = forecastKey.split('|');
-  const upstream = useMemo(() => splitKey(upstreamKey), [upstreamKey]);
-  const upToDate = selfKey === '0' && upstream.length === 0;
+  const selfComputes = useExecutionStore((s) => willCompute(forecastOf(s), id));
+  const upstream = useExecutionStore(useShallow((s) => upstreamToRun(forecastOf(s), ancestors)));
+  const upToDate = !selfComputes && upstream.length === 0;
   const own = useExecutionStore((s) => s.runStatus === 'running' && isOwnRun(s.targets, full));
   const baseOps = useManifestStore((s) => s.operatorsById);
-  const namesKey = useGraphStore((s) => {
-    if (upstream.length === 0) return '';
-    const ops = augmentOperators(baseOps, s.doc.subgraphs);
-    const level = levelOf(s.doc, path);
-    return upstream.map((u) => nodeLabel(level, u, ops)).join('\n');
-  });
+  const names = useGraphStore(
+    useShallow((s) => {
+      if (upstream.length === 0) return [];
+      const ops = augmentOperators(baseOps, s.doc.subgraphs);
+      const level = levelOf(s.doc, path);
+      return upstream.map((u) => nodeLabel(level, u, ops));
+    }),
+  );
 
   const state = nodeRunState(exec, invalid, own);
-  const title = nodeRunTitle({ state, own, upstream: splitKey(namesKey), upToDate });
+  const title = nodeRunTitle({ state, own, upstream: names, upToDate });
   // 有进度就画弧长 = progress；算子不报进度（或刚进 running 还是 0）时是转圈的 3/4 弧
   const progress =
     state === 'running' && exec?.progress != null && exec.progress > 0 ? exec.progress : null;
