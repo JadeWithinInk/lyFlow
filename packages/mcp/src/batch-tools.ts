@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { listMetricsArgv, perturbArgv } from './argv.ts';
 import { runCli, stderrTail } from './cli.ts';
 import type { Config } from './config.ts';
-import { EvaluationStore } from './evaluations.ts';
+import type { EvaluationStore } from './evaluations.ts';
 import { sampleSchema, splitSchema } from './experiments.ts';
 import {
   cliSamples,

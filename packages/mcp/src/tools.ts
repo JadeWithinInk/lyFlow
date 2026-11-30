@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { ArtifactStore } from './artifacts.ts';
 import { registerBatchTools } from './batch-tools.ts';
@@ -7,7 +7,7 @@ import type { Config } from './config.ts';
 import { EvaluationStore } from './evaluations.ts';
 import { registerExperimentTools } from './experiments.ts';
 import { registerGraphTools } from './graph-tools.ts';
-import { LyFlowHttp } from './http.ts';
+import type { LyFlowHttp } from './http.ts';
 import { registerInspectionTools } from './inspect.ts';
 import { registerRunTools } from './run-tools.ts';
 import { registerVisualizationTools } from './visualizations.ts';

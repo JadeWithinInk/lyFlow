@@ -1,8 +1,8 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { ArtifactStore } from './artifacts.ts';
-import { LyFlowHttp } from './http.ts';
+import type { ArtifactStore } from './artifacts.ts';
+import type { LyFlowHttp } from './http.ts';
 import { firstSentence, matches, nearest } from './text.ts';
 import { bad, ok, output, readOnly, tool } from './tool.ts';
 
