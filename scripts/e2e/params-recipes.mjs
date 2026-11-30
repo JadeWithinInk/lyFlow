@@ -717,7 +717,7 @@ async function suiteCleanup(cdp) {
   await closePanel(cdp);
 }
 
-export const paramsP3Suites = [
+export const paramsRecipesSuites = [
   suiteCreateSaveReopen,
   suiteEditSemantics,
   suiteBaseAndUndo,

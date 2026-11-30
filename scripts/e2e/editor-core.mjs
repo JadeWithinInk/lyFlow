@@ -3014,7 +3014,7 @@ async function suiteRunToSelected(cdp, report) {
   report.eq("点击浮动条后多选仍保留", await cdp.eval(`return [...window.__lyflow.stores.ui.getState().selectedNodes].sort();`), selected);
 }
 
-export const m3Suites = [
+export const editorCoreSuites = [
   suiteCache,
   suiteParallel,
   suiteBypassReroute,

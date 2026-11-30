@@ -1,4 +1,4 @@
-// 空白画布拼测点的分组（docs/m8-plan.md）：从空白画布只靠拖入节点（自动连线）、插入片段、
+// 空白画布拼测点的分组：从空白画布只靠拖入节点（自动连线）、插入片段、
 // 2D 视图拖框、改参数建出一个模板路径测点；两个候选时不连、候选高亮；Edge Peek 看 ScanPair 的字段；
 // 编辑时把 datum 框拖到错误一侧立即标红。数据是合成的一对剖面，写在临时工作区里。
 
@@ -54,7 +54,7 @@ export function writePcd(file, rows) {
 
 /** 一个测点目录（传感器帧：x=u, y=0, z=h，米）+ 模板目录（测量帧：x, y, 0）。 */
 function makeScene(ws) {
-  const root = path.join(ws.dir, 'm8b 测点');
+  const root = path.join(ws.dir, '测点');
   const point = path.join(root, 'point');
   const templates = path.join(root, 'StandardGap');
   fs.mkdirSync(point, { recursive: true });
@@ -127,17 +127,17 @@ const nodeByOp = (doc, op) => doc.nodes.filter((n) => n.op === op);
 function countManualEdges(cdp) {
   return cdp.eval(`
     const s = window.__lyflow.stores.graph;
-    window.__m8bManual = [];
-    window.__m8bOrig ??= {
+    window.__measureBuildManual = [];
+    window.__measureBuildOrig ??= {
       connect: s.getState().connect,
       reconnectEdge: s.getState().reconnectEdge,
       insertOnEdge: s.getState().insertOnEdge,
     };
-    const o = window.__m8bOrig;
+    const o = window.__measureBuildOrig;
     s.setState({
-      connect: (a, b) => { window.__m8bManual.push('connect'); return o.connect(a, b); },
-      reconnectEdge: (e, t) => { window.__m8bManual.push('reconnect'); return o.reconnectEdge(e, t); },
-      insertOnEdge: (...a) => { window.__m8bManual.push('insertOnEdge'); return o.insertOnEdge(...a); },
+      connect: (a, b) => { window.__measureBuildManual.push('connect'); return o.connect(a, b); },
+      reconnectEdge: (e, t) => { window.__measureBuildManual.push('reconnect'); return o.reconnectEdge(e, t); },
+      insertOnEdge: (...a) => { window.__measureBuildManual.push('insertOnEdge'); return o.insertOnEdge(...a); },
     });
     return true;
   `);
@@ -145,9 +145,9 @@ function countManualEdges(cdp) {
 
 function restoreManualEdges(cdp) {
   return cdp.eval(`
-    const o = window.__m8bOrig;
+    const o = window.__measureBuildOrig;
     if (o) window.__lyflow.stores.graph.setState(o);
-    return window.__m8bManual ?? [];
+    return window.__measureBuildManual ?? [];
   `);
 }
 
@@ -1103,7 +1103,7 @@ async function suiteImageMainView(cdp, report) {
   const run = await runAndWait(cdp, () => pressF5(cdp));
   mustOk(run.status === 'ok', '图像链路跑通', JSON.stringify(run.nodes));
   // 主预览就在右栏里，不用开参数面板的预览分栏（setPanelViewerOpen）—— 那是面板的布局状态，
-  // 开了不还原会让后面 params_p2 的面板少一截高度
+  // 开了不还原会让后面 params-panel 的面板少一截高度
 
   const pane = async (nodeId) => {
     await select(cdp, nodeId);
@@ -1411,7 +1411,7 @@ async function suiteImagePreviewScale(cdp, report) {
   );
 }
 
-export const m8bSuites = [
+export const measureBuildSuites = [
   suiteBuildFromBlank,
   suiteBundlePeek,
   suiteDragWrongSide,

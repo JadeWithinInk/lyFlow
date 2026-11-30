@@ -252,4 +252,4 @@ async function suiteGraphOutputs(cdp, report) {
     JSON.stringify({ nestedOut, status: ranNested.status, outputs: ranNested.outputs }));
 }
 
-export const phaseASuites = [suiteLazyBranch, suitePlanExtended, suiteGraphOutputs];
+export const lazyOutputsSuites = [suiteLazyBranch, suitePlanExtended, suiteGraphOutputs];

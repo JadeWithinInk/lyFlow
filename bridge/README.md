@@ -37,7 +37,7 @@ Tauri 桌面壳。职责：IPC、序列化、文件读写、进程生命周期�
   测试，所以用的是覆盖所有链接目标的 `rustc-link-arg`。
 - **窗口必须 `"dragDropEnabled": false`**（`tauri.conf.json`）。缺省是开的：Tauri 在 Windows 上给窗口
   注册自己的拖放目标，WebView2 里的 HTML5 拖放整个被吞掉 —— 算子面板拖不进画布，也不报错。e2e 的拖入用的是
-  合成的 DragEvent，看不见这一层；`m8b.mjs` 里有一条断言盯着这个配置。app 自己不收系统文件拖放，关掉没有代价。
+  合成的 DragEvent，看不见这一层；`measure-build.mjs` 里有一条断言盯着这个配置。app 自己不收系统文件拖放，关掉没有代价。
 
 ## 暴露给前端的 command
 

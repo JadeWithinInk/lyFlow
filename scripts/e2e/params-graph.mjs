@@ -7,9 +7,9 @@
 // - 子图内部参数纳入：子图参数 + 图参数两级；另一个实例不受影响；一次撤销还原两级；库算子进不去、没有这个动作。
 // - 被绑定参数的行上编辑：改的是图参数的 default，不产生 param_conflict。
 // - RunOptions.params 传一个与 default 不同的值：被绑定节点的 cacheKey 与结果跟着变；传回 default 命中缓存。
-// - 复制路径名带 nodeId；撤销回到保存点时 dirty 复原（visibleWhen 的 ne 在面板上由 params_p2 的 enabledWhen（ne）覆盖）。
+// - 复制路径名带 nodeId；撤销回到保存点时 dirty 复原（visibleWhen 的 ne 在面板上由 params-panel 的 enabledWhen（ne）覆盖）。
 //
-// 右键菜单与输入框走真实 DOM 事件（与 m4 的「提升为子图参数」同一个做法）；搭图走 store 的语义化动作。
+// 右键菜单与输入框走真实 DOM 事件（与 subgraph 的「提升为子图参数」同一个做法）；搭图走 store 的语义化动作。
 
 import fs from "node:fs";
 import path from "node:path";
@@ -370,7 +370,7 @@ async function suiteIncludeInSubgraph(cdp, report, ws) {
   report.eq("一次 Ctrl+Z 把两级一起还原", JSON.stringify(undone), JSON.stringify(docBefore));
 
   // ------------------------------------------------ 库算子：内部只读，没有这个动作
-  const libId = `e2e_p1_${Date.now().toString(36)}`;
+  const libId = `e2e_params_graph_${Date.now().toString(36)}`;
   const libReady = await cdp.eval(`
     const b = window.__lyflow;
     const g = b.stores.graph.getState();
@@ -486,16 +486,16 @@ async function suiteSpecAndCore(cdp, report, ws) {
 
 // ------------------------------------------------------------ 撤销回到保存点
 
-async function suiteP16(cdp, report, ws) {
+async function suiteDirtyAfterUndo(cdp, report, ws) {
   report.section("撤销回到保存点时 dirty 复原");
 
   // 一张带子图参数（visibleWhen 用 ne）的小图，dirty 的验证拿它当底子。ne 在 Inspector 上的显隐不再在这里断言：
-  // 面板那一侧由 params_p2 的 enabledWhen（ne）覆盖，core 那一侧（conditionHolds / manifest 导出）由 doctest 验
+  // 面板那一侧由 params-panel 的 enabledWhen（ne）覆盖，core 那一侧（conditionHolds / manifest 导出）由 doctest 验
   await newDoc(cdp);
   const inst = await cdp.eval(`
     const b = window.__lyflow;
     const doc = {
-      schemaVersion: 1, id: 'p1-ne', nodes: [
+      schemaVersion: 1, id: 'dirty-ne', nodes: [
         { id: 'n_gen', op: 'gen.synthetic', params: {} },
         { id: 'n_s', op: 'sub:sg_ne', params: {} },
       ],
@@ -542,4 +542,4 @@ async function suiteP16(cdp, report, ws) {
   report.eq("Ctrl+Y 重做：又脏了", (await snap(cdp)).dirty, true);
 }
 
-export const paramsP1Suites = [suiteSpecAndCore, suiteIncludeTopLevel, suiteIncludeInSubgraph, suiteP16];
+export const paramsGraphSuites = [suiteSpecAndCore, suiteIncludeTopLevel, suiteIncludeInSubgraph, suiteDirtyAfterUndo];

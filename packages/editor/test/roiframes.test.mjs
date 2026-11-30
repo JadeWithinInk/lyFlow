@@ -1,5 +1,5 @@
 // m8-plan L20 / L21：2D 拖框按底图分组（一次只处理一个模板槽）、「复制到其它槽」、标签互不遮挡。
-// 纯逻辑；画布上的真实切换与拖动在 scripts/e2e/m8c.mjs 里走。
+// 纯逻辑；画布上的真实切换与拖动在 scripts/e2e/multi-template.mjs 里走。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

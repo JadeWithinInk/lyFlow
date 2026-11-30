@@ -559,8 +559,8 @@ async function suiteTensorPeek(cdp, report) {
   report.eq("这一片的元素数 = 画布宽 × 高", dom?.tensor?.sliceCount ?? null, w * h);
 }
 
-/** 图像视图（docs/image-plan.md 阶段 1）：图像来自 core 的测试算子 test.make_image（LYFLOW_TEST_OPS=1，
- *  harness 起 app 时设）—— 阶段 1 还没有 OpenCV 包。像素值公式与 core/tests/image_test_op.h 的 testImageValue 一致。 */
+/** 图像视图（docs/image-plan.md）：图像来自 core 的测试算子 test.make_image（LYFLOW_TEST_OPS=1，
+ *  harness 起 app 时设）—— 这里不依赖 OpenCV 包。像素值公式与 core/tests/image_test_op.h 的 testImageValue 一致。 */
 function readImagePeek(cdp, peekId) {
   const root = `[data-testid="edge-peek"][data-peek-id="${peekId}"]`;
   return cdp.eval(`
@@ -856,7 +856,7 @@ async function suiteEdgeMenu(cdp, report) {
     ["edge-ctx-insert", "edge-ctx-peek", "edge-ctx-reroute", "edge-ctx-delete"]);
   if (!Array.isArray(items)) return;
 
-  // 插 Reroute 本身（节点多一个、边一拆二）由 m3 的 1.3 分组验，这里只看它不顺手开浮窗
+  // 插 Reroute 本身（节点多一个、边一拆二）由 editor-core 的 suiteBypassReroute 验，这里只看它不顺手开浮窗
   await cdp.eval(`
     const btn = document.querySelector('[data-testid="edge-ctx-reroute"]');
     if (!btn) return false;

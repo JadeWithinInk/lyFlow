@@ -1,6 +1,6 @@
 // E8：文档缺 ui.position 时打开即布局（脚本生成的图必须能打开）。纯逻辑，不开浏览器 ——
-// 原先在 scripts/e2e/m3.mjs 里动态 import 源文件验，打包模式下 import 不到只能放行，搬到这里。
-// 画布上的 Ctrl+L 整理与撤销仍在 m3.mjs 的 suiteLayout 里走真实按键。
+// 原先在 scripts/e2e/editor-core.mjs 里动态 import 源文件验，打包模式下 import 不到只能放行，搬到这里。
+// 画布上的 Ctrl+L 整理与撤销仍在 editor-core.mjs 的 suiteLayout 里走真实按键。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

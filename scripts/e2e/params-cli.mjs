@@ -224,4 +224,4 @@ async function suiteCleanup(cdp) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().setAutoRun(true); return true;`);
 }
 
-export const paramsP4Suites = [suiteCliMatchesEditor, suiteToolbarWidth, suiteCleanup];
+export const paramsCliSuites = [suiteCliMatchesEditor, suiteToolbarWidth, suiteCleanup];

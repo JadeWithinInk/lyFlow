@@ -72,7 +72,7 @@ function tail(child, keep = 40) {
 const SEED_SNIPPET = "http_user_snippet";
 const SEED_CLOUD = "模板/左模板.pcd";
 
-/** 宿主集成那一组要的工作区文件：一个用户片段、一片点云文件（m8-plan L14 / L15 的 HTTP 那一半）。
+/** 宿主集成那一组要的工作区文件：一个用户片段、一片点云文件（宿主集成的 HTTP 那一半）。
  *  编辑器启动时就去扫片段，所以要在起桩服务器之前放好。 */
 function seedWorkspaceFiles(ws) {
   fs.mkdirSync(path.join(ws, "snippets"));
@@ -249,7 +249,7 @@ async function suiteEditAndRun(cdp, report, ws) {
     { node: "voxel", port: "cloud", type: "PointCloud", elementCount: run.nodes.voxel?.elementCount },
   );
 
-  // 浏览器宿主没有文件对话框（pickPath 不给）：路径参数的框照样在，旁边不摆「浏览…」（桌面壳给的是原生的，见 m4 的 suiteM3Tails）
+  // 浏览器宿主没有文件对话框（pickPath 不给）：路径参数的框照样在，旁边不摆「浏览…」（桌面壳给的是原生的，见 subgraph 的 suiteNormalsAndPngExport）
   const noDialog = await cdp.eval(`
     const b = window.__lyflow;
     const op = [...b.stores.manifest.getState().operatorsById.values()].find((o) => o.params.some((p) => p.type === 'path'));

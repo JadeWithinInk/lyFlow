@@ -1,4 +1,4 @@
-// 多模板框的分组（docs/m8-plan.md）：多模板的框分开处理。一张三模板的图，2D 视图切到
+// 多模板框的分组：多模板的框分开处理。一张三模板的图，2D 视图切到
 // 每个槽时恰好画出那个槽的 4 个框；拖槽 2 的框只改槽 2 的参数；「复制到其它槽」；相邻框的标签
 // 互不遮挡；槽 3 的 datum 拖到 target 同侧，诊断标明「模板 3」。数据是合成的，写在临时工作区里。
 
@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { sleep } from "./cdp.mjs";
 import { ROOT } from "./harness.mjs";
-import { profile, roiGeometry, screenOf, setCamera, waitValidated, writePcd } from "./m8b.mjs";
+import { profile, roiGeometry, screenOf, setCamera, waitValidated, writePcd } from "./measure-build.mjs";
 import { buildGraph, clickAt, dragMouse, lit, mustOk, newDoc, select } from "./page.mjs";
 
 /** 三个槽的模板文件（槽 1 用默认文件名，槽 2 / 3 也是各自槽的默认值）与各自在 x 上的错位（毫米）。
@@ -31,7 +31,7 @@ function slotBoxes(shift) {
 }
 
 function makeScene(ws) {
-  const root = path.join(ws.dir, "m8c 三模板");
+  const root = path.join(ws.dir, "三模板");
   const point = path.join(root, "point");
   const templates = path.join(root, "StandardGap");
   fs.mkdirSync(point, { recursive: true });
@@ -168,7 +168,7 @@ async function suiteSlotSwitch(cdp, report, ws) {
     bounds.add(st.backdropBounds);
 
     if (s.k === 2) {
-      const shotPath = process.env.LYFLOW_E2E_M8C_SHOT;
+      const shotPath = process.env.LYFLOW_E2E_MULTI_TEMPLATE_SHOT;
       if (shotPath) {
         const clip = await cdp.eval(`
           const r = document.querySelector('.viewer').getBoundingClientRect();
@@ -291,7 +291,7 @@ async function suiteSlot3WrongSide(cdp, report, ws) {
   const g = await roiGeometry(cdp);
   const shift = SLOTS[2].shift;
   await dragMouse(cdp, g.boxes.template3DatumRoi.center, screenOf(g.map, 12 + shift, 160.5), { steps: 10 });
-  // 标红与「同一侧」的措辞由 m8b.mjs 的 suiteDragWrongSide 验过；这里要的是诊断落在槽 3 上并写明「模板 3」
+  // 标红与「同一侧」的措辞由 measure-build.mjs 的 suiteDragWrongSide 验过；这里要的是诊断落在槽 3 上并写明「模板 3」
   const bad = await waitValidated(cdp, locate, true, 3000);
   const diag = (bad?.diags ?? []).find((d) => d.paramPath === "template3DatumRoi");
   report.ok("诊断指到 template3DatumRoi", diag !== undefined, JSON.stringify(bad?.diags));
@@ -303,9 +303,9 @@ async function suiteSlot3WrongSide(cdp, report, ws) {
   report.ok("Inspector 里「模板槽 3」这一节标红", st.groups.some((x) => x.name === "模板槽 3" && x.invalid),
     JSON.stringify(st.groups));
   await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
-  // 等撤销后的校验落定再切回 3D（撤销回到干净由 m8b.mjs 的 suiteDragWrongSide 验过）
+  // 等撤销后的校验落定再切回 3D（撤销回到干净由 measure-build.mjs 的 suiteDragWrongSide 验过）
   await waitValidated(cdp, locate, false, 3000);
   await setCamera(cdp, "3d");
 }
 
-export const m8cSuites = [suiteSlotSwitch, suiteLabelsApart, suiteSlot3WrongSide];
+export const multiTemplateSuites = [suiteSlotSwitch, suiteLabelsApart, suiteSlot3WrongSide];

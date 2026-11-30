@@ -1,5 +1,5 @@
 // 子图、库算子、live preview、大图性能的分组。CLI 没有界面，由 cargo test 覆盖。
-// 与 run.mjs、m3.mjs 的分组共用一个 app 实例。
+// 与 run.mjs、editor-core.mjs 的分组共用一个 app 实例。
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -1660,7 +1660,7 @@ async function suiteShortcuts(cdp, report) {
 
 // -------------------------------------------------------- 法线着色与 PNG 导出
 
-async function suiteM3Tails(cdp, report, ws) {
+async function suiteNormalsAndPngExport(cdp, report, ws) {
   report.section("法线着色可用、PNG 导出走保存对话框");
 
   await cdp.eval(`await window.__lyflow.transport.clearCache(); return true;`);
@@ -1730,7 +1730,7 @@ async function suiteM3Tails(cdp, report, ws) {
   `);
   report.eq("自带颜色、没有强度的点云默认按 RGB 着色", rgb, { shading: "rgb", rgbEnabled: true });
 
-  // PNG 导出的落盘那一半：中文路径一字不差（真点「PNG」、保存框打桩的那条在 m3 的 suiteViewer）
+  // PNG 导出的落盘那一半：中文路径一字不差（真点「PNG」、保存框打桩的那条在 editor-core 的 suiteViewer）
   const target = path.join(ws.dir, "导出 视图.png");
   const wrote = await cdp.eval(`
     const bytes = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -1891,7 +1891,7 @@ async function suiteInnerError(cdp, report) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
 }
 
-/** 合成 → 进出子图 → 参数提升，三段共用合成出来的那一张图。要有名字：`pnpm e2e --only m4:suiteCompose`
+/** 合成 → 进出子图 → 参数提升，三段共用合成出来的那一张图。要有名字：`pnpm e2e --only subgraph:suiteCompose`
  *  按函数名挑组，原来这里是个匿名箭头函数（name 是空串），挑不出来。 */
 async function suiteCompose(cdp, report) {
   const fixture = await composeChecks(cdp, report);
@@ -1899,7 +1899,7 @@ async function suiteCompose(cdp, report) {
   await suitePromote(cdp, report, fixture);
 }
 
-export const m4Suites = [
+export const subgraphSuites = [
   suiteCompose,
   suiteInnerError,
   suiteShortcuts,
@@ -1908,5 +1908,5 @@ export const m4Suites = [
   suiteLibrary,
   suitePreview,
   suiteBigGraph,
-  suiteM3Tails,
+  suiteNormalsAndPngExport,
 ];

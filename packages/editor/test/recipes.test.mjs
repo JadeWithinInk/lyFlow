@@ -1,6 +1,6 @@
 // param-recipe P3：配方的纯逻辑与 store 动作。文件格式、规格摘要（specDigest）的规范化、四类失配对着共享夹具
 // （schema/fixtures/recipes/，P4 的 CLI 用同一份）、撤销（K7）、编辑语义（K4 / K6）。
-// 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params_p3.mjs 里走真实 app。
+// 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params-recipes.mjs 里走真实 app。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';

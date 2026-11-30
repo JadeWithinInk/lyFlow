@@ -122,7 +122,7 @@ export const pressQuestion = (cdp) => pressKey(cdp, "?", 191, ["shift"]);
 
 /** 参数面板是虚拟列表：要的行可能还没渲染。从顶上一段段往下滚找到它，
  *  再把它滚到列表里不贴边的位置。返回它在屏幕上的矩形；找不到返回 null。
- *  原来 params_p2 / params_p3 / compare 各抄一份（返回值各不相同），统一到这里。 */
+ *  原来 params-panel / params-recipes / compare 各抄一份（返回值各不相同），统一到这里。 */
 export async function revealInList(cdp, selector) {
   return cdp.eval(`
     const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

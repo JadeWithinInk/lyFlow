@@ -31,4 +31,4 @@
 ## 测试
 
 - `bridge/src/library_settings.rs`：读写往返、规整（去空白 / 去空串 / 去重）、合并顺序、坏文件当空。
-- e2e `m4.mjs` §1 库算子：面板里添加目录 → manifest 里出现那个目录的库算子、CLI 的 `lyflow manifest` 也有、× 去掉就没了；设置写在真的 app data 里，收尾还原。
+- e2e `subgraph.mjs` 的库算子分组：面板里添加目录 → manifest 里出现那个目录的库算子、CLI 的 `lyflow manifest` 也有、× 去掉就没了；设置写在真的 app data 里，收尾还原。

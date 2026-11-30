@@ -507,7 +507,7 @@ CLI `--recipe`、MCP 的 `recipe` / `list_recipes` 与宿主按名字切换，�
 
 `lib/recipes.ts` 与 Rust 的 `bridge/src/recipe.rs` 实现同一套规则，使用 `schema/fixtures/recipes/expected.json` 共享夹具；失配报告的字段、文案与修复建议需同步修改。成员检查只认 `doc.params` 自身的键，不能从原型链读取同名属性。
 
-窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/m3.mjs`、`params_p4.mjs`，不依赖已删除的旧图名输入框。
+窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/editor-core.mjs`、`params-cli.mjs`，不依赖已删除的旧图名输入框。
 
 ## 层级（子图）
 

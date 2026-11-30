@@ -621,7 +621,7 @@ React Flow 一侧 `nodesConnectable`、`edgesReconnectable` 关掉；节点 / �
 保留参数、日志与帮助；工具栏不再重复提供这些开关，也不再提供新建和打开入口。标题栏的「＋」仍可新建工作流，锁定状态保持，新空图不能添加节点。
 检查器与参数面板里「纳入配方」「解除绑定」「删图参数」这类按钮没有置灰，点了被 store 拒、doc 不变。
 store 守卫的单元测试在 `packages/editor/test/graph-params-actions.test.mjs`、`migrations.test.mjs`。
-`scripts/e2e/m3.mjs` 的 `suitePanels` 验证锁定时结构入口隐藏、参数与日志可展开收起，以及锁状态和文档不变；这不代表端口拖线等全部锁定交互都已做过真实界面验收。
+`scripts/e2e/editor-core.mjs` 的 `suitePanels` 验证锁定时结构入口隐藏、参数与日志可展开收起，以及锁状态和文档不变；这不代表端口拖线等全部锁定交互都已做过真实界面验收。
 
 ### 自定义 Transport 要实现什么
 

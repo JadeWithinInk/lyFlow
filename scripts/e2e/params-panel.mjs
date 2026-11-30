@@ -1077,7 +1077,7 @@ async function suiteSubgraphShared(cdp, report, ws) {
     JSON.stringify({ a, b, before: a0 }));
 
   // 库算子：把子图存成库、放进画布 —— 面板里标「内部只读」，没有「子图定义」一栏可展开
-  const libId = `e2e_p2_${Date.now().toString(36)}`;
+  const libId = `e2e_params_panel_${Date.now().toString(36)}`;
   const lib = await cdp.eval(`
     const b = window.__lyflow;
     await b.transport.saveAsLibrary(b.stores.graph.getState().doc, 'sg_pre', { id: ${lit(libId)}, category: 'E2E' });
@@ -1304,7 +1304,7 @@ async function suitePerf(cdp, report, ws) {
   await newDoc(cdp);
 }
 
-export const paramsP2Suites = [
+export const paramsPanelSuites = [
   suiteLayout,
   suiteAllTypes,
   suiteConditions,

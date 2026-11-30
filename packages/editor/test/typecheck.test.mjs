@@ -1,6 +1,6 @@
 // lib/typecheck：拖线时的即时挡错（交互清单 P0 #7 端口类型校验、#16 环检测、E6 Any 端口推导）。
 // 这一层是「手感」：权威校验在 C++（docs/architecture.md），这里钉住的是给人看的判断与原因。
-// 真鼠标拖线时的置灰与吸附在 e2e scripts/e2e/m3.mjs、m8b.mjs。
+// 真鼠标拖线时的置灰与吸附在 e2e scripts/e2e/editor-core.mjs、measure-build.mjs。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
