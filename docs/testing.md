@@ -24,7 +24,7 @@
 | `pnpm e2e:http` | 浏览器中的外部 React 宿主、HTTP 传输、结果取数，以及结果查看（原生 Pose3D、科学图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属）。 |
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 
-公共 PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 匿名恢复 SDK 后运行 Rust、CLI、MCP 与真实桌面。Rust 构建缓存只用于公共客户端和工具。SDK 采用版本锁指定的原始 ZIP。
+公共 PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 匿名恢复 SDK 后运行 Rust、CLI、MCP 与真实桌面。Rust 构建缓存只用于公共客户端和工具。SDK 采用版本锁指定的原始 ZIP。CI 与本地共用 `scripts/check.ps1`：schema、frontend 与 manifest、bridge、client、cli、mcp 两组步骤分别在一个 job 里调用，每项检查只跑一次，CI 里额外只有 clang-format、格式检查、cargo fmt、其余 feature 组合的 clippy 与桌面运行。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
 
 ## 原生引擎与下游验收
 
