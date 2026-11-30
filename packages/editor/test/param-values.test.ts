@@ -15,6 +15,7 @@ import {
   normalized,
   removePoint,
   yRange,
+  type CurvePoint,
 } from '../src/lib/curve.ts';
 import { niceStep, stepFor, valueEquals } from '../src/lib/params.ts';
 import {
@@ -25,8 +26,11 @@ import {
   isRigid,
   summarize,
 } from '../src/lib/transform.ts';
+import type { OperatorDesc, Param } from '../src/types/manifest.ts';
 
-const close = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+type CurveValue = ReturnType<typeof asCurve>;
+
+const close = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) <= eps;
 
 test('transform：T·R 行主序往返、万向锁、非刚体和坏值回退', () => {
   const axis = compose({ t: [0.1, -0.2, 0.3], r: [0, 0, 90] });
@@ -38,13 +42,14 @@ test('transform：T·R 行主序往返、万向锁、非刚体和坏值回退', 
   assert.deepEqual([axis[0], axis[4], axis[8]], [0, 1, 0], '绕 Z 转 90°：x 轴转向 y 轴');
   const rx = compose({ t: [0, 0, 0], r: [90, 0, 0] });
   assert.deepEqual([rx[1], rx[5], rx[9]], [0, 0, 1], '绕 X 转 90°：y 轴转向 z 轴');
-  for (const [name, r, gimbal] of [
+  const rotations: [string, [number, number, number], boolean?][] = [
     ['三个旋转分量', [10, 20, 30]],
     ['负角与大角', [-45, 5, 170]],
     ['负俯仰', [0, -60, -120]],
     ['小数角', [33.3, 12.5, -7.25]],
     ['万向锁 ry=90°', [30, 90, 10], true],
-  ]) {
+  ];
+  for (const [name, r, gimbal] of rotations) {
     const matrix = compose({ t: [1, 2, 3], r });
     assert.ok(isRigid(matrix), name);
     const back = decompose(matrix);
@@ -54,11 +59,11 @@ test('transform：T·R 行主序往返、万向锁、非刚体和坏值回退', 
       assert.ok(close(back.r[1], 90, 1e-7), name);
     } else
       assert.ok(
-        back.r.every((v, i) => close(v, r[i], 1e-7)),
-        `${name}：${back.r}`,
+        back.r.every((v, i) => close(v, r[i]!, 1e-7)),
+        `${name}：${back.r.join(',')}`,
       );
     assert.ok(
-      compose(back).every((v, i) => close(v, matrix[i], 1e-9)),
+      compose(back).every((v, i) => close(v, matrix[i]!, 1e-9)),
       `${name}：矩阵往返`,
     );
   }
@@ -75,7 +80,7 @@ test('transform：T·R 行主序往返、万向锁、非刚体和坏值回退', 
 });
 
 test('curve：合法性、插值与受限编辑保持曲线及结构相等契约', () => {
-  for (const [name, value, want, min, max] of [
+  const problems: [string, unknown, RegExp | null, number?, number?][] = [
     [
       '线性曲线合法',
       {
@@ -155,10 +160,11 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
       0,
       1,
     ],
-  ]) {
+  ];
+  for (const [name, value, want, min, max] of problems) {
     const problem = curveProblem(value, min, max);
     if (want === null) assert.equal(problem, null, name);
-    else assert.match(problem, want, name);
+    else assert.match(problem!, want, name);
   }
   assert.deepEqual(
     asCurve('坏的', {
@@ -173,20 +179,21 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
     ],
   );
 
-  const lin = {
+  const lin: CurveValue = {
     points: [
       [0.2, 1],
       [0.6, 3],
     ],
   };
-  for (const [name, x, want] of [
+  const samples: [string, number, number][] = [
     ['线性插值', 0.4, 2],
     ['左端外取端点', 0, 1],
     ['右端外取端点', 1, 3],
-  ]) {
+  ];
+  for (const [name, x, want] of samples) {
     assert.equal(evaluate(lin, x), want, name);
   }
-  const smooth = {
+  const smooth: CurveValue = {
     interp: 'smooth',
     points: [
       [0, 0],
@@ -204,7 +211,7 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
   assert.ok(close(evaluate(smooth, 0.5), 0.35));
   assert.ok(close(evaluate(smooth, 0.6), 0.95));
 
-  const pts = [
+  const pts: CurvePoint[] = [
     [0, 0],
     [0.5, 0.5],
     [1, 1],
@@ -219,8 +226,8 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
     [0.5, 0.5],
     [1, 1],
   ]);
-  const c = { points: pts, interp: 'linear' };
-  const hit = insertAt(c, 0.25);
+  const c: CurveValue = { points: pts, interp: 'linear' };
+  const hit = insertAt(c, 0.25)!;
   assert.equal(hit.index, 1);
   assert.deepEqual(hit.points[1], [0.25, 0.25]);
   assert.equal(insertAt(c, 0.5), null);
@@ -231,7 +238,7 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
         [0.2, 0.2],
         [1, 1],
       ],
-    }).points[2],
+    })!.points[2],
     [0.6, 0.6],
   );
   assert.equal(
@@ -277,14 +284,14 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
     [0, 10],
   );
 
-  const a = {
+  const a: CurveValue = {
     points: [
       [0, 0],
       [1, 1],
     ],
     interp: 'linear',
   };
-  for (const [name, value, equal] of [
+  const equalities: [string, unknown, boolean][] = [
     [
       '对象键书写顺序不影响相等',
       {
@@ -318,14 +325,20 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
       false,
     ],
     ['对象与数组不同', [a], false],
-  ])
-    assert.equal(valueEquals(a, value), equal, name);
+  ];
+  for (const [name, value, equal] of equalities) assert.equal(valueEquals(a, value), equal, name);
 });
 
 // 数字框拖一格、按一下 ↑↓ 走多少。修前没范围的一律 0.01、整数一律 1：1e-3 量级的值拖 1 px 就被量化成 0
 test('数值编辑：步长量级、全角算式、相对改法、夹住取整与路径规范化', async () => {
-  const P = (extra) => ({ name: 'p', type: 'float', label: 'P', default: 0, ...extra });
-  const stepCases = [
+  const P = (extra: Partial<Param>): Param => ({
+    name: 'p',
+    type: 'float',
+    label: 'P',
+    default: 0,
+    ...extra,
+  });
+  const stepCases: [string, Param, boolean, number | undefined, number][] = [
     ['声明了 step', P({ step: 0.25 }), false, 3, 0.25],
     ['浮点有范围 0–1：0.005', P({ min: 0, max: 1 }), false, 0.3, 0.005],
     [
@@ -359,8 +372,15 @@ test('数值编辑：步长量级、全角算式、相对改法、夹住取整�
 
   // 数字框里打的字（lib/numExpr）：数、算式、相对改法、输入法的全角符号；夹住与取整要说一声
   const { applyNumEdit, numEditNote, parseNumEdit } = await import('../src/lib/numExpr.ts');
-  const F = { integer: false };
-  const cases = [
+  type Lim = Parameters<typeof applyNumEdit>[2];
+  const F: Lim = { integer: false };
+  const cases: [
+    string,
+    string,
+    number,
+    Lim,
+    number | string | { value: number; clamped: 'min' | 'max' | undefined; rounded: boolean },
+  ][] = [
     // [说明, 打的字, 当前值, 限制, 期望（数 / {value, clamped, rounded} / "error" / "empty"）]
     ['算式', '0.01*2', 1, F, 0.02],
     ['括号', '(3+4)/2', 1, F, 3.5],
@@ -399,10 +419,10 @@ test('数值编辑：步长量级、全角算式、相对改法、夹住取整�
     ['太大', '1e400', 1, F, 'error'],
     ['空', '', 1, F, 'empty'],
   ];
-  const wrong = [];
+  const wrong: unknown[][] = [];
   for (const [name, text, cur, lim, want] of cases) {
     const edit = parseNumEdit(text);
-    let got;
+    let got: unknown;
     if (edit.kind === 'error' || edit.kind === 'empty') got = edit.kind;
     else {
       const r = applyNumEdit(edit, cur, lim);
@@ -421,7 +441,7 @@ test('数值编辑：步长量级、全角算式、相对改法、夹住取整�
   assert.equal(numEditNote('x', [{ value: 2 }], {}), null);
 
   const { cleanPathText } = await import('../src/lib/params.ts');
-  const paths = [
+  const paths: [string, string][] = [
     // [粘进来的, 存下的]
     ['"D:\\data\\a b.pcd"', 'D:\\data\\a b.pcd'],
     ["  'rel/x.pcd'  ", 'rel/x.pcd'],
@@ -439,32 +459,41 @@ test('数值编辑：步长量级、全角算式、相对改法、夹住取整�
 // 换算子（lib/replace）时参数怎么带过去：同名同类型才带；枚举值要在新选项里；越界夹进新范围；等于新默认值删键
 test('carryParams：换成别的算子时哪些参数带过去', async () => {
   const { carryParams } = await import('../src/lib/replace.ts');
-  const oldOp = {
-    params: [
-      { name: 'k', type: 'float', default: 1 },
-      { name: 'e', type: 'enum', default: 'a' },
-      { name: 'n', type: 'int', default: 5 },
-      { name: 'gone', type: 'float', default: 0 },
-      { name: 'same', type: 'float', default: 2 },
-    ],
-  };
-  const newOp = {
-    params: [
-      { name: 'k', type: 'float', default: 1, min: 0.5, max: 3 },
-      {
-        name: 'e',
-        type: 'enum',
-        default: 'a',
-        options: [
-          { value: 'a', label: 'A' },
-          { value: 'b', label: 'B' },
-        ],
-      },
-      { name: 'n', type: 'vec3f', default: [0, 0, 0] },
-      { name: 'same', type: 'float', default: 2 },
-    ],
-  };
-  const cases = [
+  const withParams = (params: Param[]): OperatorDesc => ({
+    id: 'x',
+    version: '1.0.0',
+    label: 'x',
+    category: 'x',
+    inputs: [],
+    outputs: [],
+    params,
+  });
+  const oldOp = withParams([
+    { name: 'k', type: 'float', default: 1 },
+    { name: 'e', type: 'enum', default: 'a' },
+    { name: 'n', type: 'int', default: 5 },
+    { name: 'gone', type: 'float', default: 0 },
+    { name: 'same', type: 'float', default: 2 },
+  ]);
+  const newOp = withParams([
+    { name: 'k', type: 'float', default: 1, min: 0.5, max: 3 },
+    {
+      name: 'e',
+      type: 'enum',
+      default: 'a',
+      options: [
+        { value: 'a', label: 'A' },
+        { value: 'b', label: 'B' },
+      ],
+    },
+    { name: 'n', type: 'vec3f', default: [0, 0, 0] },
+    { name: 'same', type: 'float', default: 2 },
+  ]);
+  const cases: [
+    string,
+    Record<string, unknown>,
+    { params: Record<string, unknown>; dropped: string[]; clamped: string[] },
+  ][] = [
     // [说明, 原参数, 期望 { params, dropped, clamped }]
     ['同名同类型：带过去', { k: 2 }, { params: { k: 2 }, dropped: [], clamped: [] }],
     ['越界：夹进新范围', { k: 9 }, { params: { k: 3 }, dropped: [], clamped: ['k'] }],
@@ -488,8 +517,8 @@ test('carryParams：换成别的算子时哪些参数带过去', async () => {
 });
 
 test('参数说明那一行（检查器「参数说明」开着时）：默认值、范围、常用范围、单位、枚举的可选项', () => {
-  const P = (over) => ({ name: 'p', type: 'float', default: 0, ...over });
-  const cases = [
+  const P = (over: Partial<Param>): Param => ({ name: 'p', type: 'float', default: 0, ...over });
+  const cases: [string, Param, string][] = [
     [
       '数、上下限、单位',
       P({ default: 0.02, min: 0, max: 1, unit: 'm' }),

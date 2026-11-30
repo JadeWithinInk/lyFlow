@@ -609,7 +609,7 @@ function formatDuration(ms: number): string {
 /** 运行中的计时器。单独拆出来，免得每秒一次的重渲染波及整个工具栏 ——
  *  尤其是文档名输入框，重渲染会打断输入法的组合状态。 */
 function RunClock({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(t);

@@ -15,16 +15,16 @@
     "src"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.react19.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.react19.json && tsc --noEmit -p test",
     "build": "tsc --noEmit",
-    "test": "node --import ./test/resolve-ts.mjs --test test/*.test.mjs",
+    "test": "node --import ./test/resolve-ts.ts --test \"test/*.test.ts\"",
     "pack:release": "node scripts/pack.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
+    "@lyflow/visualization": "workspace:*",
     "immer": "^11.1.18",
-    "motion": "^12.43.0",
-    "@lyflow/visualization": "workspace:*"
+    "motion": "^12.43.0"
   },
   "peerDependencies": {
     "@tauri-apps/api": "^2",
@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@tauri-apps/api": "^2",
+    "@types/node": "^24.19.4",
     "@types/react": "^18.3.12",
     "@types/react-19": "npm:@types/react@^19.1.0",
     "@types/react-dom": "^18.3.1",

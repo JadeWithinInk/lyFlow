@@ -20,7 +20,7 @@ export function disposeOverlay(group: THREE.Group) {
     group.remove(child);
     const line = child as THREE.Line;
     line.geometry?.dispose();
-    const m = line.material as THREE.Material | THREE.Material[];
+    const m = line.material;
     for (const material of Array.isArray(m) ? m : [m])
       (material as THREE.Material & { map?: THREE.Texture })?.map?.dispose();
     if (Array.isArray(m)) m.forEach((x) => x.dispose());

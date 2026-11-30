@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { cloudCache, fetchCloud, putCache } from '../src/lib/cloudCache.ts';
 
-const payload = (n) => ({
+const payload = (n: number) => ({
   pointCount: n,
   totalPoints: n,
   bounds: new Float32Array(6),
@@ -17,8 +17,8 @@ const payload = (n) => ({
 
 test('同一个键并发只取一次、取完进缓存；取失败不留占位，下一次照常再取', async () => {
   let calls = 0;
-  let release;
-  const gate = new Promise((r) => (release = r));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
   const load = async () => {
     calls += 1;
     await gate;

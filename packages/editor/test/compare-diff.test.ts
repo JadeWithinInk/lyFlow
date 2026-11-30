@@ -3,22 +3,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diffSides, withinTolerance } from '../src/lib/compareDiff.ts';
+import {
+  diffSides,
+  withinTolerance,
+  type CompareSide,
+  type DiffResult,
+} from '../src/lib/compareDiff.ts';
+import type { CloudPayload, OutputStat, OutputValue } from '../src/types/execution.ts';
 
-const side = (outputs, extra = {}) => ({
+type Row = [string | undefined, string | undefined, string | null, boolean];
+
+const side = (
+  outputs: OutputStat[] | undefined,
+  extra: Partial<CompareSide> = {},
+): CompareSide => ({
   outputs,
   cloud: null,
   cloudPort: null,
   preview: false,
   ...extra,
 });
-const stat = (port, type, value, elementCount = 1) => ({
+const stat = (port: string, type: string, value?: OutputValue, elementCount = 1): OutputStat => ({
   port,
   type,
   elementCount,
   ...(value ? { value } : {}),
 });
-const cloud = (totalPoints, bounds, pointCount = totalPoints) => ({
+const cloud = (totalPoints: number, bounds: number[], pointCount = totalPoints): CloudPayload => ({
   pointCount,
   totalPoints,
   bounds: Float32Array.from(bounds),
@@ -28,11 +39,11 @@ const cloud = (totalPoints, bounds, pointCount = totalPoints) => ({
   rgb: null,
 });
 /** 只留测试关心的列：key → [a, b, delta, changed] */
-const table = (result) =>
+const table = (result: DiffResult) =>
   Object.fromEntries(result.rows.map((r) => [r.key, [r.a, r.b, r.delta, r.changed]]));
 
 test('容差：|a − b| ≤ max(absTol, relTol · max(|a|, |b|))', () => {
-  const cases = [
+  const cases: [string, number, number, boolean][] = [
     // [说明, a, b, 期望相同]
     ['完全相等', 1, 1, true],
     ['零附近在绝对容差内', 0, 5e-10, true],
@@ -50,7 +61,14 @@ test('容差：|a − b| ≤ max(absTol, relTol · max(|a|, |b|))', () => {
 test('输出差异表：各类型行与Δ文本，点云使用全量载荷并处理未取到的端口', () => {
   const cloudOut = [stat('cloud', 'PointCloud', undefined, 100)];
   const fullCloud = { cloud: cloud(1000, [0, 0, 0, 1, 1, 1], 50), cloudPort: 'cloud' };
-  const cases = [
+  const cases: [
+    string,
+    OutputStat[],
+    OutputStat[],
+    Record<string, Row | undefined>,
+    Partial<CompareSide>?,
+    Partial<CompareSide>?,
+  ][] = [
     [
       '点云：全量点数和包围盒独立于显示抽稀',
       cloudOut,
@@ -280,7 +298,7 @@ test('输出差异表：各类型行与Δ文本，点云使用全量载荷并处
       { 'z.elementCount': ['3', '3', '0', false] },
     ],
   ];
-  const wrong = [];
+  const wrong: unknown[][] = [];
   for (const [name, outA, outB, want, extraA, extraB] of cases) {
     const got = table(diffSides(side(outA, extraA), side(outB, extraB)));
     for (const [key, expected] of Object.entries(want)) {
@@ -304,7 +322,7 @@ test('输出差异表：各类型行与Δ文本，点云使用全量载荷并处
 });
 
 test('端口配对与模式：同名优先、类型顺序、Bundle字段、单侧缺失及预览标记', () => {
-  const m = (value) => ({ kind: 'Measurement', value, unit: 'mm' });
+  const m = (value: number): OutputValue => ({ kind: 'Measurement', value, unit: 'mm' });
   const a = side([
     stat('gap', 'Measurement', m(4)),
     stat('left', 'Box2D', { kind: 'Box2D', min: [0, 0], max: [1, 1] }),

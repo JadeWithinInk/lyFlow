@@ -1,7 +1,6 @@
 // param-recipe P1.3 / P1.4 / P1.6：图参数的 store 动作。纯逻辑，不开浏览器 ——
 // 界面上的右键「纳入配方」、被绑定行的显示与编辑、运行结果逐位相同在 scripts/e2e/params_p1.mjs 里走真实 app。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -25,16 +24,15 @@ import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import { resetRecipes, runParamsOf, selectRecipe, useRecipeStore } from '../src/store/recipe.ts';
 import { useUiStore } from '../src/store/ui.ts';
+import type { GraphDoc, GraphLevel, GraphParam, SubgraphDef } from '../src/types/graph.ts';
+import { readExampleGraph, readManifest } from './helpers.ts';
 
-const root = new URL('../../../', import.meta.url);
-const readJson = (rel) => JSON.parse(readFileSync(new URL(rel, root), 'utf8'));
-
-const manifest = readJson('schema/examples/manifest.example.json');
-const example = readJson('schema/examples/graph.example.lyflow.json');
-const voxelDecl = manifest.operators.find((o) => o.id === 'filter.voxel_grid').params;
+const manifest = readManifest();
+const example = readExampleGraph();
+const voxelDecl = manifest.operators.find((o) => o.id === 'filter.voxel_grid')!.params;
 
 /** 样例图 + 同一个子图的第二个实例 n_clean2（验「其它实例行为不变」）。 */
-function fixture() {
+function fixture(): GraphDoc {
   const doc = structuredClone(example);
   doc.nodes.push({
     id: 'n_clean2',
@@ -46,7 +44,7 @@ function fixture() {
   return doc;
 }
 
-function reset(doc = fixture()) {
+function reset(doc: GraphDoc = fixture()) {
   resetRecipes(null, 'none');
   useUiStore.setState({ paramClipboard: null, toast: null });
   useManifestStore.getState().replaceBundle(structuredClone(manifest), 1);
@@ -56,17 +54,17 @@ function reset(doc = fixture()) {
 
 const g = () => useGraphStore.getState();
 const doc = () => g().doc;
-const node = (id, lvl = doc()) => lvl.nodes.find((n) => n.id === id);
+const node = (id: string, lvl: GraphLevel = doc()) => lvl.nodes.find((n) => n.id === id)!;
 const inClean = () =>
   useUiStore.getState().setPath([{ nodeId: 'n_clean', subgraphId: 'sg_clean' }]);
 
-function verifyCases(cases, arrange) {
+function verifyCases(cases: [string, () => void, boolean?][], arrange?: () => void) {
   for (const [name, verify, fresh = true] of cases) {
     if (fresh) arrange?.();
     try {
       verify();
     } catch (error) {
-      error.message = `${name}：${error.message}`;
+      if (error instanceof Error) error.message = `${name}：${error.message}`;
       throw error;
     }
   }
@@ -78,7 +76,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
       [
         '多选一起改（检查器）：同一个参数写进每个节点，一条撤销；数字框拖动的外层事务里就并进去',
         () => {
-          const both = () => [node('n_clean').params.leafSize, node('n_clean2').params.leafSize];
+          const both = () => [node('n_clean').params!.leafSize, node('n_clean2').params!.leafSize];
           const steps = g().past.length;
           g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', [0.02, 0.02, 0.02]);
           assert.deepEqual(both(), [
@@ -86,7 +84,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
             [0.02, 0.02, 0.02],
           ]);
           assert.equal(g().past.length, steps + 1);
-          assert.equal(g().past.at(-1).label, '修改 2 个节点的 leafSize');
+          assert.equal(g().past.at(-1)!.label, '修改 2 个节点的 leafSize');
           g().undo();
           assert.deepEqual(both(), [[0.01, 0.01, 0.01], undefined], '一次 Ctrl+Z 两个一起还原');
 
@@ -95,7 +93,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
             g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', [v, v, v]);
           g().commit('拖动参数');
           assert.equal(g().past.length, steps + 1);
-          assert.equal(g().past.at(-1).label, '拖动参数');
+          assert.equal(g().past.at(-1)!.label, '拖动参数');
           assert.deepEqual(both(), [
             [0.04, 0.04, 0.04],
             [0.04, 0.04, 0.04],
@@ -113,7 +111,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           // 相对改法（*2）：每个节点按自己的值改，一条撤销；一个都没变就不记
           g().setParam('n_clean2', 'leafSize', [0.01, 0.01, 0.01]);
           const relSteps = g().past.length;
-          const double = (cur) => cur.map((x) => x * 2);
+          const double = (cur: unknown) => (cur as number[]).map((x) => x * 2);
           g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', double);
           assert.deepEqual(
             both(),
@@ -133,18 +131,18 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
             ],
             '一次撤销两个一起还原',
           );
-          g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', (cur) => cur);
+          g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', (cur: unknown) => cur);
           assert.equal(g().past.length, relSteps, '没变：不记撤销');
 
           // 被图参数绑定的那个照样改图参数，不写成节点显式值（每个节点都走 setParam 的路由）
           g().promoteToGraphParam('n_voxel', 'leafSize');
           g().setParamMany(['n_voxel'], 'leafSize', [0.07, 0.07, 0.07]);
-          assert.deepEqual(doc().params.leafSize.default, [0.07, 0.07, 0.07]);
-          assert.equal(node('n_voxel').params.leafSize, undefined);
+          assert.deepEqual(doc().params!.leafSize!.default, [0.07, 0.07, 0.07]);
+          assert.equal(node('n_voxel').params!.leafSize, undefined);
           // 两个节点绑着同一个图参数：相对改法先全读出来再写，只乘一次（不是 ×4）
           g().bindToGraphParam('leafSize', 'n_clean', 'leafSize');
           g().setParamMany(['n_voxel', 'n_clean'], 'leafSize', double);
-          assert.deepEqual(doc().params.leafSize.default, [0.14, 0.14, 0.14]);
+          assert.deepEqual(doc().params!.leafSize!.default, [0.14, 0.14, 0.14]);
         },
       ],
       [
@@ -153,38 +151,38 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           const ui = () => useUiStore.getState();
           assert.equal(copyParams('n_voxel'), true);
           assert.deepEqual(
-            ui().paramClipboard.values,
+            ui().paramClipboard!.values,
             { leafSize: [0.005, 0.005, 0.005], minPointsPerVoxel: 0 },
             '没写的参数按默认值带上',
           );
 
-          const n2 = g().addNode('filter.voxel_grid', { x: 0, y: 300 });
+          const n2 = g().addNode('filter.voxel_grid', { x: 0, y: 300 })!;
           g().setParam(n2, 'minPointsPerVoxel', 3);
           const steps = g().past.length;
           pasteParams([n2, 'n_plane']);
           assert.deepEqual(
-            node(n2).params,
+            node(n2).params!,
             { leafSize: [0.005, 0.005, 0.005] },
             'minPoints 回到默认就删键（稀疏）',
           );
-          assert.deepEqual(node('n_plane').params, { constraint: 'axis' }, '不是同一种算子：没动');
-          assert.deepEqual([g().past.length - steps, g().past.at(-1).label], [1, '粘贴参数']);
-          assert.match(ui().toast.text, /1 个节点不是同一种算子/);
+          assert.deepEqual(node('n_plane').params!, { constraint: 'axis' }, '不是同一种算子：没动');
+          assert.deepEqual([g().past.length - steps, g().past.at(-1)!.label], [1, '粘贴参数']);
+          assert.match(ui().toast!.text, /1 个节点不是同一种算子/);
           pasteParams([n2]);
           assert.equal(g().past.length - steps, 1, '已经一样：不记空撤销');
           g().undo();
-          assert.deepEqual(node(n2).params, { minPointsPerVoxel: 3 }, '一次撤销还原');
+          assert.deepEqual(node(n2).params!, { minPointsPerVoxel: 3 }, '一次撤销还原');
 
           // 被图参数绑定的：复制取图参数此刻的值；粘贴时不动它（图参数是共享的，不该被一次粘贴悄悄改掉）
           g().promoteToGraphParam('n_voxel', 'leafSize');
           g().setGraphParamDefault('leafSize', [0.03, 0.03, 0.03]);
           copyParams('n_voxel');
-          assert.deepEqual(ui().paramClipboard.values.leafSize, [0.03, 0.03, 0.03]);
+          assert.deepEqual(ui().paramClipboard!.values.leafSize, [0.03, 0.03, 0.03]);
           copyParams(n2);
           const plan = planParamPaste(
             doc(),
             [],
-            ui().paramClipboard,
+            ui().paramClipboard!,
             ['n_voxel'],
             useManifestStore.getState().operatorsById,
           );
@@ -199,12 +197,12 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           inClean();
           pasteParams(['s_voxel']);
           assert.deepEqual(
-            node('s_voxel', doc().subgraphs.sg_clean).params,
+            node('s_voxel', doc().subgraphs!.sg_clean).params,
             {},
             'leafSize 由子图参数提供，minPoints 本来就一样',
           );
           copyParams('s_voxel');
-          assert.equal('leafSize' in ui().paramClipboard.values, false);
+          assert.equal('leafSize' in ui().paramClipboard!.values, false);
 
           // 子图节点的 id 只在一张图里有意义：换了一张图不粘
           reset();
@@ -213,7 +211,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           other.id = 'another-doc';
           useGraphStore.getState().loadDoc(other, 'h.lyflow.json');
           const ops = augmentOperators(useManifestStore.getState().operatorsById, doc().subgraphs);
-          const crossDoc = planParamPaste(doc(), [], ui().paramClipboard, ['n_clean2'], ops);
+          const crossDoc = planParamPaste(doc(), [], ui().paramClipboard!, ['n_clean2'], ops);
           assert.deepEqual(
             [crossDoc.edits.length, crossDoc.skippedOp],
             [0, 1],
@@ -223,7 +221,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
             planParamPaste(
               doc(),
               [],
-              { ...ui().paramClipboard, docId: doc().id },
+              { ...ui().paramClipboard!, docId: doc().id },
               ['n_clean2'],
               ops,
             ).edits.length,
@@ -239,11 +237,11 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           const steps = g().past.length;
           resetParams(['n_voxel', 'n_plane', 'n_clean']);
           assert.deepEqual(
-            [node('n_voxel').params, node('n_plane').params, node('n_clean').params],
+            [node('n_voxel').params!, node('n_plane').params!, node('n_clean').params!],
             [{}, {}, {}],
           );
           assert.deepEqual(
-            [g().past.length - steps, g().past.at(-1).label],
+            [g().past.length - steps, g().past.at(-1)!.label],
             [1, '3 个节点恢复默认参数'],
           );
           resetParams(['n_voxel']);
@@ -255,11 +253,11 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           reset();
           inClean();
           g().setParam('s_voxel', 'minPointsPerVoxel', 5);
-          const gp = g().promoteToGraphParam('s_voxel', 'minPointsPerVoxel');
+          const gp = g().promoteToGraphParam('s_voxel', 'minPointsPerVoxel')!;
           g().setParam('s_sor', 'meanK', 30);
           resetParams(['s_voxel', 's_sor']);
-          assert.equal(doc().params[gp].default, 5, '图参数的值没被「恢复默认」改掉');
-          assert.match(useUiStore.getState().toast.text, /1 个参数由图参数/);
+          assert.equal(doc().params![gp]!.default, 5, '图参数的值没被「恢复默认」改掉');
+          assert.match(useUiStore.getState().toast!.text, /1 个参数由图参数/);
         },
       ],
     ],
@@ -272,11 +270,11 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   const out = g().markGraphOutput({ node: 'n_plane', port: 'rest' });
   const before = structuredClone(doc());
   const steps = g().past.length;
-  const plan = g().replaceNodeOp('n_plane', 'filter.voxel_grid');
+  const plan = g().replaceNodeOp('n_plane', 'filter.voxel_grid')!;
   const n = node('n_plane');
   assert.deepEqual(
-    [n.id, n.op, n.opVersion, n.params, n.ui.title],
-    ['n_plane', 'filter.voxel_grid', '1.2.0', {}, before.nodes[2].ui.title],
+    [n.id, n.op, n.opVersion, n.params, n.ui!.title],
+    ['n_plane', 'filter.voxel_grid', '1.2.0', {}, before.nodes[2]!.ui!.title],
   );
   const wires = doc()
     .edges.filter((e) => e.from.node === 'n_plane' || e.to.node === 'n_plane')
@@ -287,16 +285,16 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
     '进来的 cloud 留着；rest 新算子没有，断开',
   );
   assert.deepEqual(
-    [plan.droppedParams, doc().params.planeTol.binds],
+    [plan.droppedParams, doc().params!.planeTol!.binds],
     [['constraint'], []],
     '参数与图参数的绑定跟着收拾，图参数本身留着',
   );
   assert.deepEqual(
-    [out in (doc().outputs ?? {}), 'cloud' in doc().outputs],
+    [out in (doc().outputs! ?? {}), 'cloud' in doc().outputs!],
     [false, true],
     '指着 rest 的图输出删掉，别的不动',
   );
-  assert.deepEqual([g().past.length - steps, g().past.at(-1).label], [1, '换成 Voxel Grid']);
+  assert.deepEqual([g().past.length - steps, g().past.at(-1)!.label], [1, '换成 Voxel Grid']);
   g().undo();
   assert.deepEqual(doc(), before, '一次撤销还原');
 
@@ -304,9 +302,9 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   reset();
   inClean();
   g().replaceNodeOp('s_voxel', 'segment.plane');
-  const def = doc().subgraphs.sg_clean;
+  const def = doc().subgraphs!.sg_clean!;
   assert.deepEqual(
-    [def.params[0].binds, def.inputs[0].to, def.edges.length],
+    [def.params[0]!.binds, def.inputs[0]!.to, def.edges.length],
     [[], [{ node: 's_voxel', port: 'cloud' }], 0],
   );
 
@@ -315,7 +313,7 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   reset();
   const inner = g().markGraphOutput({ node: 'n_clean/s_sor', port: 'cloud' });
   g().replaceNodeOp('n_clean', 'filter.voxel_grid');
-  assert.equal(inner in (doc().outputs ?? {}), false, '指着子图里面的图输出删掉');
+  assert.equal(inner in (doc().outputs! ?? {}), false, '指着子图里面的图输出删掉');
 
   // 子图出口从这个节点出去、新算子没有那个输出：整个不换，说清楚为什么
   reset();
@@ -323,7 +321,7 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   const untouched = structuredClone(doc());
   const pastBefore = g().past.length;
   assert.equal(g().replaceNodeOp('s_sor', 'segment.plane'), null);
-  assert.match(g().lastRejection, /子图输出 cloud/);
+  assert.match(g().lastRejection!, /子图输出 cloud/);
   assert.deepEqual([doc(), g().past.length], [untouched, pastBefore]);
 });
 
@@ -342,16 +340,23 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
       g().promoteToGraphParam('n_voxel', 'leafSize');
       g().setGraphParamDefault('leafSize', value);
     }
-    const id = g().duplicateNodes([path ? 's_voxel' : 'n_voxel']).nodeIds[0];
-    const lvl = path ? doc().subgraphs.sg_clean : doc();
-    assert.deepEqual(node(id, lvl).params.leafSize, value, `${name}：副本物化有效值`);
+    const id = g().duplicateNodes([path ? 's_voxel' : 'n_voxel']).nodeIds[0]!;
+    const lvl = path ? doc().subgraphs!.sg_clean! : doc();
+    assert.deepEqual(node(id, lvl).params!.leafSize, value, `${name}：副本物化有效值`);
     if (!path) {
-      assert.deepEqual(doc().params.leafSize.binds, ['n_voxel.leafSize'], '副本不加入绑定');
-      assert.equal(node('n_voxel').params.leafSize, undefined, '原件仍由图参数提供');
+      assert.deepEqual(doc().params!.leafSize!.binds, ['n_voxel.leafSize'], '副本不加入绑定');
+      assert.equal(node('n_voxel').params!.leafSize, undefined, '原件仍由图参数提供');
     }
   }
 
-  const cases = [
+  interface DuplicateWant {
+    into: string[];
+    out: number;
+    boundary: string[] | null;
+    steps: number;
+    label: string;
+  }
+  const cases: [string, boolean, string[], boolean, DuplicateWant][] = [
     // [说明, 进子图, 复制谁, keepInputs, 期望]
     [
       '顶层一个',
@@ -416,19 +421,21 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
   for (const [name, inside, ids, keepInputs, want] of cases) {
     reset();
     if (inside) inClean();
-    const lvl = () => (inside ? doc().subgraphs.sg_clean : doc());
+    const lvl = () => (inside ? doc().subgraphs!.sg_clean! : doc());
     const before = structuredClone(doc());
     const steps = g().past.length;
     const r = g().duplicateNodes(ids, { keepInputs });
     const alias = new Map(r.nodeIds.map((id, i) => [id, `copy${i}`]));
-    const nameOf = (id) => alias.get(id) ?? id;
+    const nameOf = (id: string) => alias.get(id) ?? id;
     const got = {
       into: lvl()
         .edges.filter((e) => alias.has(e.to.node))
         .map((e) => `${nameOf(e.from.node)}.${e.from.port}>${nameOf(e.to.node)}.${e.to.port}`)
         .sort(),
       out: lvl().edges.filter((e) => alias.has(e.from.node) && !alias.has(e.to.node)).length,
-      boundary: inside ? lvl().inputs[0].to.map((t) => `${nameOf(t.node)}.${t.port}`) : null,
+      boundary: inside
+        ? doc().subgraphs!.sg_clean!.inputs[0]!.to.map((t) => `${nameOf(t.node)}.${t.port}`)
+        : null,
       steps: g().past.length - steps,
       label: g().past.at(-1)?.label,
     };
@@ -437,7 +444,7 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
       // 删掉副本：子图入口里指着它的那条一起摘掉（以前留着，下次运行 core 报 unknown_port）
       g().deleteNodes(r.nodeIds);
       assert.deepEqual(
-        lvl().inputs[0].to.map((t) => t.node),
+        doc().subgraphs!.sg_clean!.inputs[0]!.to.map((t) => t.node),
         ['s_voxel'],
         `${name}：删掉副本`,
       );
@@ -471,27 +478,27 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
     const before = structuredClone(doc());
     if (inside) inClean();
     const id = inside ? 's_voxel' : 'n_voxel';
-    const name = g().promoteToGraphParam(id, param);
-    const gp = doc().params[name];
+    const name = g().promoteToGraphParam(id, param)!;
+    const gp = doc().params![name]!;
     assert.equal(name, param, scenario);
     assert.deepEqual(gp.default, initial, `${scenario}：当前有效值成为default`);
     assert.deepEqual(gp.binds, [`${inside ? 'n_clean' : 'n_voxel'}.${param}`], scenario);
-    assert.equal(g().past.at(-1).label, `纳入配方 ${param}`, scenario);
-    const lvl = () => (inside ? doc().subgraphs.sg_clean : doc());
-    assert.equal(node(id, lvl()).params[param], undefined, `${scenario}：节点不留显式值`);
+    assert.equal(g().past.at(-1)!.label, `纳入配方 ${param}`, scenario);
+    const lvl = () => (inside ? doc().subgraphs!.sg_clean! : doc());
+    assert.equal(node(id, lvl()).params![param], undefined, `${scenario}：节点不留显式值`);
     assert.equal('name' in gp, false, `${scenario}：名字只存为键`);
     if (!inside) {
       assert.equal(gp.type, 'vec3f');
-      for (const key of ['min', 'max', 'step', 'unit', 'doc'])
-        assert.deepEqual(gp[key], voxelDecl[0][key], `${scenario}：${key}`);
-      assert.match(gp.label, / · Leaf Size$/);
+      for (const key of ['min', 'max', 'step', 'unit', 'doc'] as const)
+        assert.deepEqual(gp[key], voxelDecl[0]![key], `${scenario}：${key}`);
+      assert.match(gp.label!, / · Leaf Size$/);
     } else if (param === 'minPointsPerVoxel') {
-      const sp = lvl().params.find((p) => p.name === param);
+      const sp = doc().subgraphs!.sg_clean!.params.find((p) => p.name === param);
       assert.ok(sp, scenario);
       assert.deepEqual(sp.binds, [{ node: id, param }]);
       assert.equal(sp.default, 0, '新增提升不改变其他实例');
-      assert.match(gp.label, /^去噪子图 \/ .* · Min Points \/ Voxel$/);
-      assert.equal(node('n_clean2').params[param], undefined);
+      assert.match(gp.label!, /^去噪子图 \/ .* · Min Points \/ Voxel$/);
+      assert.equal(node('n_clean2').params![param], undefined);
       assert.deepEqual(resolveGraphBinding(doc(), useUiStore.getState().path, id, param), {
         graphParam: param,
         via: [param],
@@ -499,28 +506,28 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
       });
     } else {
       assert.equal(
-        lvl().params.filter((p) => p.name.startsWith('leafSize')).length,
+        doc().subgraphs!.sg_clean!.params.filter((p) => p.name.startsWith('leafSize')).length,
         1,
         '已有提升不重复创建',
       );
-      assert.equal(node('n_clean').params.leafSize, undefined, '实例不留显式值');
+      assert.equal(node('n_clean').params!.leafSize, undefined, '实例不留显式值');
     }
     const promoted = doc();
     g().setParam(id, param, next);
-    assert.deepEqual(doc().params[name].default, next, `${scenario}：编辑写入图参数`);
-    assert.equal(node(id, lvl()).params[param], undefined, `${scenario}：编辑不写回节点`);
+    assert.deepEqual(doc().params![name]!.default, next, `${scenario}：编辑写入图参数`);
+    assert.equal(node(id, lvl()).params![param], undefined, `${scenario}：编辑不写回节点`);
     if (!inside) {
-      assert.equal(g().past.at(-1).label, '修改图参数 leafSize');
+      assert.equal(g().past.at(-1)!.label, '修改图参数 leafSize');
       const steps = g().past.length;
       g().begin();
       for (const v of [0.03, 0.04, 0.05]) g().setParam(id, param, [v, v, v]);
       g().commit('拖动参数');
       assert.equal(g().past.length, steps + 1);
-      assert.deepEqual(doc().params[name].default, [0.05, 0.05, 0.05]);
+      assert.deepEqual(doc().params![name]!.default, [0.05, 0.05, 0.05]);
       g().undo();
     } else if (param === 'leafSize') {
       g().unpromoteParam('leafSize');
-      assert.deepEqual(doc().params.leafSize.binds, [], '取消子图提升连带移除顶层bind');
+      assert.deepEqual(doc().params!.leafSize!.binds, [], '取消子图提升连带移除顶层bind');
       g().undo();
     }
     g().undo();
@@ -537,54 +544,54 @@ test('图参数绑定生命周期：拒绝重复/类型不符，解绑及删除�
         '绑定：已由图参数提供的不能再纳入、类型对不上的被拒；bindToGraphParam 成功时显式值删掉、值从此取图参数',
         () => {
           assert.equal(g().promoteToGraphParam('n_plane', 'distanceThreshold'), null);
-          assert.match(g().lastRejection, /planeTol/);
+          assert.match(g().lastRejection!, /planeTol/);
           assert.equal(
             g().bindToGraphParam('planeTol', 'n_plane', 'maxIterations'),
             false,
             'float 图参数绑 int 参数',
           );
-          assert.match(g().lastRejection, /类型不同/);
+          assert.match(g().lastRejection!, /类型不同/);
 
-          const name = g().promoteToGraphParam('n_voxel', 'leafSize');
+          const name = g().promoteToGraphParam('n_voxel', 'leafSize')!;
           assert.deepEqual(
-            node('n_clean').params.leafSize,
+            node('n_clean').params!.leafSize,
             [0.01, 0.01, 0.01],
             '前提：n_clean 上写着显式值',
           );
           assert.equal(g().bindToGraphParam(name, 'n_clean', 'leafSize'), true);
-          assert.deepEqual(doc().params.leafSize.binds, ['n_voxel.leafSize', 'n_clean.leafSize']);
-          assert.equal(g().past.at(-1).label, '绑定到图参数 leafSize');
+          assert.deepEqual(doc().params!.leafSize!.binds, ['n_voxel.leafSize', 'n_clean.leafSize']);
+          assert.equal(g().past.at(-1)!.label, '绑定到图参数 leafSize');
           assert.equal(
-            node('n_clean').params.leafSize,
+            node('n_clean').params!.leafSize,
             undefined,
             '显式值删掉：不会有 param_conflict',
           );
           g().setParam('n_clean', 'leafSize', [0.02, 0.02, 0.02]);
-          assert.deepEqual(doc().params.leafSize.default, [0.02, 0.02, 0.02], '值从此取图参数');
-          assert.equal(node('n_clean').params.leafSize, undefined);
+          assert.deepEqual(doc().params!.leafSize!.default, [0.02, 0.02, 0.02], '值从此取图参数');
+          assert.equal(node('n_clean').params!.leafSize, undefined);
         },
       ],
       [
         '解除绑定、删节点与删除图参数：当前值写回节点（稀疏存储照旧），行为不变',
         () => {
           g().unbindFromGraphParam('planeTol', 'n_plane.distanceThreshold');
-          assert.equal(node('n_plane').params.distanceThreshold, 0.006, '当前值写回节点');
-          assert.deepEqual(doc().params.planeTol.binds, []);
+          assert.equal(node('n_plane').params!.distanceThreshold, 0.006, '当前值写回节点');
+          assert.deepEqual(doc().params!.planeTol!.binds, []);
           g().undo();
 
           // 删节点：指着它的 bind 一并摘掉，图参数留着
           g().deleteNodes(['n_plane']);
-          assert.deepEqual(doc().params.planeTol.binds, []);
+          assert.deepEqual(doc().params!.planeTol!.binds, []);
           g().undo();
-          assert.deepEqual(doc().params.planeTol.binds, ['n_plane.distanceThreshold']);
+          assert.deepEqual(doc().params!.planeTol!.binds, ['n_plane.distanceThreshold']);
 
-          const name = g().promoteToGraphParam('n_voxel', 'leafSize');
+          const name = g().promoteToGraphParam('n_voxel', 'leafSize')!;
           g().setParam('n_voxel', 'leafSize', [0.01, 0.01, 0.01]); // 等于算子默认值
           g().removeGraphParam(name);
-          assert.equal(doc().params.leafSize, undefined);
-          assert.equal(node('n_voxel').params.leafSize, undefined, '值回到算子默认：写回时删键');
+          assert.equal(doc().params!.leafSize, undefined);
+          assert.equal(node('n_voxel').params!.leafSize, undefined, '值回到算子默认：写回时删键');
           g().removeGraphParam('planeTol');
-          assert.equal(node('n_plane').params.distanceThreshold, 0.006);
+          assert.equal(node('n_plane').params!.distanceThreshold, 0.006);
           assert.equal('params' in doc(), false, '最后一个删了，params 键也不留');
         },
       ],
@@ -604,15 +611,24 @@ test('图参数规格与有效值：改名、规格字段选择和运行参数�
             assert.equal(g().renameGraphParam('planeTol', bad), false, bad);
           }
           assert.equal(g().renameGraphParam('planeTol', 'floorTol'), true);
-          assert.deepEqual(Object.keys(doc().params), ['floorTol', 'leafSize'], '改名不挪位置');
+          assert.deepEqual(Object.keys(doc().params!), ['floorTol', 'leafSize'], '改名不挪位置');
 
-          g().setGraphParamSpec('leafSize', { label: '体素', group: '降采样', max: undefined });
-          const gp = doc().params.leafSize;
+          g().setGraphParamSpec('leafSize', {
+            label: '体素',
+            group: '降采样',
+            max: undefined,
+          });
+          const gp = doc().params!.leafSize!;
           assert.equal(gp.label, '体素');
           assert.equal(gp.group, '降采样');
           assert.equal('max' in gp, false);
-          g().setGraphParamSpec('leafSize', { binds: [], default: 1 });
-          assert.deepEqual(gp.binds, doc().params.leafSize.binds, '规格补丁改不了 binds / default');
+          const patch: Partial<GraphParam> = { binds: [], default: 1 };
+          g().setGraphParamSpec('leafSize', patch);
+          assert.deepEqual(
+            gp.binds,
+            doc().params!.leafSize!.binds,
+            '规格补丁改不了 binds / default',
+          );
         },
       ],
       [
@@ -685,11 +701,11 @@ test('撤销历史契约：保存点dirty、操作名称、跳步与时间线定
       [
         '撤销记录写节点名字与参数 label；拖动、挪节点不给名字时按实际改了什么起名',
         () => {
-          const leaf = voxelDecl.find((p) => p.name === 'leafSize').label || 'leafSize';
+          const leaf = voxelDecl.find((p) => p.name === 'leafSize')!.label || 'leafSize';
           const voxel = node('n_voxel').ui?.title ?? 'Voxel Grid';
-          const plane = node('n_plane').ui.title;
-          const last = () => g().past.at(-1).label;
-          const cases = [
+          const plane = node('n_plane').ui!.title;
+          const last = () => g().past.at(-1)!.label;
+          const cases: [string, () => void, string][] = [
             [
               '一次改参数',
               () => g().setParam('n_voxel', 'leafSize', [0.02, 0.02, 0.02]),
@@ -816,10 +832,10 @@ test('撤销历史契约：保存点dirty、操作名称、跳步与时间线定
             [-3],
             '存盘的是往回第三步',
           );
-          assert.equal(rows()[0].kind, 'current', '最上面是现在（没有能重做的）');
-          jumpHistory(-3, savedRows[0].label);
+          assert.equal(rows()[0]!.kind, 'current', '最上面是现在（没有能重做的）');
+          jumpHistory(-3, savedRows[0]!.label);
           assert.deepEqual([g().dirty, g().future.length], [false, 3]);
-          assert.match(useUiStore.getState().toast.text, /^已撤销 3 步/);
+          assert.match(useUiStore.getState().toast!.text, /^已撤销 3 步/);
           assert.deepEqual(
             rows()
               .filter((r) => r.kind === 'current')
@@ -839,7 +855,7 @@ test('撤销历史契约：保存点dirty、操作名称、跳步与时间线定
             recipes: recipes().set,
           }));
           assert.match(
-            historyRows(full, [], { doc: doc(), recipes: recipes().set }, null).at(-1).label,
+            historyRows(full, [], { doc: doc(), recipes: recipes().set }, null).at(-1)!.label,
             /^更早/,
           );
         },
@@ -860,44 +876,44 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           const inner2 = g().markGraphOutput({ node: 'n_clean2/s_sor', port: 'cloud' }, 'inner2');
           const composed = g().composeSubgraph(['n_voxel', 'n_plane']);
           assert.ok(composed);
-          const def = doc().subgraphs[composed.subgraphId];
+          const def = doc().subgraphs![composed.subgraphId]!;
           const names = def.params.map((p) => p.name).sort();
           assert.deepEqual(
             names,
             ['distanceThreshold', 'leafSize'],
             '两个被绑定的内参都提升成外参',
           );
-          assert.deepEqual(doc().params.leafSize.binds, [`${composed.nodeId}.leafSize`]);
-          assert.deepEqual(doc().params.planeTol.binds, [`${composed.nodeId}.distanceThreshold`]);
-          assert.equal(def.params.find((p) => p.name === 'distanceThreshold').default, 0.006);
+          assert.deepEqual(doc().params!.leafSize!.binds, [`${composed.nodeId}.leafSize`]);
+          assert.deepEqual(doc().params!.planeTol!.binds, [`${composed.nodeId}.distanceThreshold`]);
+          assert.equal(def.params.find((p) => p.name === 'distanceThreshold')!.default, 0.006);
           assert.deepEqual(
-            doc().outputs[floor],
+            doc().outputs![floor],
             { node: `${composed.nodeId}/n_plane`, port: 'inliers' },
             '收进去的节点上的输出：路径里多一层',
           );
           const whole = g().markGraphOutput(
-            { node: composed.nodeId, port: def.outputs[0].name },
+            { node: composed.nodeId, port: def.outputs[0]!.name },
             'whole',
           );
 
           const inlined = g().dissolveSubgraph(composed.nodeId);
           assert.equal(inlined.length, 2);
-          const [a, b] = [doc().params.leafSize.binds, doc().params.planeTol.binds];
+          const [a, b] = [doc().params!.leafSize!.binds, doc().params!.planeTol!.binds];
           assert.equal(a.length, 1);
           assert.equal(b.length, 1);
-          const voxel = node(a[0].split('.')[0]);
-          const plane = node(b[0].split('.')[0]);
+          const voxel = node(a[0]!.split('.')[0]!);
+          const plane = node(b[0]!.split('.')[0]!);
           assert.equal(voxel.op, 'filter.voxel_grid');
           assert.equal(plane.op, 'segment.plane');
-          assert.equal(voxel.params.leafSize, undefined, '解散时不往被绑定的内参上写显式值');
-          assert.equal(plane.params.distanceThreshold, undefined);
-          const from = def.outputs[0].from;
+          assert.equal(voxel.params!.leafSize, undefined, '解散时不往被绑定的内参上写显式值');
+          assert.equal(plane.params!.distanceThreshold, undefined);
+          const from = def.outputs[0]!.from;
           assert.deepEqual(
             [
-              doc().outputs[floor],
-              doc().outputs[whole].port,
-              node(doc().outputs[whole].node).op,
-              doc().outputs[inner2],
+              doc().outputs![floor],
+              doc().outputs![whole]!.port,
+              node(doc().outputs![whole]!.node).op,
+              doc().outputs![inner2],
             ],
             [
               { node: plane.id, port: 'inliers' },
@@ -915,14 +931,14 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
             '两个输出都指着 plane',
           );
           assert.deepEqual(
-            [doc().outputs[floor], doc().outputs[inner2]],
+            [doc().outputs![floor], doc().outputs![inner2]],
             [undefined, { node: 'n_clean2/s_sor', port: 'cloud' }],
           );
           assert.deepEqual(g().deleteNodes(['n_clean2']), [inner2], '删子图实例：标在它里面的也删');
           g().undo();
           g().undo();
           assert.deepEqual(
-            doc().outputs[floor],
+            doc().outputs![floor],
             { node: plane.id, port: 'inliers' },
             'Ctrl+Z 回来',
           );
@@ -932,15 +948,15 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           const o1 = g().markGraphOutput({ node: 'n_clean/s_sor', port: 'cloud' }, 'o1');
           const o2 = g().markGraphOutput({ node: 'n_clean2/s_sor', port: 'cloud' }, 'o2');
           inClean();
-          const c = g().composeSubgraph(['s_sor']);
+          const c = g().composeSubgraph(['s_sor'])!;
           assert.deepEqual(
-            [doc().outputs[o1].node, doc().outputs[o2].node],
+            [doc().outputs![o1]!.node, doc().outputs![o2]!.node],
             [`n_clean/${c.nodeId}/s_sor`, `n_clean2/${c.nodeId}/s_sor`],
             '子图里合成：两个实例都多一层',
           );
-          const [sor] = g().dissolveSubgraph(c.nodeId);
+          const sor = g().dissolveSubgraph(c.nodeId)[0]!;
           assert.deepEqual(
-            [doc().outputs[o1].node, doc().outputs[o2].node],
+            [doc().outputs![o1]!.node, doc().outputs![o2]!.node],
             [`n_clean/${sor}`, `n_clean2/${sor}`],
             '子图里解散：两个实例都少一层',
           );
@@ -956,9 +972,9 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           const ia = g().markGraphOutput({ node: 'n_clean/s_sor', port: 'cloud' }, 'ia');
           const ib = g().markGraphOutput({ node: 'n_clean2/s_sor', port: 'cloud' }, 'ib');
           const inl = g().dissolveSubgraph('n_clean');
-          const sorAt = doc().subgraphs.sg_clean.nodes.findIndex((n) => n.id === 's_sor');
+          const sorAt = doc().subgraphs!.sg_clean!.nodes.findIndex((n) => n.id === 's_sor');
           assert.deepEqual(
-            [doc().outputs[ia], doc().outputs[ib]],
+            [doc().outputs![ia], doc().outputs![ib]],
             [
               { node: inl[sorAt], port: 'cloud' },
               { node: 'n_clean2/s_sor', port: 'cloud' },
@@ -972,12 +988,12 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
         () => {
           // 拿样例图里 sg_clean 的定义当「core 给的库定义」，把第二个实例改成库算子
           const lib = fixture();
-          const n2 = lib.nodes.find((n) => n.id === 'n_clean2');
+          const n2 = lib.nodes.find((n) => n.id === 'n_clean2')!;
           n2.op = 'lib.clean';
           n2.params = { leafSize: [0.02, 0.02, 0.02] };
           reset(lib);
-          const def = {
-            ...structuredClone(example.subgraphs.sg_clean),
+          const def: SubgraphDef = {
+            ...structuredClone(example.subgraphs!.sg_clean!),
             category: 'Cleanup',
             version: '1.2.0',
           };
@@ -996,7 +1012,7 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
             'op 换成 sub:、库的版本号不留、参数原样',
           );
           assert.deepEqual(
-            doc().subgraphs[sgId],
+            doc().subgraphs![sgId],
             def,
             '定义原样写进去（version / category 跟着定义走）',
           );
@@ -1047,7 +1063,7 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
             '参数都改回了，静音那一处还在（它没有 ↩）',
           );
           assert.equal(
-            canRevert({ ...d.changes[0], id: 'n_gone', name: 'x' }),
+            canRevert({ ...d.changes[0]!, id: 'n_gone', name: 'x' }),
             false,
             '节点后来删掉了：不给 ↩',
           );
@@ -1058,10 +1074,10 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
           selectRecipe('夜班');
           const night = { doc: doc(), params: runParamsOf(doc()) };
           g().editGraphParamValue('planeTol', 0.04);
-          revertChange(pending(night).changes[0]);
+          revertChange(pending(night).changes[0]!);
           assert.deepEqual(
-            [runParamsOf(doc()).planeTol, pending(night).changes],
-            [night.params.planeTol, []],
+            [runParamsOf(doc())!.planeTol, pending(night).changes],
+            [night.params!.planeTol, []],
           );
           selectRecipe(null);
         },
@@ -1076,21 +1092,21 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
           inClean();
           g().setParam('s_voxel', 'minPointsPerVoxel', 5);
           useUiStore.getState().setPath([]);
-          const added = g().addNode('filter.voxel_grid', { x: 0, y: 900 });
+          const added = g().addNode('filter.voxel_grid', { x: 0, y: 900 })!;
           const steps = g().past.length;
 
           const { changed } = g().restoreParams(then, '恢复第 1 次运行的参数');
-          const inner = () => doc().subgraphs.sg_clean.nodes.find((n) => n.id === 's_voxel');
+          const inner = () => doc().subgraphs!.sg_clean!.nodes.find((n) => n.id === 's_voxel')!;
           assert.deepEqual(
             [
               changed,
-              node('n_voxel').params.leafSize,
+              node('n_voxel').params!.leafSize,
               node('n_plane').bypass ?? false,
-              doc().params.planeTol.default,
-              inner().params.minPointsPerVoxel,
+              doc().params!.planeTol!.default,
+              inner().params!.minPointsPerVoxel,
               !!node(added),
               g().past.length - steps,
-              g().past.at(-1).label,
+              g().past.at(-1)!.label,
             ],
             [4, [0.005, 0.005, 0.005], false, 0.006, undefined, true, 1, '恢复第 1 次运行的参数'],
           );
@@ -1099,9 +1115,9 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
           g().undo();
           assert.deepEqual(
             [
-              node('n_voxel').params.leafSize,
+              node('n_voxel').params!.leafSize,
               node('n_plane').bypass,
-              inner().params.minPointsPerVoxel,
+              inner().params!.minPointsPerVoxel,
             ],
             [[0.02, 0.02, 0.02], true, 5],
             'Ctrl+Z 一次全回来',
@@ -1121,11 +1137,11 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
           reset();
           const before = doc();
           g().setParam('n_voxel', 'leafSize', [0.02, 0.02, 0.02]);
-          const gp2 = g().promoteToGraphParam('n_voxel', 'leafSize');
+          const gp2 = g().promoteToGraphParam('n_voxel', 'leafSize')!;
           g().setGraphParamDefault(gp2, [0.04, 0.04, 0.04]);
           const r1 = g().restoreParams(before, '恢复');
           assert.deepEqual(
-            [r1.skipped, node('n_voxel').params.leafSize, doc().params[gp2].binds],
+            [r1.skipped, node('n_voxel').params!.leafSize, doc().params![gp2]!.binds],
             [1, undefined, ['n_voxel.leafSize']],
             '绑着的参数不写回节点、绑定还在',
           );
@@ -1136,7 +1152,7 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
           g().setParam('n_plane', 'distanceThreshold', 0.05);
           const r2 = g().restoreParams(bound, '恢复');
           assert.deepEqual(
-            [r2.changed, node('n_plane').params.distanceThreshold],
+            [r2.changed, node('n_plane').params!.distanceThreshold],
             [1, 0.006],
             '删掉的图参数那时的 0.006 写回节点',
           );
@@ -1155,12 +1171,12 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
             recipe: night.recipe,
           });
           assert.deepEqual(
-            [r3.changed, runParamsOf(doc()).planeTol, g().past.length - steps2],
+            [r3.changed, runParamsOf(doc())!.planeTol, g().past.length - steps2],
             [1, 0.01, 1],
             '配方里的 0.03 改回 0.01，一条撤销',
           );
           g().undo();
-          assert.equal(runParamsOf(doc()).planeTol, 0.03, 'Ctrl+Z 连配方一起回去');
+          assert.equal(runParamsOf(doc())!.planeTol, 0.03, 'Ctrl+Z 连配方一起回去');
           selectRecipe(null);
           assert.equal(
             g().restoreParams(night.doc, '恢复', { params: night.params, recipe: night.recipe })
@@ -1180,7 +1196,7 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
             recipeId: nightId,
           });
           assert.deepEqual(
-            [r5.changed, runParamsOf(doc()).planeTol, doc().params.planeTol.default],
+            [r5.changed, runParamsOf(doc())!.planeTol, doc().params!.planeTol!.default],
             [1, 0.01, 0.006],
             '改了名还是那个配方：0.03 改回 0.01、基础 0.02 改回 0.006，算一处',
           );
@@ -1203,10 +1219,10 @@ test('拓扑锁（流程调试页）：改结构的动作写「拓扑已锁定�
   assert.equal(g().future.length, 0);
 
   const frozen = doc();
-  const edge = frozen.edges[0];
+  const edge = frozen.edges[0]!;
   const clip = { nodes: [structuredClone(node('n_voxel'))], edges: [] };
   const clipBefore = useUiStore.getState().clipboard;
-  const rejected = [
+  const rejected: [string, () => unknown, unknown][] = [
     ['addNode', () => g().addNode('filter.voxel_grid', { x: 0, y: 0 }), null],
     ['addNodeAuto', () => g().addNodeAuto('filter.voxel_grid', { x: 0, y: 0 }).nodeIds, []],
     ['deleteNodes', () => g().deleteNodes(['n_voxel']), []],
@@ -1257,11 +1273,11 @@ test('拓扑锁（流程调试页）：改结构的动作写「拓扑已锁定�
   g().editGraphParamValue('planeTol', 0.03);
   g().moveNodes([{ id: 'n_voxel', position: { x: 7, y: 7 } }]);
   assert.equal(g().lastRejection, null);
-  assert.equal(node('n_voxel').params.minPointsPerVoxel, 5);
-  assert.equal(doc().params.planeTol.default, 0.03, '被绑定的参数改的是图参数');
+  assert.equal(node('n_voxel').params!.minPointsPerVoxel, 5);
+  assert.equal(doc().params!.planeTol!.default, 0.03, '被绑定的参数改的是图参数');
   assert.equal(g().past.length, 3);
   while (g().canUndo()) g().undo();
-  assert.equal(node('n_voxel').params.minPointsPerVoxel, 2);
+  assert.equal(node('n_voxel').params!.minPointsPerVoxel, 2);
   assert.equal(doc().nodes.length, frozen.nodes.length);
 
   g().setTopologyLocked(false);

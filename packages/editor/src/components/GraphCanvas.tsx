@@ -535,6 +535,8 @@ export function GraphCanvas({
 
   const anyTypes = useMemo(() => inferAnyTypes(ctx, view), [ctx, view]);
 
+  /* eslint-disable react-hooks/refs, react-hooks/exhaustive-deps -- measured 与 mapping 是 ref 里的旁路缓存，在 React Flow 的回调里就地更新，
+     熔断时只记不重渲；measuredTick、resyncTick 是它们变了的信号，故意作为依赖 */
   const { nodes: docNodes, edges } = useMemo(
     () =>
       toReactFlow(
@@ -545,10 +547,9 @@ export function GraphCanvas({
         anyTypes,
         mapping.current,
       ),
-    // measuredTick 是 measured.current 的变更信号、resyncTick 是映射缓存被清掉几项的信号，故意作为依赖
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [view, ctx, selectedNodes, selectedEdges, measuredTick, resyncTick, anyTypes],
   );
+  /* eslint-enable react-hooks/refs, react-hooks/exhaustive-deps */
 
   // 自动布局过渡（N4）：只把这一帧的临时位置叠在映射结果上，映射缓存里仍是 doc 的位置 ——
   // 过渡一结束 override 变回 null，节点对象原样复用，不会白重建一轮。
@@ -1125,7 +1126,7 @@ export function GraphCanvas({
       });
     }, 60);
     return () => clearTimeout(timer);
-  }, [revealRequest, fitView, motionOn, getViewport, setCenter, levelView]);
+  }, [revealRequest, fitView, motionOn, getViewport, setCenter]);
 
   const onNodeDoubleClick = useCallback(
     (e: React.MouseEvent, node: { id: string }) => {
@@ -1471,7 +1472,7 @@ export function GraphCanvas({
           menu={menu}
           view={view}
           operatorsById={operatorsById}
-          measured={measured.current}
+          measured={measured}
           onClose={closeMenu}
           onRunToNode={onRunToNode}
           onEnterSubgraph={enterSubgraph}

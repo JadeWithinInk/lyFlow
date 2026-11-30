@@ -17,7 +17,6 @@ import type {
   NodeState,
   NodeStats,
   RunDiagnostic,
-  RunStatus,
   RunSummary,
 } from '../types/execution';
 import type { GraphDoc } from '../types/graph';
@@ -259,7 +258,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
       summary: null,
       // 单节点运行不清节点表：其余节点的状态与耗时照旧（验收 8），「过时」标记也照旧 ——
       // 图的其余部分没有因为这次运行而变新
-      nodes: only ? get().nodes : new Map(),
+      nodes: only ? get().nodes : new Map<string, NodeExecution>(),
       logs: [],
       stale: only ? get().stale : false,
       lastSeq: -1,
@@ -411,7 +410,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
         // 那一次的样子，而那一次后面的事件已经不归当前 runId、不会落库 —— 它当时在算的节点不能一直转圈
         if (s.resultRunId !== event.runId) settleAbandoned();
         set({
-          runStatus: event.status as RunStatus,
+          runStatus: event.status,
           cancelling: false,
           durationMs: event.durationMs ?? null,
           lastSeq: event.seq,
@@ -426,7 +425,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
           .getState()
           .finish(
             event.runId,
-            event.status as RunStatus,
+            event.status,
             event.durationMs ?? null,
             useExecutionStore.getState().nodes,
           );

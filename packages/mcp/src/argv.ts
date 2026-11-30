@@ -195,7 +195,7 @@ export function paramsArgv(input: ParamsInput): string[] {
 
 /** `lyflow recipes <graph> [--recipe <文件>] --json`：list_recipes 列目录，run_graph 带 recipe 时
  *  拿它查失配、取合成好的图参数（一份实现在 bridge/src/recipe.rs，MCP 不再写第三份）。 */
-export function recipesArgv(graphPath: string, recipe?: string | undefined): string[] {
+export function recipesArgv(graphPath: string, recipe?: string): string[] {
   const argv = ['recipes', graphPath];
   if (recipe) argv.push('--recipe', recipe);
   argv.push('--json');

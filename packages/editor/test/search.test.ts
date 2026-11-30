@@ -11,9 +11,12 @@ import {
   searchSnippets,
   SNIPPET_FIELD_LABELS,
 } from '../src/lib/search.ts';
+import type { GraphNode, SubgraphDef } from '../src/types/graph.ts';
+import type { OperatorDesc, SnippetDesc } from '../src/types/manifest.ts';
 
-const op = (id, label, keywords = [], doc = '') => ({
+const op = (id: string, label: string, keywords: string[] = [], doc = ''): OperatorDesc => ({
   id,
+  version: '1',
   label,
   keywords,
   doc,
@@ -34,13 +37,13 @@ const ops = [
   op('io.load_pcd', 'Load PCD', ['读取', 'pcd']),
   op('segment.ransac_plane', 'RANSAC Plane', ['平面'], '用 RANSAC 拟合平面，可以用来去掉地面'),
 ];
-const ids = (q) => searchOperators(ops, q).map((h) => h.op.id);
+const ids = (q: string) => searchOperators(ops, q).map((h) => h.op.id);
 
 test('fuzzyMatch：按顺序找到每个字符，大小写不敏感；缩写命中词首加分', () => {
   assert.equal(fuzzyMatch('xyz', 'Voxel Grid'), null);
   assert.deepEqual(fuzzyMatch('vg', 'Voxel Grid')?.indices, [0, 6], 'v 是词首、g 是下一个词的词首');
   assert.ok(
-    fuzzyMatch('vox', 'Voxel Grid').score > fuzzyMatch('vxl', 'Voxel Grid').score,
+    fuzzyMatch('vox', 'Voxel Grid')!.score > fuzzyMatch('vxl', 'Voxel Grid')!.score,
     '连着的比跳着的值钱',
   );
   assert.deepEqual(fuzzyMatch('', 'anything'), { score: 0, indices: [] });
@@ -49,7 +52,7 @@ test('fuzzyMatch：按顺序找到每个字符，大小写不敏感；缩写命�
     ['vg', 'Ｖｏｘｅｌ　Ｇｒｉｄ', [0, 6]],
     ['ffi', 'oﬃce', [1]],
     ['abc', 'a b abc', [4, 5, 6]],
-  ])
+  ] satisfies [string, string, number[]][])
     assert.deepEqual(
       fuzzyMatch(query, text)?.indices,
       indices,
@@ -66,8 +69,8 @@ test('searchOperators：名字命中排前、短的排前、中文关键词与�
     ground.map((h) => h.op.id),
     ['segment.ransac_plane'],
   );
-  assert.equal(FIELD_LABELS[ground[0].fieldIndex], '说明', '只在说明里命中：行上标出来');
-  assert.equal(searchOperators(ops, 'pcd')[0].op.id, 'io.load_pcd');
+  assert.equal(FIELD_LABELS[ground[0]!.fieldIndex], '说明', '只在说明里命中：行上标出来');
+  assert.equal(searchOperators(ops, 'pcd')[0]!.op.id, 'io.load_pcd');
   assert.deepEqual(ids('   '), [], '空查询不搜（调用方自己列全部）');
 
   const bilingual = [
@@ -96,7 +99,7 @@ test('searchOperators：名字命中排前、短的排前、中文关键词与�
     ['xyz 配准', []],
     ['icpx', []],
     ['gauszzan', []],
-  ])
+  ] satisfies [string, string[]][])
     assert.deepEqual(
       searchOperators(bilingual, query).map((hit) => hit.op.id),
       expected,
@@ -143,7 +146,7 @@ test('searchOperators：名字命中排前、短的排前、中文关键词与�
   for (const [query, expected] of [
     ['平移', ['edit.translate_region', 'transform.make']],
     ['圆拟合', ['fit.circle_2d', 'dts.seal_dome']],
-  ])
+  ] satisfies [string, string[]][])
     assert.deepEqual(
       searchOperators(chineseNames, query).map((hit) => hit.op.id),
       expected,
@@ -165,17 +168,23 @@ test('searchOperators：名字命中排前、短的排前、中文关键词与�
 });
 
 test('searchSnippets：名称、id、分类、说明都认（与算子同一套模糊匹配），名称命中的排前、标出命中的字段', () => {
-  const snip = (id, label, category = '', doc = '') => ({ id, label, category, doc, nodes: [] });
+  const snip = (id: string, label: string, category = '', doc = ''): SnippetDesc => ({
+    id,
+    label,
+    category,
+    doc,
+    nodes: [],
+  });
   const snippets = [
     snip('gap.measure-skeleton', '测点骨架', 'gap', '读点云 → 定位 → 剖面'),
     snip('gap.gap-circles', '间隙 · 圆', 'gap', '两个圆的间隙'),
     snip('user.mine', '我的骨架', '用户'),
   ];
-  const found = (q) => searchSnippets(snippets, q).map((h) => h.snippet.id);
+  const found = (q: string) => searchSnippets(snippets, q).map((h) => h.snippet.id);
   assert.deepEqual(found('骨架'), ['gap.measure-skeleton', 'user.mine'], '名称命中，短的在前');
   assert.deepEqual(found('circles'), ['gap.gap-circles'], 'id');
   assert.deepEqual(found('用户'), ['user.mine'], '分类');
-  assert.equal(SNIPPET_FIELD_LABELS[searchSnippets(snippets, '剖面')[0].fieldIndex], '说明');
+  assert.equal(SNIPPET_FIELD_LABELS[searchSnippets(snippets, '剖面')[0]!.fieldIndex], '说明');
   assert.deepEqual(found('  '), [], '空查询不搜（弹层自己列全部）');
   assert.deepEqual(
     found('gap 剖面'),
@@ -187,13 +196,21 @@ test('searchSnippets：名称、id、分类、说明都认（与算子同一套�
 
 test('searchableOps：manifest 的算子加上这张图的子图；会套进当前这几层自己的不列', () => {
   const base = [op('filter.voxel_grid', 'Voxel Grid')];
-  const def = (name, nodes) => ({ name, nodes, edges: [], inputs: [], outputs: [], params: [] });
+  const def = (name: string, nodes: GraphNode[]): SubgraphDef => ({
+    name,
+    nodes,
+    edges: [],
+    inputs: [],
+    outputs: [],
+    params: [],
+  });
   const subgraphs = {
     A: def('外层', [{ id: 'a1', op: 'sub:B', params: {} }]),
     B: def('内层', [{ id: 'b1', op: 'filter.voxel_grid', params: {} }]),
     C: def('别的', []),
   };
-  const list = (around) => searchableOps(base, subgraphs, new Set(around)).map((o) => o.id);
+  const list = (around: string[]) =>
+    searchableOps(base, subgraphs, new Set(around)).map((o) => o.id);
   assert.deepEqual(list([]), ['filter.voxel_grid', 'sub:A', 'sub:B', 'sub:C'], '顶层：子图都能加');
   assert.deepEqual(list(['A']), ['filter.voxel_grid', 'sub:B', 'sub:C'], '在 A 里：A 不列');
   assert.deepEqual(

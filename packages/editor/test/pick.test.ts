@@ -10,6 +10,8 @@ import {
   NO_MEASURE,
   pickCount,
   pickNearest,
+  type Pick,
+  type Viewport,
 } from '../src/lib/pick.ts';
 
 // 单位阵（列主序）：x、y ∈ [-1, 1] 直接是 NDC，z 就是深度 —— 视口 100×100 时 (0, 0) 落在 (50, 50)
@@ -19,7 +21,14 @@ const W_IS_Z = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const VP = { x: 0, y: 0, w: 100, h: 100 };
 
 test('空间选择：屏幕最近点、遮挡深度和视口边界，2D框选含边且忽略NaN', () => {
-  const cases = [
+  const cases: [
+    string,
+    [number, number, number][],
+    number[],
+    Viewport,
+    { x: number; y: number },
+    number | null,
+  ][] = [
     // [说明, 点, 矩阵, 视口, 单击, 期望的下标]
     [
       '正中那个',
@@ -87,7 +96,7 @@ test('空间选择：屏幕最近点、遮挡深度和视口边界，2D框选含
       0,
     ],
   ];
-  const wrong = [];
+  const wrong: unknown[][] = [];
   for (const [name, pts, m, vp, click, want] of cases) {
     const xyz = Float32Array.from(pts.flat());
     const got = pickNearest(xyz, pts.length, m, vp, click)?.index ?? null;
@@ -108,7 +117,10 @@ test('空间选择：屏幕最近点、遮挡深度和视口边界，2D框选含
 });
 
 test('测量读数生命周期：两点重置、米毫米与包围盒格式和浮点边界', () => {
-  const p = (x, y, z, pane = 0) => ({ xyz: [x, y, z], pane });
+  const p = (x: number, y: number, z: number, pane: 0 | 1 = 0): Pick => ({
+    xyz: [x, y, z],
+    pane,
+  });
   let m = addPick(NO_MEASURE, p(0, 0, 0));
   assert.equal(pickCount(m), 1);
   assert.deepEqual(
@@ -134,7 +146,7 @@ test('测量读数生命周期：两点重置、米毫米与包围盒格式和�
   );
 
   assert.deepEqual(
-    measureLines(addPick(NO_MEASURE, p(-0.902288, 1.22897, 0.00283622)), '3d')[0].text,
+    measureLines(addPick(NO_MEASURE, p(-0.902288, 1.22897, 0.00283622)), '3d')[0]!.text,
     '(-0.9023, 1.229, 0.002836) m',
     '坐标只给 4 位有效数字（距离才要精读）',
   );
@@ -143,7 +155,7 @@ test('测量读数生命周期：两点重置、米毫米与包围盒格式和�
   assert.deepEqual([pickCount(m), m.p1?.xyz], [1, [1, 1, 1]], '第 3 次点 = 新一组的 P1');
 
   // 预览栏上的包围盒尺寸：一组一个单位，最长边（取整后）不到 1 m 换成 mm；4 位有效数字同坐标
-  const cases = [
+  const cases: [string, ArrayLike<number> | null, string | null][] = [
     ['没有', null, null],
     ['不够 6 个数', [0, 0, 0, 1, 1], null],
     ['NaN', [NaN, 0, 0, 1, 1, 1], null],
@@ -164,7 +176,7 @@ test('测量读数生命周期：两点重置、米毫米与包围盒格式和�
     .filter(([, got, want]) => got !== want);
   assert.deepEqual(wrong, [], '说明 / 实际 / 期望');
   assert.equal(
-    extentText([0, 0, 0, 1.2, 0.5, 0.25]).title,
+    extentText([0, 0, 0, 1.2, 0.5, 0.25])!.title,
     'X 1.2 m · 1200 mm\nY 0.5 m · 500 mm\nZ 0.25 m · 250 mm',
   );
 });

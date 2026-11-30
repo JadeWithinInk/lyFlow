@@ -6,14 +6,15 @@
   "packageManager": "pnpm@12.4.2",
   "description": "通用 Vision Flow：节点图编排点云/图像算子，图在前端编辑，计算在 C++ 执行",
   "scripts": {
-    "format": "prettier --write \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml .github .prettierrc.json",
-    "format:check": "prettier --check \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml .github .prettierrc.json",
+    "format": "prettier --write \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
+    "format:check": "prettier --check \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
     "app:dev": "pnpm --filter lyflow-app dev",
     "sdk:restore": "pwsh -NoProfile -File scripts/restore-native-sdk.ps1 -Destination build/native-sdk",
-    "typecheck": "pnpm --filter @lyflow/editor typecheck && pnpm --filter lyflow-app typecheck",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint --max-warnings 0 app packages examples",
     "cli:build": "cargo build --release -p lyflow-app --bin lyflow --no-default-features",
     "package": "pwsh -NoProfile -File scripts/package-windows.ps1",
     "check": "pwsh -NoProfile -File scripts/check.ps1",
@@ -24,7 +25,13 @@
     "host:dev": "pnpm --filter lyflow-host-react dev"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@tauri-apps/cli": "^2",
-    "prettier": "3.6.2"
+    "eslint": "10.15.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.14.0",
+    "prettier": "3.6.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "8.72.2"
   }
 }

@@ -141,7 +141,7 @@ function pair(v: unknown): [number, number] | undefined {
 }
 
 function nums(v: unknown): number[] | undefined {
-  return Array.isArray(v) && v.every((n) => typeof n === 'number') ? (v as number[]) : undefined;
+  return Array.isArray(v) && v.every((n) => typeof n === 'number') ? v : undefined;
 }
 
 function scalar(v: unknown): Scalar {
@@ -358,7 +358,7 @@ function recordFields(out: Field[], prefix: string, a: unknown, b: unknown, dept
   }
   const numLike = (v: unknown) => typeof v === 'number' || v === null || v === undefined;
   if (numLike(a) && numLike(b) && (typeof a === 'number' || typeof b === 'number')) {
-    out.push({ kind: 'number', key: prefix, a: a as Scalar, b: b as Scalar });
+    out.push({ kind: 'number', key: prefix, a: a, b: b });
     return;
   }
   const va = nums(a);

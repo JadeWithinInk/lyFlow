@@ -17,6 +17,7 @@ import {
   paintPoints,
   round3,
   setPoints,
+  setPointSize,
   unionBounds,
   type CameraMode,
   type Scene,
@@ -70,6 +71,7 @@ import { MeasureReadout } from './MeasureReadout';
 import { RoiLayer, type RoiItem } from './RoiLayer';
 import { ValuePane } from './ValuePane';
 import { useFocusOnDoubleClick } from '../hooks/useFocusOnDoubleClick';
+import { useLatest } from '../hooks/useLatest';
 import { measureAttrs, useMeasure } from '../hooks/useMeasure';
 import { useViewerSource, type ViewerSource } from '../hooks/useViewerSource';
 import { useCloudGroups } from '../hooks/useCloudGroups';
@@ -154,12 +156,12 @@ function drawShapes(
   for (const object of poseLines(shapes, cloud, options)) group.add(object);
 }
 
-function sideOf(src: ViewerSource): CompareSide {
+function sideOf(display: ViewerSource['display'], outputs: ViewerSource['outputs']): CompareSide {
   return {
-    outputs: src.outputs,
-    cloud: src.display.cloud,
-    cloudPort: src.display.port,
-    preview: src.display.preview,
+    outputs,
+    cloud: display.cloud,
+    cloudPort: display.port,
+    preview: display.preview,
   };
 }
 
@@ -292,22 +294,28 @@ export function Viewer3D({
   const stageContent = compareOn ? compareContentFor(content, sourceB.content) : content;
   const labelA = nodeLabel(source, activeId);
   const labelB = compareOn ? nodeLabel(sourceB, compareB?.nodeId ?? null) : '';
+  // source / sourceB 每次渲染都是新对象；差异只随这四样变
   const diff = useMemo(
-    () => (compareOn ? diffSides(sideOf(source), sideOf(sourceB)) : null),
-    // source / sourceB 每次渲染都是新对象；差异只随这四样变
+    () =>
+      compareOn
+        ? diffSides(
+            sideOf(source.display, source.outputs),
+            sideOf(sourceB.display, sourceB.outputs),
+          )
+        : null,
     [compareOn, source.display, source.outputs, sourceB.display, sourceB.outputs],
   );
   const canFreezeB = compareOn && !frozenB && snapshotOf(sourceB, labelB, maxPoints) !== null;
   // 进入对比时顺手冻住 B（C2）：store 的 toggle 调这里，拿 A 此刻显示着的结果
-  const captureRef = useRef<(slot: CompareSlot) => CompareSnapshot | null>(() => null);
-  captureRef.current = (slot) =>
+  const captureRef = useLatest((slot: CompareSlot): CompareSnapshot | null =>
     slot.path === path && slot.nodeId === display.nodeId
       ? snapshotOf(source, labelA, maxPoints)
-      : null;
+      : null,
+  );
   useEffect(() => {
     useCompareStore.getState().setCapture((slot) => captureRef.current(slot));
     return () => useCompareStore.getState().setCapture(null);
-  }, []);
+  }, [captureRef]);
   // B 的节点被删（撤销也算）就退出对比
   useEffect(() => {
     useCompareStore.getState().prune(doc);
@@ -344,7 +352,7 @@ export function Viewer3D({
   // 离开那个节点就忘掉手动选的：换走再回来也回到自动，而不是悄悄停在上次选的值表格上
   useEffect(() => {
     if (contentPick && contentPick.nodeId !== activeKey) setContentPick(null);
-  }, [activeKey, contentPick]);
+  }, [activeKey, contentPick, setContentPick]);
   const selectedFrame = useUiStore((s) => (activeId ? s.roiFrame[activeId] : undefined));
   const setRoiFrame = useUiStore((s) => s.setRoiFrame);
   const roi = useMemo(() => pickFrame(roiFrames, selectedFrame), [roiFrames, selectedFrame]);
@@ -432,7 +440,7 @@ export function Viewer3D({
   // 钉住的节点被删掉就自动松开，否则视图会一直停在一个不存在的节点上。
   useEffect(() => {
     if (pinnedId && !nodes.some((n) => n.id === pinnedId)) setPinnedId(null);
-  }, [pinnedId, nodes]);
+  }, [pinnedId, nodes, setPinnedId]);
 
   // -- three.js 场景：只建一次 ---------------------------------------------
   useEffect(() => {
@@ -518,7 +526,7 @@ export function Viewer3D({
   useEffect(() => {
     pointSizeRef.current = pointSize;
     for (const p of sceneRef.current?.points ?? []) {
-      if (p) (p.material as THREE.PointsMaterial).size = pointSize;
+      if (p) setPointSize(p, pointSize);
     }
   }, [pointSize]);
 
@@ -702,7 +710,7 @@ export function Viewer3D({
   const measureOn = measuring && stageContent === 'cloud' && !roiEditing;
   useEffect(() => {
     if (measuring && roiEditing) setMeasuring(false);
-  }, [measuring, roiEditing]);
+  }, [measuring, roiEditing, setMeasuring]);
   const { measure, clear: clearMeasure } = useMeasure(
     sceneHost,
     measureOn,

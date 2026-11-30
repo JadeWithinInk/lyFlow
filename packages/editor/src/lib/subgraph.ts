@@ -157,7 +157,7 @@ function synthesizeOperator(subgraphId: string, def: SubgraphDef): OperatorDesc 
   }));
   const params: Param[] = (def.params ?? []).map((p) => {
     const { binds: _binds, ...rest } = p;
-    return rest as Param;
+    return rest;
   });
   return {
     id: SUBGRAPH_OP_PREFIX + subgraphId,
@@ -181,10 +181,10 @@ export function augmentOperators(
   subgraphs: GraphDoc['subgraphs'],
 ): ReadonlyMap<string, OperatorDesc> {
   if (!subgraphs || Object.keys(subgraphs).length === 0) return base;
-  let perBase = augmentCache.get(base as object);
+  let perBase = augmentCache.get(base);
   if (!perBase) {
     perBase = new WeakMap();
-    augmentCache.set(base as object, perBase);
+    augmentCache.set(base, perBase);
   }
   const hit = perBase.get(subgraphs);
   if (hit) return hit;

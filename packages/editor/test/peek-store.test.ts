@@ -3,11 +3,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { keepLastFrame } from '../src/lib/peekSource.ts';
-import { PEEK_MAX_WEBGL, PEEK_MAX_WINDOWS, usePeekStore } from '../src/store/peek.ts';
+import { keepLastFrame, type PeekSource } from '../src/lib/peekSource.ts';
+import {
+  PEEK_MAX_WEBGL,
+  PEEK_MAX_WINDOWS,
+  usePeekStore,
+  type PeekView,
+  type PeekWindow,
+} from '../src/store/peek.ts';
 import { useUiStore } from '../src/store/ui.ts';
 
-const request = (i, view, locked = null) => ({
+type OpenRequest = Parameters<ReturnType<typeof usePeekStore.getState>['open']>[0];
+type OpenCase = [PeekView, PeekWindow['locked']?];
+
+const request = (i: number, view: PeekView, locked: PeekWindow['locked'] = null): OpenRequest => ({
   edgeId: `e${i}`,
   path: [],
   from: { node: `n${i}`, port: 'out' },
@@ -16,14 +25,14 @@ const request = (i, view, locked = null) => ({
   locked,
 });
 
-function openAll(views) {
+function openAll(views: OpenCase[]) {
   usePeekStore.getState().closeAll();
   useUiStore.setState({ toast: null });
   return views.map((v, i) => usePeekStore.getState().open(request(i, ...v)));
 }
 
 test('keepLastFrame：正在重算同一个端口时接着显示上一帧（原样那一个对象），别的情况照旧显示 live', () => {
-  const src = (over = {}) => ({
+  const src = (over: Partial<PeekSource> = {}): PeekSource => ({
     resolved: { nodeId: 'n1', port: 'cloud' },
     runId: 'r1',
     type: 'PointCloud',
@@ -38,7 +47,7 @@ test('keepLastFrame：正在重算同一个端口时接着显示上一帧（原�
   });
   const last = src();
   const running = src({ runId: 'r2', status: '正在计算…', busy: true });
-  const cases = [
+  const cases: [string, PeekSource, PeekSource | null, PeekSource | null][] = [
     ['正在重算同一个端口', running, last, last],
     ['没在算（出错了）', src({ status: '该节点运行出错' }), last, null],
     ['没在算（跑完了）', src({ runId: 'r2' }), last, null],
@@ -68,37 +77,40 @@ test('keepLastFrame：正在重算同一个端口时接着显示上一帧（原�
 });
 
 test('超过上限时关掉最早的未锁定窗口并提示；锁定的窗口留着', () => {
-  const cases = [
+  const cases: [string, OpenCase[], number, number][] = [
     // [说明, 依次打开的 [view, locked], 期望关掉的是第几个, 期望提示里的上限]
     [
       '第 5 个 3D 窗口',
-      Array.from({ length: PEEK_MAX_WEBGL + 1 }, () => ['cloud3d']),
+      Array.from({ length: PEEK_MAX_WEBGL + 1 }, (): OpenCase => ['cloud3d']),
       0,
       PEEK_MAX_WEBGL,
     ],
     [
       '最早的那个 3D 窗口锁定了，就关第二早的',
-      [['cloud3d', { runId: 'r' }], ...Array.from({ length: PEEK_MAX_WEBGL }, () => ['cloud3d'])],
+      [
+        ['cloud3d', { runId: 'r' }],
+        ...Array.from({ length: PEEK_MAX_WEBGL }, (): OpenCase => ['cloud3d']),
+      ],
       1,
       PEEK_MAX_WEBGL,
     ],
     [
       '第 7 个窗口（都不是 3D）',
-      Array.from({ length: PEEK_MAX_WINDOWS + 1 }, () => ['value']),
+      Array.from({ length: PEEK_MAX_WINDOWS + 1 }, (): OpenCase => ['value']),
       0,
       PEEK_MAX_WINDOWS,
     ],
   ];
   for (const [name, views, evicted, limit] of cases) {
     const ids = openAll(views);
-    const open = new Set(usePeekStore.getState().windows.map((w) => w.id));
+    const open = new Set<string | null>(usePeekStore.getState().windows.map((w) => w.id));
     const toast = useUiStore.getState().toast;
     assert.deepEqual(
       {
         closed: ids.filter((id) => !open.has(id)),
         toastMentionsLimit: toast?.text.includes(`最多 ${limit} 个`) ?? false,
       },
-      { closed: [ids[evicted]], toastMentionsLimit: true },
+      { closed: [ids[evicted]!], toastMentionsLimit: true },
       `${name}：toast=${toast?.text}`,
     );
   }
@@ -111,7 +123,7 @@ test('超过上限时关掉最早的未锁定窗口并提示；锁定的窗口�
   const [id] = openAll([['cloud3d']]);
   const { shading, ramp, pointSize, maxPoints } = usePeekStore
     .getState()
-    .windows.find((w) => w.id === id).opts;
+    .windows.find((w) => w.id === id)!.opts;
   assert.deepEqual(
     { shading, ramp, pointSize, maxPoints },
     { shading: 'height', ramp: 'jet', pointSize: 3, maxPoints: 200_000 },
