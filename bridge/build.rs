@@ -23,7 +23,7 @@ fn main() {
     #[cfg(feature = "desktop")]
     stage_runtime(
         &bin,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bundle-core"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core"),
         true,
     )
     .expect("暂存桌面运行库失败");

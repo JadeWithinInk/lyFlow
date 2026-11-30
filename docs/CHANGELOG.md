@@ -2,6 +2,7 @@
 
 ## 2.0.6
 
+- Rust 构建改为仓库根的 Cargo workspace，本地构建产物从 `bridge/target/` 移到根目录 `target/`，例如 CLI 位于 `target/release/lyflow.exe`。以 git 依赖 `lyflow-app` 或 `lyflow-client` 的 Rust 宿主需要 Rust 1.97 及以上。
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
 
 ## 2.0.5（已发布）

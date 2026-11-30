@@ -38,7 +38,7 @@ def find_lyflow(explicit: str | None = None) -> Path:
         candidates = [Path(explicit or os.environ["LYFLOW_EXE"])]
     else:
         for profile in ("release", "debug"):
-            exe = ROOT / "bridge" / "target" / profile / "lyflow.exe"
+            exe = ROOT / "target" / profile / "lyflow.exe"
             if exe.exists():
                 candidates.append(exe)
         candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
@@ -51,7 +51,7 @@ def find_lyflow(explicit: str | None = None) -> Path:
             return exe
     die(
         "找不到带 glue 包的 lyflow.exe。先构建一份：\n"
-        '  $env:LYFLOW_PACKS = "solution-glue"; cargo build --release --manifest-path bridge/Cargo.toml '
+        '  $env:LYFLOW_PACKS = "solution-glue"; cargo build --release -p lyflow-app '
         "--bin lyflow --no-default-features\n"
         "或者用 --lyflow / LYFLOW_EXE 指一个。"
     )

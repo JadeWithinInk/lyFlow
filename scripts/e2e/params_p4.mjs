@@ -32,7 +32,7 @@ async function saveRecipe(cdp) {
 
 function cliOutputs(graph, ...args) {
   const profile = process.env.LYFLOW_E2E_PACKAGED === '1' ? 'release' : 'debug';
-  const cli = process.env.LYFLOW_CLI ?? path.join(ROOT, 'bridge', 'target', profile, 'lyflow.exe');
+  const cli = process.env.LYFLOW_CLI ?? path.join(ROOT, 'target', profile, 'lyflow.exe');
   const run = spawnSync(cli, ['run', graph, ...args, '--outputs', '--no-cache'], {
     encoding: 'utf8',
     timeout: 120_000,

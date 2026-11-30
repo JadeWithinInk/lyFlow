@@ -38,7 +38,7 @@ const ROOT = path.resolve(args.root ?? process.env.LYFLOW_HTTP_ROOT ?? process.c
 const CLI = path.resolve(
   args.cli ??
     process.env.LYFLOW_CLI ??
-    path.join(process.cwd(), 'bridge', 'target', 'debug', 'lyflow.exe'),
+    path.join(process.cwd(), 'target', 'debug', 'lyflow.exe'),
 );
 const snapshots = snapshotStore(
   path.resolve(

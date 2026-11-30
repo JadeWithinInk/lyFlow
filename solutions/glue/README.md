@@ -322,7 +322,7 @@ python solutions\glue\tools\glue_thumbs.py    # 第 17 条：每帧画上判定�
   自己的查断胶）写在 `--out` 下，样本集 `--seed` 固定；断口真值是原帧胶路上的两个端点，投到这一帧自己的胶路上再比
   （两条检测链的 s 不是同一把尺子）。`--dump-failures` 把没过的样本 dump 出图、画上叠画。
 - `glue_thumbs.py` 的配色与编辑器同一张 role 表（`glue_draw.py`），中文用 PIL + 系统字体写。
-- 找 CLI：`--lyflow` / `LYFLOW_EXE`，否则 `bridge/target/{release,debug}/lyflow.exe` 里最新的、manifest 里有 glue 的那一个。
+- 找 CLI：`--lyflow` / `LYFLOW_EXE`，否则 `target/{release,debug}/lyflow.exe` 里最新的、manifest 里有 glue 的那一个。
 - `glue_color_eval.py`（彩色算子，只出报告、不判门禁）：数据由 `LYFLOW_GLUE_COLOR_DATA` 给（下面是 `cam1/`、`cam2/`…，帧叫 `camN_s000001.png`，
   已去马赛克的 RGB），另手写一份 `teach.json`（默认在数据目录下，或 `--teach`）：每条一段示教 —— 相机、示教帧、示教线、要评的帧范围、大约的胶宽，
   可带 `color_model` / `color_runs` 的参数，`modelFrom` 复用前面某条的模型。逐帧报中心有段 / 中心落在无信息区间 / 有信息却没有段的站占比、中心段宽、

@@ -65,7 +65,7 @@ export class Report {
 /** 把 `tauri build` 的产物复刻成一个**干净目录**里的安装结果：exe + 同目录的全部
  * DLL。验的是「DLL 随包 + 从 exe 同目录加载」，不等于干净机器 —— 见 ./README.md。 */
 export function stagePackagedApp() {
-  const release = process.env.LYFLOW_E2E_BIN_DIR ?? path.join(ROOT, "bridge", "target", "release");
+  const release = process.env.LYFLOW_E2E_BIN_DIR ?? path.join(ROOT, "target", "release");
   // 桌面壳叫 lyflow-app.exe：包名那个 bin 名让给了 CLI（ADR-0012）
   const exe = path.join(release, "lyflow-app.exe");
   if (!fs.existsSync(exe)) {
@@ -73,7 +73,7 @@ export function stagePackagedApp() {
   }
   // DLL 取安装包实际打进去的那一份（tauri.conf.json 的 bundle.resources，bridge/build.rs 的 stage_bundle_core），
   // 不取 target/release/ 里的：那里几个构建脚本（app、CLI）都往里拷，谁后拷谁说了算
-  const bundled = path.join(ROOT, "bridge", "target", "bundle-core");
+  const bundled = path.join(ROOT, "target", "bundle-core");
   if (!fs.existsSync(bundled)) {
     throw new Error(`找不到 ${bundled} —— 先跑 \`pnpm tauri build\``);
   }

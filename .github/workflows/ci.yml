@@ -143,22 +143,19 @@ jobs:
           "LYFLOW_NATIVE_SDK=$sdk" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            bridge
-            crates/lyflow-client
+          workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --manifest-path bridge/Cargo.toml --all -- --check
-      - run: cargo test --locked --manifest-path crates/lyflow-client/Cargo.toml
+      - run: cargo fmt --all -- --check
       # 类型检查已在 frontend job 跑过，这里只要桌面构建嵌入的 dist
       - run: pnpm --filter lyflow-app exec vite build
-      - run: cargo test --locked --manifest-path bridge/Cargo.toml --no-fail-fast
-      - run: cargo build --locked --manifest-path bridge/Cargo.toml --features custom-protocol --bin lyflow-app
+      - run: cargo test --locked --workspace --no-fail-fast
+      - run: cargo build --locked -p lyflow-app --features custom-protocol --bin lyflow-app
       - name: CLI、MCP 和实际 WebView2 运行
         shell: pwsh
         run: |
           ./scripts/check.ps1 -Steps manifest,cli,mcp
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:LYFLOW_E2E_BIN_DIR = (Resolve-Path bridge/target/debug).Path
+          $env:LYFLOW_E2E_BIN_DIR = (Resolve-Path target/debug).Path
           pnpm e2e:packaged --only noderun:suiteSmart
       - shell: pwsh
         run: ./tests/release/test-runtime-nuget-publish.ps1
