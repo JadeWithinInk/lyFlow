@@ -13,6 +13,7 @@ import {
   clickAt,
   lit,
   newDoc,
+  nextFrames,
   pressEscape,
   pressF5,
   pressKey,
@@ -22,39 +23,39 @@ import {
   selectAndReadViewer,
 } from './page.mjs';
 import { compareSuites } from './compare.mjs';
+import { editorCoreSuites } from './editor-core.mjs';
 import { gapSuites } from './gap.mjs';
-import { m3Suites } from './m3.mjs';
-import { m4Suites } from './m4.mjs';
-import { m8bSuites } from './m8b.mjs';
-import { m8cSuites } from './m8c.mjs';
+import { lazyOutputsSuites } from './lazy-outputs.mjs';
+import { measureBuildSuites } from './measure-build.mjs';
 import { motionSuites } from './motion.mjs';
+import { multiTemplateSuites } from './multi-template.mjs';
 import { nodeRunSuites } from './noderun.mjs';
-import { paramsP1Suites } from './params_p1.mjs';
-import { paramsP2Suites } from './params_p2.mjs';
-import { paramsP3Suites } from './params_p3.mjs';
-import { paramsP4Suites } from './params_p4.mjs';
+import { paramsCliSuites } from './params-cli.mjs';
+import { paramsGraphSuites } from './params-graph.mjs';
+import { paramsPanelSuites } from './params-panel.mjs';
+import { paramsRecipesSuites } from './params-recipes.mjs';
 import { peekSuites } from './peek.mjs';
-import { phaseASuites } from './phase_a.mjs';
+import { subgraphSuites } from './subgraph.mjs';
 
 /** 各模块的分组，按跑的顺序。键是文件名，`--only` 按它点名。 */
 const MODULES = {
-  m3: m3Suites,
-  m4: m4Suites,
-  phase_a: phaseASuites,
+  'editor-core': editorCoreSuites,
+  subgraph: subgraphSuites,
+  'lazy-outputs': lazyOutputsSuites,
   gap: gapSuites,
   peek: peekSuites,
   compare: compareSuites,
-  m8b: m8bSuites,
-  m8c: m8cSuites,
+  'measure-build': measureBuildSuites,
+  'multi-template': multiTemplateSuites,
   motion: motionSuites,
   noderun: nodeRunSuites,
-  params_p1: paramsP1Suites,
-  params_p2: paramsP2Suites,
-  params_p3: paramsP3Suites,
-  params_p4: paramsP4Suites,
+  'params-graph': paramsGraphSuites,
+  'params-panel': paramsPanelSuites,
+  'params-recipes': paramsRecipesSuites,
+  'params-cli': paramsCliSuites,
 };
 
-/** `--only a,b:c`：只跑点名的。一项可以是模块（`m8b`）、分组函数名（`suiteImagePreviewScale`，
+/** `--only a,b:c`：只跑点名的。一项可以是模块（`measure-build`）、分组函数名（`suiteImagePreviewScale`，
  *  在哪个模块都算）或「模块:分组」。`run` 是本文件开头那五组 —— 它们彼此依赖（validate 要用演示
  *  pipeline 的结果），只能整块点。没有 `--only` 时返回 null（全跑）；点了不存在的直接报错并列出可选的。 */
 function parseOnly(argv) {
@@ -68,7 +69,7 @@ function parseOnly(argv) {
     .map((s) => s.trim())
     .filter(Boolean);
   if (items.length === 0)
-    throw new Error('--only 后面要跟要跑的模块或分组，例如 --only m8b:suiteImagePreviewScale');
+    throw new Error('--only 后面要跟要跑的模块或分组，例如 --only measure-build:suiteImagePreviewScale');
   const known = Object.entries(MODULES).flatMap(([mod, suites]) =>
     suites.map((s) => `${mod}:${s.name}`),
   );
@@ -168,7 +169,7 @@ async function suiteDemoPipeline(cdp, report, ws, pcdName) {
   );
 
   // 「节点依次变色」：上游的 done 一定排在下游的 running 之前。
-  // 各节点完整的状态序列（idle → pending → running → done）由 m3 的菱形图分组逐个核对。
+  // 各节点完整的状态序列（idle → pending → running → done）由 editor-core 的菱形图分组逐个核对。
   const transitions = await cdp.eval(`return window.__lyflow.transitions;`);
   const indexOf = (id, state) => transitions.findIndex((t) => t.nodeId === id && t.state === state);
   report.ok(
@@ -422,13 +423,16 @@ async function suiteCancel(cdp, report) {
     { timeoutMs: 15_000, what: '运行开始' },
   );
   // 等它真的跑起来再取消，否则测的是「还没开始就取消」
-  await sleep(400);
+  await cdp.waitFor(
+    `[...window.__lyflow.stores.execution.getState().nodes.values()].some((n) => n.state === 'running')`,
+    { timeoutMs: 15_000, what: '有节点在 running' },
+  );
   // 输入框里的 Esc 归那个框：运行中在参数框里打了字、按 Esc 撤回，运行照跑。以前运行跟着被取消了 ——
   // 快捷键的监听挂在编辑器根元素上，比框自己的 onKeyDown 先到
   await cdp.eval(
     `window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`,
   );
-  await sleep(200);
+  await nextFrames(cdp);
   // 取消是异步的（core 收尾之后才变 cancelled），看状态分不出来：数一数发出去的取消请求
   await cdp.eval(`
     const t = window.__lyflow.transport;
@@ -443,6 +447,7 @@ async function suiteCancel(cdp, report) {
   await pressKey(cdp, 'a', 65, ['ctrl']);
   await cdp.send('Input.insertText', { text: '1234' });
   await pressEscape(cdp);
+  // 反向断言：确认这一下 Esc 没有发出取消，留一拍让它有机会（错误地）发出
   await sleep(300);
   report.eq(
     '运行中在参数框里按 Esc：撤回打的字，没有发取消',

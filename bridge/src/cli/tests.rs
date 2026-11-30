@@ -1885,7 +1885,7 @@ fn write_recipe(graph: &str, name: &str, values: Value, graph_ref: Option<Value>
 }
 
 /// CLI 这一半：`--recipe` 与把同一组值写成 `--param` 是同一个结果（cacheKey 与点数），
-/// 同名的 `--param` 覆盖配方。编辑器那一半在 scripts/e2e/params_p4.mjs（真实 gap 图逐位比）。
+/// 同名的 `--param` 覆盖配方。编辑器那一半在 scripts/e2e/params-cli.mjs（真实 gap 图逐位比）。
 #[test]
 fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
     let dir = workspace("recipe-run");

@@ -512,7 +512,7 @@ CLI `--recipe`、MCP 的 `recipe` / `list_recipes` 与宿主按名字切换，�
 
 规则只有 `bridge/src/recipe.rs` 一份，夹具在 `schema/fixtures/recipes/`；编辑器只经 transport 调，不在 TS 里另写。
 
-窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/m3.mjs`、`params_p4.mjs`，不依赖已删除的旧图名输入框。
+窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/editor-core.mjs`、`params-cli.mjs`，不依赖已删除的旧图名输入框。
 
 ## 层级（子图）
 

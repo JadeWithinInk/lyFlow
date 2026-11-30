@@ -1,8 +1,7 @@
 // 惰性分支（plan_extended / not_demanded 半透明 / stale 不误报）与图级命名输出的分组。
 // 与其余分组共用一个 app 实例。
 
-import { sleep } from "./cdp.mjs";
-import { buildGraph, lit, newDoc, pressCtrl, pressF5, pressKey, replan, restoreClipboard, runAndWait, select, stubClipboard } from "./page.mjs";
+import { buildGraph, lit, newDoc, nextFrames, pressCtrl, pressF5, pressKey, replan, restoreClipboard, runAndWait, select, stubClipboard } from "./page.mjs";
 
 /** 主路径成功的 fallback 图：a 来自 gen.synthetic，b 那一路整条都是 deferred。 */
 const OK_NODES = [
@@ -206,16 +205,17 @@ async function suiteGraphOutputs(cdp, report) {
 
   // 删掉标着图级输出的节点：输出一并取消、提示说是哪个（以前留着，存盘、F5 都报「指向不存在的节点」）；Ctrl+Z 一起回来
   await cdp.eval(`window.__lyflow.stores.graph.getState().markGraphOutput({ node: ${lit(ids.pipe)}, port: 'out' }, 'cloud'); return true;`);
+  const pipeIn = `window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.id === ${lit(ids.pipe)})`;
   await select(cdp, ids.pipe);
-  await sleep(100);
+  await nextFrames(cdp);
   await pressKey(cdp, "Delete", 46);
-  await sleep(200);
+  await cdp.waitFor(`!${pipeIn}`, { timeoutMs: 5000, what: "Delete 删掉了 pipe" }).catch(() => {});
   const afterDel = await cdp.eval(`
     return { outputs: Object.keys(window.__lyflow.stores.graph.getState().doc.outputs ?? {}),
              toast: window.__lyflow.stores.ui.getState().toast?.text ?? null };
   `);
   await pressCtrl(cdp, "z");
-  await sleep(200);
+  await cdp.waitFor(pipeIn, { timeoutMs: 5000, what: "Ctrl+Z 撤回删除" }).catch(() => {});
   const backOut = await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.outputs ?? {};`);
   report.ok("删掉标着图级输出的节点：输出一并取消、提示说了是哪个；Ctrl+Z 一起回来",
     afterDel.outputs.length === 0 && /图级输出 cloud/.test(afterDel.toast ?? "") &&
@@ -225,15 +225,15 @@ async function suiteGraphOutputs(cdp, report) {
   // Ctrl+X 剪切也是删：提示里同样说连带取消了哪个输出（粘回来的是新 id，输出不会跟着回来）；Ctrl+Z 回来
   await stubClipboard(cdp);
   await select(cdp, ids.pipe);
-  await sleep(100);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "x");
-  await sleep(200);
+  await cdp.waitFor(`!${pipeIn}`, { timeoutMs: 5000, what: "Ctrl+X 剪掉了 pipe" }).catch(() => {});
   const afterCut = await cdp.eval(`
     const ui = window.__lyflow.stores.ui.getState();
     return { outputs: Object.keys(window.__lyflow.stores.graph.getState().doc.outputs ?? {}), toast: ui.toast?.text ?? null, kind: ui.toast?.kind ?? null };
   `);
   await pressCtrl(cdp, "z");
-  await sleep(200);
+  await cdp.waitFor(pipeIn, { timeoutMs: 5000, what: "Ctrl+Z 撤回剪切" }).catch(() => {});
   await restoreClipboard(cdp);
   report.ok("Ctrl+X 剪切标着图级输出的节点：提示（警告）里说了 cloud 一并取消",
     afterCut.outputs.length === 0 && /^已剪切 1 个节点；图级输出 cloud/.test(afterCut.toast ?? "") && afterCut.kind === "warn",
@@ -241,9 +241,9 @@ async function suiteGraphOutputs(cdp, report) {
 
   // Ctrl+G 把它收进子图：输出改指到子图里面（路径 id），照样跑得通、按名字取得到（以前 bridge 只认顶层 id，F5、Ctrl+S 都被拒）
   await select(cdp, ids.pipe);
-  await sleep(100);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "g");
-  await sleep(300);
+  await cdp.waitFor(`!${pipeIn}`, { timeoutMs: 5000, what: "Ctrl+G 把 pipe 收进子图" }).catch(() => {});
   const nestedOut = await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.outputs?.cloud ?? null;`);
   const ranNested = await runAndWait(cdp, () => pressF5(cdp));
   report.ok("Ctrl+G 收进子图：输出改指到子图里面（路径 id），F5 跑得通、run_started 带着它",
@@ -252,4 +252,4 @@ async function suiteGraphOutputs(cdp, report) {
     JSON.stringify({ nestedOut, status: ranNested.status, outputs: ranNested.outputs }));
 }
 
-export const phaseASuites = [suiteLazyBranch, suitePlanExtended, suiteGraphOutputs];
+export const lazyOutputsSuites = [suiteLazyBranch, suitePlanExtended, suiteGraphOutputs];

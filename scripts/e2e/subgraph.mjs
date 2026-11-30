@@ -1,5 +1,5 @@
 // 子图、库算子、live preview、大图性能的分组。CLI 没有界面，由 cargo test 覆盖。
-// 与 run.mjs、m3.mjs 的分组共用一个 app 实例。
+// 与 run.mjs、editor-core.mjs 的分组共用一个 app 实例。
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,9 +13,11 @@ import {
   centerOf,
   clickAt,
   dragMouse,
+  inspectorShows,
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   pressCtrl,
   pressEscape,
   pressF5,
@@ -25,6 +27,7 @@ import {
   setViewport,
   runAndWait,
   select,
+  settle,
   selectAndReadViewer,
   stubClipboard,
   answerPickPath,
@@ -241,14 +244,17 @@ async function suiteNavigate(cdp, report, fixture) {
   report.ok("子图里选中体素能看到点云", view.count > 0, JSON.stringify(view));
 
   await pressEscape(cdp);
-  await sleep(200);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().path.length === 0
+      && !!document.querySelector('[data-testid="node-${composed.nodeId}"]')`, "Esc 退回顶层、子图节点画回画布");
   const out = await snapshot(cdp);
   report.eq("Esc 退回顶层", out.path.length, 0);
 
   // 面包屑那条路也要能用
   await enterByDoubleClick(cdp, composed.nodeId);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="breadcrumb-root"]'));
-  await sleep(250);
+  await settle(cdp, `(() => { const u = window.__lyflow.stores.ui.getState();
+      return u.path.length === 0 && u.selectedNodes.has(${lit(composed.nodeId)})
+        && !!document.querySelector('[data-testid="node-${composed.nodeId}"]'); })()`, "点面包屑退回顶层、选中子图节点");
   const viaCrumb = await snapshot(cdp);
   report.eq("点面包屑的「顶层」也能退出，选中刚出来的子图节点", { depth: viaCrumb.path.length, selected: viaCrumb.selected },
     { depth: 0, selected: [composed.nodeId] });
@@ -262,7 +268,8 @@ async function suitePromote(cdp, report, fixture) {
   const { ids, composed } = fixture;
   await enterByDoubleClick(cdp, composed.nodeId);
   await select(cdp, ids.voxel);
-  await sleep(150);
+  await settle(cdp, `${inspectorShows(`${composed.nodeId}/${ids.voxel}`)}
+      && !!document.querySelector('[data-testid="param-leafSize"]')`, "检查器换到子图里的体素");
 
   // 走真实的参数右键菜单
   const promoted = await cdp.eval(`
@@ -299,11 +306,12 @@ async function suitePromote(cdp, report, fixture) {
   report.eq("内参变成只读", readOnly.disabled, true);
 
   await pressEscape(cdp);
-  await sleep(200);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().path.length === 0`, "Esc 退回顶层");
 
   // 外层表单上出现了这个参数
   await select(cdp, composed.nodeId);
-  await sleep(200);
+  await settle(cdp, `${inspectorShows(composed.nodeId)} && !!document.querySelector('[data-testid="param-leafSize"]')`,
+    "检查器换到子图节点、表单上有提升的参数");
   const outerForm = await cdp.eval(`
     const row = document.querySelector('[data-testid="param-leafSize"]');
     return { exists: !!row, disabled: row?.querySelector('input')?.disabled ?? null };
@@ -356,7 +364,7 @@ async function suiteNested(cdp, report) {
   // 日志页（日志只留最近一次运行的，所以接在真算了一遍的这次后面）：两层子图里的 sor 写的那条日志，节点写名字（带它在哪两层），按内容筛得出来，点它打开到那一层
   const sorPath = `${outer.nodeId}/${inner.nodeId}/${ids.sor}`;
   await cdp.eval(`window.__lyflow.stores.ui.getState().toggleDrawer('log'); return true;`);
-  await sleep(200);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="drawer-log-filter"]')`, { timeoutMs: 5000, what: "日志页的筛选框" });
   await cdp.eval(`
     const input = document.querySelector('[data-testid="drawer-log-filter"]');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -364,7 +372,7 @@ async function suiteNested(cdp, report) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   `);
-  await sleep(200);
+  await nextFrames(cdp);
   const logRow = await cdp.eval(`
     const rows = [...document.querySelectorAll('[data-testid="drawer-logs"] .drawer__log')];
     const hit = rows.find((r) => r.querySelector('.drawer__log-node')?.title === ${lit(sorPath)});
@@ -378,6 +386,7 @@ async function suiteNested(cdp, report) {
     rows.find((b) => b.title === ${lit(sorPath)})?.click();
     return true;
   `);
+  // 打开到那一层之后画布要平移（延时 60 ms 再播 240 ms），后面要在画布上真点 sor：等它停下
   await sleep(300);
   report.eq("点日志里的节点名：打开到它所在的那一层、选中它", await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
@@ -413,9 +422,9 @@ async function suiteNested(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, `window.__lyCopyEvents.length >= 1`, "浏览器发了 copy 事件");
   await pressCtrl(cdp, "x");
-  await sleep(150);
+  await settle(cdp, `window.__lyCopyEvents.length >= 2`, "浏览器发了 cut 事件");
   const textCopy = await cdp.eval(`
     document.removeEventListener('copy', window.__lyOnCopy);
     document.removeEventListener('cut', window.__lyOnCopy);
@@ -443,7 +452,7 @@ async function suiteNested(cdp, report) {
   mustOk(sorOnCanvas != null, "画布上的 sor 节点", sorOnCanvas);
   await clickAt(cdp, sorOnCanvas);
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, `window.__lyClip !== ''`, "复制写进了剪贴板");
   const afterNodeClick = await cdp.eval(`
     const stale = getSelection().toString();
     getSelection().removeAllRanges();
@@ -481,9 +490,9 @@ async function suiteNested(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, `window.__lyClip !== ''`, "复制写进了剪贴板");
   await pressCtrl(cdp, "v");
-  await sleep(400);
+  await settle(cdp, `window.__lyflow.snapshot().level.nodes.length > ${opsBefore.length}`, "粘贴出了新节点");
   await restoreClipboard(cdp);
   const opsAfter = await levelOps();
   const pasted = opsAfter.length === opsBefore.length + 1;
@@ -493,12 +502,14 @@ async function suiteNested(cdp, report) {
   // 没粘上就别撤：撤掉的会是外面那次合成子图，后面几条全跟着错
   if (pasted) {
     await pressCtrl(cdp, "z");
-    await sleep(200);
+    await settle(cdp, `window.__lyflow.snapshot().level.nodes.length === ${opsBefore.length}`, "撤掉粘贴");
   }
   // 这一层的 Ctrl+A / Ctrl+M / Ctrl+E：以前在顶层找节点 —— 全选选上的是这一层没有的 id，
   // 静音与折叠永远是「打开」，再按一次也取消不了
   await pressCtrl(cdp, "a");
-  await sleep(150);
+  await settle(cdp, `(() => { const s = [...window.__lyflow.stores.ui.getState().selectedNodes].sort();
+      return JSON.stringify(s) === JSON.stringify([...window.__lyflow.snapshot().level.nodes].sort()); })()`,
+    "Ctrl+A 选上这一层的全部节点");
   const selectedAll = await cdp.eval(`return [[...window.__lyflow.stores.ui.getState().selectedNodes].sort(),
     [...window.__lyflow.snapshot().level.nodes].sort()];`);
   report.eq("在第二层里 Ctrl+A：选上的是这一层的全部节点", selectedAll[0], selectedAll[1]);
@@ -506,23 +517,29 @@ async function suiteNested(cdp, report) {
     .map((n) => [n.bypass === true, n.ui?.collapsed === true]);`);
   // 选区自己设（不靠上面那次 Ctrl+A），这一条只钉「第一个选中节点的状态从哪一层找」
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection(window.__lyflow.snapshot().level.nodes, []); return true;`);
+  const flagsAre = (cond) => `window.__lyflow.stores.graph.getState().doc.subgraphs[${lit(inner.subgraphId)}].nodes
+    .every((n) => ${cond})`;
   const flagsBefore = await innerFlags();
   await pressCtrl(cdp, "m");
-  await sleep(150);
+  await settle(cdp, flagsAre("n.bypass === true"), "Ctrl+M 全静音");
   await pressCtrl(cdp, "e");
-  await sleep(150);
+  await settle(cdp, flagsAre("n.ui?.collapsed === true"), "Ctrl+E 全折叠");
   const flagsOn = await innerFlags();
   await pressCtrl(cdp, "m");
-  await sleep(150);
+  await settle(cdp, flagsAre("n.bypass !== true"), "再按 Ctrl+M 全部取消静音");
   await pressCtrl(cdp, "e");
-  await sleep(150);
+  await settle(cdp, flagsAre("n.ui?.collapsed !== true"), "再按 Ctrl+E 全部展开");
   report.ok("在第二层里 Ctrl+M / Ctrl+E 按两次：先全静音、全折叠，再全部还原",
     flagsOn.every(([b, c]) => b && c) && JSON.stringify(await innerFlags()) === JSON.stringify(flagsBefore),
     JSON.stringify({ flagsBefore, flagsOn }));
   await pressEscape(cdp);
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().path.length === 1
+      && !!document.querySelector('[data-testid="node-${inner.nodeId}"]')`, "Esc 退到第一层");
   await pressEscape(cdp);
-  await sleep(300);
+  await settle(cdp, `(() => { const s = window.__lyflow.stores.ui.getState();
+      return s.path.length === 0 && s.selectedNodes.has(${lit(outer.nodeId)})
+        && document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') === ${lit(outer.nodeId)}; })()`,
+    "再按 Esc 回到顶层、焦点落在外层子图节点上");
   // 出来之后选中刚出来的那个子图节点、焦点在它上面（以前什么都没选中，刚才在看哪一个得自己再找）
   report.eq("连按两次 Esc 回到顶层，选中的是刚出来的外层子图节点、焦点在它上面", await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
@@ -531,12 +548,16 @@ async function suiteNested(cdp, report) {
   `), { depth: 0, selected: [outer.nodeId], focused: outer.nodeId });
 
   // 查找节点（Ctrl+F）：在顶层按名字找，直接跳进两层子图里的那个节点
+  const finderReady = `document.activeElement?.getAttribute('data-testid') === 'node-finder-input'`;
+  // store 先关，弹层要等下一次渲染才卸掉：焦点还在它的输入框里时按的键归它
+  const finderGone = `!window.__lyflow.stores.ui.getState().finderOpen && !document.querySelector('[data-testid="node-finder"]')`;
   await pressCtrl(cdp, "f");
-  await sleep(150);
+  await settle(cdp, `${finderReady} && document.activeElement.value === ""`, "查找节点打开、输入框拿到焦点且是空查询");
   report.ok("Ctrl+F 打开查找节点", await cdp.eval(`return !!document.querySelector('[data-testid="node-finder"]');`));
   const voxelLabel = await cdp.eval(`return window.__lyflow.stores.manifest.getState().operatorsById.get('filter.voxel_grid').label;`);
   await cdp.send("Input.insertText", { text: voxelLabel });
-  await sleep(150);
+  await settle(cdp, `document.querySelector('[data-testid="node-finder-row"]')?.dataset.id === ${lit(nested)}`,
+    "查找结果换成两层子图里的体素");
   const found = await cdp.eval(`
     const row = document.querySelector('[data-testid="node-finder-row"]');
     return row ? { id: row.dataset.id, where: row.querySelector('.finder__where')?.textContent ?? null } : null;
@@ -544,24 +565,27 @@ async function suiteNested(cdp, report) {
   report.ok("按名字找到两层子图里的那个节点，行上写着它在哪两层里",
     found?.id === nested && (found?.where ?? "").includes(" › "), JSON.stringify(found));
   await pressKey(cdp, "Enter", 13);
-  await sleep(300);
+  await settle(cdp, `(() => { const s = window.__lyflow.stores.ui.getState();
+      return !s.finderOpen && s.path.length === 2 && s.selectedNodes.has(${lit(ids.voxel)})
+        && !document.querySelector('[data-testid="node-finder"]'); })()`, "回车打开到第二层、选中体素、查找节点收起");
   report.eq("回车：打开到那一层、选中它，弹层关掉", await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
     return { path: s.path.map((p) => p.nodeId), selected: [...s.selectedNodes], open: s.finderOpen };
   `), { path: [outer.nodeId, inner.nodeId], selected: [ids.voxel], open: false });
-  await sleep(150);
+  await settle(cdp, inspectorShows(nested), "检查器换到体素");
   report.eq("检查器写着它的节点 id（路径 id，--to / --set 认的那个）",
     await cdp.eval(`return document.querySelector('[data-testid="inspector-node-id"]')?.textContent ?? null;`), `#${nested}`);
 
   // 静音的节点：状态栏「静音 N」连子图里面的一起数，点它列出来（行上标「静音」），Alt+Enter 选上这一层的、说一声别的层
   // 还有几个；查询里 op: 筛算子。以前忘了取消的静音只看得到节点上的斜纹，大图里常常不在视野里
   await pressCtrl(cdp, "m");
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().doc.subgraphs[${lit(inner.subgraphId)}].nodes
+      .find((n) => n.id === ${lit(ids.voxel)})?.bypass === true`, "第二层的体素静音了");
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
   await select(cdp, ids.gen);
-  await sleep(100);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "m");
-  await sleep(200);
+  await settle(cdp, `document.querySelector('[data-testid="statusbar-muted"]')?.textContent === '静音 2'`, "状态栏数到两个静音");
   const chip = await cdp.eval(`
     const b = document.querySelector('[data-testid="statusbar-muted"]');
     return b ? { text: b.textContent, title: b.title } : null;
@@ -569,7 +593,7 @@ async function suiteNested(cdp, report) {
   report.ok("在第二层静音体素、顶层静音 gen：状态栏「静音 2」，悬停写这一层 1 个、别的层 1 个",
     chip?.text === "静音 2" && /这一层 1 个，别的层 1 个/.test(chip?.title ?? ""), JSON.stringify(chip));
   await clickAt(cdp, await centerOf(cdp, '[data-testid="statusbar-muted"]'));
-  await sleep(200);
+  await settle(cdp, `${finderReady} && document.activeElement.value.startsWith('is:muted')`, "点静音计数打开查找节点、查询是 is:muted");
   report.eq("点它：查找节点打开、查询是 is:muted，列出这两个（行上标「静音」）", await cdp.eval(`
     return { query: document.querySelector('[data-testid="node-finder-input"]')?.value ?? null,
              rows: [...document.querySelectorAll('[data-testid="node-finder-row"]')]
@@ -577,19 +601,20 @@ async function suiteNested(cdp, report) {
   `), { query: "is:muted ", rows: [{ id: ids.gen, muted: true }, { id: nested, muted: true }] });
   await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(true); return true;`);
   await pressKey(cdp, "Enter", 13, ["alt"]);
-  await sleep(200);
+  await settle(cdp, finderGone, "Alt+Enter 之后查找节点收起");
   report.eq("预览最大化着按 Alt+Enter：先还原画布，选上这一层的那个（gen），说一声另一个在别的层；弹层关掉", await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
     return { selected: [...s.selectedNodes], open: s.finderOpen, toast: s.toast?.text ?? null, maximized: s.viewerMaximized };
   `), { selected: [ids.gen], open: false, toast: "选中了这一层的 1 个节点（另有 1 个在别的层，没选）", maximized: false });
   await pressCtrl(cdp, "f");
-  await sleep(150);
+  await settle(cdp, `${finderReady} && document.activeElement.value === ""`, "查找节点打开、输入框拿到焦点且是空查询");
   await cdp.send("Input.insertText", { text: "op:statistical" });
-  await sleep(150);
+  await settle(cdp, `JSON.stringify([...document.querySelectorAll('[data-testid="node-finder-row"]')].map((r) => r.dataset.id))
+      === ${lit(JSON.stringify([sorPath]))}`, "op:statistical 筛出 sor");
   report.eq("查询里 op: 按算子筛：op:statistical 只剩两层子图里的 sor",
     await cdp.eval(`return [...document.querySelectorAll('[data-testid="node-finder-row"]')].map((r) => r.dataset.id);`), [sorPath]);
   await pressEscape(cdp);
-  await sleep(100);
+  await settle(cdp, finderGone, "Esc 之后查找节点收起");
 }
 
 async function suiteRecursion(cdp, report) {
@@ -637,7 +662,7 @@ async function suiteRecursion(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "c");
-  await sleep(150);
+  await settle(cdp, `window.__lyClip !== ''`, "复制写进了剪贴板");
   const carried = await cdp.eval(`return Object.keys(JSON.parse(window.__lyClip || '{}').subgraphs ?? {}).sort();`);
   report.eq("复制子图节点：剪贴板里带着它用到的两层子图定义", carried, [inner.subgraphId, outer.subgraphId].sort());
 
@@ -647,7 +672,7 @@ async function suiteRecursion(cdp, report) {
   const opsBefore = await innerOps();
   await cdp.eval(`window.__lyflow.stores.ui.getState().hideToast(); return true;`);
   await pressCtrl(cdp, "v");
-  await sleep(300);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().toast != null`, "粘贴之后的提示");
   const inSelf = await cdp.eval(`
     const ui = window.__lyflow.stores.ui.getState();
     return { depth: ui.path.length, toast: ui.toast?.text ?? null, kind: ui.toast?.kind ?? null };
@@ -662,7 +687,7 @@ async function suiteRecursion(cdp, report) {
   await newDoc(cdp);
   await setViewport(cdp, { x: 0, y: 0, zoom: 1 });
   await pressCtrl(cdp, "v");
-  await sleep(400);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().doc.nodes.length > 0`, "新图里粘出了节点");
   const other = await cdp.eval(`
     const doc = window.__lyflow.stores.graph.getState().doc;
     return { ops: doc.nodes.map((n) => n.op).sort(), edges: doc.edges.length, subgraphs: Object.keys(doc.subgraphs ?? {}).sort(),
@@ -687,12 +712,13 @@ async function suiteRecursion(cdp, report) {
   await enterByDoubleClick(cdp, names.outerNode);
   const searchRows = async (q) => {
     await cdp.eval(`window.__lyflow.stores.ui.getState().openSearch({ screen: { x: 400, y: 300 }, flow: { x: 0, y: 0 } }); return true;`);
-    await sleep(200);
+    await settle(cdp, `document.activeElement?.matches('.search-popup__input') === true`, "搜索弹层打开、输入框拿到焦点");
     await cdp.send("Input.insertText", { text: q });
-    await sleep(200);
+    await nextFrames(cdp);
     const ids = await cdp.eval(`return [...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId);`);
     await pressEscape(cdp);
-    await sleep(150);
+    await settle(cdp, `!window.__lyflow.stores.ui.getState().searchPopup && !document.querySelector('.search-popup__input')`,
+      "Esc 之后搜索弹层收起");
     return ids;
   };
   const listed = { inner: await searchRows(names.inner), outer: await searchRows(names.outer) };
@@ -817,7 +843,8 @@ async function suiteLibrary(cdp, report) {
     rerun.status === "ok" && Object.keys(libCounts).length === 2 && JSON.stringify(subCounts) === JSON.stringify(libCounts),
     JSON.stringify({ libCounts, subCounts }));
   await pressCtrl(cdp, "z");
-  await sleep(200);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(fresh.lib)})?.op === ${lit(`lib.${libId}`)}`,
+    "撤销回到库算子");
   report.eq("Ctrl+Z 之后 toast 说撤掉的是哪一步", await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`),
     "已撤销：展开库算子");
   report.eq("一次撤销回到库算子",
@@ -933,7 +960,9 @@ async function suitePreview(cdp, report) {
   );
   await runAndWait(cdp, () => pressF5(cdp));
   await select(cdp, ids.sample);
-  await sleep(300);
+  await settle(cdp, `(() => { const v = document.querySelector('.viewer');
+      return v?.getAttribute('data-node') === ${lit(ids.sample)} && v.getAttribute('data-view') === 'cloud'
+        && ${inspectorShows(ids.sample)}; })()`, "预览与检查器换到 sample", 10_000);
   // 预热预览的缓存：源头的 40 万点先在预览命名空间里算好一次（previewMaxPoints 取编辑器自己的，缓存键才对得上）。
   // 不预热的话拖动中的第一次预览要现算源头，机器一忙就超过拖动的一步（60 ms）、每次都被下一步取消，
   // 一次也画不出来 —— 量的就成了「源头多久能算完」，不是「跟手」（2026-10-02 全量里撞上过一次）
@@ -972,10 +1001,10 @@ async function suitePreview(cdp, report) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, ...common });
     for (let i = 1; i <= 8; i += 1) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + i * 10, y: from.y, ...common });
+      // 拖动的节奏：每步停 60 ms，像人拖（见上）
       await sleep(60);
     }
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.x + 80, y: from.y, ...common });
-    await sleep(120);
   }
 
   // 拖动触发了预览运行：等不到就超时抛出，分组中断
@@ -1072,12 +1101,12 @@ async function suitePreview(cdp, report) {
              toast: window.__lyflow.stores.ui.getState().toast?.text ?? null };
   `);
   await select(cdp, pin.s2);
-  await sleep(200);
+  await nextFrames(cdp);
   await cdp.eval(`document.activeElement?.blur(); return true;`);
   await pressKey(cdp, "p", 80);
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().pinnedNode === ${lit(pin.s2)}`, "按 P 钉住 s2");
   await select(cdp, pin.s1);
-  await sleep(250);
+  await settle(cdp, inspectorShows(pin.s1), "检查器换到 s1");
   const p0 = await pinState();
   report.ok("选中下游 s2 按 P：钉住它，再选上游 s1 预览仍是 s2",
     p0.pinned === pin.s2 && p0.node === pin.s2 && /已钉住/.test(p0.toast ?? ""), JSON.stringify(p0));
@@ -1091,7 +1120,8 @@ async function suitePreview(cdp, report) {
               return s.runId !== ${lit(p0.runId)} && !s.preview && s.runStatus !== 'running' && s.runStatus !== 'idle'; })()`,
     { timeoutMs: 30_000, what: "松手后补的正式运行结束" },
   );
-  await sleep(200);
+  await settle(cdp, `!document.querySelector('[data-testid="viewer-stale"]')
+      && document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(pin.s2)}`, "预览停在 s2、没标过时");
   const p1 = await pinState();
   report.ok("拖上游 s1 的比例：钉住的下游 s2 跟着重算（正式运行的目标带着 s2，点数变了），预览没标「上一次的结果」",
     p1.targets.includes(pin.s2) && p1.s2 !== p0.s2 && p1.s2 != null && p1.s1 !== p0.s1 && !p1.stale && p1.node === pin.s2,
@@ -1102,8 +1132,7 @@ async function suitePreview(cdp, report) {
     // 点进数字框；跑完一次之后检查器会重排，偶尔第一下没点进去（焦点不在输入框里时 Ctrl+A 是全选节点）—— 再点一次
     for (let i = 0; i < 3; i += 1) {
       await clickAt(cdp, await centerOf(cdp, '[data-testid="param-drag-keepRatio"]'));
-      await sleep(150);
-      if (await cdp.eval(`return document.activeElement?.tagName === 'INPUT';`)) break;
+      if (await cdp.waitFor(`document.activeElement?.tagName === 'INPUT'`, { timeoutMs: 2000, what: "点进数字框" }).catch(() => false)) break;
     }
     await pressCtrl(cdp, "a");
     await cdp.send("Input.insertText", { text });
@@ -1119,7 +1148,7 @@ async function suitePreview(cdp, report) {
   await cdp.eval(`document.activeElement?.blur(); return true;`);
   const typedRun = await formalAfter(p1.runId, "敲数回车之后补的正式运行");
   await replan(cdp);
-  await sleep(200);
+  await nextFrames(cdp);
   const pTyped = await pinState();
   report.ok("开着自动运行敲数回车改上游：补一次正式运行（自动的，目标带着钉住的 s2），s2 的点数变成新的，预览没标过时",
     typedRun.auto === true && typedRun.targets?.includes(pin.s2) && pTyped.s2 !== p1.s2 && pTyped.s2 != null && !pTyped.stale,
@@ -1127,7 +1156,7 @@ async function suitePreview(cdp, report) {
   // Ctrl+Z 也是改参数：撤回去之后照样补一次，回到拖完时的结果（缓存命中）
   await pressCtrl(cdp, "z");
   const undoRun = await formalAfter(pTyped.runId, "撤销之后补的正式运行");
-  await sleep(200);
+  await nextFrames(cdp);
   const pUndo = await pinState();
   report.ok("Ctrl+Z 撤回那一下：也补一次正式运行，s2 回到拖完时的点数",
     undoRun.auto === true && pUndo.s2 === p1.s2, JSON.stringify({ undoRun, pUndo, was: p1.s2 }));
@@ -1135,6 +1164,7 @@ async function suitePreview(cdp, report) {
   await typeS1Ratio("0.25", false);
   const byF5 = await runAndWait(cdp, () => pressF5(cdp));
   const afterF5 = await cdp.eval(`return window.__lyflow.stores.execution.getState().runId;`);
+  // 反向断言：攒着的自动运行（防抖 250 ms）要是没撤掉，700 ms 内会再补一次
   await sleep(700);
   const later = await cdp.eval(`const s = window.__lyflow.stores.execution.getState(); return { runId: s.runId, auto: s.request?.auto === true };`);
   await cdp.eval(`document.activeElement?.blur(); return true;`);
@@ -1147,6 +1177,7 @@ async function suitePreview(cdp, report) {
   await typeS1Ratio("0.3"); // 没跑过的值：0.2 上面自动跑过、缓存里有，那就不算过时
   await cdp.eval(`document.activeElement?.blur(); return true;`);
   await replan(cdp);
+  // 反向断言：关着自动运行，等过它的防抖（250 ms）确认没有补跑（runId 不变）
   await sleep(400);
   const p2 = await pinState();
   const dbg2 = await cdp.eval(`const g = window.__lyflow.stores.graph.getState(); const ui = window.__lyflow.stores.ui.getState();
@@ -1158,7 +1189,7 @@ async function suitePreview(cdp, report) {
     JSON.stringify({ p2, dbg2 }));
   const ranStale = await runAndWait(cdp, async () => clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-stale-run"]')));
   await replan(cdp);
-  await sleep(200);
+  await nextFrames(cdp);
   const p3 = await pinState();
   report.ok("点角标上的 ▶ 运行到此节点：算到 s2（目标就是它），点数变成新的，角标消失",
     ranStale.targets.length === 1 && ranStale.targets[0] === pin.s2 && p3.s2 !== p2.s2 && p3.s2 != null && !p3.stale,
@@ -1176,6 +1207,7 @@ async function suitePreview(cdp, report) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: offSlider.x, y: offSlider.y, ...common });
     for (let i = 1; i <= 6; i += 1) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: offSlider.x + i * 8, y: offSlider.y, ...common });
+      // 拖动的节奏：每步停 80 ms，像人拖，顺带看拖着的时候有没有角标
       await sleep(80);
       seenWhileDragging.push(await cdp.eval(`return !!document.querySelector('[data-testid="viewer-stale"]');`));
     }
@@ -1187,7 +1219,8 @@ async function suitePreview(cdp, report) {
     { timeoutMs: 20_000, what: "拖动的预览运行结束" },
   );
   await replan(cdp);
-  await sleep(250);
+  await settle(cdp, `/抽稀的预览/.test(document.querySelector('[data-testid="viewer-stale"]')?.textContent ?? '')`,
+    "预览角标说「抽稀的预览」");
   const p5 = await pinState();
   const badge5 = await cdp.eval(`return document.querySelector('[data-testid="viewer-stale"]')?.textContent ?? null;`);
   report.ok("关了自动运行拖上游：拖着的时候不出角标；松手停在预览上，角标说「抽稀的预览 · 还没正式运行」",
@@ -1195,7 +1228,7 @@ async function suitePreview(cdp, report) {
     JSON.stringify({ seenWhileDragging, p5, badge5 }));
   const ranFormal = await runAndWait(cdp, async () => clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-stale-run"]')));
   await replan(cdp);
-  await sleep(200);
+  await nextFrames(cdp);
   const p6 = await pinState();
   await cdp.eval(`window.__lyflow.stores.ui.getState().setAutoRun(true); return true;`);
   report.ok("点角标上的 ▶：补一次正式运行（不是预览），角标走",
@@ -1203,7 +1236,8 @@ async function suitePreview(cdp, report) {
 
   // 再按 P：取消钉住，预览回到选中的 s1
   await pressKey(cdp, "p", 80);
-  await sleep(250);
+  await settle(cdp, `window.__lyflow.stores.ui.getState().pinnedNode === null
+      && document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(pin.s1)}`, "取消钉住、预览回到 s1");
   const p4 = await pinState();
   report.ok("再按 P：取消钉住，预览跟着选中回到 s1",
     p4.pinned === null && p4.node === pin.s1 && /取消钉住/.test(p4.toast ?? ""), JSON.stringify(p4));
@@ -1212,9 +1246,9 @@ async function suitePreview(cdp, report) {
   // 这一段跑了七次正式运行：F5、拖完补的、敲数回车补的、撤销补的、打着字按的 F5、两次点角标上的 ▶（运行到 s2）
   const drawerBeforeRuns = await cdp.eval(`return window.__lyflow.stores.ui.getState().drawer;`);
   await cdp.eval(`if (!window.__lyflow.stores.ui.getState().drawer) window.__lyflow.stores.ui.getState().toggleDrawer('log'); return true;`);
-  await sleep(150);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="drawer-tab-runs"]')`, { timeoutMs: 5000, what: "抽屉的「调参」页签" });
   await clickAt(cdp, await centerOf(cdp, '[data-testid="drawer-tab-runs"]'));
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="run-record"]')`, "调参页列出运行记录");
   const runRows = await cdp.eval(`
     return [...document.querySelectorAll('[data-testid="run-record"]')].map((r) => ({
       seq: Number(r.dataset.seq), status: r.dataset.status,
@@ -1236,9 +1270,9 @@ async function suitePreview(cdp, report) {
   // 抽屉里放不下全部几行：先把第 1 次那一行滚进来
   const showRow1 = () => cdp.eval(`document.querySelector('[data-testid="run-record"][data-seq="1"]')?.scrollIntoView({ block: 'nearest' }); return true;`);
   await showRow1();
-  await sleep(100);
+  await nextFrames(cdp);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="run-record"][data-seq="1"] [data-testid="run-baseline"]'));
-  await sleep(200);
+  await settle(cdp, `!!document.querySelector('[data-testid="run-baseline-bar"]')`, "钉上基准");
   const based = await cdp.eval(`
     const row = (seq) => document.querySelector('[data-testid="run-record"][data-seq="' + seq + '"]');
     return { bar: document.querySelector('[data-testid="run-baseline-bar"]')?.textContent ?? null,
@@ -1260,13 +1294,13 @@ async function suitePreview(cdp, report) {
   const ratioBefore = await ratioNow();
   const pastBeforeRestore = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await showRow1();
-  await sleep(100);
+  await nextFrames(cdp);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="run-record"][data-seq="1"] [data-testid="run-restore"]'));
-  await sleep(200);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().past.length > ${pastBeforeRestore}`, "恢复这组参数记了一条撤销");
   const restored = { ratio: await ratioNow(), steps: (await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`)) - pastBeforeRestore,
                      toast: await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`) };
   await pressCtrl(cdp, "z");
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().past.length === ${pastBeforeRestore}`, "Ctrl+Z 撤掉恢复");
   report.ok("点第 1 次那一行的「恢复这组参数」：s1 的比例回到 0.5、一条撤销、说了改了几处；Ctrl+Z 回到恢复之前",
     restored.ratio === 0.5 && ratioBefore !== 0.5 && restored.steps === 1 && /^已恢复第 1 次运行时的参数（1 处/.test(restored.toast ?? "") &&
       (await ratioNow()) === ratioBefore,
@@ -1276,15 +1310,18 @@ async function suitePreview(cdp, report) {
   // 点 s1 那一处的 ↩ 只改回它（一条撤销，Ctrl+Z 做不到：得连后面那处一起撤），剩 1 处；「全部改回」之后那一行收起
   const typeRatio = async (nodeId, value) => {
     await select(cdp, nodeId);
-    await sleep(250);
+    await cdp.waitFor(`${inspectorShows(nodeId)} && !!document.querySelector('[data-testid="param-drag-keepRatio"]')`,
+      { timeoutMs: 5000, what: "检查器换到这个节点、有保留比例的数字框" });
     await cdp.eval(`document.querySelector('[data-testid="param-drag-keepRatio"]').focus(); return true;`);
     await pressKey(cdp, "a", 65, ["ctrl"]);
     await cdp.send("Input.insertText", { text: String(value) });
     await pressKey(cdp, "Enter", 13);
-    await sleep(200);
+    await settle(cdp, `window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(nodeId)}).params.keepRatio === ${Number(value)}`,
+      "敲数回车提交了");
   };
   const ratioOf = (id) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(id)}).params.keepRatio ?? 0.5;`);
   // 恢复、撤回那两下开着自动运行，各补了一次：等它跑完再关
+  // 先等过自动运行的防抖（250 ms），撤销攒着的那一次发出去了，下面才等得到它跑完
   await sleep(400);
   await cdp.waitFor(`window.__lyflow.stores.execution.getState().runStatus !== 'running'`, { timeoutMs: 30_000, what: "恢复与撤回补的运行跑完" });
   await cdp.eval(`window.__lyflow.stores.ui.getState().setAutoRun(false); return true;`);
@@ -1296,7 +1333,7 @@ async function suitePreview(cdp, report) {
   await typeRatio(pin.s1, 0.31);
   await typeRatio(pin.s2, 0.32);
   await replan(cdp);
-  await sleep(150);
+  await settle(cdp, `document.querySelector('[data-testid="run-pending-chip"]')?.textContent === '改 2 处'`, "工具栏数到两处没跑的改动");
   const pending2 = await pendingNow();
   const pastBeforeRevert = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await cdp.eval(`document.querySelector('[data-testid="run-pending"]')?.scrollIntoView({ block: 'nearest' }); return true;`);
@@ -1309,7 +1346,7 @@ async function suitePreview(cdp, report) {
   `);
   if (revertAt) await clickAt(cdp, revertAt);
   await replan(cdp);
-  await sleep(150);
+  await settle(cdp, `document.querySelector('[data-testid="run-pending-chip"]')?.textContent === '改 1 处'`, "改回一处之后剩一处");
   const pending1 = await pendingNow();
   const afterRevert = { s1: await ratioOf(pin.s1), s2: await ratioOf(pin.s2),
                         steps: (await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`)) - pastBeforeRevert };
@@ -1318,7 +1355,7 @@ async function suitePreview(cdp, report) {
       /→ 0\.32/.test(pending1.rows[0]) && JSON.stringify(afterRevert) === JSON.stringify({ s1: ran.s1, s2: 0.32, steps: 1 }),
     JSON.stringify({ ran, pending2, pending1, afterRevert, revertAt }));
   await clickAt(cdp, await centerOf(cdp, '[data-testid="run-pending-restore-all"]'));
-  await sleep(200);
+  await settle(cdp, `!document.querySelector('[data-testid="run-pending"]')`, "全部改回之后那一行收起");
   report.eq("「全部改回」：剩下那一处也改回到那次运行的值，那一行收起",
     { row: await cdp.eval(`return !!document.querySelector('[data-testid="run-pending"]');`), s2: await ratioOf(pin.s2) }, { row: false, s2: ran.s2 });
   await cdp.eval(`window.__lyflow.stores.ui.getState().setAutoRun(true); return true;`);
@@ -1328,6 +1365,7 @@ async function suitePreview(cdp, report) {
   // 松手补一次正式运行（以前图参数那一行没有节点 id：不预览、松手也不跑）
   const gpName = await cdp.eval(`return window.__lyflow.stores.graph.getState().promoteToGraphParam(${lit(pin.s1)}, 'keepRatio');`);
   await select(cdp, pin.s1);
+  // 纳入配方也是提交了一步：等过自动运行的防抖（250 ms），下面记下的 runId 才不会被它补的那次顶掉
   await sleep(300);
   const gpBefore = await pinState();
   await cdp.eval(`
@@ -1339,7 +1377,7 @@ async function suitePreview(cdp, report) {
   `);
   // 检查器长了（参数说明的开关、输出值）：滑块可能在可见区外面，先滚进来再量
   await cdp.eval(`document.querySelector('[data-testid="graph-param-${gpName}"] [data-testid="param-slider-keepRatio"]')?.scrollIntoView({ block: 'center' }); return true;`);
-  await sleep(150);
+  await nextFrames(cdp);
   const gpSlider = await centerOf(cdp, `[data-testid="graph-param-${gpName}"] [data-testid="param-slider-keepRatio"]`);
   mustOk(gpSlider != null, "图参数那一行有滑块", JSON.stringify(gpSlider));
   {
@@ -1348,6 +1386,7 @@ async function suitePreview(cdp, report) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: gpSlider.x, y: gpSlider.y, ...common });
     for (let i = 1; i <= 6; i += 1) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: gpSlider.x - i * 8, y: gpSlider.y, ...common });
+      // 拖动的节奏：每步停 80 ms，像人拖，拖着的时候有预览运行
       await sleep(80);
     }
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: gpSlider.x - 48, y: gpSlider.y, ...common });
@@ -1440,16 +1479,19 @@ async function suiteBigGraph(cdp, report) {
   await setViewport(cdp, { x: 60, y: 60, zoom: 1 });
   mustOk(await cdp.eval(`return !document.querySelector('.react-flow__node[data-id="${tail}"]');`), "链尾一开始不在 DOM 里");
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${head}"] .node__head`));
-  await sleep(200);
+  await settle(cdp, `(() => { const s = window.__lyflow.stores.ui.getState().selectedNodes;
+      return s.size === 1 && s.has(${lit(head)}); })()`, "点中链头");
   const walk0 = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { past: g.past.length, pos: JSON.stringify(g.doc.nodes.find((n) => n.id === ${lit(head)}).ui.position) };
   `);
+  const focusOnSelected = `(() => { const s = [...window.__lyflow.stores.ui.getState().selectedNodes];
+      return s.length === 1 && document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') === s[0]; })()`;
   for (let i = 0; i < 9; i += 1) {
     await pressKey(cdp, "ArrowRight", 39, ["alt"]);
-    await sleep(260);
+    await settle(cdp, focusOnSelected, `Alt+→ 第 ${i + 1} 下：画布挪完、焦点落到选中的节点上`);
   }
-  await sleep(300);
+  await settle(cdp, `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(tail)}`, "预览换到链尾");
   const walked = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     const el = document.querySelector('.react-flow__node[data-id="${tail}"]');
@@ -1472,6 +1514,7 @@ async function suiteBigGraph(cdp, report) {
     return { past: g.past.length, pos: JSON.stringify(g.doc.nodes.find((n) => n.id === ${lit(tail)}).ui.position) };
   `);
   await pressKey(cdp, "ArrowRight", 39, ["alt"]);
+  // 反向断言：确认链尾上再按一下之后它没被挪、没记撤销
   await sleep(250);
   const tailAfter = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
@@ -1547,10 +1590,12 @@ async function suiteBigGraph(cdp, report) {
       y: Math.round(box.y + box.h * (0.15 + 0.7 * t)),
       buttons: 0,
     });
+    // 扫动的节奏：每 12 ms 挪一步
     await sleep(12);
   }
   // 挪出画布再收尾：别把 hover 留给下一组
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(box.x + box.w / 2), y: Math.round(box.y) - 8, buttons: 0 });
+  // 帧率采样窗口：挪出画布之后再采一小段，把 hover 离开那一下算进去
   await sleep(150);
   const hoverFps = await cdp.eval(`
     window.__m4fps.stop = true;
@@ -1611,7 +1656,7 @@ async function suiteShortcuts(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "G");
-  await sleep(250);
+  await settle(cdp, `window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.op.startsWith('sub:'))`, "Ctrl+G 合成了子图");
   const composed = await snapshot(cdp);
   report.eq("Ctrl+G 之后顶层剩三个节点", composed.level.nodes.length, 3);
   report.eq("多了一份子图定义", Object.keys(composed.subgraphs).length, 1);
@@ -1634,7 +1679,7 @@ async function suiteShortcuts(cdp, report) {
     return true;
   `);
   await pressCtrl(cdp, "G", ["shift"]);
-  await sleep(250);
+  await settle(cdp, `!window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.op.startsWith('sub:'))`, "Ctrl+Shift+G 解散了子图");
   const dissolved = await snapshot(cdp);
   report.eq("Ctrl+Shift+G 之后回到四个节点", dissolved.level.nodes.length, 4);
   report.eq("子图定义也一并清掉", Object.keys(dissolved.subgraphs).length, 0);
@@ -1645,22 +1690,22 @@ async function suiteShortcuts(cdp, report) {
 
   // 撤销栈：合成与解散各是一条
   await pressCtrl(cdp, "Z");
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.snapshot().level.nodes.length === 3`, "撤销回到子图");
   report.eq("撤销回到子图状态", (await snapshot(cdp)).level.nodes.length, 3);
   // 再撤掉改值、提升两条，第三下撤销的就是合成
   await pressCtrl(cdp, "Z");
-  await sleep(150);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "Z");
-  await sleep(150);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "Z");
-  await sleep(150);
+  await settle(cdp, `window.__lyflow.snapshot().level.nodes.length === 4`, "撤销合成");
   report.eq("再撤销回到四个节点", (await snapshot(cdp)).level.nodes.length, 4);
 }
 
 
 // -------------------------------------------------------- 法线着色与 PNG 导出
 
-async function suiteM3Tails(cdp, report, ws) {
+async function suiteNormalsAndPngExport(cdp, report, ws) {
   report.section("法线着色可用、PNG 导出走保存对话框");
 
   await cdp.eval(`await window.__lyflow.transport.clearCache(); return true;`);
@@ -1730,7 +1775,7 @@ async function suiteM3Tails(cdp, report, ws) {
   `);
   report.eq("自带颜色、没有强度的点云默认按 RGB 着色", rgb, { shading: "rgb", rgbEnabled: true });
 
-  // PNG 导出的落盘那一半：中文路径一字不差（真点「PNG」、保存框打桩的那条在 m3 的 suiteViewer）
+  // PNG 导出的落盘那一半：中文路径一字不差（真点「PNG」、保存框打桩的那条在 editor-core 的 suiteViewer）
   const target = path.join(ws.dir, "导出 视图.png");
   const wrote = await cdp.eval(`
     const bytes = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -1748,14 +1793,16 @@ async function suiteM3Tails(cdp, report, ws) {
   // 以前原样存下、跑的时候才报「文件不存在」。桌面壳的「浏览…」是原生的文件对话框（2026-10-04 起，验收里是 run.mjs 装的桩）
   const copy = path.join(ws.dir, "彩色 副本.pcd");
   fs.copyFileSync(colored, copy);
+  const pathInput = `document.querySelector('[data-testid="param-path"] input.ctl--str')`;
+  const rgbPath = `window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)}).params.path`;
   await select(cdp, ids.rgb);
-  await sleep(200);
+  await cdp.waitFor(`${inspectorShows(ids.rgb)} && !!${pathInput}`, { timeoutMs: 5000, what: "检查器换到读文件节点、有路径框" });
   await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.ctl--str'));
-  await sleep(100);
+  await settle(cdp, `document.activeElement === ${pathInput}`, "点进路径框");
   await pressCtrl(cdp, "a");
   await cdp.send("Input.insertText", { text: `  "${copy}"  ` });
   await pressKey(cdp, "Enter", 13);
-  await sleep(200);
+  await settle(cdp, `${rgbPath} !== ${lit(colored)}`, "回车提交了路径");
   const pasted = await cdp.eval(`
     const n = window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)});
     return { param: n.params.path, shown: document.querySelector('[data-testid="param-path"] input.ctl--str')?.value ?? null,
@@ -1763,7 +1810,7 @@ async function suiteM3Tails(cdp, report, ws) {
   `);
   const ranPasted = await runAndWait(cdp, () => pressF5(cdp));
   await pressCtrl(cdp, "z");
-  await sleep(150);
+  await settle(cdp, `${rgbPath} === ${lit(colored)}`, "Ctrl+Z 回到原来的路径");
   report.ok("路径框里粘带引号、前后有空格的路径：存下的去掉了引号与空白、框里也是，跑得通；旁边摆着「浏览…」；Ctrl+Z 回到原来的",
     pasted.param === copy && pasted.shown === copy && pasted.browse &&
       ["done", "skipped"].includes(ranPasted.nodes[ids.rgb]?.state) &&
@@ -1773,11 +1820,11 @@ async function suiteM3Tails(cdp, report, ws) {
   // 真点「浏览…」：弹文件对话框 —— 从框里的那个路径开、按参数声明的类型过滤（打开 .pcd）；选了就写进参数，一条撤销
   const picksBefore = await answerPickPath(cdp, copy);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .ctl-btn'));
-  await sleep(250);
+  await settle(cdp, `${rgbPath} !== ${lit(colored)}`, "「浏览…」选的路径写进参数");
   const [pickReq] = await pickRequests(cdp, picksBefore);
   const browsed = await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)}).params.path;`);
   await pressCtrl(cdp, "z");
-  await sleep(150);
+  await settle(cdp, `${rgbPath} === ${lit(colored)}`, "Ctrl+Z 回到原来的路径");
   report.ok("真点路径参数的「浏览…」：弹文件对话框（打开、从框里的路径开、按 .pcd 过滤），选的路径写进参数；Ctrl+Z 回去",
     browsed === copy && pickReq?.mode === "open" && pickReq?.defaultPath === colored &&
       JSON.stringify(pickReq?.filters ?? []).includes("pcd") &&
@@ -1793,16 +1840,16 @@ async function suiteM3Tails(cdp, report, ws) {
     b.stores.graph.getState().setParam(${lit(ids.rgb)}, 'path', ${lit(path.basename(colored))});
     return true;
   `);
-  await sleep(200);
+  await settle(cdp, `${pathInput}?.value === ${lit(path.basename(colored))}`, "路径框显示相对路径");
   const relPicks = await answerPickPath(cdp, copy);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .ctl-btn'));
-  await sleep(250);
+  await settle(cdp, `${rgbPath} !== ${lit(path.basename(colored))}`, "「浏览…」选的路径写进参数");
   const [relReq] = await pickRequests(cdp, relPicks);
   const relStored = await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)}).params.path;`);
   await pressCtrl(cdp, "z");
-  await sleep(150);
+  await nextFrames(cdp);
   await pressCtrl(cdp, "z");
-  await sleep(150);
+  await nextFrames(cdp);
   report.ok("框里是相对路径（图存过盘）：「浏览…」从图所在的目录拼上它开；选在那下面的照旧存成相对的",
     relReq?.defaultPath?.toLowerCase() === colored.toLowerCase() && relStored === path.basename(copy),
     JSON.stringify({ relReq, relStored }));
@@ -1813,11 +1860,11 @@ async function suiteM3Tails(cdp, report, ws) {
     window.__lyflow.stores.graph.getState().setParam(${lit(ids.rgb)}, 'path', ${lit(spaced)});
     return window.__lyflow.stores.graph.getState().past.length;
   `);
-  await sleep(150);
+  await nextFrames(cdp);
   await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.ctl--str'));
-  await sleep(100);
+  await settle(cdp, `document.activeElement === ${pathInput}`, "点进路径框");
   await pressKey(cdp, "Tab", 9);
-  await sleep(150);
+  await nextFrames(cdp);
   const untouched = await cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { path: g.doc.nodes.find((x) => x.id === ${lit(ids.rgb)}).params.path, past: g.past.length };
@@ -1851,47 +1898,50 @@ async function suiteInnerError(cdp, report) {
     const s = window.__lyflow.stores.ui.getState();
     return { path: s.path.map((p) => p.nodeId), selected: [...s.selectedNodes], param: s.focusedDiagnostic?.paramPath ?? null };
   `);
+  const opened = `(() => { const s = window.__lyflow.stores.ui.getState();
+      return s.path.length === 1 && s.selectedNodes.has(${lit(ids.voxel)}); })()`;
 
   const err = await cdp.eval(`return document.querySelector('[data-testid="node-err-${composed.nodeId}"]')?.textContent ?? null;`);
   report.ok(`子图节点上的错误写明是内部的「${voxelLabel}」`, typeof err === "string" && err.startsWith(`${voxelLabel}：`), String(err));
   await cdp.eval(`document.querySelector('[data-testid="node-err-${composed.nodeId}"]').click(); return true;`);
-  await sleep(300);
+  await settle(cdp, opened, "点子图节点上的错误：打开到体素");
   report.eq("点它：打开到子图、选中出错的那个节点、参数红框标在 leafSize 上", await where(),
     { path: [composed.nodeId], selected: [ids.voxel], param: "leafSize" });
 
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); window.__lyflow.stores.ui.getState().toggleDrawer('diagnostics'); return true;`);
-  await sleep(300);
   const item = `diag-${composed.nodeId}/${ids.voxel}`;
+  await settle(cdp, `!!document.querySelector('[data-testid="${item}"] .drawer__diag-node')`, "诊断页列出体素那条");
   const name = await cdp.eval(`return document.querySelector('[data-testid="${item}"] .drawer__diag-node')?.textContent ?? null;`);
   report.ok("诊断里的名字带着它所在的子图（不是一串路径 id）", typeof name === "string" && name.includes(" › ") && name.endsWith(voxelLabel), String(name));
   await cdp.eval(`document.querySelector('[data-testid="${item}"]').click(); return true;`);
-  await sleep(300);
+  await settle(cdp, opened, "点诊断：打开到体素");
   report.eq("点诊断：同样打开到那个节点", await where(), { path: [composed.nodeId], selected: [ids.voxel], param: "leafSize" });
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); window.__lyflow.stores.ui.setState({ drawer: null }); return true;`);
 
-  await sleep(200);
+  await nextFrames(cdp);
   await cdp.eval(`document.querySelector('[data-testid="run-summary-error"]').click(); return true;`);
-  await sleep(300);
+  await settle(cdp, opened, "点「error 1」：打开到体素");
   report.eq("点工具栏的「error 1」：定位到第一个出错的节点（在子图里也打开进去）", await where(),
     { path: [composed.nodeId], selected: [ids.voxel], param: "leafSize" });
   await cdp.eval(`const u = window.__lyflow.stores.ui.getState(); u.exitTo(0); u.setSelection([], []); return true;`);
-  await sleep(200);
+  await nextFrames(cdp);
   await pressKey(cdp, "F8", 119);
-  await sleep(300);
+  await settle(cdp, opened, "按 F8：打开到体素");
   report.eq("按 F8：同样跳到那个出错的节点", await where(), { path: [composed.nodeId], selected: [ids.voxel], param: "leafSize" });
 
   // 检查器：选中子图节点，错误一条条写着来自哪个内部节点，点它也打开到那里
   await cdp.eval(`const u = window.__lyflow.stores.ui.getState(); u.exitTo(0); u.setSelection([${lit(composed.nodeId)}], []); return true;`);
-  await sleep(300);
+  await settle(cdp, `${inspectorShows(composed.nodeId)} && !!document.querySelector('[data-testid="inspector-error-source"]')`,
+    "检查器列出子图节点的错误");
   const src = await cdp.eval(`return document.querySelector('[data-testid="inspector-error-source"]')?.textContent ?? null;`);
   report.eq("检查器里那条错误前写着内部节点的名字", src, voxelLabel);
   await cdp.eval(`document.querySelector('[data-testid="inspector-error-source"]').click(); return true;`);
-  await sleep(300);
+  await settle(cdp, opened, "点检查器里的错误来源：打开到体素");
   report.eq("点它：同样打开到那个节点", await where(), { path: [composed.nodeId], selected: [ids.voxel], param: "leafSize" });
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
 }
 
-/** 合成 → 进出子图 → 参数提升，三段共用合成出来的那一张图。要有名字：`pnpm e2e --only m4:suiteCompose`
+/** 合成 → 进出子图 → 参数提升，三段共用合成出来的那一张图。要有名字：`pnpm e2e --only subgraph:suiteCompose`
  *  按函数名挑组，原来这里是个匿名箭头函数（name 是空串），挑不出来。 */
 async function suiteCompose(cdp, report) {
   const fixture = await composeChecks(cdp, report);
@@ -1899,7 +1949,7 @@ async function suiteCompose(cdp, report) {
   await suitePromote(cdp, report, fixture);
 }
 
-export const m4Suites = [
+export const subgraphSuites = [
   suiteCompose,
   suiteInnerError,
   suiteShortcuts,
@@ -1908,5 +1958,5 @@ export const m4Suites = [
   suiteLibrary,
   suitePreview,
   suiteBigGraph,
-  suiteM3Tails,
+  suiteNormalsAndPngExport,
 ];

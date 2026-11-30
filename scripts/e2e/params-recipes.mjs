@@ -20,11 +20,14 @@ import path from "node:path";
 
 import { sleep } from "./cdp.mjs";
 import {
+  blurActive,
   buildGraph,
   clickSelector,
+  docOf,
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   pickRecipe,
   pressCtrl,
   pressF5,
@@ -33,17 +36,17 @@ import {
   revealInList as reveal,
   runAndWait,
   saveGraphTo,
+  snap,
+  undoByKey,
 } from "./page.mjs";
 
 // ------------------------------------------------------------ 小工具
 
-const snap = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);
 /** 当前配方与取值（snapshot().recipe）合上配方集合（snapshot().recipes）。 */
 const recipeState = async (cdp) => {
   const s = await snap(cdp);
   return { ...s.recipe, ...s.recipes };
 };
-const docOf = (cdp) => cdp.eval(`return window.__lyflow.stores.graph.getState().doc;`);
 const valuesOf = async (cdp, name) => (await recipeState(cdp)).recipes.find((r) => r.name === name)?.values ?? null;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const listDir = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
@@ -62,7 +65,8 @@ async function openPanel(cdp, tab) {
     ui.setParamPanelTab(${lit(tab)});
     return true;
   `);
-  await sleep(250);
+  await cdp.waitFor(`document.querySelector('[data-testid="param-panel"]')?.getAttribute('data-tab') === ${lit(tab)}`,
+    { what: `参数面板打开到 ${tab} 页`, timeoutMs: 10_000 });
 }
 
 async function closePanel(cdp) {
@@ -109,9 +113,10 @@ async function answerText(cdp, value, { check = null } = {}) {
       return true;
     `);
   }
-  await sleep(80);
+  await cdp.waitFor(`document.querySelector('[data-testid="modal-ok"]')?.disabled === false`,
+    { what: "起名对话框的确定按钮可点", timeoutMs: 5_000 }).catch(() => {});
   const ok = await click(cdp, '[data-testid="modal-ok"]');
-  await sleep(150);
+  await cdp.waitFor(`!document.querySelector('[data-testid="modal"]')`, { what: "起名对话框关上", timeoutMs: 5_000 }).catch(() => {});
   return ok;
 }
 
@@ -126,10 +131,6 @@ async function newRecipeFromMenu(cdp, name, { copy = false } = {}) {
   return answerText(cdp, name, { check: copy });
 }
 
-async function blurActive(cdp) {
-  await cdp.eval(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;`);
-}
-
 /** 真按 Ctrl+S，等图与配方都存完（两个脏标记都落下）。 */
 async function saveByKey(cdp) {
   await blurActive(cdp);
@@ -138,19 +139,14 @@ async function saveByKey(cdp) {
     `(() => { const s = window.__lyflow.snapshot(); return !s.dirty && !s.recipes.dirty; })()`,
     { what: "Ctrl+S 存完（图与配方都不脏）", timeoutMs: 20_000 },
   );
-  await sleep(150);
-}
-
-async function undoByKey(cdp) {
-  await blurActive(cdp);
-  await pressCtrl(cdp, "Z");
-  await sleep(200);
+  await nextFrames(cdp);
 }
 
 async function redoByKey(cdp) {
   await blurActive(cdp);
+  const past = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
   await pressCtrl(cdp, "Y");
-  await sleep(200);
+  await cdp.waitFor(`window.__lyflow.stores.graph.getState().past.length > ${past}`, { what: "Ctrl+Y 重做了一步", timeoutMs: 5_000 }).catch(() => {});
 }
 
 /** 按 F5，等这次运行被拦下（配方有失配：startRun 直接 failRun，不会有 runId）。返回执行 store 的 error。 */
@@ -170,7 +166,7 @@ async function reopen(cdp, file) {
     await b.recipes.loaded();
     return true;
   `);
-  await sleep(250);
+  await nextFrames(cdp);
 }
 
 /** 这几组共用的图：gen → 体素 → 直通，gen → 统计离群（另一条支路，切配方时它该一直命中缓存）。
@@ -204,7 +200,7 @@ async function recipeGraph(cdp, ws, name, { seed = 7 } = {}) {
   `);
   const file = path.join(ws.dir, `${name}.lyflow.json`);
   await saveGraphTo(cdp, file);
-  await sleep(150);
+  await nextFrames(cdp);
   return { ids, file, dir };
 }
 
@@ -227,6 +223,7 @@ async function suiteCreateSaveReopen(cdp, report, ws) {
   await cdp.waitFor(`!!document.querySelector('[data-testid="modal"][data-kind="text"]')`, { what: "起名对话框" });
   await blurActive(cdp);
   await pressKey(cdp, "Delete", 46);
+  // 反向断言：按下之后留 150 ms，确认选中的节点没被删
   await sleep(150);
   report.ok("起名对话框开着时按 Delete，画布上选中的节点还在",
     await cdp.eval(`return window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.id === ${lit(ids.voxel)});`));
@@ -382,6 +379,7 @@ async function suiteEditSemantics(cdp, report, ws) {
   await blurActive(cdp);
   await pressCtrl(cdp, "S");
   await answerChoice(cdp, "cancel");
+  // 反向断言：取消之后留 400 ms，确认什么都没写盘
   await sleep(400);
   report.ok("取消：文件保持外部的版本，编辑器里仍是没存的状态",
     readJson(recipeFile(dir, A)).values.cutMax === 0.7 && (await recipeState(cdp)).dirty);
@@ -455,7 +453,7 @@ async function suiteSwitchAndRun(cdp, report, ws) {
   const cached = (id) => plan.plan[id]?.cached;
   report.eq("切到 B 之后的计划：体素与直通要重算，gen 与离群支路命中缓存",
     [cached(ids.gen), cached(ids.voxel), cached(ids.cut), cached(ids.sor)], [true, false, false, true]);
-  await sleep(200);
+  await nextFrames(cdp);
   report.eq("工具栏「将重算 N 个节点」跟着变成 2",
     await cdp.eval(`return document.querySelector('[data-testid="recompute-hint"]')?.getAttribute('data-count');`), "2");
   report.ok("结果标成已过时", (await snap(cdp)).run.stale);
@@ -497,9 +495,10 @@ async function suiteMatrix(cdp, report, ws) {
 
   // 就地编辑：双击 B 的 meanK，填 1（越过它的 min 2）→ 红
   await cdp.eval(`document.querySelector(${lit(cell("meanK", B))}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true;`);
-  await sleep(150);
+  await cdp.waitFor(`!!document.querySelector(${lit(`${cell("meanK", B)} [data-testid="mx-editor"]`)})`, { what: "B 的 meanK 格里出现编辑框", timeoutMs: 5_000 });
   await must("双击单元格：就地出现 meanK 的数字框", typeInto(cdp, `${cell("meanK", B)} [data-testid="mx-editor"]`, "1", { inList: false }));
-  await sleep(200);
+  await cdp.waitFor(`document.querySelector(${lit(cell("meanK", B))})?.getAttribute('data-state') !== 'inherit'`,
+    { what: "B 的 meanK 格写进了值", timeoutMs: 5_000 }).catch(() => {});
   report.eq("单元格编辑写进 B（A、C 不变）", [await valuesOf(cdp, A), await valuesOf(cdp, B), await valuesOf(cdp, C)],
     [{ leafSize: [0.03, 0.03, 0.03], cutMax: 2 }, { meanK: 1 }, {}]);
   const invalidState = await stateAt("meanK", B);
@@ -517,7 +516,7 @@ async function suiteMatrix(cdp, report, ws) {
   const rowsDiff = await cdp.eval(`return [...document.querySelectorAll('tr.mx-row')].map((r) => r.getAttribute('data-param'));`);
   report.eq("只显示差异：有配方存了值的三行（leafSize、cutMax、meanK）", rowsDiff, ["leafSize", "cutMax", "meanK"]);
   await cdp.eval(`window.__lyflow.stores.graph.getState().clearRecipeValue(${lit(A)}, 'cutMax'); return true;`);
-  await sleep(150);
+  await nextFrames(cdp);
   report.eq("只显示差异随值变化：清掉 A 的 cutMax 之后 cutMax 那行不见了",
     await cdp.eval(`return [...document.querySelectorAll('tr.mx-row')].map((r) => r.getAttribute('data-param'));`), ["leafSize", "meanK"]);
   await click(cdp, '[data-testid="mx-all"]');
@@ -526,10 +525,10 @@ async function suiteMatrix(cdp, report, ws) {
 
   // 复杂值：双击 C 的 leafSize → 弹出编辑，改第二个分量
   await cdp.eval(`document.querySelector(${lit(cell("leafSize", C))}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true;`);
-  await sleep(150);
+  await cdp.waitFor(`!!document.querySelector(${lit(`${cell("leafSize", C)} [data-testid="mx-editor"]`)})`, { what: "C 的 leafSize 弹出编辑", timeoutMs: 5_000 });
   await typeInto(cdp, `${cell("leafSize", C)} [data-testid="mx-editor"]`, "0.07", { index: 1, inList: false });
   await click(cdp, '[data-testid="mx-edit-done"]');
-  await sleep(150);
+  await nextFrames(cdp);
   report.eq("弹出编辑写进 C", await valuesOf(cdp, C), { leafSize: [0.02, 0.07, 0.02] });
 
   // 多选：单击 A 的 leafSize，Ctrl+单击 A 的 cutMax → 复制到 B
@@ -538,7 +537,7 @@ async function suiteMatrix(cdp, report, ws) {
     document.querySelector(${lit(cell("cutMax", A))}).dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
     return true;
   `);
-  await sleep(150);
+  await cdp.waitFor(`document.querySelectorAll('[data-selected="1"]').length === 2`, { what: "矩阵里选中两格", timeoutMs: 5_000 }).catch(() => {});
   const sel = await cdp.eval(`
     const el = document.querySelector(${lit(cell("cutMax", A))});
     return { n: document.querySelectorAll('[data-selected="1"]').length, shadow: getComputedStyle(el).boxShadow,
@@ -551,7 +550,8 @@ async function suiteMatrix(cdp, report, ws) {
   report.eq("复制是一步撤销", (await snap(cdp)).undoLabel, `复制 2 格到配方 ${B}`);
   // 选基础列的格复制 = 让目标回到基础（删掉覆盖）
   await cdp.eval(`document.querySelector('[data-testid="mx-cell-meanK-base"]').dispatchEvent(new MouseEvent('click', { bubbles: true })); return true;`);
-  await sleep(100);
+  await cdp.waitFor(`document.querySelector('[data-testid="mx-cell-meanK-base"]')?.getAttribute('data-selected') === '1'`,
+    { what: "选中基础列的 meanK", timeoutMs: 5_000 });
   await click(cdp, '[data-testid="mx-copy"]');
   await click(cdp, `[data-testid="mx-copy-to-${B}"]`);
   report.eq("把基础列的 meanK 复制到 B：B 的越界值被基础替掉（不再存），B 的 meanK 回到沿用基础",
@@ -628,7 +628,7 @@ async function suiteMismatch(cdp, report, ws) {
   // 单条修：② 里只修 meanK
   await click(cdp, `[data-testid="mg-item"][data-name="失配-类型"]`);
   await cdp.eval(`[...document.querySelectorAll('[data-testid="mg-mismatch"]')].find((li) => li.getAttribute('data-param') === 'meanK').querySelector('[data-testid="mg-fix"]').click(); return true;`);
-  await sleep(150);
+  await nextFrames(cdp);
   report.eq("单条「改为 35」：只改 meanK", await valuesOf(cdp, "失配-类型"), { leafSize: "abc", meanK: 35 });
   await pickRecipe(cdp, "");
   await closePanel(cdp);
@@ -717,7 +717,7 @@ async function suiteCleanup(cdp) {
   await closePanel(cdp);
 }
 
-export const paramsP3Suites = [
+export const paramsRecipesSuites = [
   suiteCreateSaveReopen,
   suiteEditSemantics,
   suiteBaseAndUndo,

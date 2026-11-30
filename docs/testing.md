@@ -20,8 +20,8 @@
 | `pnpm --filter @lyflow/mcp test` | MCP 工具、资源、HTTP/CLI 的真实运行结果与调参流程；每个工具的 annotations 与 outputSchema，结构化结果经 SDK 两端校验。直接运行 TS 源码，不先编译。指定本地 CLI 时，集成冒烟的依赖缺失会直接报错。 |
 | `pnpm e2e` | 起 `tauri dev` 跑同一套交互验收。每次运行使用新的 WebView2 数据目录；CDP 端口或 Vite 端口被占时，起 app 前就报错，并列出占用的进程。并行跑和热重载前提见[交互验收](../scripts/e2e/README.md)。 |
 | `pnpm e2e:packaged --only noderun:suiteSmart` | 从构建产物暂存独立目录，启动 Tauri/WebView2，执行点云图并验证单节点运行和缓存。桌面及 CLI 须已构建，分组选择见[交互验收](../scripts/e2e/README.md)。 |
-| `pnpm e2e:packaged --only params_p4` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和不同宽度的窗口布局。 |
-| `pnpm e2e:http` | 浏览器中的外部 React 宿主、HTTP 传输、结果取数。 |
+| `pnpm e2e:packaged --only params-cli` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和不同宽度的窗口布局。 |
+| `pnpm e2e:http` | 浏览器中的外部 React 宿主、HTTP 传输、结果取数，以及结果查看（原生 Pose3D、科学图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属）。 |
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 
 公共 PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 匿名恢复 SDK 后运行 Rust、CLI、MCP 与真实桌面。Rust 构建缓存只用于公共客户端和工具。SDK 采用版本锁指定的原始 ZIP。

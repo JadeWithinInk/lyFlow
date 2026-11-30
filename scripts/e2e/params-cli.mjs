@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { sleep } from './cdp.mjs';
 import {
   buildGraph,
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   pickRecipe,
   clickSelector,
   runAndWait,
@@ -27,7 +27,7 @@ async function saveRecipe(cdp) {
     `(() => { const s = window.__lyflow.snapshot(); return !s.dirty && !s.recipes.dirty; })()`,
     { what: '保存完成（图与配方都不脏）', timeoutMs: 20_000 },
   );
-  await sleep(150);
+  await nextFrames(cdp);
 }
 
 function cliOutputs(graph, ...args) {
@@ -158,9 +158,13 @@ async function suiteToolbarWidth(cdp, report, ws) {
     return true;
   `);
   await cdp.eval(`await window.__lyflow.plan(); return true;`);
-  await sleep(300);
+  await cdp.waitFor(
+    `!!document.querySelector('[data-testid="recompute-hint"]') && !!document.querySelector('.toolbar__stat--stale') &&
+      !!document.querySelector('[data-testid="recipe-dirty"]')`,
+    { what: '工具栏出现将重算、已过时、配方没存', timeoutMs: 10_000 },
+  );
 
-  const height = await cdp.eval(`return window.innerHeight;`);
+  const { width: width0, height } = await cdp.eval(`return { width: window.innerWidth, height: window.innerHeight };`);
   try {
     for (const width of [1280, 1366, 1440]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -169,7 +173,8 @@ async function suiteToolbarWidth(cdp, report, ws) {
         deviceScaleFactor: 0,
         mobile: false,
       });
-      await sleep(350);
+      await cdp.waitFor(`window.innerWidth === ${width}`, { what: `视口宽度变成 ${width}`, timeoutMs: 5_000 });
+      await nextFrames(cdp);
       const m = await cdp.eval(`
         const tb = document.querySelector('.toolbar');
         const name = document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] .flow-tab__title');
@@ -215,7 +220,8 @@ async function suiteToolbarWidth(cdp, report, ws) {
     }
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride');
-    await sleep(200);
+    await cdp.waitFor(`window.innerWidth === ${width0}`, { what: '视口宽度复原', timeoutMs: 5_000 });
+    await nextFrames(cdp);
   }
 }
 
@@ -224,4 +230,4 @@ async function suiteCleanup(cdp) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().setAutoRun(true); return true;`);
 }
 
-export const paramsP4Suites = [suiteCliMatchesEditor, suiteToolbarWidth, suiteCleanup];
+export const paramsCliSuites = [suiteCliMatchesEditor, suiteToolbarWidth, suiteCleanup];

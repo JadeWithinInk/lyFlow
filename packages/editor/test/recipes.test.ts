@@ -1,7 +1,7 @@
 // param-recipe P3：配方在编辑器里的状态与调用 —— 稀疏写值、配方名、撤销（K7）、编辑语义（K4 / K6）、
 // 失配报告的请求与落地、文件读写的归属。规则（文件格式、specDigest、四类失配与建议）只在 Rust，
 // 测在 bridge/src/recipe.rs；这里的后端规则用替身，只让调用链跑通。
-// 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params_p3.mjs 里走真实 app。
+// 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params-recipes.mjs 里走真实 app。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

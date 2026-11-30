@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { Cdp, sleep, waitForTarget } from "./cdp.mjs";
-import { ROOT, Report } from "./harness.mjs";
+import { findBrowser, killTree, ROOT, Report } from "./harness.mjs";
 import { buildGraph, lit, mustOk, newDoc, pressCtrl, runAndWait, selectAndReadViewer } from "./page.mjs";
+import { resultViewerSuites } from "./result-viewer.mjs";
 
 const API_PORT = Number(process.env.LYFLOW_HTTP_PORT ?? 8788);
 const HOST_PORT = Number(process.env.LYFLOW_HOST_PORT ?? 5174);
@@ -18,24 +19,6 @@ const TOKEN = process.env.LYFLOW_HTTP_TOKEN ?? crypto.randomBytes(12).toString("
 
 const CLI = process.env.LYFLOW_CLI ?? path.join(ROOT, "target", "debug", "lyflow.exe");
 const installedHost = process.env.LYFLOW_PACKAGED_HOST;
-
-const BROWSERS = [
-  `${process.env["ProgramFiles"]}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env["ProgramFiles(x86)"]}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe`,
-  `${process.env["ProgramFiles(x86)"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
-  `${process.env["ProgramFiles"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
-];
-
-function findBrowser() {
-  if (process.env.LYFLOW_BROWSER) return process.env.LYFLOW_BROWSER;
-  for (const exe of BROWSERS) {
-    if (exe && fs.existsSync(exe)) return exe;
-  }
-  throw new Error(
-    "找不到 Chrome 或 Edge。装一个，或用 LYFLOW_BROWSER 指到浏览器可执行文件。",
-  );
-}
 
 function waitForHttp(url, timeoutMs, what) {
   const deadline = Date.now() + timeoutMs;
@@ -72,7 +55,7 @@ function tail(child, keep = 40) {
 const SEED_SNIPPET = "http_user_snippet";
 const SEED_CLOUD = "模板/左模板.pcd";
 
-/** 宿主集成那一组要的工作区文件：一个用户片段、一片点云文件（m8-plan L14 / L15 的 HTTP 那一半）。
+/** 宿主集成那一组要的工作区文件：一个用户片段、一片点云文件（宿主集成的 HTTP 那一半）。
  *  编辑器启动时就去扫片段，所以要在起桩服务器之前放好。 */
 function seedWorkspaceFiles(ws) {
   fs.mkdirSync(path.join(ws, "snippets"));
@@ -249,7 +232,7 @@ async function suiteEditAndRun(cdp, report, ws) {
     { node: "voxel", port: "cloud", type: "PointCloud", elementCount: run.nodes.voxel?.elementCount },
   );
 
-  // 浏览器宿主没有文件对话框（pickPath 不给）：路径参数的框照样在，旁边不摆「浏览…」（桌面壳给的是原生的，见 m4 的 suiteM3Tails）
+  // 浏览器宿主没有文件对话框（pickPath 不给）：路径参数的框照样在，旁边不摆「浏览…」（桌面壳给的是原生的，见 subgraph 的 suiteNormalsAndPngExport）
   const noDialog = await cdp.eval(`
     const b = window.__lyflow;
     const op = [...b.stores.manifest.getState().operatorsById.values()].find((o) => o.params.some((p) => p.type === 'path'));
@@ -257,7 +240,7 @@ async function suiteEditAndRun(cdp, report, ws) {
     const param = op.params.find((p) => p.type === 'path').name;
     const id = b.stores.graph.getState().addNode(op.id, { x: 40, y: 320 });
     b.stores.ui.getState().setSelection([id], []);
-    await new Promise((r) => setTimeout(r, 400));
+    for (let i = 0; i < 75 && !document.querySelector('[data-testid="param-' + param + '"]'); i += 1) await new Promise((r) => setTimeout(r, 40));
     const row = document.querySelector('[data-testid="param-' + param + '"]');
     const out = { op: op.id, row: !!row, browse: !!row?.querySelector('.ctl-btn') };
     b.stores.graph.getState().undo();
@@ -319,6 +302,7 @@ async function suiteAnimationsProp(cdp, report) {
   report.section("宿主 animations={false}：关掉之后进场与生长都不播，打开恢复");
 
   const toggle = async () => {
+    const before = await cdp.eval(`return document.querySelector('[data-lyflow-editor="1"]').getAttribute('data-motion');`);
     const p = await cdp.eval(`
       const r = document.querySelector('[data-testid="host-animations"]').getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -326,7 +310,7 @@ async function suiteAnimationsProp(cdp, report) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y, buttons: 0 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1 });
-    await sleep(200);
+    await cdp.waitFor(`document.querySelector('[data-lyflow-editor="1"]').getAttribute('data-motion') !== ${lit(before)}`, { what: "动效开关翻过来" });
   };
   /** 加两个节点、连一条线，记下进场/生长标记出现过几次，以及新节点两帧后的透明度。 */
   const probe = () => cdp.eval(`
@@ -357,7 +341,7 @@ async function suiteAnimationsProp(cdp, report) {
   `);
 
   await newDoc(cdp);
-  await sleep(500);
+  await cdp.waitFor(`!document.querySelector('[data-entering], [data-growing], .react-flow__node')`, { what: "上一轮的节点与动效标记清空" });
   await toggle();
   const off = await probe();
   report.ok("开关关掉：编辑器根上是 lyflow-motion-off", off.motion === "off" && off.off, JSON.stringify(off));
@@ -365,7 +349,7 @@ async function suiteAnimationsProp(cdp, report) {
     { opacity: off.opacity, entering: off.entering, growing: off.growing }, { opacity: 1, entering: 0, growing: 0 });
 
   await newDoc(cdp);
-  await sleep(500);
+  await cdp.waitFor(`!document.querySelector('[data-entering], [data-growing], .react-flow__node')`, { what: "上一轮的节点与动效标记清空" });
   await toggle();
   const on = await probe();
   report.ok("开关打开：动效恢复，新节点又播进场、新连线又会长", on.motion === "on" && !on.off && on.entering > 0 && on.growing > 0,
@@ -701,6 +685,8 @@ async function main() {
       await suiteImageOverHttp(cdp, report);
       await suiteGraphParamsOverHttp(cdp, report);
       await suiteRecipesOverHttp(cdp, report, ws);
+      // 合成夹具会替换页面上的传输方法，排在要用真实后端的分组之后
+      for (const suite of resultViewerSuites) await suite(cdp, report, ws);
     }
 
     report.section("控制台");
@@ -717,18 +703,10 @@ async function main() {
   } finally {
     report.summary();
     cdp?.close();
-    for (const child of [browser, host, server]) {
-      if (!child) continue;
-      if (process.platform === "win32") {
-        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } else {
-        child.kill("SIGTERM");
-      }
-    }
-    await sleep(1200);
+    await Promise.all([browser, host, server].filter(Boolean).map(killTree));
     for (const dir of [ws, profile]) {
       try {
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       } catch {
         console.log(`（没能删掉 ${dir}，手动清理即可）`);
       }

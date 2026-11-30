@@ -7,7 +7,7 @@
 // 拖动/选中判定，也骗不过 CSS 的 :hover。
 
 import { sleep } from "./cdp.mjs";
-import { alignOf, emptySpot, installMotionProbe, moveMouse, worst } from "./motion.mjs";
+import { alignOf, emptySpot, installMotionProbe, moveMouse, settleMotion, worst } from "./motion.mjs";
 import { countsOf, openByDoubleClick, park, resetPeek, waitPeek } from "./peek.mjs";
 import {
   buildGraph,
@@ -16,6 +16,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   normalizeZoom,
   placeAtScreen,
   pressEscape,
@@ -98,7 +99,7 @@ async function smallChain(cdp) {
     [ids.b]: { x: Math.round(box.w * 0.36), y: 40 },
     [ids.c]: { x: Math.round(box.w * 0.66), y: 40 },
   });
-  await sleep(450);
+  await settleMotion(cdp, "三个节点进场播完");
   return ids;
 }
 
@@ -115,7 +116,7 @@ async function slowPair(cdp) {
     [ids.gen]: { x: 30, y: 40 },
     [ids.slow]: { x: Math.round(box.w * 0.45), y: 40 },
   });
-  await sleep(450);
+  await settleMotion(cdp, "两个节点进场播完");
   return ids;
 }
 
@@ -147,8 +148,22 @@ const statsOf = (cdp, id) =>
 /** 刚跑完立刻重编一次计划，等它落进 store（按钮的预告靠 plan 的 cached）。 */
 async function settlePlan(cdp) {
   await replan(cdp);
-  await sleep(150);
+  await nextFrames(cdp);
 }
+
+/** 页面里另挂的记录器收到了这次运行的 run_finished（之后读的流水账、事件才是全的）。 */
+const waitFinished = (cdp, runId) =>
+  cdp.waitFor(
+    `window.__lyNodeRun.events.some((e) => e.kind === 'run_finished' && e.runId === ${lit(runId)})`,
+    { timeoutMs: 10_000, what: `记录器收到 ${runId} 的 run_finished` },
+  );
+
+/** 运行收场后的那次重编落进了 store：这几个节点都按缓存命中算。 */
+const waitPlanCached = (cdp, ids, what) =>
+  cdp.waitFor(
+    `${lit(ids)}.every((id) => window.__lyflow.stores.cache.getState().plan.get(id)?.cached === true)`,
+    { timeoutMs: 10_000, what },
+  );
 
 const waitRunEnd = (cdp, what) =>
   cdp.waitFor(
@@ -221,7 +236,11 @@ async function suitePlacement(cdp, report) {
     return out;
   `);
   report.ok("缺失算子的节点没有运行按钮", missing.rendered && missing.state === "missing" && !missing.button, JSON.stringify(missing));
-  await sleep(200); // loadDoc 之后等画布安定
+  await cdp.waitFor(
+    `!!document.querySelector(${lit(btnSel(ids.a))}) && !document.querySelector('[data-testid="node-n_ghost"]')`,
+    { timeoutMs: 5000, what: "loadDoc 换回原图、画布安定" },
+  );
+  await nextFrames(cdp);
 
   // 真鼠标单击源节点 a 的按钮 → 智能运行 targets=[a]；节点不被选中、不动、不改名
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
@@ -258,10 +277,11 @@ async function suitePlacement(cdp, report) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, ...common });
   for (let i = 1; i <= 8; i += 1) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + i * 8, y: from.y + i * 3, ...common });
+    // 真鼠标的拖动节奏：每步隔约一帧
     await sleep(16);
   }
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.x + 64, y: from.y + 24, ...common, buttons: 0 });
-  await sleep(200);
+  await nextFrames(cdp);
   const dragged = await cdp.eval(`
     return { pos: window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(ids.b)}).ui.position,
              selected: [...window.__lyflow.stores.ui.getState().selectedNodes] };
@@ -271,6 +291,7 @@ async function suitePlacement(cdp, report) {
 
   const runIdBefore = await cdp.eval(`return window.__lyflow.stores.execution.getState().runId;`);
   await click(cdp, await centerOf(cdp, btnSel(ids.b)), { clickCount: 2 });
+  // 反向断言：双击置灰的按钮后 300 ms 内不该发起运行、也不该进入改名
   await sleep(300);
   const dbl = await cdp.eval(`
     return { renaming: !!document.querySelector('[data-testid^="node-rename-"]'),
@@ -300,7 +321,7 @@ async function suiteSmart(cdp, report) {
 
   const bAt = await centerOf(cdp, btnSel(ids.b));
   const hit = await runAndWait(cdp, () => click(cdp, bAt));
-  await sleep(150);
+  await waitFinished(cdp, hit.runId);
   const hitTrans = await transitionsBy(cdp);
   const hitStarted = await startedOf(cdp, hit.runId);
   const hitB = await statsOf(cdp, ids.b);
@@ -313,7 +334,7 @@ async function suiteSmart(cdp, report) {
   report.ok("单击：没有任何节点进入 running", !Object.values(hitTrans).some((l) => l.includes("running")), JSON.stringify(hitTrans));
 
   const forced = await runAndWait(cdp, () => click(cdp, bAt, { shift: true }));
-  await sleep(150);
+  await waitFinished(cdp, forced.runId);
   const fTrans = await transitionsBy(cdp);
   const fStarted = await startedOf(cdp, forced.runId);
   const fA = await statsOf(cdp, ids.a);
@@ -355,7 +376,7 @@ async function suiteSmartUpstream(cdp, report) {
     typeof b?.title === "string" && b.title.includes("将一并运行上游") && b.title.includes(aLabel), JSON.stringify({ ...b, aLabel }));
 
   const run = await runAndWait(cdp, async () => click(cdp, await centerOf(cdp, btnSel(ids.b))));
-  await sleep(150);
+  await waitFinished(cdp, run.runId);
   const trans = await transitionsBy(cdp);
   const started = await startedOf(cdp, run.runId);
   const finished = await finishedOf(cdp, run.runId);
@@ -429,7 +450,13 @@ async function suiteIsolateOnly(cdp, report) {
     probe.remove();
     return { text: t.textContent, warn: t.classList.contains('toast--warn'), styled: getComputedStyle(t).color === want };
   `);
-  await sleep(450);
+  await cdp
+    .waitFor(
+      `window.__lyMotion.rec.locate.hits.some((h) => h.key === ${lit(`node-${ids.a}`)} && h.value === 'locate')`,
+      { timeoutMs: 5000, what: "缺结果的上游 a 闪定位光" },
+    )
+    .catch(() => {});
+  await waitFinished(cdp, run.runId);
   const flashes = await cdp.eval(`const r = window.__lyMotion.rec.locate; r.stop(); return r.hits.map((h) => ({ key: h.key, value: h.value }));`);
   const finished = await finishedOf(cdp, run.runId);
   const trans = await transitionsBy(cdp);
@@ -576,7 +603,8 @@ async function suiteStopAndPreempt(cdp, report) {
 
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
-    await sleep(150);
+    await cdp.waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'off'`,
+      { timeoutMs: 5000, what: "编辑器认出关动效" });
     const off = await sampleArc();
     report.ok("关动效：进度环仍显示（有弧、有描边）", off.shot !== null && off.shot.visible && off.shot.dash !== "none", JSON.stringify(off.shot));
     report.eq("关动效：进度环不转（animation-name 为 none）", off.shot?.animation, "none");
@@ -587,7 +615,8 @@ async function suiteStopAndPreempt(cdp, report) {
       { flow: off.shot?.flowAnimation, pulse: off.shot?.pulse }, { flow: "none", pulse: "none" });
   } finally {
     await cdp.send("Emulation.setEmulatedMedia", { features: [] });
-    await sleep(150);
+    await cdp.waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'on'`,
+      { timeoutMs: 5000, what: "撤掉模拟后动效恢复" });
   }
 }
 
@@ -658,7 +687,10 @@ async function suitePreemptStalled(cdp, report) {
   `);
   const running = await bar();
   await pressEscape(cdp);
-  await sleep(150);
+  await cdp
+    .waitFor(`document.querySelector('[data-testid="cancel-button"]')?.disabled === true`,
+      { timeoutMs: 5000, what: "按 Esc 后取消按钮变灰" })
+    .catch(() => {});
   const cancelling = await bar();
   report.ok("运行中工具栏是「↻ 重跑」；按 Esc 后取消按钮写「取消中…」变灰，停不下来的算子还在跑",
     running.run === "↻ 重跑" && !running.runDisabled && running.cancel === "■ 取消" &&
@@ -757,7 +789,10 @@ async function suiteLook(cdp, report) {
   `);
   const idle = await ringOf(ids.b);
   await moveMouse(cdp, await centerOf(cdp, btnSel(ids.b)));
-  await sleep(300);
+  await cdp
+    .waitFor(`!!document.querySelector(${lit(btnSel(ids.b))})?.matches(':hover')`, { timeoutMs: 5000, what: "鼠标停在 b 的运行按钮上" })
+    .catch(() => {});
+  await settleMotion(cdp, "按钮 hover 的过渡播完");
   const hovered = await ringOf(ids.b);
   const rowsHover = await alignOf(cdp);
   report.ok("（对照）没 hover 时是空心圈", idle.fill !== accent && idle.play === "0", JSON.stringify(idle));
@@ -766,7 +801,9 @@ async function suiteLook(cdp, report) {
   report.ok(`hover 按钮期间：${rowsHover.length} 条边端点与锚点最大偏差 ${worst(rowsHover)} px ≤ 1`,
     rowsHover.length === 2 && worst(rowsHover) <= 1, JSON.stringify(rowsHover));
   await moveMouse(cdp, await emptySpot(cdp));
-  await sleep(150);
+  await cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().hoverNodeId === null`, { timeoutMs: 5000, what: "hover 清掉" })
+    .catch(() => {});
 }
 
 // ------------------------------------ 计划外节点挂结果
@@ -795,7 +832,7 @@ async function suiteAttached(cdp, report) {
     [ids.c]: { x: Math.round(box.w * 0.52), y: 40 },
     [ids.d]: { x: Math.round(box.w * 0.78), y: 40 },
   });
-  await sleep(400);
+  await settleMotion(cdp, "四个节点进场播完");
   const full = await runAndWait(cdp, () => pressF5(cdp));
   mustOk(full.status === "ok", "全图运行 ok", full.status);
   const cCount = full.nodes[ids.c]?.elementCount ?? null;
@@ -808,10 +845,10 @@ async function suiteAttached(cdp, report) {
     return id;
   `);
   await placeAtScreen(cdp, { [e]: { x: Math.round(box.w * 0.52), y: Math.round(box.h * 0.45) } });
-  await sleep(300);
+  await settleMotion(cdp, "e 进场、连线生长播完");
 
   const run = await runAndWait(cdp, async () => click(cdp, await centerOf(cdp, btnSel(ids.b))));
-  await sleep(200);
+  await waitFinished(cdp, run.runId);
   const finished = await cdp.eval(`return window.__lyNodeRun.events.find((x) => x.kind === 'run_finished' && x.runId === ${lit(run.runId)}) ?? null;`);
   const trans = await transitionsBy(cdp);
   mustOk(run.status === "ok", "只运行 b 的那次 ok", run.status);
@@ -870,7 +907,7 @@ async function openMenu(cdp, id) {
 
 const closeMenu = async (cdp) => {
   await cdp.eval(`document.querySelector('.react-flow__pane')?.click(); return true;`);
-  await sleep(100);
+  await cdp.waitFor(`!document.querySelector('[data-testid="node-context-menu"]')`, { timeoutMs: 5000, what: "节点右键菜单关掉" });
 };
 
 async function suiteMenu(cdp, report) {
@@ -902,7 +939,7 @@ async function suiteMenu(cdp, report) {
 
   const full = await runAndWait(cdp, () => pressF5(cdp));
   mustOk(full.status === "ok", "全图运行 ok", full.status);
-  await sleep(200);
+  await waitPlanCached(cdp, [ids.a, ids.b, ids.c], "全图运行后的计划：a、b、c 都命中缓存");
 
   const items = await openMenu(cdp, ids.b);
   const at = (tid) => items.order.indexOf(tid);
@@ -929,11 +966,12 @@ async function suiteMenu(cdp, report) {
     JSON.stringify({ s2: s2 && { targets: s2.targets, force: s2.force }, a2, b2 }));
 
   // 仅此节点：isolate=[b]，其余节点状态与耗时不变
-  await sleep(200);
+  await waitFinished(cdp, forced.runId);
+  await waitPlanCached(cdp, [ids.a, ids.b, ids.c], "强制重算后的计划：a、b、c 都命中缓存");
   const before = await statesOf(cdp, [ids.a, ids.c]);
   await openMenu(cdp, ids.b);
   const only = await runAndWait(cdp, async () => click(cdp, await centerOf(cdp, '[data-testid="ctx-run-node-only"]')));
-  await sleep(200);
+  await waitFinished(cdp, only.runId);
   const s3 = await startedOf(cdp, only.runId);
   const trans = await transitionsBy(cdp);
   report.ok("「仅此节点」：isolate=[b]、运行 ok", only.status === "ok" && s3 && JSON.stringify(s3.isolate) === JSON.stringify([ids.b]),

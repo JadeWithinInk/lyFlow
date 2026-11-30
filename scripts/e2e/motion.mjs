@@ -14,6 +14,7 @@ import {
   lit,
   mustOk,
   newDoc,
+  nextFrames,
   normalizeZoom,
   placeAtScreen,
   setViewport,
@@ -136,11 +137,35 @@ async function emptySpot(cdp) {
   return { x: box.x + 30, y: box.y + box.h - 60 };
 }
 
+/** 画布上没有节点、残影，也没有进场 / 生长 / 闪光标记。 */
+const CANVAS_EMPTY = `!document.querySelector('.react-flow__node, .canvas__ghost, [data-entering], [data-growing], [data-flash]')`;
+
+/** 画布上的一次性动效都播完了：进场 / 生长 / 闪光标记与残影撤了、布局过渡停了、有限的动画（含 CSS 过渡）播完了。
+ *  running 的呼吸光、连线流动、进度环是无限循环，不等。先过两帧，让刚提交的状态变化把动效挂上。 */
+async function settleMotion(cdp, what = "画布上的动效播完") {
+  await nextFrames(cdp);
+  await cdp.waitFor(
+    `(() => {
+      if (document.querySelector('[data-entering], [data-growing], [data-flash], .canvas__ghost, .canvas[data-layout-moving]')) return false;
+      const root = document.querySelector('.react-flow');
+      return !!root && !root.getAnimations({ subtree: true })
+        .some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
+    })()`,
+    { timeoutMs: 5000, what },
+  );
+  await nextFrames(cdp);
+}
+
+const hoverIs = (cdp, id, what) =>
+  cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().hoverNodeId === ${lit(id)}`, { timeoutMs: 5000, what })
+    .catch(() => {});
+
 const clearDoc = async (cdp) => {
   await newDoc(cdp);
   await cdp.eval(`window.__lyflow.stores.peek?.getState().closeAll?.(); return true;`);
-  // 进场窗口过期，免得上一组的标记漏到这一组
-  await sleep(500);
+  // 上一组的标记不漏到这一组：newDoc 已作废进场集合，等画布上的节点、残影与标记都撤干净
+  await cdp.waitFor(CANVAS_EMPTY, { timeoutMs: 5000, what: "画布清空、上一组的动效标记撤掉" });
 };
 
 // --------------------------------------------------------------- 进场
@@ -181,10 +206,11 @@ async function suiteEnter(cdp, report) {
     return JSON.parse(JSON.stringify(g().doc));
   `);
   await cdp.eval(`window.__lyflow.stores.graph.getState().newDoc(); return true;`);
-  await sleep(600);
+  await cdp.waitFor(CANVAS_EMPTY, { timeoutMs: 5000, what: "搭图用的 10 个节点撤干净" });
   await startRecord(cdp, "load", "data-entering");
   await startRecord(cdp, "loadGrow", "data-growing");
   await cdp.eval(`window.__lyflow.stores.graph.getState().loadDoc(${lit(doc)}, null); return true;`);
+  // 反向断言：loadDoc 之后 700 ms 内任何时刻都不该出现进场 / 生长标记
   await sleep(700);
   const loaded = await cdp.eval(`return document.querySelectorAll('[data-testid^="node-n_"]').length;`);
   const loadHits = await stopRecord(cdp, "load");
@@ -194,7 +220,7 @@ async function suiteEnter(cdp, report) {
   report.eq("loadDoc 10 节点：任何连线都没有生长标记", loadGrow, []);
 
   // > 80 节点：编辑着搭出来（每个都标过进场），等窗口过期，再平移到另一半。视口先定死在 1:1：下面两段平移的距离
-  // 是照 1:1 算的，上一组（m4 的大图）留下 0.2 的缩放时一平移就越过了整张网格，一个新节点都进不来
+  // 是照 1:1 算的，上一组（subgraph 的大图）留下 0.2 的缩放时一平移就越过了整张网格，一个新节点都进不来
   await newDoc(cdp);
   await setViewport(cdp, { x: 0, y: 0, zoom: 1 });
   const big = await cdp.eval(`
@@ -225,11 +251,13 @@ async function suiteEnter(cdp, report) {
       await cdp.send("Input.dispatchMouseEvent", {
         type: "mouseMoved", x: Math.round(from.x + ((to.x - from.x) * i) / 10), y: from.y, button: "left", buttons: 1,
       });
+      // 真鼠标的拖动节奏：每步隔约一帧
       await sleep(16);
     }
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
-    await sleep(250);
+    await nextFrames(cdp);
   }
+  // 反向断言：平移进视口的节点在 400 ms 内都不该挂上进场标记
   await sleep(400);
   const after = await cdp.eval(`return [...document.querySelectorAll('[data-testid^="node-n_"]')].map((e) => e.getAttribute('data-testid'));`);
   const panHits = await stopRecord(cdp, "pan");
@@ -248,7 +276,7 @@ async function suiteDelete(cdp, report) {
     { key: "a", op: "gen.synthetic", params: { pointCount: 1000 } },
     { key: "b", op: "filter.voxel_grid" },
   ], [{ from: ["a", "cloud"], to: ["b", "cloud"] }]);
-  await sleep(500);
+  await settleMotion(cdp, "两个节点进场、连线生长播完");
 
   const del = await cdp.eval(`
     window.__lyflow.stores.graph.getState().deleteNodes([${lit(ids.b)}]);
@@ -272,12 +300,15 @@ async function suiteDelete(cdp, report) {
     !del.inDoc && !del.node && del.ghosts === 1 && del.ghostHasNode, JSON.stringify(del));
   report.eq("残影子树里没有任何 id 与 data-* 属性", del.tainted, []);
   report.ok("残影 aria-hidden、不接鼠标", del.ariaHidden && del.pointer.every((p) => p === "none"), JSON.stringify(del.pointer));
+  // 断言的是时限：500 ms 时残影已经消失
   await sleep(500);
   report.eq("500 ms 后残影消失", await cdp.eval(`return document.querySelectorAll('.canvas__ghost').length;`), 0);
 
   await startRecord(cdp, "undo", "data-entering");
   await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
-  await sleep(400);
+  await cdp
+    .waitFor(`!!document.querySelector('[data-testid="node-${ids.b}"]')`, { timeoutMs: 5000, what: "撤销后节点重新挂上" })
+    .catch(() => {});
   const back = await cdp.eval(`return !!document.querySelector('[data-testid="node-${ids.b}"]');`);
   const undoHits = await stopRecord(cdp, "undo");
   report.eq("撤销一次恢复节点", back, true);
@@ -318,7 +349,7 @@ async function suiteAlign(cdp, report) {
     [ids.voxel]: { x: Math.round(box.w * 0.36), y: 40 },
     [ids.pass]: { x: Math.round(box.w * 0.66), y: 40 },
   });
-  await sleep(450);
+  await settleMotion(cdp, "三个节点进场播完");
 
   let rows = await alignOf(cdp);
   report.ok(`进场结束：${rows.length} 条边的端点与锚点最大偏差 ${worst(rows)} px ≤ 1`, rows.length === 2 && worst(rows) <= 1, JSON.stringify(rows));
@@ -328,7 +359,7 @@ async function suiteAlign(cdp, report) {
   // → error：坏参数跑一次，等抖动播完
   await cdp.eval(`window.__lyflow.stores.graph.getState().setParam(${lit(ids.voxel)}, 'leafSize', [0, 0.01, 0.01]); return true;`);
   const run = await runAndWait(cdp, () => pressF5(cdp));
-  await sleep(450);
+  await settleMotion(cdp, "error 的闪光与抖动播完");
   rows = await alignOf(cdp);
   report.ok(`voxel 进了 error，抖动结束：最大偏差 ${worst(rows)} px ≤ 1`,
     run.nodes[ids.voxel]?.state === "error" && worst(rows) <= 1, JSON.stringify({ voxel: run.nodes[ids.voxel]?.state, rows }));
@@ -336,13 +367,14 @@ async function suiteAlign(cdp, report) {
   // hover 节点期间（真鼠标停在标题栏上）
   const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
   await moveMouse(cdp, head);
-  await sleep(250);
+  await hoverIs(cdp, ids.voxel, "hover 记到 voxel 上");
+  await settleMotion(cdp, "hover 的过渡播完");
   rows = await alignOf(cdp);
   const hovered = await cdp.eval(`return window.__lyflow.stores.ui.getState().hoverNodeId;`);
   report.ok(`hover 在 voxel 上期间：最大偏差 ${worst(rows)} px ≤ 1`,
     hovered === ids.voxel && worst(rows) <= 1, JSON.stringify({ hovered, rows }));
   await moveMouse(cdp, await emptySpot(cdp));
-  await sleep(150);
+  await hoverIs(cdp, null, "hover 清掉");
 
   // 自动布局：先随手摆乱（applyLayout 直调不过渡），再按 Ctrl+L 走真实入口
   await placeAtScreen(cdp, {
@@ -372,7 +404,7 @@ async function suiteAlign(cdp, report) {
 
   await cdp.waitFor(`document.querySelector('.canvas').getAttribute('data-layout-moving') !== '1'`,
     { timeoutMs: 3000, what: "布局过渡结束" });
-  await sleep(100);
+  await nextFrames(cdp);
   const end = await cdp.eval(`
     const doc = window.__lyflow.stores.graph.getState().doc;
     return { nodes: doc.nodes.map((n) => ({ id: n.id, doc: n.ui.position, dom: window.__lyMotion.domPos(n.id) })),
@@ -393,7 +425,7 @@ async function suiteGrow(cdp, report) {
     { key: "b", op: "gen.synthetic", params: { pointCount: 500 } },
     { key: "fb", op: "flow.fallback" },
   ], []);
-  await sleep(450);
+  await settleMotion(cdp, "三个节点进场播完");
 
   const probe = (port) => cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
@@ -467,7 +499,7 @@ async function sampleFlow(cdp) {
               return s.runId !== ${lit(before)} && s.runStatus !== 'idle' && s.runStatus !== 'running'; })()`,
     { timeoutMs: 120_000, what: "运行结束" },
   );
-  await sleep(200);
+  await nextFrames(cdp);
   const leftover = await cdp.eval(`return document.querySelectorAll('[data-flowing="1"]').length;`);
   return { shot, leftover };
 }
@@ -478,7 +510,7 @@ async function suiteFlow(cdp, report) {
   await clearDoc(cdp);
   const chain = slowChain();
   await buildGraph(cdp, chain.nodes, chain.edges);
-  await sleep(450);
+  await settleMotion(cdp, "慢链进场播完");
   const { shot, leftover } = await sampleFlow(cdp);
   report.ok("拍到有入边的节点 running 的那一帧：恰是它的入边 data-flowing=\"1\"，其余边没有",
     shot !== null && shot.expected.length > 0 && JSON.stringify(shot.flowing) === JSON.stringify(shot.expected),
@@ -499,11 +531,11 @@ async function suiteStateFeedback(cdp, report) {
     { key: "gen", op: "gen.synthetic", params: { pointCount: 200000, seed: (Date.now() % 9973) + 1 } },
     { key: "voxel", op: "filter.voxel_grid" },
   ], [{ from: ["gen", "cloud"], to: ["voxel", "cloud"] }]);
-  await sleep(450);
+  await settleMotion(cdp, "两个节点进场播完");
 
   await startRecord(cdp, "done", "data-flash");
   const ok = await runAndWait(cdp, () => pressF5(cdp));
-  await sleep(450);
+  await settleMotion(cdp, "done 闪光播完");
   const doneHits = (await stopRecord(cdp, "done")).filter((h) => h.key === `node-${ids.voxel}`);
   mustOk(ok.nodes[ids.voxel]?.state === "done", "voxel 这次是真算的 done", ok.nodes[ids.voxel]);
   report.eq("running → done 恰有一次 done 闪光标记", doneHits.map((h) => h.value), ["done"]);
@@ -513,6 +545,7 @@ async function suiteStateFeedback(cdp, report) {
   await startRecord(cdp, "preview", "data-flash");
   const preview = await runAndWait(cdp, () =>
     cdp.eval(`await window.__lyflow.run({ preview: true, previewMaxPoints: 20000 }); return true;`));
+  // 反向断言：预览结束后一个闪光时长（slow 400 ms）内都不该出现 done 闪光
   await sleep(450);
   const previewHits = (await stopRecord(cdp, "preview")).filter((h) => h.key === `node-${ids.voxel}`);
   mustOk(preview.preview === true && preview.nodes[ids.voxel]?.state === "done",
@@ -544,7 +577,7 @@ async function suiteStateFeedback(cdp, report) {
     return true;
   `);
   const bad = await runAndWait(cdp, () => pressF5(cdp));
-  await sleep(500);
+  await settleMotion(cdp, "error 的闪光与抖动播完");
   const shake = await cdp.eval(`
     const s = window.__lyShake; s.stop = true;
     const head = document.querySelector('[data-testid="node-${ids.voxel}"] .node__head');
@@ -563,17 +596,19 @@ async function suiteStateFeedback(cdp, report) {
   const leaf = 0.011 + (Date.now() % 97) / 100000;
   await cdp.eval(`window.__lyflow.stores.graph.getState().setParam(${lit(ids.voxel)}, 'leafSize', [${leaf}, ${leaf}, ${leaf}]); return true;`);
   const composed = await cdp.eval(`return window.__lyflow.stores.graph.getState().composeSubgraph([${lit(ids.voxel)}]);`);
-  await sleep(450);
+  await settleMotion(cdp, "子图节点进场播完");
   await runAndWait(cdp, () => pressF5(cdp));
-  await sleep(450);
+  await settleMotion(cdp, "done 闪光播完");
   await startRecord(cdp, "remount", "data-flash");
   await cdp.eval(`
     window.__lyflow.stores.ui.getState().enterSubgraph({ nodeId: ${lit(composed.nodeId)}, subgraphId: ${lit(composed.subgraphId)} });
     return true;
   `);
+  // 反向断言：进子图后 500 ms 内重新挂载的节点都不该闪
   await sleep(500);
   const inside = await cdp.eval(`return [...document.querySelectorAll('[data-node-state]')].map((e) => e.getAttribute('data-node-state'));`);
   await cdp.eval(`window.__lyflow.stores.ui.getState().exitTo(0); return true;`);
+  // 反向断言：回到顶层后 500 ms 内重新挂载的节点都不该闪
   await sleep(500);
   const outside = await cdp.eval(`return [...document.querySelectorAll('[data-node-state]')].map((e) => e.getAttribute('data-node-state'));`);
   const remountHits = await stopRecord(cdp, "remount");
@@ -609,14 +644,14 @@ async function suiteHover(cdp, report) {
     [ids.g2]: { x: 20, y: Math.round(box.h * 0.45) },
     [ids.crop]: { x: Math.round(box.w * 0.5), y: Math.round(box.h * 0.45) },
   });
-  await sleep(450);
+  await settleMotion(cdp, "五个节点进场、连线生长播完");
   const edgeId = await cdp.eval(`
     const d = window.__lyflow.stores.graph.getState().doc;
     const find = (a, b) => d.edges.find((e) => e.from.node === a && e.to.node === b).id;
     return { a: find(${lit(ids.g1)}, ${lit(ids.voxel)}), b: find(${lit(ids.voxel)}, ${lit(ids.pass)}), c: find(${lit(ids.g2)}, ${lit(ids.crop)}) };
   `);
   // 淡化看的是计算出来的 stroke-opacity（画布上的 data-node-hover 统一淡化不相关的边，styles.motion.css），
-  // 相关的看边自己的 is-related。等过渡走完再读（--lyflow-motion-fast 120 ms，调用方都睡了 200 ms）
+  // 相关的看边自己的 is-related。等过渡走完再读（--lyflow-motion-fast 120 ms，调用方先 settleMotion）
   const relations = () => cdp.eval(`
     const out = {};
     for (const g of document.querySelectorAll('.react-flow__edge')) {
@@ -628,13 +663,15 @@ async function suiteHover(cdp, report) {
   `);
 
   await moveMouse(cdp, await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`));
-  await sleep(200);
+  await hoverIs(cdp, ids.voxel, "hover 记到 voxel 上");
+  await settleMotion(cdp, "hover 淡化的过渡播完");
   let rel = await relations();
   report.eq("鼠标到 voxel 上：它的两条边 is-related、另一条淡下去（stroke-opacity）",
     rel, { [edgeId.a]: "related", [edgeId.b]: "related", [edgeId.c]: "dimmed" });
 
   await moveMouse(cdp, await emptySpot(cdp));
-  await sleep(200);
+  await hoverIs(cdp, null, "hover 清掉");
+  await settleMotion(cdp, "撤掉淡化的过渡播完");
   rel = await relations();
   report.ok("移开：全部清除", Object.values(rel).every((v) => v === ""), JSON.stringify(rel));
 
@@ -646,7 +683,10 @@ async function suiteHover(cdp, report) {
     return { x: Math.round(pt.x * m.a + pt.y * m.c + m.e), y: Math.round(pt.x * m.b + pt.y * m.d + m.f) };
   `);
   await moveMouse(cdp, mid);
-  await sleep(200);
+  await cdp
+    .waitFor(`window.__lyflow.stores.ui.getState().hoverEdge?.id === ${lit(edgeId.c)}`, { timeoutMs: 5000, what: "hover 记到 g2→crop 那条边上" })
+    .catch(() => {});
+  await settleMotion(cdp, "边 hover 的过渡播完");
   const ends = await cdp.eval(`
     const has = (sel, cls) => document.querySelector(sel)?.classList.contains(cls) ?? null;
     return {
@@ -663,7 +703,10 @@ async function suiteHover(cdp, report) {
   // 端口 hover：voxel 的输入圆点。放大画在 ::before 上，圆点自己的盒子不动（A6）
   const handleSel = `[data-testid="port-${ids.voxel}-cloud"].node-port--input .react-flow__handle`;
   await moveMouse(cdp, await centerOf(cdp, handleSel));
-  await sleep(250);
+  await cdp
+    .waitFor(`!!document.querySelector(${lit(handleSel)})?.matches(':hover')`, { timeoutMs: 5000, what: "鼠标停在 voxel 的输入圆点上" })
+    .catch(() => {});
+  await settleMotion(cdp, "端口放大的过渡播完");
   const readDot = () => cdp.eval(`
     const h = document.querySelector(${lit(handleSel)});
     const own = new DOMMatrixReadOnly(getComputedStyle(h).transform);
@@ -682,7 +725,11 @@ async function suiteHover(cdp, report) {
   const widthOf = () => cdp.eval(`return document.querySelector('[data-testid="node-${ids.voxel}"]').getBoundingClientRect().width;`);
   const w0 = await widthOf();
   await cdp.eval(`window.__lyflow.stores.graph.getState().renameNode(${lit(ids.voxel)}, '一个很长很长很长很长的标题，把节点撑宽'); return true;`);
-  await sleep(350);
+  await cdp
+    .waitFor(`document.querySelector('[data-testid="node-${ids.voxel}"]').getBoundingClientRect().width > ${w0 + 20}`,
+      { timeoutMs: 5000, what: "改名之后节点被撑宽" })
+    .catch(() => {});
+  await settleMotion(cdp, "撑宽之后重新量测、画面安定");
   const w1 = await widthOf();
   const still = await readDot();
   const remeasured = (await alignOf(cdp)).filter((r) => r.id === edgeId.a || r.id === edgeId.b);
@@ -691,7 +738,11 @@ async function suiteHover(cdp, report) {
     w1 > w0 + 20 && still.scale > 1.05 && remeasured.length === 2 && worst(remeasured) <= 1,
     JSON.stringify({ w0, w1, still, remeasured }));
   await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
-  await sleep(200);
+  await cdp
+    .waitFor(`Math.abs(document.querySelector('[data-testid="node-${ids.voxel}"]').getBoundingClientRect().width - ${w0}) < 1`,
+      { timeoutMs: 5000, what: "撤销改名、节点宽度回到原样" })
+    .catch(() => {});
+  await nextFrames(cdp);
 
   // 拖连线途中经过节点：不出现 is-dimmed
   const src = await centerOf(cdp, `[data-testid="port-${ids.g2}-cloud"] .react-flow__handle`);
@@ -705,19 +756,20 @@ async function suiteHover(cdp, report) {
     const x = Math.round(src.x + ((over.x - src.x) * i) / 14);
     const y = Math.round(src.y + ((over.y - src.y) * i) / 14);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, ...common });
-    await sleep(16);
+    await nextFrames(cdp, 1);
     const s = await cdp.eval(`return { dimmed: document.querySelectorAll('.canvas[data-node-hover]').length,
       pending: !!window.__lyflow.stores.ui.getState().pendingFrom };`);
     seen.dimmed = Math.max(seen.dimmed, s.dimmed);
     seen.pending ||= s.pending;
   }
-  await sleep(150);
+  await hoverIs(cdp, ids.voxel, "拖线途中 hover 记到 voxel 上");
+  await nextFrames(cdp);
   const onNode = await cdp.eval(`const u = window.__lyflow.stores.ui.getState();
     return { dimmed: document.querySelectorAll('.canvas[data-node-hover]').length, pending: !!u.pendingFrom, hover: u.hoverNodeId };`);
   const spot = await emptySpot(cdp);
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y, ...common });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: spot.x, y: spot.y, ...common });
-  await sleep(200);
+  await nextFrames(cdp);
   await cdp.eval(`const u = window.__lyflow.stores.ui.getState(); u.closeSearch(); u.endConnection(); return true;`);
   report.ok("拖连线途中经过节点（鼠标停在 voxel 上、hoverNodeId 已经记上），不淡化（画布上没有 data-node-hover）",
     seen.pending && onNode.pending && onNode.hover === ids.voxel && Math.max(seen.dimmed, onNode.dimmed) === 0,
@@ -735,7 +787,7 @@ async function suiteReducedMotion(cdp, report) {
     { key: "a", op: "gen.synthetic", params: { pointCount: 1000 } },
     { key: "b", op: "filter.voxel_grid" },
   ], [{ from: ["a", "cloud"], to: ["b", "cloud"] }]);
-  await sleep(450);
+  await settleMotion(cdp, "两个节点进场、连线生长播完");
   /** 先缩远，再按 Ctrl+Shift+F 适配视图，读 60 ms 与 400 ms 时的缩放：还在变 = 视口在动画。 */
   const fitProbe = async () => {
     await normalizeZoom(cdp, 0.35);
@@ -755,7 +807,9 @@ async function suiteReducedMotion(cdp, report) {
 
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
-    await sleep(150);
+    await cdp
+      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'off'`, { timeoutMs: 5000, what: "编辑器认出关动效" })
+      .catch(() => {});
     const instant = await fitProbe();
     const root = await cdp.eval(`const a = document.querySelector('.app'); return { motion: a.getAttribute('data-motion'), off: a.classList.contains('lyflow-motion-off') };`);
     report.ok("编辑器认出了系统设置（data-motion=off、根上 lyflow-motion-off），适配视图一步到位：60 ms 时已经是终值（fitView 的 duration 为 0）",
@@ -787,14 +841,16 @@ async function suiteReducedMotion(cdp, report) {
     // 的进度环采样里一起验：那边本来就在关动效下跑一个慢节点，这里不再另跑一条两百万点的慢链
   } finally {
     await cdp.send("Emulation.setEmulatedMedia", { features: [] });
-    await sleep(150);
+    await cdp
+      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'on'`, { timeoutMs: 5000, what: "撤掉模拟后动效恢复" })
+      .catch(() => {});
   }
   const back = await cdp.eval(`return document.querySelector('.app').getAttribute('data-motion');`);
   report.eq("撤掉模拟之后动效恢复", back, "on");
 }
 
 /** 端点对齐与真鼠标这几样别的分组也要（单节点运行的分组复用对齐断言）。 */
-export { install as installMotionProbe, alignOf, worst, moveMouse, emptySpot };
+export { install as installMotionProbe, alignOf, worst, moveMouse, emptySpot, settleMotion };
 
 export const motionSuites = [
   suiteEnter,

@@ -1,5 +1,5 @@
 // 主预览按节点的输出类型选内容（lib/viewRule）：点云场景还是值的表格。
-// 纯逻辑；连线查看器按端口选视图的那半（defaultViewFor）由 e2e peek.mjs / m8b.mjs 走真界面。
+// 纯逻辑；连线查看器按端口选视图的那半（defaultViewFor）由 e2e peek.mjs / measure-build.mjs 走真界面。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

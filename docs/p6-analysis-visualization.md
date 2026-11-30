@@ -45,6 +45,6 @@
 
 真实组合例为 [p6-model-viewer](../examples/p6-model-viewer.lyflow.json)：自有 [STL立方体](../examples/p6-viewer-cuboid.stl)→4096固定种子表面采样→两个相机帧工件→原生 renderer，复用已有 p3 相机和图像。已实际 CLI 跑通，6115个命中像素，mask/edge_mask/depth/normal及quality全部可取；normal含负分量，Z深度为米，背景由mask区分。点模型深度不是封闭三角网格表面深度。
 
-`scripts/e2e/p6.mjs` 复用项目 CDP 窗口桥，在真实 Edge、React StrictMode 和 HTTP/CLI 后端验证：原生 Pose3D 场景；上述STL例的4个科学图像端口；合成原生载荷的 uint64 父云绑定与组选择；结构化 SceneSpec 的缩放/SVG下载；二维旋转框与NHW掩膜/PNG下载；法线 `[0,0,-1]→RGB(128,128,0)` 且背景黑；跨帧三维叠图缺外参有诊断、显式外参后正常显示。合成传输夹具不冒充真实后端能力；HTTP桩本身保持 resultBindings=false，因为其重跑PCD路径无法证明原云ID和原生抽样。
+`scripts/e2e/result-viewer.mjs` 由 `pnpm e2e:http` 汇总，复用项目 CDP 窗口桥，在真实浏览器、React StrictMode 和 HTTP/CLI 后端验证：原生 Pose3D 场景；上述STL例的4个科学图像端口；合成原生载荷的 uint64 父云绑定与组选择；结构化 SceneSpec 的缩放/SVG下载；二维旋转框与NHW掩膜/PNG下载；法线 `[0,0,-1]→RGB(128,128,0)` 且背景黑；跨帧三维叠图缺外参有诊断、显式外参后正常显示。合成传输夹具不冒充真实后端能力；HTTP桩本身保持 resultBindings=false，因为其重跑PCD路径无法证明原云ID和原生抽样。
 
-浏览器实际发现并修复了 StrictMode 首次挂载清理撤销 SVG Blob URL 的破图问题；复验图像 naturalWidth、SVG与PNG文件实际落盘，并检查零运行时异常。证据位于本地 `build/p6-browser-evidence/evidence.json` 与对应截图，不作为运行库资产。浏览器专用 profile 在退出时清理；所有测试服务仅监听本机回环地址。上述软件验证不代替相机标定、工件遮挡、对称件匹配或现场视觉质量验收。
+浏览器实际发现并修复了 StrictMode 首次挂载清理撤销 SVG Blob URL 的破图问题；该脚本断言图像 naturalWidth、SVG与PNG文件实际落盘，并由 `e2e:http` 末尾检查零运行时异常；下载文件和浏览器专用 profile 都在临时目录里，退出时清理，不产出需要保存的证据文件。所有测试服务仅监听本机回环地址。上述软件验证不代替相机标定、工件遮挡、对称件匹配或现场视觉质量验收。

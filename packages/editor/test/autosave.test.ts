@@ -1,5 +1,5 @@
 // 定时备份（lib/autosave.ts）：存过盘的写 `<file>~`、没存过盘的写到传输层给的那一处；找回来、换上、删掉。
-// 传输层是内存里的假实现 —— 真的 app data 目录、真的写盘在 e2e m3 的 suitePanels 里走一遍。
+// 传输层是内存里的假实现 —— 真的 app data 目录、真的写盘在 e2e editor-core 的 suitePanels 里走一遍。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

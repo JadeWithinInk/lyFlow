@@ -1,4 +1,4 @@
-// 预览里的选点与测距（lib/pick，docs/measure-plan.md）。纯逻辑；单击判定、标记点、readout 由 e2e m3.mjs 走真界面。
+// 预览里的选点与测距（lib/pick，docs/measure-plan.md）。纯逻辑；单击判定、标记点、readout 由 e2e editor-core.mjs 走真界面。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
