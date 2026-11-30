@@ -17,6 +17,7 @@ import {
   restoreCameraView,
   saveCameraView,
   setPoints,
+  setPointSize,
   unionBounds,
   type CameraMode,
   type CameraView,
@@ -257,7 +258,7 @@ export function CloudView({ win, src }: PeekViewProps) {
   useEffect(() => {
     pointSizeRef.current = pointSize;
     const points = sceneRef.current?.points[0];
-    if (points) (points.material as THREE.PointsMaterial).size = pointSize;
+    if (points) setPointSize(points, pointSize);
   }, [pointSize]);
 
   // 验收脚本读相机：拖过视角之后 ⤢ 能不能回到全貌

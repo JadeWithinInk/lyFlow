@@ -31,7 +31,8 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
   const [selected, setSelected] = useState<number | null>(null);
   const [width, setWidth] = useState(240);
   const svgRef = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ id: number; index: number; range: [number, number] } | null>(null);
+  const drag = useRef<{ id: number; index: number } | null>(null);
+  const [dragRange, setDragRange] = useState<[number, number] | null>(null);
 
   // 画布跟着行宽走：按真实像素画，圆点才是圆的（preserveAspectRatio=none 会把它们压成椭圆）
   useEffect(() => {
@@ -46,7 +47,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
   const write = (points: CurvePoint[], nextInterp: CurveInterp | undefined = interp) =>
     onChange(normalized(points, nextInterp));
 
-  const range = drag.current?.range ?? [lo, hi];
+  const range = dragRange ?? [lo, hi];
   const sx = (x: number) => PAD + x * (width - 2 * PAD);
   const sy = (y: number) => PAD + (1 - (y - range[0]) / (range[1] - range[0])) * (HEIGHT - 2 * PAD);
   const toData = (clientX: number, clientY: number): [number, number] => {
@@ -69,7 +70,8 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     // 拖动期间 y 轴不跟着缩放：点被拖出上沿时范围一撑开，整条线会在手底下跳
-    drag.current = { id: e.pointerId, index, range: [lo, hi] };
+    drag.current = { id: e.pointerId, index };
+    setDragRange([lo, hi]);
     setSelected(index);
     useGraphStore.getState().begin();
     if (nodeId) beginPreview(nodeId);
@@ -85,6 +87,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
+    setDragRange(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId))
       e.currentTarget.releasePointerCapture(e.pointerId);
     useGraphStore.getState().commit('拖动曲线控制点');

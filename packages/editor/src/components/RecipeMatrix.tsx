@@ -422,7 +422,7 @@ function CellEditor({
   let param = spec;
   if (inline) {
     const { softMin: _a, softMax: _b, min: _c, max: _d, ...rest } = spec;
-    param = rest as Param;
+    param = rest;
   }
   return (
     <div

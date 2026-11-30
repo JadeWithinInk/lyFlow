@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { resultSummary } from '@lyflow/visualization';
+import { resultSummary, asText } from '@lyflow/visualization';
 
 import { num } from '../../lib/format';
 import type { OutputStat, OutputValue } from '../../types/execution';
@@ -25,7 +25,7 @@ function scalar(v: unknown): string {
   if (isNumberPair(v)) return `(${num(v[0])}, ${num(v[1])})`;
   if (Array.isArray(v)) {
     if (v.every((n) => typeof n === 'number')) {
-      return `(${(v as number[]).map(num).join(', ')})`;
+      return `(${v.map(num).join(', ')})`;
     }
     return JSON.stringify(v);
   }
@@ -68,7 +68,7 @@ function rowsOf(stat: OutputStat): Row[] {
           for (const item of raw as Record<string, unknown>[])
             for (const [key, child] of Object.entries(item))
               if (child !== undefined)
-                rows.push({ field: `${item.id}.${key}`, text: scalar(child) });
+                rows.push({ field: `${asText(item.id)}.${key}`, text: scalar(child) });
         } else if (raw !== undefined) rows.push({ field, text: scalar(raw) });
       }
       return rows;

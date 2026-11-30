@@ -9,10 +9,13 @@ import {
   COMPARE_NO_NODE,
   COMPARE_NO_RESULT,
   useCompareStore,
+  type CompareSlot,
+  type CompareSnapshot,
 } from '../src/store/compare.ts';
 import { useUiStore } from '../src/store/ui.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
 
-const snap = (runId) => ({
+const snap = (runId: string): CompareSnapshot => ({
   runId,
   preview: false,
   label: 'n1',
@@ -24,12 +27,19 @@ const snap = (runId) => ({
   maxPoints: 1000,
 });
 
+interface ResetOptions {
+  selected?: string[];
+  pinned?: string | null;
+  capture?: ReturnType<typeof useCompareStore.getState>['capture'];
+  panel?: { open: boolean; viewerOpen: boolean };
+}
+
 function reset({
   selected = [],
   pinned = null,
   capture = null,
   panel = { open: false, viewerOpen: false },
-} = {}) {
+}: ResetOptions = {}) {
   useCompareStore.setState({ on: false, b: null, snapshot: null, capture });
   const ui = useUiStore.getState();
   useUiStore.setState({
@@ -52,7 +62,7 @@ const state = () => {
 };
 
 test('预览的快捷键不与画布的撞：Ctrl+Shift+D 对比 / Ctrl+D 原地复制 / Shift+D 复制并保留输入，M 测量 / Ctrl+M 静音，P 钉住 / Ctrl+Shift+P 参数面板，Shift+Space 最大化 / Space 搜索，Alt+方向键沿连线走 / 方向键挪节点', () => {
-  const key = (k, ctrlKey, shiftKey = false, altKey = false) => ({
+  const key = (k: string, ctrlKey: boolean, shiftKey = false, altKey = false) => ({
     key: k,
     ctrlKey,
     metaKey: false,
@@ -101,7 +111,7 @@ test('预览的快捷键不与画布的撞：Ctrl+Shift+D 对比 / Ctrl+D 原地
   const collided = SHORTCUTS.flatMap((s) =>
     s.keys.map((combo) => {
       const parts = combo.split('+');
-      const last = parts[parts.length - 1];
+      const last = parts[parts.length - 1]!;
       const e = key(
         last === 'Space' ? ' ' : last,
         parts.includes('Ctrl'),
@@ -121,7 +131,7 @@ test('预览最大化：画布定位和面板动作还原视图，其他动作�
   const beforeCompare = useCompareStore.getState();
   try {
     const ui = () => useUiStore.getState();
-    const cases = [
+    const cases: [string, () => void, boolean][] = [
       // [说明, 动作, 之后还最大化着吗]
       ['定位到节点（F8、查找节点、出错的链接）', () => ui().revealNode([], 'n1'), false],
       ['打开参数面板', () => ui().toggleParamPanel(true), false],
@@ -177,7 +187,7 @@ test('对比生命周期：选择或钉住进入、展开预览、冻结换B及�
   const beforeUi = useUiStore.getState();
   const beforeCompare = useCompareStore.getState();
   try {
-    const cases = [
+    const cases: [string, ResetOptions, ReturnType<typeof state>][] = [
       // [说明, reset 参数, 期望]
       [
         '没有选中节点：不进入，提示',
@@ -259,14 +269,24 @@ test('对比生命周期：选择或钉住进入、展开预览、冻结换B及�
     );
 
     const seg = { nodeId: 'sg', subgraphId: 's1' };
-    const docWith = (topNodes, inner) => ({
+    const docWith = (topNodes: string[], inner?: string[]): GraphDoc => ({
+      schemaVersion: 1,
+      id: 'd',
       nodes: topNodes.map((id) => ({ id, op: id === 'sg' ? 'sub:s1' : 't.op', params: {} })),
       edges: [],
       subgraphs: inner
-        ? { s1: { nodes: inner.map((id) => ({ id, op: 't.op', params: {} })), edges: [] } }
+        ? {
+            s1: {
+              nodes: inner.map((id) => ({ id, op: 't.op', params: {} })),
+              edges: [],
+              inputs: [],
+              outputs: [],
+              params: [],
+            },
+          }
         : {},
     });
-    const pruneCases = [
+    const pruneCases: [string, CompareSlot, GraphDoc, boolean][] = [
       // [说明, B 槽, 图, 期望还在对比]
       ['顶层节点还在', { path: [], nodeId: 'n1' }, docWith(['n1', 'n2']), true],
       ['顶层节点被删', { path: [], nodeId: 'n1' }, docWith(['n2']), false],

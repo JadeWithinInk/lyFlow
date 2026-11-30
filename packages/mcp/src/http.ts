@@ -48,7 +48,7 @@ export class LyFlowHttp {
   #manifest: ManifestBundle | null = null;
   #generation: number | null = null;
 
-  constructor(base: string, token?: string | undefined) {
+  constructor(base: string, token?: string) {
     this.base = base.replace(/\/+$/, '');
     this.token = token;
   }
@@ -258,7 +258,7 @@ export class LyFlowHttp {
       }
     };
     socket.addEventListener('message', onMessage);
-    let cancelPromise: Promise<void> | null = null;
+    let cancelPromise = null as Promise<void> | null;
     let cancellation: RunWaitResult['cancellation'];
     const requestCancel = () => {
       if (runId === null || finished || cancelPromise) return;

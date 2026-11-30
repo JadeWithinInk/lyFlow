@@ -5,14 +5,27 @@ import { fetchCloudPayload } from '../src/lib/profileFetch.ts';
 import { roiBackdropPoints } from '../src/lib/roiFrames.ts';
 import { formatOutputValue } from '../src/lib/outputs.ts';
 import { defaultViewFor, viewerContentFor, viewsFor } from '../src/lib/viewRule.ts';
+import type { Transport } from '../src/transport/types.ts';
 import {
   CLOUD_MAGIC,
   PROFILE_MAGIC,
   decodeProfile,
   profileToCloudPayload,
+  type ProfileDescriptor,
 } from '../src/types/execution.ts';
+import type { OperatorDesc } from '../src/types/manifest.ts';
 
-function packet(options = {}) {
+interface PacketOptions {
+  xyz?: number[];
+  descriptor?: Partial<ProfileDescriptor>;
+  cloudId?: string;
+  flags?: number;
+  offset?: number;
+  validity?: number[];
+  indices?: number[];
+}
+
+function packet(options: PacketOptions = {}): ArrayBuffer {
   const xyz = options.xyz ?? [1, 2, 3, 100, NaN, 50, 4, 5, 6];
   const count = xyz.length / 3;
   const descriptor = {
@@ -29,7 +42,7 @@ function packet(options = {}) {
   const metadata = new TextEncoder().encode(
     JSON.stringify({ descriptor, cloudId: options.cloudId ?? '18446744073709551615' }),
   );
-  const align = (n) => Math.ceil(n / 4) * 4;
+  const align = (n: number) => Math.ceil(n / 4) * 4;
   const flags = options.flags ?? 7;
   const start = align(32 + metadata.length);
   const intensities = flags & 1 ? count * 4 : 0;
@@ -72,21 +85,21 @@ test('Profile native payload preserves slots, lineage, channels and explicit dis
   assert.equal(profile.descriptor.frame, '传感器A');
   assert.deepEqual(Array.from(profile.sourceIndices), [0, 3, 7]);
   assert.deepEqual(Array.from(profile.validity), [1, 0, 1]);
-  assert.deepEqual(Array.from(profile.intensity), [10, 11, 12]);
-  assert.deepEqual(Array.from(profile.normals), [1, 0, 0, 1, 0, 0, 1, 0, 0]);
-  assert.deepEqual(Array.from(profile.rgb), Array(9).fill(123));
+  assert.deepEqual(Array.from(profile.intensity!), [10, 11, 12]);
+  assert.deepEqual(Array.from(profile.normals!), [1, 0, 0, 1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(Array.from(profile.rgb!), Array(9).fill(123));
   const cloud = profileToCloudPayload(profile);
   assert.notEqual(cloud.xyz.buffer, raw);
   assert.equal(cloud.pointCount, 3);
-  assert.equal(cloud.profile.validCount, 2);
+  assert.equal(cloud.profile!.validCount, 2);
   assert.equal(cloud.sourceCloudId, '18446744073709551615');
-  assert.notEqual(cloud.sourceCloudId, cloud.profile.descriptor.sourceId);
-  assert.ok(Math.abs(cloud.xyz[0] - 0.001) < 1e-9);
+  assert.notEqual(cloud.sourceCloudId, cloud.profile!.descriptor.sourceId);
+  assert.ok(Math.abs(cloud.xyz[0]! - 0.001) < 1e-9);
   assert.equal(cloud.xyz[3], NaN);
   assert.equal(cloud.xyz[4], NaN);
   assert.equal(profile.xyz[3], 100);
   assert.equal(profile.xyz[4], NaN);
-  assert.ok(Math.abs(cloud.bounds[5] - 0.006) < 1e-9);
+  assert.ok(Math.abs(cloud.bounds[5]! - 0.006) < 1e-9);
   const empty = decodeProfile(packet({ xyz: [] }));
   assert.equal(empty.pointCount, 0);
   assert.deepEqual(Array.from(profileToCloudPayload(empty).bounds), [0, 0, 0, 0, 0, 0]);
@@ -96,19 +109,19 @@ test('Profile native payload preserves slots, lineage, channels and explicit dis
     7,
   );
   for (const modify of [
-    (b) => new DataView(b).setUint32(0, 0, true),
-    (b) => new DataView(b).setUint32(4, 2, true),
-    (b) => new DataView(b).setUint32(12, 9, true),
-    (b) => new DataView(b).setUint32(20, 8, true),
-    (b) => new DataView(b).setUint32(24, 16385, true),
-    (b) => new DataView(b).setUint32(28, 1, true),
-    (b) => (new Uint8Array(b)[32] = 255),
+    (b: ArrayBuffer) => new DataView(b).setUint32(0, 0, true),
+    (b: ArrayBuffer) => new DataView(b).setUint32(4, 2, true),
+    (b: ArrayBuffer) => new DataView(b).setUint32(12, 9, true),
+    (b: ArrayBuffer) => new DataView(b).setUint32(20, 8, true),
+    (b: ArrayBuffer) => new DataView(b).setUint32(24, 16385, true),
+    (b: ArrayBuffer) => new DataView(b).setUint32(28, 1, true),
+    (b: ArrayBuffer) => (new Uint8Array(b)[32] = 255),
   ]) {
     const bad = packet();
     modify(bad);
     assert.throws(() => decodeProfile(bad));
   }
-  for (const options of [
+  const invalidPackets: PacketOptions[] = [
     { validity: [1, 2, 1] },
     { validity: [1, 1, 1] },
     { indices: [0, 0, 7] },
@@ -118,12 +131,12 @@ test('Profile native payload preserves slots, lineage, channels and explicit dis
     { cloudId: '01' },
     { cloudId: '18446744073709551616' },
     { xyz: [1, 2, 3, Infinity, 0, 0, 4, 5, 6] },
-  ])
-    assert.throws(() => decodeProfile(packet(options)));
+  ];
+  for (const options of invalidPackets) assert.throws(() => decodeProfile(packet(options)));
   assert.throws(() => decodeProfile(raw.slice(0, -1)));
   assert.throws(() => decodeProfile(new Uint8Array([...new Uint8Array(raw), 0]).buffer));
   assert.throws(() => decodeProfile(packet({ descriptor: { frame: 'sensor\u0000other' } })));
-  const boundaryDescriptor = {
+  const boundaryDescriptor: ProfileDescriptor = {
     schemaVersion: 1,
     frame: '\u0001'.repeat(670),
     unit: 'm',
@@ -146,19 +159,25 @@ test('Profile native payload preserves slots, lineage, channels and explicit dis
   assert.equal(defaultViewFor('Profile'), 'cloud3d');
   assert.deepEqual(viewsFor('Profile'), ['cloud3d', 'value']);
   assert.equal(viewerContentFor(['Profile'], undefined, ['Image']), 'cloud');
+  const reroute: OperatorDesc = {
+    id: 'util.reroute',
+    version: '1.0.0',
+    label: 'Reroute',
+    category: 'util',
+    inputs: [],
+    outputs: [{ name: 'out', type: 'Any' }],
+    params: [],
+  };
   assert.equal(
-    firstCloudPort(
-      new Map([['util.reroute', { outputs: [{ name: 'out', type: 'Any' }] }]]),
-      'util.reroute',
-      undefined,
-      [{ port: 'out', type: 'Profile' }],
-    ),
+    firstCloudPort(new Map([[reroute.id, reroute]]), 'util.reroute', undefined, [
+      { port: 'out', type: 'Profile', elementCount: 3 },
+    ]),
     'out',
   );
 });
 
 test('Profile Transport uses its explicit capability and never downsamples or coerces PointCloud', async () => {
-  const calls = [];
+  const calls: string[][] = [];
   const transport = {
     async getOutputProfile(...args) {
       calls.push(args);
@@ -167,7 +186,7 @@ test('Profile Transport uses its explicit capability and never downsamples or co
     async getOutputCloud() {
       throw new Error('must not reinterpret Profile as PointCloud');
     },
-  };
+  } satisfies Partial<Transport>;
   const cloud = await fetchCloudPayload(transport, 'Profile', 'run', 'node', 'profile', 1);
   assert.equal(cloud.pointCount, 3);
   assert.equal(cloud.sampleStride, 1);
@@ -181,11 +200,11 @@ test('Profile Transport uses its explicit capability and never downsamples or co
   );
   const projected = roiBackdropPoints(fieldCloud);
   assert.equal(projected.length, 6);
-  assert.ok(Math.abs(projected[0] - 0.001) < 1e-9);
-  assert.ok(Math.abs(projected[1] - 0.003) < 1e-9);
-  assert.ok(Math.abs(projected[3] - 0.004) < 1e-9);
-  assert.ok(Math.abs(projected[4] - 0.006) < 1e-9);
-  assert.equal(fieldCloud.profile.sourceIndices[2], 7);
+  assert.ok(Math.abs(projected[0]! - 0.001) < 1e-9);
+  assert.ok(Math.abs(projected[1]! - 0.003) < 1e-9);
+  assert.ok(Math.abs(projected[3]! - 0.004) < 1e-9);
+  assert.ok(Math.abs(projected[4]! - 0.006) < 1e-9);
+  assert.equal(fieldCloud.profile!.sourceIndices[2], 7);
   assert.equal(fieldCloud.xyz[3], NaN);
   const yz = profileToCloudPayload(
     decodeProfile(packet({ descriptor: { plane: 'YZ', unit: 'm' } })),

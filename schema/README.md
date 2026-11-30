@@ -53,5 +53,5 @@ python scripts/validate_schema.py schema/examples/graph-params.invalid.lyflow.js
 **配方的共享夹具**（`fixtures/recipes/`，param-recipe P3）：`graph.lyflow.json` 是一张带各种类型图参数的图，
 `graph.recipes/` 里每个配方文件触发一类失配（`ok` 没有、`extra` ①、`type` ②、`range` ③、`spec` / `nograph` ④），
 `expected.json` 记着这张图的 specDigest 规范形与摘要，以及每个文件期望的失配条目（类别、参数、建议）。
-编辑器的单测（`packages/editor/test/recipes.test.mjs`）逐条对着它断言，P4 的 CLI（Rust）用同一份；`pnpm check` 另外按
+编辑器的单测（`packages/editor/test/recipes.test.ts`）逐条对着它断言，P4 的 CLI（Rust）用同一份；`pnpm check` 另外按
 `schemaValid` 把每个配方文件对着 `recipe.schema.json` 过一遍（`nograph` 缺 `graph` 字段，按预期不通过，编辑器照样读）。

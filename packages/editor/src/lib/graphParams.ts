@@ -231,7 +231,7 @@ export function graphParamSpecOf(
 ): Param | null {
   if (gp.type) {
     const { binds: _binds, ...spec } = gp;
-    return { ...spec, name, type: gp.type } as Param;
+    return { ...spec, name, type: gp.type };
   }
   const decl = boundDecl(doc, gp, ops);
   return decl

@@ -5,7 +5,8 @@ import { settleModal, useModalStore } from '../src/lib/modal.ts';
 import { registerViewportHandle } from '../src/lib/viewportHandle.ts';
 import { listGraphNodes, searchGraphNodes } from '../src/lib/findNodes.ts';
 import { verdictTally, worstTone } from '../src/lib/outputs.ts';
-import { runReadingsOf } from '../src/lib/runHistory.ts';
+import type { RecipeEntry, RecipeSet } from '../src/lib/recipes.ts';
+import { runReadingsOf, type RunRecord } from '../src/lib/runHistory.ts';
 import { useGraphStore } from '../src/store/graph.ts';
 import { resetRecipes, selectRecipe, useRecipeStore } from '../src/store/recipe.ts';
 import { loadRecipesFor, invalidateRecipeLoad } from '../src/store/recipeFiles.ts';
@@ -15,6 +16,7 @@ import {
   judgedNodesOf,
   startRun,
   useExecutionStore,
+  type NodeExecution,
 } from '../src/store/execution.ts';
 import { invalidatePlanRequests, requestPlan, useCacheStore } from '../src/store/cache.ts';
 import {
@@ -38,10 +40,15 @@ import {
   useFlowTabsStore,
   withFlowOperation,
 } from '../src/store/flowTabs.ts';
-import { setTransport } from '../src/transport/index.ts';
+import type { RecipeDirListing, Transport } from '../src/transport/types.ts';
+import type { ExecutionEvent, GraphDiagnostic, PlanNode } from '../src/types/execution.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+import { asRules, deferred, installTransport } from './helpers.ts';
+
+type FlowDocs = Parameters<typeof restoreFlowDocuments>[0]['tabs'];
 
 const g = () => useGraphStore.getState();
-const doc = (id, name = id) => ({
+const doc = (id: string, name = id): GraphDoc => ({
   schemaVersion: 1,
   id,
   name,
@@ -49,19 +56,13 @@ const doc = (id, name = id) => ({
   edges: [],
 });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
+const planNode = (nodeId: string) => ({ nodeId }) as PlanNode;
 
 function fresh(
-  tabs = [{ id: 'a', doc: doc('a'), filePath: 'C:/flows/A.lyflow.json', dirty: false }],
-  activeId = tabs[0].id,
+  tabs: FlowDocs = [{ id: 'a', doc: doc('a'), filePath: 'C:/flows/A.lyflow.json', dirty: false }],
+  activeId = tabs[0]!.id,
 ) {
-  setTransport({ kind: 'static' });
+  installTransport({ kind: 'static' } satisfies Partial<Transport>);
   invalidatePlanRequests();
   invalidateValidationRequests();
   invalidateRecipeLoad();
@@ -73,7 +74,7 @@ function fresh(
   return startFlowTabs();
 }
 
-function addBlank(options) {
+function addBlank(options?: Parameters<typeof prepareNewTab>[0]) {
   const transaction = prepareNewTab(options);
   assert.ok(transaction);
   assert.equal(isRestoringFlow(), true);
@@ -119,9 +120,9 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
         viewerPortPick: new Map([['n', 'cloud']]),
         roiFrame: { n: 'roi1' },
       });
-      const nodes = new Map([['n', { state: 'done', errors: [] }]]);
+      const nodes = new Map<string, NodeExecution>([['n', { state: 'done', errors: [] }]]);
       useExecutionStore.setState({ runId: 'R1', resultRunId: 'R1', runStatus: 'ok', nodes });
-      const records = [{ runId: 'R1', status: 'ok' }];
+      const records = [{ runId: 'R1', status: 'ok' }] as RunRecord[];
       useRunHistoryStore.setState({ records, seq: 1, baseline: 'R1' });
       const b = addBlank();
       viewport = { x: 99, y: 88, zoom: 0.4 };
@@ -132,7 +133,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
         paramPanel: { open: true, maximized: false, tab: 'matrix', viewerOpen: false },
       });
       assert.equal(await switchTab('a'), true);
-      for (const [name, actual, expected] of [
+      const identities: [string, unknown, unknown][] = [
         ['文档', g().doc, before.doc],
         ['保存点', g().savedDoc, before.saved],
         ['撤销栈', g().past, before.past],
@@ -145,7 +146,8 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
         ['结果运行ID', useExecutionStore.getState().resultRunId, 'R1'],
         ['调参记录', useRunHistoryStore.getState().records, records],
         ['全局剪贴板', useUiStore.getState().clipboard, clipboard],
-      ])
+      ];
+      for (const [name, actual, expected] of identities)
         assert.equal(actual, expected, `切回工作流保持${name}身份`);
       assert.deepEqual(
         {
@@ -184,12 +186,18 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
       { id: 'a', doc: a, filePath: 'C:/flows/A.lyflow.json', dirty: false },
       { id: 'b', doc: doc('b'), filePath: 'C:/flows/B.lyflow.json', dirty: false },
     ]);
-    const finish = (runId, verdicts, preview = false) => {
+    const finish = (runId: string, verdicts: Record<string, string>, preview = false) => {
       const execution = useExecutionStore.getState();
       execution.beginRun(runId, [], preview);
       let seq = 0;
-      const emit = (event) =>
-        execution.apply({ schemaVersion: 1, runId, at: '', seq: seq++, ...event });
+      const emit = (event: Record<string, unknown>) =>
+        execution.apply({
+          schemaVersion: 1,
+          runId,
+          at: '',
+          seq: seq++,
+          ...event,
+        } as ExecutionEvent);
       emit({
         kind: 'run_started',
         mode: preview ? 'preview' : 'full',
@@ -214,7 +222,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
       emit({ kind: 'run_finished', status: 'ok', durationMs: 1 });
       return useExecutionStore.getState().nodes;
     };
-    const seen = [];
+    const seen: ReadonlyMap<string, NodeExecution>[] = [];
     const off = useExecutionStore.subscribe((state) => seen.push(judgedNodesOf(state)));
     try {
       finish('formal-a', { n: 'high', m: 'margin' });
@@ -249,7 +257,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
           unmeasured: 0,
         });
         const entries = listGraphNodes(g().doc, new Map());
-        const ids = (query) =>
+        const ids = (query: string) =>
           searchGraphNodes(entries, query, undefined, (id) =>
             worstTone(restored.get(id)?.stats?.outputs),
           ).map((hit) => hit.entry.id);
@@ -276,7 +284,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
         assert.equal(await switchTab('a'), true);
         assert.equal(judgedNodesOf(useExecutionStore.getState()), formalA);
         assert.equal(
-          getFlowSnapshots().tabs.find((tab) => tab.id === 'a').snapshot.judgedNodes,
+          getFlowSnapshots().tabs.find((tab) => tab.id === 'a')!.snapshot.judgedNodes,
           formalA,
         );
         assert.equal(await switchTab(blank), true);
@@ -292,14 +300,14 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
     }
   }
   {
-    const recipe = {
+    const recipe: RecipeEntry = {
       id: 'recipe-a',
       name: '白班',
       values: { threshold: 7 },
       graph: null,
       updatedAt: null,
     };
-    const set = { recipes: [recipe], defaultName: '白班' };
+    const set: RecipeSet = { recipes: [recipe], defaultName: '白班' };
     const stop = fresh([
       {
         id: 'a',
@@ -319,12 +327,13 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
       { id: 'c', doc: doc('c'), filePath: '\\\\server\\Share\\C.lyflow.json', dirty: false },
     ]);
     try {
-      for (const [path, expected] of [
+      const pathCases: [string, string | null][] = [
         ['c:\\flows\\a.lyflow.json', 'a'],
         ['flows/B.lyflow.json', 'b'],
         ['flows/b.lyflow.json', null],
         ['//SERVER/share/c.lyflow.json', 'c'],
-      ])
+      ];
+      for (const [path, expected] of pathCases)
         assert.equal(findFlowByPath(path), expected, `路径去重：${path}`);
       assert.equal(g().doc, g().savedDoc);
       assert.equal(useRecipeStore.getState().set, useRecipeStore.getState().saved);
@@ -340,7 +349,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
       assert.equal(g().past, history);
       g().abort();
       assert.equal(workspace.tabs.length, 3);
-      assert.equal(workspace.tabs[0].snapshot.recipe.currentId, recipe.id);
+      assert.equal(workspace.tabs[0]!.snapshot.recipe.currentId, recipe.id);
     } finally {
       stop();
     }
@@ -397,13 +406,13 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
     const stop = fresh();
     try {
       const before = g().doc;
-      const transaction = prepareNewTab();
+      const transaction = prepareNewTab()!;
       g().newDoc();
       transaction.cancel();
       assert.equal(g().doc, before);
       assert.equal(useFlowTabsStore.getState().tabs.length, 1);
       const b = addBlank();
-      const reuse = prepareNewTab({ reuseEmpty: true });
+      const reuse = prepareNewTab({ reuseEmpty: true })!;
       g().loadDoc(doc('opened'), 'C:/flows/Opened.lyflow.json');
       resetRecipes(null, 'none');
       reuse.commit();
@@ -415,7 +424,7 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       useRecipeStore.setState({ status: 'loading' });
       assert.equal(await switchTab('a'), false);
       useRecipeStore.setState({ status: 'none' });
-      const gate = deferred();
+      const gate = deferred<string>();
       const saving = withFlowOperation(() => gate.promise);
       assert.equal(useFlowTabsStore.getState().switching, true);
       assert.equal(await switchTab('a'), false);
@@ -425,8 +434,11 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       assert.equal(useFlowTabsStore.getState().switching, false);
       assert.equal(await switchTab('a'), true);
 
-      const started = deferred();
-      setTransport({ kind: 'fake', runGraph: () => started.promise });
+      const started = deferred<string>();
+      installTransport({
+        kind: 'http',
+        runGraph: () => started.promise,
+      } satisfies Partial<Transport>);
       const running = startRun(g().doc, g().filePath);
       assert.equal(executionBusy(), true);
       assert.equal(await switchTab(b), false);
@@ -435,22 +447,22 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       await running;
       assert.equal(useExecutionStore.getState().runId, null);
     } finally {
-      setTransport({ kind: 'static' });
+      installTransport({ kind: 'static' } satisfies Partial<Transport>);
       stop();
     }
   }
   {
     const stop = fresh();
-    const plan = deferred();
-    const validation = deferred();
-    const listing = deferred();
-    setTransport({
+    const plan = deferred<PlanNode[]>();
+    const validation = deferred<GraphDiagnostic[]>();
+    const listing = deferred<RecipeDirListing>();
+    installTransport({
       kind: 'tauri',
       planGraph: () => plan.promise,
       validateGraph: () => validation.promise,
       listRecipeDir: () => listing.promise,
-      recipeRules: async () => 'C:/flows/A.recipes',
-    });
+      recipeRules: asRules(async () => 'C:/flows/A.recipes'),
+    } satisfies Partial<Transport>);
     try {
       const plans = requestPlan(g().doc, g().filePath);
       const validations = requestValidate(g().doc, g().filePath);
@@ -458,19 +470,19 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       invalidatePlanRequests();
       invalidateValidationRequests();
       invalidateRecipeLoad();
-      const kept = new Map([['new', { nodeId: 'new' }]]);
+      const kept = new Map<string, PlanNode>([['new', planNode('new')]]);
       useCacheStore.setState({ plan: kept });
       useValidationStore.getState().set([]);
       resetRecipes(null, 'none');
-      plan.resolve([{ nodeId: 'old' }]);
-      validation.resolve([{ nodeId: 'old', severity: 'error', code: 'late' }]);
-      listing.resolve({ files: [] });
+      plan.resolve([planNode('old')]);
+      validation.resolve([{ nodeId: 'old', severity: 'error', code: 'late' } as GraphDiagnostic]);
+      listing.resolve({ exists: false, files: [] });
       await Promise.all([plans, validations, recipes]);
       assert.equal(useCacheStore.getState().plan, kept);
       assert.equal(useValidationStore.getState().byNode.size, 0);
       assert.equal(useRecipeStore.getState().status, 'none');
     } finally {
-      setTransport({ kind: 'static' });
+      installTransport({ kind: 'static' } satisfies Partial<Transport>);
       stop();
     }
   }
@@ -491,22 +503,22 @@ test('关闭非活动未保存tab取消或保存失败后回原tab，关闭窗�
     assert.equal(await closing, false);
     assert.equal(useFlowTabsStore.getState().activeId, 'b');
     assert.equal(useFlowTabsStore.getState().tabs.length, 2);
-    setTransport({
+    installTransport({
       kind: 'static',
       async saveGraph() {
         throw new Error('保存失败');
       },
-    });
+    } satisfies Partial<Transport>);
     const failure = closeTab('a');
     settleModal('save');
     assert.equal(await failure, false);
     assert.equal(useFlowTabsStore.getState().activeId, 'b');
     assert.equal(flowsDirty(), true);
     const shutdown = resolveAllUnsaved();
-    assert.match(useModalStore.getState().current.message, /工作流A/);
+    assert.match(useModalStore.getState().current!.message!, /工作流A/);
     settleModal('discard');
     await tick();
-    assert.match(useModalStore.getState().current.message, /工作流B/);
+    assert.match(useModalStore.getState().current!.message!, /工作流B/);
     settleModal('cancel');
     assert.equal(await shutdown, false);
     assert.equal(useFlowTabsStore.getState().activeId, 'b');

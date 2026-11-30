@@ -10,6 +10,7 @@ import { runAfterDrag, skipAutoRunFor } from '../lib/preview';
 import { fullId } from '../lib/subgraph';
 import { placeLabels, type LabelBox } from '../lib/roiFrames';
 import { aggregatedNodes, useExecutionStore } from '../store/execution';
+import { useLatest } from '../hooks/useLatest';
 import { useGraphStore } from '../store/graph';
 import { useUiStore } from '../store/ui';
 
@@ -66,6 +67,10 @@ function metersPerPixel(host: RoiHost): number {
   return (cam.right - cam.left) / Math.max(cam.zoom, 1e-9) / Math.max(el.clientWidth, 1);
 }
 
+function setCameraControls(host: RoiHost, enabled: boolean): void {
+  host.controls.enabled = enabled;
+}
+
 /** 框的读数：坐标（参数自己的单位）、宽 × 高、框里有几个点。 */
 function roiTagText(item: RoiItem, count: number | null): string {
   const [x0, y0, x1, y1] = item.value;
@@ -90,8 +95,7 @@ export function RoiLayer({
   const layerRef = useRef<HTMLDivElement>(null);
   // 最近动过的那个框压在最上面：框挨着框时，刚拖过来的那个的把手不能被邻居盖住
   const [active, setActive] = useState<string | null>(null);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
+  const itemsRef = useLatest(items);
   const drag = useRef<{
     param: string;
     mode: Mode;
@@ -157,18 +161,18 @@ export function RoiLayer({
     return () => {
       host.frameListeners.delete(layout);
     };
-  }, [host]);
+  }, [host, itemsRef]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>, item: RoiItem, mode: Mode) => {
       if (e.button !== 0 || !host) return;
       e.preventDefault();
       e.stopPropagation();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
       // 焦点给框：方向键微调、拖到一半按 Esc 放弃都靠它收到按键
       boxRefs.current.get(item.param)?.focus({ preventScroll: true });
       layerRef.current?.setAttribute('data-dragging', '1');
-      host.controls.enabled = false;
+      setCameraControls(host, false);
       setActive(item.param);
       useGraphStore.getState().begin();
       drag.current = {
@@ -225,9 +229,9 @@ export function RoiLayer({
       if (!d) return;
       drag.current = null;
       layerRef.current?.removeAttribute('data-dragging');
-      const el = e.currentTarget as HTMLElement;
+      const el = e.currentTarget;
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-      if (host) host.controls.enabled = true;
+      if (host) setCameraControls(host, true);
       useGraphStore.getState().commit(`拖动 ${d.label}`);
       // 拖完松手：这个节点跑过（有结果可看），或者正在跑的那一次里排着它（开跑时排着的节点先回到 idle），且开着自动运行，
       // 就补一次运行。这一组还有没设置的框不跑（core 的校验必然拒掉，只会多一次红的运行）；从空白开始拼、没跑过也不跑
@@ -240,7 +244,7 @@ export function RoiLayer({
       if (d.moved && complete && ((ran && ran !== 'idle') || exec.runStatus === 'running'))
         runAfterDrag(nodeId);
     },
-    [host, nodeId],
+    [host, nodeId, itemsRef],
   );
 
   // 方向键微调最近动过的那个框（一格是吸附的 0.1 mm，Shift ×10，每按一下一条撤销）；拖到一半按 Esc 放弃这一段
@@ -251,7 +255,7 @@ export function RoiLayer({
         e.stopPropagation();
         drag.current = null;
         layerRef.current?.removeAttribute('data-dragging');
-        if (host) host.controls.enabled = true;
+        if (host) setCameraControls(host, true);
         useGraphStore.getState().abort();
         return;
       }
@@ -272,7 +276,7 @@ export function RoiLayer({
         skipAutoRunFor(fullId(useUiStore.getState().path, nodeId));
       setActive(item.param);
     },
-    [host, nodeId],
+    [host, nodeId, itemsRef],
   );
 
   return (

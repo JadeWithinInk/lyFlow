@@ -2,19 +2,19 @@
 // （一条缝、一个孔）时不用来回拖着找转心。双击空白处不动。主预览（两栏时 A / B 各一片云）与连线查看器的点云视图共用。
 // 测量开着时不接：双击 = 两次单击，测量那边已经各选了一个点；拖框时也不接（拖框独占指针）。
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 
 import { focusOn, pickMatrixOf, type Scene } from '../lib/cloudScene';
 import { pickNearest } from '../lib/pick';
 import type { CloudPayload } from '../types/execution';
+import { useLatest } from './useLatest';
 
 export function useFocusOnDoubleClick(
   scene: Scene | null,
   clouds: readonly [CloudPayload | null, CloudPayload | null],
   disabled: boolean,
 ): void {
-  const cloudsRef = useRef(clouds);
-  cloudsRef.current = clouds;
+  const cloudsRef = useLatest(clouds);
   useEffect(() => {
     if (!scene || disabled) return;
     const el = scene.renderer.domElement;
@@ -40,5 +40,5 @@ export function useFocusOnDoubleClick(
     };
     el.addEventListener('dblclick', onDouble);
     return () => el.removeEventListener('dblclick', onDouble);
-  }, [scene, disabled]);
+  }, [scene, disabled, cloudsRef]);
 }

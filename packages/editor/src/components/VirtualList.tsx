@@ -13,6 +13,8 @@ import {
   type Ref,
 } from 'react';
 
+import { useLatest } from '../hooks/useLatest';
+
 export interface VirtualListHandle {
   /** 把 key 那一项滚到视口顶上（留 8px）。找不到返回 false。 */
   scrollToKey(key: string, align?: 'start' | 'nearest'): boolean;
@@ -47,7 +49,7 @@ export function VirtualList<T>({
   const heights = useRef(new Map<string, number>());
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(600);
-  const [version, setVersion] = useState(0);
+  const [measured, setMeasured] = useState<ReadonlyMap<string, number>>(() => new Map());
   const pending = useRef(0);
 
   const keys = useMemo(() => items.map(keyOf), [items, keyOf]);
@@ -55,11 +57,10 @@ export function VirtualList<T>({
   const offsets = useMemo(() => {
     const out = new Float64Array(items.length + 1);
     for (let i = 0; i < items.length; i += 1) {
-      out[i + 1] = out[i]! + (heights.current.get(keys[i]!) ?? estimate(items[i]!));
+      out[i + 1] = out[i]! + (measured.get(keys[i]!) ?? estimate(items[i]!));
     }
     return out;
-    // version：量到了新的行高，heights 这个 ref 里的数变了
-  }, [items, keys, estimate, version]);
+  }, [items, keys, estimate, measured]);
   const total = offsets[items.length] ?? 0;
 
   const first = Math.max(0, upperBound(offsets, scrollTop - overscan) - 1);
@@ -77,65 +78,58 @@ export function VirtualList<T>({
   }, []);
 
   // 量行高：一个 ResizeObserver 看所有挂着的行，改动攒到下一帧一起提交
-  const offsetsRef = useRef(offsets);
-  offsetsRef.current = offsets;
-  const keysRef = useRef(keys);
-  keysRef.current = keys;
-  const observer = useMemo(
-    () =>
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver((entries) => {
-            let changed = false;
-            let above = 0;
-            const el = scroller.current;
-            const top = el?.scrollTop ?? 0;
-            for (const e of entries) {
-              const node = e.target as HTMLElement;
-              const key = node.dataset.vkey;
-              if (!key) continue;
-              // 不在排版里的行（刚滚出视口被卸掉、下面摘观察的 effect 还没跑；或祖先 display:none）
-              // 会先报一次 0×0。那不是它的高度：记成 0 会把它之后的偏移全压扁，scrollToKey 与补偿一起跑偏
-              if (node.offsetParent === null) continue;
-              const h = node.offsetHeight;
-              const old = heights.current.get(key);
-              if (old === h) continue;
-              const i = keysRef.current.indexOf(key);
-              const before =
-                old ?? (i >= 0 ? offsetsRef.current[i + 1]! - offsetsRef.current[i]! : h);
-              heights.current.set(key, h);
-              changed = true;
-              if (i >= 0 && offsetsRef.current[i + 1]! <= top) above += h - before;
-            }
-            if (!changed) return;
-            if (el && above !== 0) el.scrollTop = top + above;
-            cancelAnimationFrame(pending.current);
-            pending.current = requestAnimationFrame(() => setVersion((v) => v + 1));
-          }),
-    [],
-  );
+  const offsetsRef = useLatest(offsets);
+  const keysRef = useLatest(keys);
+  const observer = useRef<ResizeObserver | null>(null);
   // 滚出视口卸掉的行要从观察器里摘掉，不然它一直攥着那些 DOM
   const observed = useRef(new Set<HTMLDivElement>());
-  useEffect(() => {
-    // StrictMode 的「卸载再挂载」会先 disconnect 一次：重新挂上时把已经在的行再观察一遍
-    for (const node of observed.current) observer?.observe(node);
+  // 行的 ref 回调先于 layout effect 执行：先挂上的行记在 observed 里，这里建好观察器后一并观察。
+  // StrictMode 的「卸载再挂载」同样走这一遍
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      let changed = false;
+      let above = 0;
+      const el = scroller.current;
+      const top = el?.scrollTop ?? 0;
+      for (const e of entries) {
+        const node = e.target as HTMLElement;
+        const key = node.dataset.vkey;
+        if (!key) continue;
+        // 不在排版里的行（刚滚出视口被卸掉、下面摘观察的 effect 还没跑；或祖先 display:none）
+        // 会先报一次 0×0。那不是它的高度：记成 0 会把它之后的偏移全压扁，scrollToKey 与补偿一起跑偏
+        if (node.offsetParent === null) continue;
+        const h = node.offsetHeight;
+        const old = heights.current.get(key);
+        if (old === h) continue;
+        const i = keysRef.current.indexOf(key);
+        const before = old ?? (i >= 0 ? offsetsRef.current[i + 1]! - offsetsRef.current[i]! : h);
+        heights.current.set(key, h);
+        changed = true;
+        if (i >= 0 && offsetsRef.current[i + 1]! <= top) above += h - before;
+      }
+      if (!changed) return;
+      if (el && above !== 0) el.scrollTop = top + above;
+      cancelAnimationFrame(pending.current);
+      pending.current = requestAnimationFrame(() => setMeasured(new Map(heights.current)));
+    });
+    observer.current = ro;
+    for (const node of observed.current) ro.observe(node);
     return () => {
-      observer?.disconnect();
+      ro.disconnect();
+      observer.current = null;
       cancelAnimationFrame(pending.current);
     };
-  }, [observer]);
-  const measure = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node || !observer) return;
-      observer.observe(node);
-      observed.current.add(node);
-    },
-    [observer],
-  );
+  }, [keysRef, offsetsRef]);
+  const measure = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    observer.current?.observe(node);
+    observed.current.add(node);
+  }, []);
   useEffect(() => {
     for (const node of observed.current) {
       if (node.isConnected) continue;
-      observer?.unobserve(node);
+      observer.current?.unobserve(node);
       observed.current.delete(node);
     }
   });
@@ -162,7 +156,7 @@ export function VirtualList<T>({
         return scroller.current;
       },
     }),
-    [first, last],
+    [first, last, keysRef, offsetsRef],
   );
 
   return (

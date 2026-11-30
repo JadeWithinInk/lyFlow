@@ -2379,4 +2379,21 @@ fn every_documented_option_is_accepted_by_its_command() {
         let r = cli(&[spec.name, "--help"]);
         assert_eq!(r.code, EXIT_OK, "lyflow {} --help", spec.name);
     }
+    // eval 与 sweep 共用快照采集（Capture::prepare_eval），两边都要认 --snapshot-root 与采集选项
+    for name in ["eval", "sweep"] {
+        let spec = COMMANDS.iter().find(|s| s.name == name).unwrap();
+        for option in [
+            "snapshot-root",
+            "capture-policy",
+            "capture-max-bytes",
+            "capture-output",
+            "snapshot-max-total-bytes",
+        ] {
+            let probe = vec![format!("--{option}"), "v".to_string()];
+            assert!(
+                super::args::parse_args(spec, &probe).is_ok(),
+                "lyflow {name} 不认 --{option}"
+            );
+        }
+    }
 }
