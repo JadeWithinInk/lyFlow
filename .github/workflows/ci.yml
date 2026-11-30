@@ -78,6 +78,9 @@ jobs:
       - name: 前端类型检查
         run: pnpm --filter @lyflow/editor typecheck
 
+      - name: 前端 lint
+        run: pnpm lint
+
       - name: 前端编译（桌面应用）
         run: pnpm --filter lyflow-app build
 
