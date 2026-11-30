@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
+    "@lyflow/contract": "workspace:*",
     "@lyflow/visualization": "workspace:*",
     "immer": "^11.1.18",
     "motion": "^12.43.0"

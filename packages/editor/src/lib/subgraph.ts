@@ -332,12 +332,12 @@ export function composeSubgraph(
         const decl = node
           ? ctx.operatorsById.get(node.op)?.params.find((p) => p.name === target.param)
           : undefined;
-        const name = uniqueName(new Set(def.params.map((p) => p.name)), target.param);
+        const name = uniqueName(new Set((def.params ?? []).map((p) => p.name)), target.param);
         const copy = JSON.parse(
           JSON.stringify(decl ?? { type: gp.type ?? 'float' }),
         ) as Partial<Param>;
         delete copy.roiBackdrop;
-        def.params.push({
+        (def.params ??= []).push({
           ...(copy as Param),
           name,
           default: JSON.parse(JSON.stringify(gp.default)) as unknown,
@@ -470,7 +470,7 @@ export function dissolveSubgraph(
 
   for (const edge of level.edges) {
     if (edge.to.node === nodeId) {
-      const port = def.inputs.find((i) => i.name === edge.to.port);
+      const port = def.inputs?.find((i) => i.name === edge.to.port);
       for (const t of port?.to ?? []) {
         const id = newLocalId('e', taken);
         taken.add(id);
@@ -481,7 +481,7 @@ export function dissolveSubgraph(
         });
       }
     } else if (edge.from.node === nodeId) {
-      const port = def.outputs.find((o) => o.name === edge.from.port);
+      const port = def.outputs?.find((o) => o.name === edge.from.port);
       if (!port) continue;
       const id = newLocalId('e', taken);
       taken.add(id);
@@ -528,7 +528,7 @@ export function resolveOutput(
     const subgraphId = subgraphIdOf(node.op);
     if (!subgraphId) return { nodeId: prefix + cursor.id, port: cursor.port + field };
     const def = doc.subgraphs?.[subgraphId];
-    const out = def?.outputs.find((o) => o.name === cursor.port);
+    const out = def?.outputs?.find((o) => o.name === cursor.port);
     if (!def || !out) return null;
     prefix = `${prefix}${cursor.id}/`;
     level = def;

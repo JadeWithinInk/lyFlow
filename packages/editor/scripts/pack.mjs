@@ -12,6 +12,7 @@ const destination = resolve(process.argv[at + 1]);
 await mkdir(destination, { recursive: true });
 const stage = await mkdtemp(join(tmpdir(), 'lyflow-editor-pack-'));
 const shared = '@lyflow/visualization';
+const contract = '@lyflow/contract';
 try {
   const source = join(stage, 'src');
   await cp(join(root, 'src'), source, { recursive: true });
@@ -41,24 +42,40 @@ try {
       queue.push(target);
     }
   }
-  // 发布包不带 workspace 依赖：每个源文件对共享可视化包的引用都指到随包副本。
-  let rewritten = 0;
-  for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-    const file = join(entry.parentPath, entry.name);
-    const text = await readFile(file, 'utf8');
-    if (!text.includes(shared)) continue;
-    let target = relative(dirname(file), join(vendor, 'index.js')).replaceAll('\\', '/');
-    if (!target.startsWith('.')) target = `./${target}`;
-    const next = text.replaceAll(`'${shared}'`, `'${target}'`);
-    if (next.includes(shared))
-      throw new Error(`Unsupported reference to ${shared} in ${relative(source, file)}`);
-    await writeFile(file, next);
-    rewritten += 1;
+  // 契约类型只有 .d.ts，彼此以相对路径引用，整目录带走。
+  const contractVendor = join(source, 'lib/contract');
+  await mkdir(contractVendor, { recursive: true });
+  for (const name of await readdir(join(root, '../contract'))) {
+    if (name.endsWith('.d.ts'))
+      await cp(join(root, '../contract', name), join(contractVendor, name));
   }
-  if (rewritten === 0) throw new Error(`No reference to ${shared} found in the editor sources`);
+  // 发布包不带 workspace 依赖：每个源文件对共享包的引用都指到随包副本。
+  const sources = [];
+  for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile() && /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts'))
+      sources.push(join(entry.parentPath, entry.name));
+  }
+  for (const [name, entry] of [
+    [shared, join(vendor, 'index.js')],
+    [contract, join(contractVendor, 'index.js')],
+  ]) {
+    let rewritten = 0;
+    for (const file of sources) {
+      const text = await readFile(file, 'utf8');
+      if (!text.includes(name)) continue;
+      let target = relative(dirname(file), entry).replaceAll('\\', '/');
+      if (!target.startsWith('.')) target = `./${target}`;
+      const next = text.replaceAll(`'${name}'`, `'${target}'`);
+      if (next.includes(name))
+        throw new Error(`Unsupported reference to ${name} in ${relative(source, file)}`);
+      await writeFile(file, next);
+      rewritten += 1;
+    }
+    if (rewritten === 0) throw new Error(`No reference to ${name} found in the editor sources`);
+  }
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   delete pkg.dependencies[shared];
+  delete pkg.dependencies[contract];
   delete pkg.scripts;
   await writeFile(join(stage, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
   const args = ['pack', stage, '--pack-destination', destination, '--silent'];

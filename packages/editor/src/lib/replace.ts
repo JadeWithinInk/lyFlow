@@ -177,7 +177,7 @@ export function planReplace(
   const droppedInputs: { input: string; port: string }[] = [];
   let blocked: string | null = null;
   for (const input of def?.inputs ?? []) {
-    for (const t of input.to) {
+    for (const t of input.to ?? []) {
       if (t.node === nodeId && !portFits(newOp, 'inputs', t.port, input.type))
         droppedInputs.push({ input: input.name, port: t.port });
     }

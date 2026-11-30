@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { geometryPaths } from '@lyflow/visualization';
 
 import type { OutputStat } from '../types/execution';
+import { xyOf } from './outputs';
 
 /** 叠画一条折线/线段集合。z 全部为 0：这些几何本来就定义在 XY 平面上。 */
 function polyline(points: number[], color: number, loop: boolean): THREE.Line {
@@ -32,8 +33,9 @@ export function disposeOverlay(group: THREE.Group) {
 export function extentOf(out: OutputStat): number {
   const v = out.value;
   if (!v) return 0;
-  if (v.kind === 'Box2D' && Array.isArray(v.min) && Array.isArray(v.max)) {
-    return Math.max(Math.abs(v.max[0] - v.min[0]), Math.abs(v.max[1] - v.min[1]));
+  const [min, max] = [xyOf(v.min), xyOf(v.max)];
+  if (v.kind === 'Box2D' && min && max) {
+    return Math.max(Math.abs(max[0] - min[0]), Math.abs(max[1] - min[1]));
   }
   if (v.kind === 'Circle2D') return (v.radius ?? 0) * 4;
   if (v.kind === 'Line2D' && v.hasSegment && v.start && v.end) {

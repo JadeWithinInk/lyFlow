@@ -40,8 +40,7 @@ import { useManifestStore } from '../store/manifest';
 import { useGraphParamOverrides, useRecipeStore } from '../store/recipe';
 import { useUiStore, type ParamPanelTab } from '../store/ui';
 import { useValidationStore } from '../store/validation';
-import type { ParamSpec } from '../types/graph';
-import type { Param, ParamType } from '../types/manifest';
+import type { Param, ParamSpec, ParamType } from '../types/manifest';
 
 import { ParamControl } from './ParamControls';
 import { RecipeManager } from './RecipeManager';
@@ -867,7 +866,11 @@ function enterRoiEdit(row: NodeParamRow, frame: string | null, imagePixels = fal
 
 // ------------------------------------------------------------ 一行图参数
 
-const SPEC_FIELDS: { key: keyof ParamSpec; label: string; numeric: boolean }[] = [
+const SPEC_FIELDS: {
+  key: keyof Omit<ParamSpec, 'type' | 'default'>;
+  label: string;
+  numeric: boolean;
+}[] = [
   { key: 'label', label: 'Label', numeric: false },
   { key: 'min', label: 'Min', numeric: true },
   { key: 'max', label: 'Max', numeric: true },

@@ -135,8 +135,8 @@ function upstreamOf(
     // 这个入口在子图里没人接，那它是从外面喂进来的：翻过边界接着往上找。
     const seg = path[path.length - 1]!;
     const def = doc.subgraphs?.[seg.subgraphId];
-    const entry = def?.inputs.find((i) =>
-      i.to.some((t) => t.node === node.id && t.port === port.name),
+    const entry = def?.inputs?.find((i) =>
+      i.to?.some((t) => t.node === node.id && t.port === port.name),
     );
     if (!entry) continue;
     const parent = path.slice(0, -1);

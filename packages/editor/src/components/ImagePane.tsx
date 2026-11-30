@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { effectiveParams } from '../lib/params';
+import { xyOf } from '../lib/outputs';
 import { imageRoiParams } from '../lib/roiFrames';
 import { levelOf, resolveOutput } from '../lib/subgraph';
 import { transport } from '../transport';
@@ -327,9 +328,10 @@ function ShapeOverlay({
           'data-port': o.port,
           'data-kind': v.kind,
         };
-        if (v.kind === 'Box2D' && Array.isArray(v.min) && Array.isArray(v.max)) {
-          const [x0, y0] = view.toStage(v.min[0], v.min[1]);
-          const [x1, y1] = view.toStage(v.max[0], v.max[1]);
+        const [min, max] = [xyOf(v.min), xyOf(v.max)];
+        if (v.kind === 'Box2D' && min && max) {
+          const [x0, y0] = view.toStage(min[0], min[1]);
+          const [x1, y1] = view.toStage(max[0], max[1]);
           return <rect key={o.port} {...common} x={x0} y={y0} width={x1 - x0} height={y1 - y0} />;
         }
         if (v.kind === 'Circle2D' && v.center) {

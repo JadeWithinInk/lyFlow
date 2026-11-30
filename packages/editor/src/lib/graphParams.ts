@@ -4,8 +4,8 @@
 // 有效值 = default ← 当前配方的覆盖（K3/K4：总是从基础重新叠，不叠在上一个配方上）。
 // P1 里覆盖恒为空，但每个读值的地方都经 effectiveGraphValues 拿，P3 接上配方时不用改调用方。
 
-import type { GraphDoc, GraphNode, GraphParam, ParamSpec } from '../types/graph';
-import type { OperatorDesc, Param } from '../types/manifest';
+import type { GraphDoc, GraphNode, GraphParam } from '../types/graph';
+import type { OperatorDesc, Param, ParamSpec } from '../types/manifest';
 import type { SubPath } from './subgraph';
 
 /** `<节点>.<参数>`，按**最后一个** `.` 切：节点 id 可以含 `.`，参数名不含。 */

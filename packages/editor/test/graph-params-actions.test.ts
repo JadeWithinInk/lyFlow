@@ -304,7 +304,7 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   g().replaceNodeOp('s_voxel', 'segment.plane');
   const def = doc().subgraphs!.sg_clean!;
   assert.deepEqual(
-    [def.params[0]!.binds, def.inputs[0]!.to, def.edges.length],
+    [def.params![0]!.binds, def.inputs![0]!.to, def.edges.length],
     [[], [{ node: 's_voxel', port: 'cloud' }], 0],
   );
 
@@ -434,7 +434,7 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
         .sort(),
       out: lvl().edges.filter((e) => alias.has(e.from.node) && !alias.has(e.to.node)).length,
       boundary: inside
-        ? doc().subgraphs!.sg_clean!.inputs[0]!.to.map((t) => `${nameOf(t.node)}.${t.port}`)
+        ? doc().subgraphs!.sg_clean!.inputs![0]!.to!.map((t) => `${nameOf(t.node)}.${t.port}`)
         : null,
       steps: g().past.length - steps,
       label: g().past.at(-1)?.label,
@@ -444,7 +444,7 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
       // 删掉副本：子图入口里指着它的那条一起摘掉（以前留着，下次运行 core 报 unknown_port）
       g().deleteNodes(r.nodeIds);
       assert.deepEqual(
-        doc().subgraphs!.sg_clean!.inputs[0]!.to.map((t) => t.node),
+        doc().subgraphs!.sg_clean!.inputs![0]!.to!.map((t) => t.node),
         ['s_voxel'],
         `${name}：删掉副本`,
       );
@@ -493,7 +493,7 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
         assert.deepEqual(gp[key], voxelDecl[0]![key], `${scenario}：${key}`);
       assert.match(gp.label!, / · Leaf Size$/);
     } else if (param === 'minPointsPerVoxel') {
-      const sp = doc().subgraphs!.sg_clean!.params.find((p) => p.name === param);
+      const sp = doc().subgraphs!.sg_clean!.params!.find((p) => p.name === param);
       assert.ok(sp, scenario);
       assert.deepEqual(sp.binds, [{ node: id, param }]);
       assert.equal(sp.default, 0, '新增提升不改变其他实例');
@@ -506,7 +506,7 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
       });
     } else {
       assert.equal(
-        doc().subgraphs!.sg_clean!.params.filter((p) => p.name.startsWith('leafSize')).length,
+        doc().subgraphs!.sg_clean!.params!.filter((p) => p.name.startsWith('leafSize')).length,
         1,
         '已有提升不重复创建',
       );
@@ -877,7 +877,7 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           const composed = g().composeSubgraph(['n_voxel', 'n_plane']);
           assert.ok(composed);
           const def = doc().subgraphs![composed.subgraphId]!;
-          const names = def.params.map((p) => p.name).sort();
+          const names = def.params!.map((p) => p.name).sort();
           assert.deepEqual(
             names,
             ['distanceThreshold', 'leafSize'],
@@ -885,14 +885,14 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           );
           assert.deepEqual(doc().params!.leafSize!.binds, [`${composed.nodeId}.leafSize`]);
           assert.deepEqual(doc().params!.planeTol!.binds, [`${composed.nodeId}.distanceThreshold`]);
-          assert.equal(def.params.find((p) => p.name === 'distanceThreshold')!.default, 0.006);
+          assert.equal(def.params!.find((p) => p.name === 'distanceThreshold')!.default, 0.006);
           assert.deepEqual(
             doc().outputs![floor],
             { node: `${composed.nodeId}/n_plane`, port: 'inliers' },
             '收进去的节点上的输出：路径里多一层',
           );
           const whole = g().markGraphOutput(
-            { node: composed.nodeId, port: def.outputs[0]!.name },
+            { node: composed.nodeId, port: def.outputs![0]!.name },
             'whole',
           );
 
@@ -907,7 +907,7 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           assert.equal(plane.op, 'segment.plane');
           assert.equal(voxel.params!.leafSize, undefined, '解散时不往被绑定的内参上写显式值');
           assert.equal(plane.params!.distanceThreshold, undefined);
-          const from = def.outputs[0]!.from;
+          const from = def.outputs![0]!.from;
           assert.deepEqual(
             [
               doc().outputs![floor],
