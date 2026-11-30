@@ -113,7 +113,7 @@ pub fn reload_from(source: &Path) -> Result<u32, String> {
         .map_err(|e| format!("复制 {} → {} 失败: {e}", source.display(), staged.display()))?;
 
     let candidate = Core::load_from(&staged).map_err(|e| e.to_string())?;
-    candidate.self_check()?;
+    candidate.self_check().map_err(|e| e.to_string())?;
 
     let mut guard = slot().current.write().unwrap_or_else(|e| e.into_inner());
     // 旧的 Arc<Core> 在这一行被丢掉。调用方必须已经放掉所有 RunHandle，
@@ -124,6 +124,15 @@ pub fn reload_from(source: &Path) -> Result<u32, String> {
 }
 
 // 下面四个是给不需要拿 Arc 的调用点用的便捷包装。
+
+/// 解析 core 返回的 JSON 文本。core 的 JSON 是手写 writer 产出的，在边界上解析一次，
+/// 坏了就在这里报出是哪一份，而不是让调用方拿到半截 JSON 去猜。
+pub(crate) fn parse_core_json<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    what: &str,
+) -> Result<T, String> {
+    serde_json::from_str(raw).map_err(|e| format!("core 返回的{what}不是合法 JSON: {e}"))
+}
 
 pub fn version() -> String {
     core().map(|c| c.version()).unwrap_or_default()

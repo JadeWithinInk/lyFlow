@@ -423,10 +423,7 @@ impl Core {
         let raw = RawInputs::with_profiles(&[], &[], std::slice::from_ref(input))?;
         let mut handle = std::ptr::null_mut();
         // SAFETY: 输入缓冲与字符串都活到调用返回（core 拷一份留在句柄里）；handle 是出参，成功时下面立刻接手。
-        let message = unsafe { self.take_owned(create(ptr_or_null(&raw.profiles), &mut handle))? };
-        if !message.is_empty() {
-            return Err(CoreError::Operation(message));
-        }
+        unsafe { self.frame_status(create(ptr_or_null(&raw.profiles), &mut handle))? };
         let raw = std::ptr::NonNull::new(handle).ok_or(CoreError::NullReturn)?;
         Ok(ProfileInputHandle {
             inner: Arc::new(InputHandleInner {
@@ -449,11 +446,7 @@ impl Core {
         let p = CString::new(port)?;
         let mut handle = std::ptr::null_mut();
         // SAFETY: 字符串活到调用返回；handle 是出参，成功时下面立刻接手。
-        let message =
-            unsafe { self.take_owned(capture(r.as_ptr(), n.as_ptr(), p.as_ptr(), &mut handle))? };
-        if !message.is_empty() {
-            return Err(CoreError::Operation(message));
-        }
+        unsafe { self.frame_status(capture(r.as_ptr(), n.as_ptr(), p.as_ptr(), &mut handle))? };
         let raw = std::ptr::NonNull::new(handle).ok_or(CoreError::NullReturn)?;
         Ok(ProfileInputHandle {
             inner: Arc::new(InputHandleInner {

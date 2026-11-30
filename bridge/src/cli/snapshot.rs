@@ -231,7 +231,7 @@ impl Capture {
             let raw = core
                 .output_info(result.run_id(), node_id)
                 .map_err(|e| e.to_string())?;
-            let info: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let info: Vec<Value> = core_ffi::parse_core_json(&raw, "输出信息")?;
             for mut item in info {
                 let port = item["port"].as_str().unwrap_or_default().to_string();
                 let ty = item["type"].as_str().unwrap_or_default().to_string();
