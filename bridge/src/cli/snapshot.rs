@@ -221,10 +221,10 @@ impl Capture {
         let mut used = 0u64;
         let mut node_ids: Vec<String> = loaded.doc.nodes.iter().map(|n| n.id.clone()).collect();
         for event in &result.events {
-            if let Some(id) = event["nodeId"].as_str() {
-                if !node_ids.iter().any(|n| n == id) {
-                    node_ids.push(id.to_string());
-                }
+            if let Some(id) = event["nodeId"].as_str()
+                && !node_ids.iter().any(|n| n == id)
+            {
+                node_ids.push(id.to_string());
             }
         }
         for node_id in &node_ids {

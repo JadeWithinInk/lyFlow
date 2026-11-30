@@ -96,7 +96,7 @@ def signature(inputs, params, ctx):
     let actual: Value = String::from_utf8_lossy(&result.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .last()
+        .next_back()
         .unwrap();
     assert!(
         expected["signature"]["value"]["data"]["sha256"]

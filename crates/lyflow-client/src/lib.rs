@@ -204,8 +204,7 @@ struct RawInputs<'a> {
     clouds: Vec<RunInputRaw>,
     images: Vec<RunImageInputRaw>,
     profiles: Vec<RunProfileInputRaw>,
-    #[allow(dead_code)]
-    names: Vec<CString>,
+    _names: Vec<CString>,
     _borrow: std::marker::PhantomData<&'a [RunInput]>,
 }
 
@@ -297,7 +296,7 @@ impl<'a> RawInputs<'a> {
             clouds,
             images: raw_images,
             profiles: raw_profiles,
-            names,
+            _names: names,
             _borrow: std::marker::PhantomData,
         })
     }
@@ -591,8 +590,7 @@ pub struct Core {
     migrate: FnMigrate,
     frames: frames::Functions,
     profiles: profiles::Functions,
-    #[allow(dead_code)]
-    lib: Library,
+    _lib: Library,
 }
 
 // Core 里只有函数指针和 Library。core 侧的每个入口自己加锁（结果仓有 mutex，
@@ -708,7 +706,7 @@ impl Core {
                 migrate: symbol(&lib, "lyflow_migrate")?,
                 frames: frames::Functions::load(&lib)?,
                 profiles: profiles::Functions::load(&lib)?,
-                lib,
+                _lib: lib,
             }
         })
     }
@@ -929,7 +927,7 @@ impl Core {
 
     /// 同 [`Core::cache_evict`]，另带运行时注入，规则同 [`Core::plan_with_inputs`]：
     /// 「注入再跑」的结果只有给同一份注入才清得掉。两者都空时就是 `cache_evict`。
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "参数与 C ABI 导出逐一对应")]
     pub fn cache_evict_with_inputs(
         &self,
         graph_json: &str,
@@ -1355,7 +1353,10 @@ impl ImageView {
     /// 视图只记下 `pixels` 的裸指针，不带生命周期：视图（以及从它取出的切片）在用的期间，
     /// `pixels` 必须一直活着、不被改动。行数按 `pixels.len() / 每行字节数` 算，不满一行的尾巴不算。
     #[cfg(any(test, feature = "test-util"))]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "参数与 ImageViewRaw 的字段逐一对应"
+    )]
     pub unsafe fn borrowed(
         core: Arc<Core>,
         width: u32,

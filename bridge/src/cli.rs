@@ -534,15 +534,15 @@ mod console {
 
     unsafe extern "system" fn on_break(_kind: u32) -> i32 {
         let delivery_cancelled = super::delivery::cancel_active();
-        if let Ok(runs) = super::active_runs().lock() {
-            if !runs.is_empty() {
-                for run in runs.iter() {
-                    run.cancel();
-                }
-                // 返回 1 = 我们处理了，别让默认处理器直接杀进程；
-                // 取消是协作式的，主线程还要把 run_finished 发完。
-                return 1;
+        if let Ok(runs) = super::active_runs().lock()
+            && !runs.is_empty()
+        {
+            for run in runs.iter() {
+                run.cancel();
             }
+            // 返回 1 = 我们处理了，别让默认处理器直接杀进程；
+            // 取消是协作式的，主线程还要把 run_finished 发完。
+            return 1;
         }
         i32::from(delivery_cancelled)
     }
@@ -1207,14 +1207,14 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         return EXIT_USAGE;
     };
     let only = parsed.one("only").map(str::to_string);
-    if let Some(o) = &only {
-        if !PARAM_SOURCES.contains(&o.as_str()) {
-            return fail(
-                err,
-                &format!("--only 只认 {}，收到 {o}", PARAM_SOURCES.join(" / ")),
-                EXIT_USAGE,
-            );
-        }
+    if let Some(o) = &only
+        && !PARAM_SOURCES.contains(&o.as_str())
+    {
+        return fail(
+            err,
+            &format!("--only 只认 {}，收到 {o}", PARAM_SOURCES.join(" / ")),
+            EXIT_USAGE,
+        );
     }
     let core = match core() {
         Ok(c) => c,
@@ -1328,10 +1328,10 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         let op = node["op"].as_str().unwrap_or_default().to_string();
         for p in node["params"].as_array().cloned().unwrap_or_default() {
             let source = p["source"].as_str().unwrap_or_default();
-            if let Some(o) = &only {
-                if source != o {
-                    continue;
-                }
+            if let Some(o) = &only
+                && source != o
+            {
+                continue;
             }
             let mut row = serde_json::Map::new();
             row.insert("node".into(), json!(node_id));
@@ -1737,15 +1737,15 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let hook = (progress.is_some() || filtered.is_some()).then(|| {
         let progress = progress.clone();
         Arc::new(move |e: &Value| {
-            if let Some(p) = &progress {
-                if let Ok(mut p) = p.lock() {
-                    p.event(e);
-                }
+            if let Some(p) = &progress
+                && let Ok(mut p) = p.lock()
+            {
+                p.event(e);
             }
-            if let Some(out) = &filtered {
-                if is_error_event(e) {
-                    json_line(out, e);
-                }
+            if let Some(out) = &filtered
+                && is_error_event(e)
+            {
+                json_line(out, e);
             }
         }) as EventHook
     });
@@ -1768,10 +1768,10 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         },
         &inputs.profiles,
     );
-    if let Some(p) = &progress {
-        if let Ok(mut p) = p.lock() {
-            p.line.clear();
-        }
+    if let Some(p) = &progress
+        && let Ok(mut p) = p.lock()
+    {
+        p.line.clear();
     }
     let result = match result {
         Ok(r) => r,
@@ -1919,10 +1919,10 @@ fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     match parsed.one("output") {
         Some(target) => {
             let dest = PathBuf::from(target);
-            if let Some(dir) = dest.parent() {
-                if !dir.as_os_str().is_empty() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
+            if let Some(dir) = dest.parent()
+                && !dir.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(dir);
             }
             if let Err(e) = std::fs::write(&dest, pretty + "\n") {
                 return fail(err, &format!("写 {target} 失败: {e}"), EXIT_FAILED);
@@ -2015,19 +2015,19 @@ fn cmd_dump(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         .unwrap_or_default()
         .to_string();
     // 端口写错：说这个节点有哪些输出（以前只有 core 那句「结果仓里没有 g.nope」）
-    if let Some(ports) = result.output_ports(node_id) {
-        if !ports.iter().any(|p| p == port) {
-            let have = if ports.is_empty() {
-                "没有输出".to_string()
-            } else {
-                format!("它的输出：{}", ports.join("、"))
-            };
-            return fail(
-                err,
-                &format!("节点 {node_id} 没有输出端口 {port}（{have}）"),
-                EXIT_USAGE,
-            );
-        }
+    if let Some(ports) = result.output_ports(node_id)
+        && !ports.iter().any(|p| p == port)
+    {
+        let have = if ports.is_empty() {
+            "没有输出".to_string()
+        } else {
+            format!("它的输出：{}", ports.join("、"))
+        };
+        return fail(
+            err,
+            &format!("节点 {node_id} 没有输出端口 {port}（{have}）"),
+            EXIT_USAGE,
+        );
     }
     let saved = if format == "profile" {
         core.output_profile(&run_id, node_id, port, 0, 0)

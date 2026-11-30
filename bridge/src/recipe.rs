@@ -634,15 +634,15 @@ pub fn report_of(doc: &GraphDoc, recipe: &RecipeFile) -> Report {
 fn clamp_num(x: f64, min: Option<f64>, max: Option<f64>, integer: bool) -> f64 {
     let lo = if integer { min.map(f64::ceil) } else { min };
     let hi = if integer { max.map(f64::floor) } else { max };
-    if let Some(lo) = lo {
-        if x < lo {
-            return lo;
-        }
+    if let Some(lo) = lo
+        && x < lo
+    {
+        return lo;
     }
-    if let Some(hi) = hi {
-        if x > hi {
-            return hi;
-        }
+    if let Some(hi) = hi
+        && x > hi
+    {
+        return hi;
     }
     x
 }
@@ -655,15 +655,15 @@ fn range_problem(xs: &[f64], min: Option<f64>, max: Option<f64>) -> Option<Strin
         } else {
             String::new()
         };
-        if let Some(lo) = min {
-            if *x < lo {
-                return Some(format!("{at}不能小于 {}", lo));
-            }
+        if let Some(lo) = min
+            && *x < lo
+        {
+            return Some(format!("{at}不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if *x > hi {
-                return Some(format!("{at}不能大于 {}", hi));
-            }
+        if let Some(hi) = max
+            && *x > hi
+        {
+            return Some(format!("{at}不能大于 {}", hi));
         }
     }
     None
@@ -711,10 +711,11 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
             return Some(format!("不认识的字段 '{k}'（只有 points 与 interp）"));
         }
     }
-    if let Some(interp) = o.get("interp") {
-        if interp != "linear" && interp != "smooth" {
-            return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
-        }
+    if let Some(interp) = o.get("interp")
+        && interp != "linear"
+        && interp != "smooth"
+    {
+        return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
     }
     let Some(points) = o
         .get("points")
@@ -740,15 +741,15 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
         if i > 0 && x <= prev {
             return Some(format!("{at}的 x 必须大于前一个点（{}）", prev));
         }
-        if let Some(lo) = min {
-            if y < lo {
-                return Some(format!("{at}的 y 不能小于 {}", lo));
-            }
+        if let Some(lo) = min
+            && y < lo
+        {
+            return Some(format!("{at}的 y 不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if y > hi {
-                return Some(format!("{at}的 y 不能大于 {}", hi));
-            }
+        if let Some(hi) = max
+            && y > hi
+        {
+            return Some(format!("{at}的 y 不能大于 {}", hi));
         }
         prev = x;
     }
@@ -847,11 +848,10 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                         .collect(),
                 )
             };
-            if let Some(a) = v.as_array() {
-                if let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len())) {
-                    return range_problem(&xs, min, max)
-                        .and_then(|p| range_check(p, clamp_all(&xs)));
-                }
+            if let Some(a) = v.as_array()
+                && let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len()))
+            {
+                return range_problem(&xs, min, max).and_then(|p| range_check(p, clamp_all(&xs)));
             }
             let keep = if color { 4 } else { n };
             let conv: Option<Vec<f64>> = if v.is_number() && ty != "transform" {

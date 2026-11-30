@@ -449,7 +449,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
     cases.push(invalid_utf8);
     let mut zero_padding = replace_metadata(&(text.clone() + " "));
     let metadata_end = 32 + text.len() + 1;
-    if metadata_end % 4 != 0 {
+    if !metadata_end.is_multiple_of(4) {
         zero_padding[metadata_end] = 1;
         cases.push(zero_padding);
     }

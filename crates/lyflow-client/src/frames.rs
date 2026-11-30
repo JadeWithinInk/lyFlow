@@ -43,7 +43,7 @@ type CancelCheck<'a> = &'a (dyn Fn() -> bool + Sync);
 unsafe extern "C" fn cancelled(user: *mut c_void) -> i32 {
     // SAFETY: user 是调用方栈上 `CancelCheck` 的地址，core 只在那次调用返回前回调。
     let check = unsafe { &*(user as *const CancelCheck<'_>) };
-    i32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check())).unwrap_or(true))
+    i32::from(std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or(true))
 }
 type Metadata = unsafe extern "C" fn(*mut FrameOpaque) -> *mut c_char;
 type RunId = unsafe extern "C" fn(*mut FrameOpaque) -> *const c_char;

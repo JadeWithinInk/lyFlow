@@ -209,31 +209,30 @@ fn quantile(values: &[f64], p: f64) -> Option<f64> {
 }
 
 fn numeric_at(v: &Value, rest: &[String]) -> Option<f64> {
-    if let Some((last, path)) = rest.split_last() {
-        if let Some(array) = descend(v, path).and_then(Value::as_array) {
-            let values: Vec<f64> = array
-                .iter()
-                .filter_map(scalar_of)
-                .filter(|v| v.is_finite())
-                .collect();
-            let n = values.len();
-            let mean = || values.iter().sum::<f64>() / n as f64;
-            return match last.as_str() {
-                "count" => Some(array.len() as f64),
-                "valid" => Some(n as f64),
-                "missing" => Some((array.len() - n) as f64),
-                "mean" if n > 0 => Some(mean()),
-                "min" => values.iter().copied().reduce(f64::min),
-                "max" => values.iter().copied().reduce(f64::max),
-                "p50" => quantile(&values, 0.5),
-                "p95" => quantile(&values, 0.95),
-                "std" if n > 1 => Some(
-                    (values.iter().map(|v| (v - mean()).powi(2)).sum::<f64>() / (n - 1) as f64)
-                        .sqrt(),
-                ),
-                _ => scalar_of(descend(v, rest)?),
-            };
-        }
+    if let Some((last, path)) = rest.split_last()
+        && let Some(array) = descend(v, path).and_then(Value::as_array)
+    {
+        let values: Vec<f64> = array
+            .iter()
+            .filter_map(scalar_of)
+            .filter(|v| v.is_finite())
+            .collect();
+        let n = values.len();
+        let mean = || values.iter().sum::<f64>() / n as f64;
+        return match last.as_str() {
+            "count" => Some(array.len() as f64),
+            "valid" => Some(n as f64),
+            "missing" => Some((array.len() - n) as f64),
+            "mean" if n > 0 => Some(mean()),
+            "min" => values.iter().copied().reduce(f64::min),
+            "max" => values.iter().copied().reduce(f64::max),
+            "p50" => quantile(&values, 0.5),
+            "p95" => quantile(&values, 0.95),
+            "std" if n > 1 => Some(
+                (values.iter().map(|v| (v - mean()).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt(),
+            ),
+            _ => scalar_of(descend(v, rest)?),
+        };
     }
     scalar_of(descend(v, rest)?)
 }
@@ -307,10 +306,11 @@ impl<'a> RunView<'a> {
                     .as_array()?
                     .iter()
                     .find(|o| o["port"] == port.as_str())?;
-                if rest.len() == 1 && (rest[0] == "elementCount" || rest[0] == "byteSize") {
-                    if let Some(v) = entry[rest[0].as_str()].as_f64() {
-                        return Some(v);
-                    }
+                if rest.len() == 1
+                    && (rest[0] == "elementCount" || rest[0] == "byteSize")
+                    && let Some(v) = entry[rest[0].as_str()].as_f64()
+                {
+                    return Some(v);
                 }
                 numeric_at(entry.get("value")?, rest)
             }),
@@ -1617,8 +1617,8 @@ impl<'a> Engine<'a> {
             self.run_jobs(&indices[start..], &mut emit)?
         } else {
             let mut stopped = None;
-            for k in start..total {
-                let (pi, si) = self.split(indices[k]);
+            for &index in &indices[start..] {
+                let (pi, si) = self.split(index);
                 let a = self
                     .attempt(pi, si, false, None)
                     .map_err(EngineError::Failed)?;
@@ -2037,11 +2037,11 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             return EXIT_USAGE;
         }
         for (key, _) in &sample.set {
-            if let Ok((node, param)) = split_target(key, "sample") {
-                if let Some(e) = crate::cli::set_conflict(&loaded.doc, &node, &param, key) {
-                    line(err, &e);
-                    return EXIT_USAGE;
-                }
+            if let Ok((node, param)) = split_target(key, "sample")
+                && let Some(e) = crate::cli::set_conflict(&loaded.doc, &node, &param, key)
+            {
+                line(err, &e);
+                return EXIT_USAGE;
             }
         }
     }

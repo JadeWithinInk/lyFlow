@@ -458,8 +458,7 @@ impl RunManager {
     }
 
     /// 当前是否还有活跃的运行。
-    // 这个类型唯一的只读窗口。目前没有调用方，但删掉再加回来只会让人重新想一遍锁的边界。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn active_run_id(&self) -> Option<String> {
         lock(&self.inner)
             .active
