@@ -94,8 +94,11 @@ if (Want "schema") {
 
 if (Want "bridge") {
   Step "Rust bridge"
+  # clippy 的结果随 toolchain 变，升级 rust-toolchain.toml 时这里先报出来；各 feature 组合在 CI 里逐一检查。
   Push-Location $root
   try {
+    cargo clippy --quiet --locked --workspace --all-targets -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
     cargo test --quiet --locked --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
   } finally { Pop-Location }
