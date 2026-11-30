@@ -3,6 +3,7 @@
 // 行的全集、搜索、过滤与折叠的判据都在 lib/paramPanel.ts；这里只管画、事件与定位。
 // 控件与 Inspector 是同一份（ParamControls 的映射表），行右键菜单也是同一个。
 
+import { asText } from '@lyflow/visualization';
 import { useReactFlow } from '@xyflow/react';
 import {
   memo,
@@ -39,8 +40,7 @@ import { useManifestStore } from '../store/manifest';
 import { useGraphParamOverrides, useRecipeStore } from '../store/recipe';
 import { useUiStore, type ParamPanelTab } from '../store/ui';
 import { useValidationStore } from '../store/validation';
-import type { ParamSpec } from '../types/graph';
-import type { Param, ParamType } from '../types/manifest';
+import type { Param, ParamSpec, ParamType } from '../types/manifest';
 
 import { ParamControl } from './ParamControls';
 import { RecipeManager } from './RecipeManager';
@@ -162,7 +162,7 @@ function usePanelDiagnostics(): PanelDiagnostics {
     const nodes = new Map<string, Map<string, RowDiag[]>>();
     const add = (node: string, param: string, d: RowDiag) => {
       let m = nodes.get(node);
-      if (!m) nodes.set(node, (m = new Map()));
+      if (!m) nodes.set(node, (m = new Map<string, RowDiag[]>()));
       const list = m.get(param);
       // 同一参数两边都有同一句话时只留一条（校验的那条在前：它是对着当前的值说的）
       if (list) {
@@ -866,7 +866,11 @@ function enterRoiEdit(row: NodeParamRow, frame: string | null, imagePixels = fal
 
 // ------------------------------------------------------------ 一行图参数
 
-const SPEC_FIELDS: { key: keyof ParamSpec; label: string; numeric: boolean }[] = [
+const SPEC_FIELDS: {
+  key: keyof Omit<ParamSpec, 'type' | 'default'>;
+  label: string;
+  numeric: boolean;
+}[] = [
   { key: 'label', label: 'Label', numeric: false },
   { key: 'min', label: 'Min', numeric: true },
   { key: 'max', label: 'Max', numeric: true },
@@ -994,7 +998,7 @@ function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
           <span>{f.label}</span>
           <SpecText
             testId={`pp-spec-${name}-${f.key}`}
-            value={spec[f.key] === undefined ? '' : String(spec[f.key])}
+            value={spec[f.key] === undefined ? '' : asText(spec[f.key])}
             onCommit={(text) => {
               let v: unknown = text.trim() === '' ? undefined : text;
               if (f.numeric && v !== undefined) {
@@ -1005,9 +1009,7 @@ function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
                 }
                 v = n;
               }
-              useGraphStore
-                .getState()
-                .setGraphParamSpec(name, { [f.key]: v } as Partial<ParamSpec>);
+              useGraphStore.getState().setGraphParamSpec(name, { [f.key]: v });
               return true;
             }}
           />

@@ -61,9 +61,7 @@ fn manifest_value() -> Result<Arc<serde_json::Value>, String> {
         let raw = core_ffi::manifest_json()?;
         // 在边界上解析一次，等于顺手验证了 C++ 那个手写 JSON writer 的输出。
         // 它坏掉的话应该在这里炸，而不是让前端拿到半截 JSON 去猜。
-        let value: Arc<serde_json::Value> = serde_json::from_str(&raw)
-            .map(Arc::new)
-            .map_err(|e| format!("core 返回的 manifest 不是合法 JSON: {e}"))?;
+        let value = Arc::new(core_ffi::parse_core_json(&raw, " manifest ")?);
         let mut cache = MANIFEST.write().unwrap_or_else(|e| e.into_inner());
         if MANIFEST_REVISION.load(Ordering::Acquire) != revision {
             continue;
@@ -180,16 +178,15 @@ pub fn initialize_python<R: Runtime>(app: &tauri::AppHandle<R>) {
     let runs = runs.inner().clone();
     let app = app.clone();
     std::thread::spawn(move || {
-        use tauri::Emitter;
         let mut paused = runs.pause(PauseMode::KeepResults);
         paused.drain();
         match configure_python_catalog(&app) {
             Ok(refresh) => {
-                let _ = app.emit(crate::watcher::EVENT_UPDATED, serde_json::json!({
-                    "generation": core_ffi::generation(),
-                    "operatorCount": refresh.manifest["operators"].as_array().map_or(0, Vec::len),
-                    "manifest": refresh.manifest,
-                }));
+                crate::watcher::emit_manifest_updated(
+                    &app,
+                    core_ffi::generation(),
+                    refresh.manifest,
+                );
             }
             Err(error) => eprintln!("Python 节点: {error}"),
         }
@@ -206,7 +203,7 @@ pub fn get_core_info() -> Result<CoreInfo, String> {
     let m = manifest_value()?;
     Ok(CoreInfo {
         version: core_ffi::version(),
-        operator_count: m["operators"].as_array().map_or(0, Vec::len),
+        operator_count: core_ffi::operator_count(&m),
         type_count: m["types"].as_array().map_or(0, Vec::len),
         generation: core_ffi::generation(),
         hot_reload: core_ffi::watch_source().is_some(),
@@ -219,7 +216,7 @@ pub async fn get_runtime_capabilities() -> Result<serde_json::Value, String> {
         let raw = core_ffi::core()?
             .runtime_capabilities()
             .map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行时能力不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "运行时能力")
     })
     .await
 }
@@ -229,7 +226,7 @@ pub async fn get_run_bindings(run_id: String) -> Result<serde_json::Value, Strin
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.run_bindings(&run_id).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行结果绑定不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "运行结果绑定")
     })
     .await
 }
@@ -283,8 +280,7 @@ fn migrations_of(doc: &GraphDoc, path: Option<&Path>) -> Result<Vec<serde_json::
     let raw = core
         .validate(&json, &base_dir_of(path))
         .map_err(|e| e.to_string())?;
-    let diags: Vec<serde_json::Value> =
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))?;
+    let diags: Vec<serde_json::Value> = core_ffi::parse_core_json(&raw, "诊断")?;
     Ok(diags
         .into_iter()
         .filter(|d| d["kind"] == "migration")
@@ -305,7 +301,7 @@ fn base_dir_of(graph_path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
-/// 顶层图参数的取值（编辑器合成的「default + 当前配方覆盖」，param-recipe K3）→ C ABI 的
+/// 顶层图参数的取值（编辑器合成的「default + 当前配方覆盖」）→ C ABI 的
 /// `params_json`。没给或是空对象都当作「全用 default」，与老调用方逐字节同一条路。
 pub(crate) fn params_json_of(
     params: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -323,8 +319,8 @@ fn resolve_opt(cfg: &HostConfig, path: Option<String>) -> Result<Option<PathBuf>
     path.map(|p| host::resolve_path(cfg, &p)).transpose()
 }
 
-/// 权威校验（C++ 侧）。返回全部诊断，不是第一条（D5）。
-/// `params` 是这次要校验的图参数取值（K5：诊断反映的是当前配方的值）。
+/// 权威校验（C++ 侧）。返回全部诊断，不是第一条。
+/// `params` 是这次要校验的图参数取值：诊断反映的是当前配方的值。
 #[tauri::command]
 pub async fn validate_graph<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -351,13 +347,13 @@ fn validate_graph_at(
     let raw = core
         .validate_with_params(&json, &base_dir_of(graph_path), params_json.as_deref())
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))
+    core_ffi::parse_core_json(&raw, "诊断")
 }
 
 /// 启动一次运行。立刻返回 run id，状态通过 `execution-event` 事件流推。
 /// `mode = "preview"` 时源算子的输出先抽稀，结果进独立的缓存命名空间（ADR-0011）。
-/// `isolate` 非空是单节点运行（docs/node-run-plan.md R1–R2）：上游只取缓存。
-/// `force` 里的节点跳过缓存强制重算（修订一 V1），可与 targets / isolate / preview 组合。
+/// `isolate` 非空是单节点运行（docs/node-run-plan.md）：上游只取缓存。
+/// `force` 里的节点跳过缓存强制重算，可与 targets / isolate / preview 组合。
 #[tauri::command]
 #[expect(
     clippy::too_many_arguments,
@@ -470,7 +466,7 @@ fn plan_graph_at(
             params_json.as_deref(),
         )
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("core 返回的计划不是合法 JSON: {e}"))
+    core_ffi::parse_core_json(&raw, "计划")
 }
 
 #[tauri::command]
@@ -482,7 +478,7 @@ pub async fn clear_cache() -> Result<(), String> {
     .await
 }
 
-/// 按「图 + 节点」清缓存（C ABI v12 `lyflow_cache_evict`）。给 core 的是节点，cacheKey 仍由它算
+/// 按「图 + 节点」清缓存（C ABI `lyflow_cache_evict`）。给 core 的是节点，cacheKey 仍由它算
 /// （ADR-0007 E1）；`downstream` 连同全部下游。回 `{ removed, skippedPinned, nodes }`。
 #[tauri::command]
 pub async fn evict_cache<R: Runtime>(
@@ -526,8 +522,7 @@ fn evict_cache_at(
             params_json.as_deref(),
         )
         .map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("core 返回的清缓存结果不是合法 JSON: {e}"))?;
+    let value: serde_json::Value = core_ffi::parse_core_json(&raw, "清缓存结果")?;
     // 图编不过时 core 回的是诊断数组：清不了，把第一条说出来
     if let Some(diags) = value.as_array() {
         let first = diags
@@ -543,7 +538,7 @@ fn evict_cache_at(
 pub async fn cache_stats() -> Result<serde_json::Value, String> {
     off_main(|| {
         let raw = core_ffi::core()?.cache_stats().map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的缓存统计不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "缓存统计")
     })
     .await
 }
@@ -556,7 +551,7 @@ pub async fn get_output_info(run_id: String, node_id: String) -> Result<serde_js
         let raw = core
             .output_info(&run_id, &node_id)
             .map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的输出信息不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "输出信息")
     })
     .await
 }
@@ -567,7 +562,7 @@ pub async fn get_run_outputs(run_id: String) -> Result<serde_json::Value, String
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.run_outputs(&run_id).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的图输出不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "图输出")
     })
     .await
 }
@@ -625,8 +620,8 @@ pub async fn get_output_profile(
     .await
 }
 
-/// 读一个磁盘上的点云文件（不属于任何一次运行）。编辑器的 2D 拖框要把模板云画在框底下
-/// （m8-plan L15），而那时 locate_template 多半还没跑过 —— 框没填好它根本过不了校验。
+/// 读一个磁盘上的点云文件（不属于任何一次运行）。编辑器的 2D 拖框要把模板云画在框底下，
+/// 而那时 locate_template 多半还没跑过 —— 框没填好它根本过不了校验。
 /// 相对路径按图文件所在目录解析，与图里的 path 参数同一口径。布局同 `get_output_cloud`。
 #[tauri::command]
 pub async fn load_cloud_file<R: Runtime>(
@@ -654,7 +649,7 @@ pub async fn load_cloud_file<R: Runtime>(
     .await
 }
 
-/// 片段库里用户自己的那一部分（m8-plan L14）：app data 下的 `snippets/` 与 `LYFLOW_SNIPPET_DIRS`
+/// 片段库里用户自己的那一部分：app data 下的 `snippets/` 与 `LYFLOW_SNIPPET_DIRS`
 /// （分号分隔）里的每个 `*.lyflow-snippet.json`。算子包随附的片段在 manifest 的 snippets 段，不在这里。
 #[derive(Serialize)]
 pub struct SnippetScan {
@@ -783,7 +778,7 @@ pub async fn get_output_indices(
 /// 一次图像请求最多带多少字节的像素（与张量切片的 4M 个 f32 同一个量级）。
 const IMAGE_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 
-/// 图像（ABI v15）：`level` 级、从 `row` 起 `rows` 行（缺省 / 0 = 到底）。超过 16 MB 就少给几行 ——
+/// 图像：`level` 级、从 `row` 起 `rows` 行（缺省 / 0 = 到底）。超过 16 MB 就少给几行 ——
 /// 帧头里的 row_count 是实际给的，前端据此接着要下一段（docs/http-transport.md「图像」）。
 #[tauri::command]
 pub async fn get_output_image(
@@ -1057,14 +1052,14 @@ pub async fn get_library_status<R: Runtime>(
     .await
 }
 
-/// 库算子 `lib.<id>` 的定义（C ABI v13）：库文件原样去掉 `id`，形状同图文档里的 `subgraphs.<id>`。
+/// 库算子 `lib.<id>` 的定义：库文件原样去掉 `id`，形状同图文档里的 `subgraphs.<id>`。
 /// 编辑器「展开为内联子图」直接写进 doc（docs/library-inline-plan.md）。找不到返回 null。
 #[tauri::command]
 pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::Value>, String> {
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.library_definition(&op_id).map_err(|e| e.to_string())?;
-        raw.map(|text| serde_json::from_str(&text).map_err(|e| format!("库定义不是合法 JSON: {e}")))
+        raw.map(|text| core_ffi::parse_core_json(&text, "库定义"))
             .transpose()
     })
     .await
@@ -1512,9 +1507,11 @@ mod tests {
     /// watcher 跳过「已经扫过的那次写盘」全靠它：只认库文件，增、删、改都看得出来。
     #[test]
     fn library_fingerprint_sees_add_change_and_delete() {
-        let dir = std::env::temp_dir().join(format!("lyflow-lib-fp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("lyflow-lib-fp-")
+            .tempdir()
+            .unwrap();
+        let dir = tmp.path();
         let dirs = vec![dir.to_string_lossy().into_owned()];
         let empty = library_fingerprint(&dirs);
         assert!(empty.is_empty());
@@ -1533,7 +1530,6 @@ mod tests {
 
         std::fs::remove_file(&file).unwrap();
         assert_eq!(library_fingerprint(&dirs), empty, "删掉了");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1552,9 +1548,11 @@ mod tests {
 
     #[test]
     fn graph_survives_a_save_load_roundtrip() {
-        let dir = std::env::temp_dir().join("lyflow-test-roundtrip");
-        let path = dir.join("g.lyflow.json");
-        let _ = std::fs::remove_file(&path);
+        let tmp = tempfile::Builder::new()
+            .prefix("lyflow-test-roundtrip-")
+            .tempdir()
+            .unwrap();
+        let path = tmp.path().join("roundtrip").join("g.lyflow.json");
 
         let raw = r#"{
             "schemaVersion": 1,
@@ -1591,8 +1589,6 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\n  \"id\""), "存盘不是 pretty JSON");
         assert!(text.ends_with('\n'), "存盘缺结尾换行");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn graph_with(nodes: serde_json::Value, edges: serde_json::Value) -> GraphDoc {
@@ -1644,7 +1640,7 @@ mod tests {
         assert_eq!(items[0]["code"], "unknown_op");
     }
 
-    /// param-recipe P1 验收 1：带完整规格的图参数、老格式的图参数，存盘再读回一个字段都不丢，
+    /// 带完整规格的图参数、老格式的图参数，存盘再读回一个字段都不丢，
     /// 键顺序也不变（存盘是给人 diff 的）。夹具就是 pnpm check 对着 schema 校验的那一份。
     #[test]
     fn graph_params_full_spec_survives_a_save_load_roundtrip() {
@@ -1654,10 +1650,11 @@ mod tests {
         let original: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let doc: GraphDoc = serde_json::from_str(&raw).unwrap();
 
-        let dir =
-            std::env::temp_dir().join(format!("lyflow-test-graph-params-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("g.lyflow.json");
+        let dir = tempfile::Builder::new()
+            .prefix("lyflow-test-graph-params-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("g.lyflow.json");
         save_graph_at(&path, &doc).expect("save_graph 失败");
         let loaded = load_graph_at(&path).expect("load_graph 失败");
         let back = serde_json::to_value(&loaded.doc).unwrap();
@@ -1674,10 +1671,9 @@ mod tests {
         // core 认这份图：完整规格与老格式都能过校验
         let diags = validate_graph_at(&loaded.doc, None, None).unwrap();
         assert_eq!(diags, serde_json::json!([]), "{diags}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// param-recipe P1.5 / K5：validate 与 plan 带上编辑器合成的图参数取值，经 C ABI 的
+    /// validate 与 plan 带上编辑器合成的图参数取值，经 C ABI 的
     /// params_json 交给 core —— 诊断与 cacheKey 反映的是这组值，不是 doc 里的 default。
     #[test]
     fn validate_and_plan_carry_graph_param_values() {
@@ -1789,9 +1785,11 @@ mod tests {
     /// ADR-0008：C++ 出诊断，前端写回。桥接层只负责把迁移动作从诊断里挑出来。
     #[test]
     fn load_graph_returns_migrations_for_an_old_document() {
-        let dir = std::env::temp_dir().join("lyflow-test-migration");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("old.lyflow.json");
+        let dir = tempfile::Builder::new()
+            .prefix("lyflow-test-migration-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("old.lyflow.json");
         std::fs::write(
             &path,
             r#"{
@@ -1823,8 +1821,6 @@ mod tests {
         assert!(m["params"].get("count").is_none());
         // 文档本身没被改写：写回 doc 是前端的事，桥接层不改图
         assert_eq!(loaded.doc.nodes[1].params["count"], 250);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1844,12 +1840,14 @@ mod tests {
         assert!(!path.exists(), "校验失败却还是写盘了");
     }
 
-    /// 配方文件的五个命令（param-recipe P3.2）：在中文路径的配方目录里走一遍列、写、读、改名、删。
+    /// 配方文件的五个命令：在中文路径的配方目录里走一遍列、写、读、改名、删。
     #[test]
     fn recipe_files_list_write_read_rename_delete() {
-        let root = std::env::temp_dir().join(format!("lyflow 配方 {}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("车门.recipes");
+        let root = tempfile::Builder::new()
+            .prefix("lyflow 配方 ")
+            .tempdir()
+            .unwrap();
+        let dir = root.path().join("车门.recipes");
         let s = |p: &Path| p.to_string_lossy().into_owned();
 
         // 目录还不存在：不是错误
@@ -1902,12 +1900,15 @@ mod tests {
         delete_recipe_file(s(&a)).unwrap();
         delete_recipe_file(s(&a)).expect("删一个不存在的文件不算错");
         assert!(!a.exists());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn recipe_paths_outside_the_rules_are_refused() {
-        let root = std::env::temp_dir().join(format!("lyflow-recipe-guard-{}", std::process::id()));
+        let tmp = tempfile::Builder::new()
+            .prefix("lyflow-recipe-guard-")
+            .tempdir()
+            .unwrap();
+        let root = tmp.path();
         let dir = root.join("g.recipes");
         let s = |p: &Path| p.to_string_lossy().into_owned();
         // 不是配方文件
@@ -1930,7 +1931,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(list_recipe_dir(s(&root)).is_err());
+        assert!(list_recipe_dir(s(root)).is_err());
         // 内容不是 JSON 对象
         assert!(write_recipe_file(s(&dir.join("a.lyflow-recipe.json")), "[1,2]".into()).is_err());
         assert!(
@@ -1940,6 +1941,5 @@ mod tests {
         let out = root.join("导出").join("x.lyflow-recipe.json");
         write_recipe_file(s(&out), "{}".into()).expect("导出失败");
         assert!(out.exists());
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

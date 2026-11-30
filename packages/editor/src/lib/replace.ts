@@ -13,7 +13,7 @@
 import { locateEventNode, levelOf, type SubPath } from './subgraph';
 import { canConnect, type GraphContext } from './typecheck';
 import { valueEquals } from './params';
-import type { GraphDoc, GraphEdge, SubgraphDef } from '../types/graph';
+import type { GraphDoc, SubgraphDef } from '../types/graph';
 import type { OperatorDesc, Param } from '../types/manifest';
 
 export interface ReplacePlan {
@@ -143,7 +143,7 @@ export function planReplace(
     const ok = judgeable ? canConnect(probeCtx, probe, e.from, e.to).ok : ownPortOk;
     if (ok) {
       keptEdges.push(e.id);
-      (probe.edges as GraphEdge[]).push(e);
+      probe.edges.push(e);
     } else {
       droppedEdges.push(e.id);
     }
@@ -177,7 +177,7 @@ export function planReplace(
   const droppedInputs: { input: string; port: string }[] = [];
   let blocked: string | null = null;
   for (const input of def?.inputs ?? []) {
-    for (const t of input.to) {
+    for (const t of input.to ?? []) {
       if (t.node === nodeId && !portFits(newOp, 'inputs', t.port, input.type))
         droppedInputs.push({ input: input.name, port: t.port });
     }

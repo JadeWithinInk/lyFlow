@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { GraphDoc } from './types.ts';
 
 /** core 校验会把缺失的 schemaVersion / id / nodes / edges 当成默认值放过，必填字段在送出前查。 */
-export function checkStructure(doc: GraphDoc, where: string): void {
+export function checkStructure(doc: Partial<GraphDoc>, where: string): void {
   const missing: string[] = [];
   if (typeof doc['schemaVersion'] !== 'number') missing.push('schemaVersion');
   if (typeof doc['id'] !== 'string') missing.push('id');

@@ -21,6 +21,9 @@ struct WireDescriptor {
     source_count: serde_json::Value,
 }
 
+/// LYPR 帧头里 metadataBytes 的上限：JSON envelope 最多 16384 字节（docs/profile-host-protocol.md）。
+pub const LYPR_METADATA_MAX_BYTES: usize = 16384;
+
 #[repr(C)]
 pub struct ProfileInputOpaque {
     _private: [u8; 0],
@@ -82,10 +85,13 @@ struct InputHandleInner {
     _core: Arc<Core>,
     free: FreeInput,
 }
+// SAFETY: 句柄指向 core 里不可变的 Profile 副本，引用计数在 core 侧有同步，可以在任意线程释放。
 unsafe impl Send for InputHandleInner {}
+// SAFETY: 共享 &InputHandleInner 只会把句柄交给 core 读取，不会改它。
 unsafe impl Sync for InputHandleInner {}
 impl Drop for InputHandleInner {
     fn drop(&mut self) {
+        // SAFETY: raw 是 core 交出的句柄，InputHandleInner 是它唯一的所有者，这里只释放一次。
         unsafe { (self.free)(self.raw.as_ptr()) }
     }
 }
@@ -231,45 +237,46 @@ impl ProfileView {
         self.raw.cloud_id
     }
     pub fn descriptor_json(&self) -> &str {
-        if self.raw.descriptor_json.is_null() {
-            return "";
-        }
-        unsafe {
-            CStr::from_ptr(self.raw.descriptor_json)
-                .to_str()
-                .unwrap_or("")
-        }
+        // SAFETY: descriptor_json 是视图持有的 NUL 结尾字符串或 null，视图存活期间不会被释放。
+        unsafe { static_cstr(self.raw.descriptor_json) }
+            .and_then(|c| c.to_str().ok())
+            .unwrap_or("")
     }
     pub fn xyz(&self) -> &[f32] {
-        unsafe { self.slice(self.raw.xyz, 3) }
+        // SAFETY: xyz 是每点 3 个 f32 的列。
+        unsafe { self.column(self.raw.xyz, 3) }
     }
     pub fn intensity(&self) -> &[f32] {
-        unsafe { self.slice(self.raw.intensity, 1) }
+        // SAFETY: intensity 是每点 1 个 f32 的列或 null。
+        unsafe { self.column(self.raw.intensity, 1) }
     }
     pub fn normals(&self) -> &[f32] {
-        unsafe { self.slice(self.raw.normals, 3) }
+        // SAFETY: normals 是每点 3 个 f32 的列或 null。
+        unsafe { self.column(self.raw.normals, 3) }
     }
     pub fn rgb(&self) -> &[u8] {
-        unsafe { self.slice(self.raw.rgb, 3) }
+        // SAFETY: rgb 是每点 3 个 u8 的列或 null。
+        unsafe { self.column(self.raw.rgb, 3) }
     }
     pub fn validity(&self) -> &[u8] {
-        unsafe { self.slice(self.raw.validity, 1) }
+        // SAFETY: validity 是每点 1 个 u8 的列。
+        unsafe { self.column(self.raw.validity, 1) }
     }
     pub fn source_indices(&self) -> &[u32] {
-        unsafe { self.slice(self.raw.source_indices, 1) }
+        // SAFETY: source_indices 是每点 1 个 u32 的列。
+        unsafe { self.column(self.raw.source_indices, 1) }
     }
-    unsafe fn slice<T>(&self, data: *const T, width: usize) -> &[T] {
-        if data.is_null() || self.raw.point_count == 0 {
-            &[]
-        } else {
-            // SAFETY: data 是本视图持有的 core 缓冲区中的一列，长度为 point_count × width，视图存活期间不会被释放。
-            unsafe { std::slice::from_raw_parts(data, self.raw.point_count as usize * width) }
-        }
+    /// # Safety
+    /// `data` 是本视图 raw 里的一列（或 null），core 交出的长度为 point_count × width。
+    unsafe fn column<T>(&self, data: *const T, width: usize) -> &[T] {
+        // SAFETY: 按本函数的约定；视图持有缓冲直到 Drop 还给 core。
+        unsafe { borrowed_slice(data, self.raw.point_count as usize * width) }
     }
 }
 
 impl Drop for ProfileView {
     fn drop(&mut self) {
+        // SAFETY: raw 是 lyflow_output_profile 填好的视图，只还一次。
         unsafe { (self.core.profiles.free)(&mut self.raw) }
     }
 }
@@ -321,8 +328,13 @@ impl Core {
             ));
         }
         let metadata_size = word(6) as usize;
-        if metadata_size == 0 || metadata_size > 16384 || metadata_size > bytes.len() - 32 {
-            return Err(invalid("invalid metadata length (maximum 16384 bytes)"));
+        if metadata_size == 0
+            || metadata_size > LYPR_METADATA_MAX_BYTES
+            || metadata_size > bytes.len() - 32
+        {
+            return Err(invalid(&format!(
+                "invalid metadata length (maximum {LYPR_METADATA_MAX_BYTES} bytes)"
+            )));
         }
         let metadata_end = 32 + metadata_size;
         let aligned = |value: usize| value.checked_add(3).map(|v| v & !3);
@@ -418,10 +430,8 @@ impl Core {
         let free = self.profiles.free_input;
         let raw = RawInputs::with_profiles(&[], &[], std::slice::from_ref(input))?;
         let mut handle = std::ptr::null_mut();
-        let message = unsafe { self.take_owned(create(raw.profiles_ptr(), &mut handle))? };
-        if !message.is_empty() {
-            return Err(CoreError::Operation(message));
-        }
+        // SAFETY: 输入缓冲与字符串都活到调用返回（core 拷一份留在句柄里）；handle 是出参，成功时下面立刻接手。
+        unsafe { self.frame_status(create(ptr_or_null(&raw.profiles), &mut handle))? };
         let raw = std::ptr::NonNull::new(handle).ok_or(CoreError::NullReturn)?;
         Ok(ProfileInputHandle {
             inner: Arc::new(InputHandleInner {
@@ -443,11 +453,8 @@ impl Core {
         let n = CString::new(node)?;
         let p = CString::new(port)?;
         let mut handle = std::ptr::null_mut();
-        let message =
-            unsafe { self.take_owned(capture(r.as_ptr(), n.as_ptr(), p.as_ptr(), &mut handle))? };
-        if !message.is_empty() {
-            return Err(CoreError::Operation(message));
-        }
+        // SAFETY: 字符串活到调用返回；handle 是出参，成功时下面立刻接手。
+        unsafe { self.frame_status(capture(r.as_ptr(), n.as_ptr(), p.as_ptr(), &mut handle))? };
         let raw = std::ptr::NonNull::new(handle).ok_or(CoreError::NullReturn)?;
         Ok(ProfileInputHandle {
             inner: Arc::new(InputHandleInner {
@@ -469,7 +476,9 @@ impl Core {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
+        // SAFETY: ProfileViewRaw 是 #[repr(C)] 的整数与裸指针，全零就是空视图。
         let mut raw: ProfileViewRaw = unsafe { std::mem::zeroed() };
+        // SAFETY: 字符串活到调用返回；raw 是本函数里的出参，core 只在返回 0 时填好它。
         if unsafe { call(r.as_ptr(), n.as_ptr(), p.as_ptr(), offset, count, &mut raw) } != 0 {
             return Err(CoreError::NoSuchOutput);
         }
@@ -494,25 +503,22 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let names = targets
-            .iter()
-            .map(|s| CString::new(s.as_str()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ids = names.iter().map(|s| s.as_ptr()).collect::<Vec<_>>();
+        let ids = CStringArray::new(targets)?;
         let raw = RawInputs::with_profiles(clouds, images, profiles)?;
+        // SAFETY: 字符串、指针数组与注入缓冲都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned(call(
                 g.as_ptr(),
                 b.as_ptr(),
                 ids.as_ptr(),
                 ids.len(),
-                p.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
-                raw.profiles_ptr(),
-                raw.profile_count(),
+                opt_ptr(&p),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
+                ptr_or_null(&raw.profiles),
+                raw.profiles.len(),
             ))
         }
     }
@@ -533,12 +539,9 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let names = nodes
-            .iter()
-            .map(|s| CString::new(s.as_str()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ids = names.iter().map(|s| s.as_ptr()).collect::<Vec<_>>();
+        let ids = CStringArray::new(nodes)?;
         let raw = RawInputs::with_profiles(clouds, images, profiles)?;
+        // SAFETY: 字符串、指针数组与注入缓冲都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned(call(
                 g.as_ptr(),
@@ -546,13 +549,13 @@ impl Core {
                 ids.as_ptr(),
                 ids.len(),
                 i32::from(downstream),
-                p.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
-                raw.profiles_ptr(),
-                raw.profile_count(),
+                opt_ptr(&p),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
+                ptr_or_null(&raw.profiles),
+                raw.profiles.len(),
             ))
         }
     }
@@ -571,17 +574,18 @@ impl Core {
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
         let raw = RawInputs::with_profiles(clouds, images, profiles)?;
+        // SAFETY: 字符串与注入缓冲都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned(call(
                 g.as_ptr(),
                 b.as_ptr(),
-                p.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
-                raw.profiles_ptr(),
-                raw.profile_count(),
+                opt_ptr(&p),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
+                ptr_or_null(&raw.profiles),
+                raw.profiles.len(),
             ))
         }
     }

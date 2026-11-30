@@ -1,49 +1,17 @@
-//! 运行的生命周期管理。D3：同一时刻一个活跃 run，新 run 抢占旧 run。
+//! 运行的生命周期管理：同一时刻一个活跃 run，新 run 抢占旧 run。
 //! 抢占不阻塞（ADR-0027）：被抢占的 run 在后台排干，它退出之前来的请求只留最新一个 ——
 //! 同一时刻最多一个 run 在算。最多同时持有两份 run 的索引（在算的 + 上一次完成的），详见 bridge/README.md。
 
-use std::ffi::CStr;
-use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::core_ffi::{self, Core, RunHandle, RunSpec};
+use crate::profile_wire::append_le;
 use crate::ulid;
 
 /// 事件推流的前端事件名。前端 `onExecutionEvent` 监听的就是它。
 pub const EVENT_NAME: &str = "execution-event";
-
-/// 回调里要用到的东西。裸指针传给 C++，生命期由 `RunHandle` 持有 ——
-/// C ABI 保证 join 返回后不再回调，所以 `RunHandle::drop` 里 join 完才释放它。
-struct EmitCtx<R: Runtime> {
-    app: AppHandle<R>,
-    run_id: String,
-}
-
-/// C++ 工作线程调过来的回调。`catch_unwind` 不是摆设：panic 展开穿过 C++ 栈帧
-/// 是未定义行为，而丢一条事件只会让前端的 seq 检查 warn 一句。
-unsafe extern "C" fn trampoline<R: Runtime>(event_json: *const c_char, user: *mut c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        if event_json.is_null() || user.is_null() {
-            return;
-        }
-        // SAFETY: user 是 RunHandle 持有的 EmitCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
-        let (ctx, text) = unsafe { (&*(user as *const EmitCtx<R>), CStr::from_ptr(event_json)) };
-        let Ok(text) = text.to_str() else {
-            eprintln!("execution event 不是合法 UTF-8，已丢弃");
-            return;
-        };
-        match serde_json::from_str::<serde_json::Value>(text) {
-            Ok(value) => {
-                if let Err(e) = ctx.app.emit(EVENT_NAME, value) {
-                    eprintln!("推送 execution event 失败 (run {}): {e}", ctx.run_id);
-                }
-            }
-            Err(e) => eprintln!("execution event 不是合法 JSON: {e}\n{text}"),
-        }
-    });
-}
 
 /// live preview 的两个旋钮（ADR-0011）。0 表示交给 core 用它的默认值。
 #[derive(Clone, Copy, Default)]
@@ -57,13 +25,13 @@ pub struct PreviewOptions {
 pub struct StartOptions<'a> {
     /// Run to node 的目标。空 = 全图。
     pub targets: &'a [String],
-    /// 只运行这些节点（docs/node-run-plan.md R1–R2）。非空时 core 忽略 targets、改用同一组 id。
+    /// 只运行这些节点（docs/node-run-plan.md）。非空时 core 忽略 targets、改用同一组 id。
     pub isolate: &'a [String],
-    /// 强制重算这些节点（修订一 V1）：跳过缓存真跑一遍。
+    /// 强制重算这些节点：跳过缓存真跑一遍。
     pub force: &'a [String],
     /// Some = live preview（ADR-0011）。与 isolate 同时给是参数错误，由 core 判（R5）。
     pub preview: Option<PreviewOptions>,
-    /// 顶层图参数的取值（C ABI 的 `params_json`，param-recipe K3）。None = 全用 default。
+    /// 顶层图参数的取值（C ABI 的 `params_json`）。None = 全用 default。
     pub params_json: Option<&'a str>,
     /// 宿主注入的源数据（ADR-0017，`run_graph` 的 `sceneId`）。空 = 不注入。
     pub inputs: &'a [core_ffi::RunInput],
@@ -220,7 +188,7 @@ fn settle(inner: &Arc<Mutex<State>>, st: &mut State, run: &Run) -> Option<(Notif
     st.draining = None;
     let Some(Pending { launch, notify, .. }) = st.pending.take() else {
         // 排队的那个已经被取消、没有人顶替它：界面上留着的正是这一次的结果（前端的 resultRunId 还指着它，
-        // 节点表也是它的），放掉的话那些「完成」的节点就取不到输出了（review 第二轮）
+        // 节点表也是它的），放掉的话那些「完成」的节点就取不到输出了
         st.finished = Some(Arc::clone(run));
         return None;
     };
@@ -243,10 +211,6 @@ fn launch<R: Runtime>(
     options: StartOptions<'_>,
     run_id: &str,
 ) -> Result<Run, String> {
-    let ctx = Box::new(EmitCtx {
-        app: app.clone(),
-        run_id: run_id.to_string(),
-    });
     let mut spec = RunSpec::new(graph_json, run_id, base_dir, options.targets);
     spec.isolate = options.isolate;
     spec.force = options.force;
@@ -258,8 +222,18 @@ fn launch<R: Runtime>(
         spec.preview_max_points = p.max_points;
         spec.preview_budget_ms = p.budget_ms;
     }
-    let handle =
-        unsafe { RunHandle::start(core, spec, trampoline::<R>, ctx) }.map_err(|e| e.to_string())?;
+    let (app, id) = (app.clone(), run_id.to_string());
+    let handle = RunHandle::start_with(core, spec, move |text| {
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(value) => {
+                if let Err(e) = app.emit(EVENT_NAME, value) {
+                    eprintln!("推送 execution event 失败 (run {id}): {e}");
+                }
+            }
+            Err(e) => eprintln!("execution event 不是合法 JSON: {e}\n{text}"),
+        }
+    })
+    .map_err(|e| e.to_string())?;
     Ok(Arc::new(handle))
 }
 
@@ -533,23 +507,6 @@ impl Drop for Paused {
 /// magic 不是装饰：没有它，一段 JSON 错误文本会被前端当成坐标画出来。
 pub const CLOUD_MAGIC: u32 = 0x4350_594C; // 'LYPC' 小端
 
-/// f32 切片 → 小端字节。逐个 `to_le_bytes` 在 debug 构建里是一百万次未内联的调用，
-/// 3D 视图「事件到渲染」的延迟有一大半花在那上面。
-fn append_f32(out: &mut Vec<u8>, values: &[f32]) {
-    #[cfg(target_endian = "little")]
-    {
-        // 小端机器上 f32 的内存布局就是我们要的字节序，整段拷过去即可
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-}
-
 pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
     let n = view.point_count() as usize;
     let has_intensity = view.has_intensity();
@@ -574,16 +531,16 @@ pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
     out.extend_from_slice(&view.point_count().to_le_bytes());
     out.extend_from_slice(&view.total_points().to_le_bytes());
     out.extend_from_slice(&flags.to_le_bytes());
-    append_f32(&mut out, &view.bounds());
-    append_f32(&mut out, view.xyz());
+    append_le(&mut out, &view.bounds());
+    append_le(&mut out, view.xyz());
     if has_intensity {
-        append_f32(&mut out, view.intensity());
+        append_le(&mut out, view.intensity());
     }
     // 法线排在强度之后：前端按 flags 里的位依次算偏移
     if has_normals {
-        append_f32(&mut out, view.normals());
+        append_le(&mut out, view.normals());
     }
-    // rgb（v12）放在最后、补齐到 4 字节：老解码器不认第 3 位也不看尾部，照样解得开；
+    // rgb 放在最后、补齐到 4 字节：老解码器不认第 3 位也不看尾部，照样解得开；
     // 以后再加 float 通道也还落在对齐的偏移上
     if has_rgb {
         out.extend_from_slice(view.rgb());
@@ -594,34 +551,6 @@ pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
 
 pub const TENSOR_MAGIC: u32 = 0x4E54_594C;
 pub const INDICES_MAGIC: u32 = 0x5849_594C;
-
-fn append_i64(out: &mut Vec<u8>, values: &[i64]) {
-    #[cfg(target_endian = "little")]
-    {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-}
-
-fn append_i32(out: &mut Vec<u8>, values: &[i32]) {
-    #[cfg(target_endian = "little")]
-    {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-}
 
 pub fn encode_tensor(view: &core_ffi::TensorView) -> Vec<u8> {
     let shape = view.shape();
@@ -634,8 +563,8 @@ pub fn encode_tensor(view: &core_ffi::TensorView) -> Vec<u8> {
     out.extend_from_slice(&view.count().to_le_bytes());
     out.extend_from_slice(&view.offset().to_le_bytes());
     out.extend_from_slice(&view.total().to_le_bytes());
-    append_i64(&mut out, shape);
-    append_f32(&mut out, data);
+    append_le(&mut out, shape);
+    append_le(&mut out, data);
     out
 }
 
@@ -648,11 +577,11 @@ pub fn encode_indices(view: &core_ffi::IndicesView) -> Vec<u8> {
     out.extend_from_slice(&view.total().to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&view.source_cloud_id().to_le_bytes());
-    append_i32(&mut out, values);
+    append_le(&mut out, values);
     out
 }
 
-/// 图像载荷（ABI v15，docs/http-transport.md「图像」）。`.lyim` 文件（`lyflow dump`）是同一布局。
+/// 图像载荷（docs/http-transport.md「图像」）。`.lyim` 文件（`lyflow dump`）是同一布局。
 pub const IMAGE_MAGIC: u32 = 0x4D49_594C; // 'LYIM' 小端
 /// 帧头 12 个 u32。48 是 4 的倍数：u16 / f32 像素在前端能零拷贝开类型化数组。
 pub const IMAGE_HEADER_BYTES: usize = 48;

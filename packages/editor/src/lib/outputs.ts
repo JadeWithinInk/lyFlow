@@ -2,13 +2,35 @@
 // 同一个值在几处写法不一样，读的人会以为是两个数。
 
 import { num } from './format';
-import type { OutputStat, OutputValue, SummaryOutput } from '../types/execution';
+import {
+  parseProfileDescriptor,
+  type OutputStat,
+  type OutputValue,
+  type ProfileDescriptor,
+  type StatValue,
+  type SummaryOutput,
+} from '../types/execution';
 
 /** 节点这次的输出（OutputStat）与运行收尾里的图级输出（SummaryOutput）都有这两样。 */
 type ValueLike = { elementCount?: number | undefined; value?: OutputValue | undefined };
 
-function pair(v: [number, number] | number | null | undefined): string {
-  return Array.isArray(v) ? `(${num(v[0])}, ${num(v[1])})` : '—';
+/** Box2D 的一角。min / max 在 Tensor、Image 上是标量或逐通道数组，那时返回 undefined。 */
+export function xyOf(v: StatValue | undefined): [number, number] | undefined {
+  if (!Array.isArray(v) || v.length !== 2) return undefined;
+  const [x, y] = v;
+  return typeof x === 'number' && typeof y === 'number' ? [x, y] : undefined;
+}
+
+function pair(v: [number, number] | undefined): string {
+  return v ? `(${num(v[0])}, ${num(v[1])})` : '—';
+}
+
+function descriptorOf(v: OutputValue): ProfileDescriptor | null {
+  try {
+    return parseProfileDescriptor(v.descriptor);
+  } catch {
+    return null;
+  }
 }
 
 /** 非点云输出的一行文本。类型未知时退回类型名，永远不抛。 */
@@ -19,7 +41,7 @@ export function formatOutputValue(o: ValueLike): string {
   const px = v.unit === 'px' && v.kind !== 'Measurement' ? ' px' : '';
   switch (v.kind) {
     case 'Profile': {
-      const d = v.descriptor;
+      const d = descriptorOf(v);
       return d
         ? `${o.elementCount ?? v.count ?? 0} 槽 · ${v.validCount ?? '?'} 有效 · ${d.unit} · ${d.plane} · ${d.handedness} · ${d.sampleOrder} · ${d.frame}`
         : '轮廓元数据不可用';
@@ -28,7 +50,7 @@ export function formatOutputValue(o: ValueLike): string {
       if (v.value === null || v.value === undefined) return v.message || '未测出';
       return `${num(v.value)} ${v.unit ?? ''}`.trim();
     case 'Box2D':
-      return `${pair(v.min)} → ${pair(v.max)}${px}`;
+      return `${pair(xyOf(v.min))} → ${pair(xyOf(v.max))}${px}`;
     case 'Line2D':
       return v.hasSegment
         ? `${pair(v.start)} → ${pair(v.end)}${px}`

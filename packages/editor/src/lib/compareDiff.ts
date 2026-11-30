@@ -5,6 +5,7 @@
 // 各字段摊开；点云的点数与包围盒走载荷头（全量，不受显示抽稀影响）。
 
 import { grouped, num, signed } from './format';
+import { xyOf } from './outputs';
 import type { CloudPayload, OutputStat, OutputValue } from '../types/execution';
 
 export interface CompareSide {
@@ -134,14 +135,8 @@ function pairEntries(as: Entry[], bs: Entry[]): Pair[] {
 // ---------------------------------------------------------------------------
 // 每种类型摊开成字段（§2.3）
 
-function pair(v: unknown): [number, number] | undefined {
-  return Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number')
-    ? (v as [number, number])
-    : undefined;
-}
-
 function nums(v: unknown): number[] | undefined {
-  return Array.isArray(v) && v.every((n) => typeof n === 'number') ? (v as number[]) : undefined;
+  return Array.isArray(v) && v.every((n) => typeof n === 'number') ? v : undefined;
 }
 
 function scalar(v: unknown): Scalar {
@@ -210,7 +205,7 @@ function fieldsFor(
       ];
     }
     case 'Box2D': {
-      const [amin, amax, bmin, bmax] = [pair(va.min), pair(va.max), pair(vb.min), pair(vb.max)];
+      const [amin, amax, bmin, bmax] = [xyOf(va.min), xyOf(va.max), xyOf(vb.min), xyOf(vb.max)];
       return [
         { kind: 'vector', key: k('min'), a: amin, b: bmin },
         { kind: 'vector', key: k('max'), a: amax, b: bmax },
@@ -358,7 +353,7 @@ function recordFields(out: Field[], prefix: string, a: unknown, b: unknown, dept
   }
   const numLike = (v: unknown) => typeof v === 'number' || v === null || v === undefined;
   if (numLike(a) && numLike(b) && (typeof a === 'number' || typeof b === 'number')) {
-    out.push({ kind: 'number', key: prefix, a: a as Scalar, b: b as Scalar });
+    out.push({ kind: 'number', key: prefix, a: a, b: b });
     return;
   }
   const va = nums(a);

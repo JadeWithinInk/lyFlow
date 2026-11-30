@@ -6,7 +6,7 @@ import { registerPeekCanvas } from '../../lib/peekCanvas';
 import { RAMPS, type RampName } from '../../lib/ramps';
 import { PEEK_FROZEN, usePeekStore, type PeekOpts, type TensorLayout } from '../../store/peek';
 import { transport } from '../../transport';
-import { decodeTensor, type OutputValue, type TensorPayload } from '../../types/execution';
+import { decodeTensor, type StatValue, type TensorPayload } from '../../types/execution';
 import type { PeekViewProps } from './types';
 
 import '../../styles.peek.tensor.css';
@@ -377,7 +377,7 @@ function drawLine(
   }
 }
 
-function statScalar(v: OutputValue['min'] | OutputValue['mean']): number | undefined {
+function statScalar(v: StatValue | undefined): number | undefined {
   return typeof v === 'number' ? v : undefined;
 }
 

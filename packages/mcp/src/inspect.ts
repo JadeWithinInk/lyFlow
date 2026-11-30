@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -129,7 +130,8 @@ export function registerInspectionTools(
       if (result.code !== 0)
         throw new Error(`lyflow params 退出码 ${result.code}: ${result.stderr}`);
       const local = await runCli(config, ['manifest'], { signal: extra.signal });
-      const manifest = local.lines[0]?.value as unknown as import('./types.ts').ManifestBundle;
+      const manifest = local.lines[0]
+        ?.value as unknown as import('./types.ts').OperatorManifestBundle;
       if (local.code !== 0 || !Array.isArray(manifest?.operators))
         throw new Error('CLI manifest 不可读');
       const definitions = object(graph.doc['params']);
@@ -142,8 +144,8 @@ export function registerInspectionTools(
           ...row,
           role: spec['tuningRole'] ?? (spec['type'] === 'path' ? 'input' : 'unspecified'),
           editPath: row['graphParam']
-            ? `graphParams.${row['graphParam']}`
-            : `set.${row['node']}.${row['param']}`,
+            ? `graphParams.${asText(row['graphParam'])}`
+            : `set.${asText(row['node'])}.${asText(row['param'])}`,
           unitResolution: spec['unitSource']
             ? { source: spec['unitSource'], resolved: null, requiresRun: true }
             : { fixed: row['unit'] ?? spec['unit'] ?? null },

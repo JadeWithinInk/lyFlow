@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  clearFlowBackup,
+  readFlowBackup,
+  writeFlowBackup,
+  type FlowTabBackup,
+  type FlowWorkspaceBackup,
+} from '../src/lib/flowBackup.ts';
+import { subscribeDocChanges, watchInitialWorkspace } from '../src/lib/flowSession.ts';
+import { useGraphStore } from '../src/store/graph.ts';
+import { useRecipeStore, resetRecipes } from '../src/store/recipe.ts';
+import { useUiStore } from '../src/store/ui.ts';
+import { useExecutionStore } from '../src/store/execution.ts';
+import { invalidateRecipeLoad } from '../src/store/recipeFiles.ts';
+import {
+  closeTab,
+  getFlowSnapshots,
+  prepareNewTab,
+  restoreFlowDocuments,
+  startFlowTabs,
+  useFlowTabsStore,
+} from '../src/store/flowTabs.ts';
+import { settleModal } from '../src/lib/modal.ts';
+import type { RecipeSet } from '../src/lib/recipes.ts';
+import { setTransport, StaticTransport } from '../src/transport/index.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+
+const emptyRecipes = (): RecipeSet => ({ recipes: [], defaultName: null });
+
+function blankSession() {
+  setTransport(new StaticTransport());
+  invalidateRecipeLoad();
+  useExecutionStore.getState().reset();
+  useUiStore.setState({ previewing: false, autoRun: false });
+  settleModal(null);
+  resetRecipes(null, 'none');
+  const doc: GraphDoc = { schemaVersion: 1, id: 'initial', name: '未命名', nodes: [], edges: [] };
+  assert.equal(
+    restoreFlowDocuments({
+      activeId: 'initial-tab',
+      tabs: [{ id: 'initial-tab', doc, filePath: null, dirty: false }],
+    }),
+    true,
+  );
+  return startFlowTabs();
+}
+
+test('宿主通知：复用空标签打开文档仅在提交完成后通知，取消不通知且订阅可清理', () => {
+  const stopTabs = blankSession();
+  const events: { doc: GraphDoc; dirty: boolean }[] = [];
+  const stop = subscribeDocChanges((doc, dirty) => events.push({ doc, dirty }));
+  try {
+    const initialId = useFlowTabsStore.getState().activeId;
+    const opened: GraphDoc = {
+      schemaVersion: 1,
+      id: 'opened',
+      name: '打开的文件',
+      nodes: [],
+      edges: [],
+    };
+    const change = prepareNewTab({ reuseEmpty: true })!;
+    assert.ok(change);
+    useGraphStore.getState().loadDoc(opened, 'C:/flows/opened.lyflow.json');
+    assert.equal(events.length, 0);
+    change.commit();
+    assert.equal(useFlowTabsStore.getState().activeId, initialId);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]!.doc, opened);
+    assert.equal(events[0]!.dirty, false);
+    const next = prepareNewTab()!;
+    useGraphStore.getState().newDoc();
+    assert.equal(events.length, 1);
+    next.cancel();
+    assert.equal(events.length, 1);
+    const recipe = useRecipeStore.getState();
+    useRecipeStore.setState({ set: { ...recipe.set } });
+    assert.equal(events.at(-1)!.dirty, true);
+    useRecipeStore.setState({ saved: useRecipeStore.getState().set });
+    assert.equal(events.at(-1)!.dirty, false);
+    const count = events.length;
+    stop();
+    useGraphStore.getState().newDoc();
+    assert.equal(events.length, count);
+  } finally {
+    stop();
+    stopTabs();
+  }
+});
+
+test('启动恢复：仅允许未触碰的初始单标签，延迟备份不能覆盖其他标签的未保存内容', async () => {
+  let stopTabs = blankSession();
+  let guard = watchInitialWorkspace();
+  try {
+    assert.equal(guard.unchanged(), true);
+    resetRecipes(null, 'none');
+    assert.equal(guard.unchanged(), true);
+    let resolve!: () => void;
+    const delayed = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const decision = delayed.then(() => guard.unchanged());
+    const edited = {
+      ...useGraphStore.getState().doc,
+      nodes: [{ id: 'unsaved', op: 'util.reroute' }],
+    };
+    useGraphStore.setState({ doc: edited, dirty: true });
+    const change = prepareNewTab()!;
+    useGraphStore.getState().newDoc();
+    change.commit();
+    assert.equal(useGraphStore.getState().dirty, false);
+    assert.equal(useGraphStore.getState().doc.nodes.length, 0);
+    resolve();
+    assert.equal(await decision, false);
+    const workspace = getFlowSnapshots();
+    assert.equal(workspace.tabs.length, 2);
+    assert.equal(
+      workspace.tabs.find((tab) => tab.id === 'initial-tab')!.snapshot.graph.doc,
+      edited,
+    );
+    assert.equal(
+      workspace.tabs.find((tab) => tab.id === 'initial-tab')!.snapshot.graph.dirty,
+      true,
+    );
+  } finally {
+    guard.stop();
+    stopTabs();
+  }
+  stopTabs = blankSession();
+  guard = watchInitialWorkspace();
+  try {
+    const change = prepareNewTab()!;
+    useGraphStore.getState().newDoc();
+    change.commit();
+    await closeTab(useFlowTabsStore.getState().activeId);
+    assert.equal(useFlowTabsStore.getState().tabs.length, 1);
+    assert.equal(useFlowTabsStore.getState().activeId, 'initial-tab');
+    assert.equal(guard.unchanged(), false);
+  } finally {
+    guard.stop();
+    stopTabs();
+  }
+  stopTabs = blankSession();
+  guard = watchInitialWorkspace();
+  try {
+    useRecipeStore.setState({ set: { ...useRecipeStore.getState().set } });
+    useRecipeStore.setState({ saved: useRecipeStore.getState().set });
+    assert.equal(guard.unchanged(), false);
+  } finally {
+    guard.stop();
+    stopTabs();
+  }
+});
+
+function workspace(): FlowWorkspaceBackup {
+  const tab = (id: string, filePath: string | null): FlowTabBackup => ({
+    id,
+    title: `工作流 ${id}`,
+    doc: {
+      schemaVersion: 1,
+      id: `graph-${id}`,
+      nodes: [{ id: 'n1', op: 'util.reroute' }],
+      edges: [],
+    },
+    filePath,
+    dirty: true,
+    savedDoc: null,
+    recipeDirty: false,
+    recipe: {
+      set: emptyRecipes(),
+      saved: emptyRecipes(),
+      current: null,
+      currentId: null,
+      dir: null,
+      savedFiles: [],
+      diskText: [],
+    },
+  });
+  return {
+    version: 1,
+    activeId: 'tab-b',
+    tabs: [tab('tab-a', null), tab('tab-b', 'C:/项目/检测.lyflow.json')],
+  };
+}
+
+function memoryBackend() {
+  return {
+    value: null as string | null,
+    async read(): Promise<unknown> {
+      return this.value === null ? null : (JSON.parse(this.value) as unknown);
+    },
+    async write(payload: FlowWorkspaceBackup) {
+      this.value = JSON.stringify(payload);
+    },
+    async clear() {
+      this.value = null;
+    },
+  };
+}
+
+test('工作区备份同时保留多个未保存文档、活动tab及配方独立保存基线', async () => {
+  const backend = memoryBackend();
+  const payload = workspace();
+  payload.tabs.push({
+    ...structuredClone(payload.tabs[0]!),
+    id: 'tab-c',
+    doc: { ...payload.tabs[0]!.doc, id: 'graph-c' },
+  });
+  const tab = payload.tabs[1]!;
+  tab.dirty = false;
+  tab.savedDoc = structuredClone(tab.doc);
+  tab.recipeDirty = true;
+  tab.recipe.set = {
+    ...tab.recipe.set,
+    recipes: [
+      ...tab.recipe.set.recipes,
+      {
+        id: 'r1',
+        name: '高速',
+        values: { threshold: 12 },
+        graph: null,
+        updatedAt: null,
+      },
+    ],
+  };
+  tab.recipe.current = '高速';
+  tab.recipe.currentId = 'r1';
+  tab.recipe.dir = 'C:/项目/检测.recipes';
+  tab.recipe.savedFiles = [['r1', '原配方.lyflow-recipe.json']];
+  tab.recipe.diskText = [['原配方.lyflow-recipe.json', '{"values":{"threshold":8}}']];
+  tab.recipe.baseEdits = {
+    'n1.threshold': {
+      nodeId: 'n1',
+      param: 'threshold',
+      path: [],
+      before: 8,
+      after: 12,
+      recipe: '高速',
+    },
+  };
+
+  assert.equal(await writeFlowBackup(payload, backend), true);
+  const restored = (await readFlowBackup(backend))!;
+  assert.deepEqual(restored, payload);
+  Object.assign(restored.tabs[1]!.recipe.set.recipes[0]!.values, { threshold: 99 });
+  assert.equal(
+    (await readFlowBackup(backend))!.tabs[1]!.recipe.set.recipes[0]!.values.threshold,
+    12,
+  );
+  assert.equal(await clearFlowBackup(backend), true);
+  assert.equal(await readFlowBackup(backend), null);
+});
+
+test('备份安全矩阵：损坏载荷不覆盖/恢复，配额与权限失败可重试且不冒充成功', async () => {
+  const backend = memoryBackend();
+  const valid = workspace();
+  const first = valid.tabs[0]!;
+  assert.equal(await writeFlowBackup(valid, backend), true);
+  const original = backend.value;
+  const invalid: [string, unknown][] = [
+    ['无载荷', null],
+    ['不支持的版本', { ...valid, version: 2 }],
+    ['活动tab缺失', { ...valid, activeId: 'missing' }],
+    ['空tab集合', { ...valid, tabs: [] }],
+    ['重复tab', { ...valid, tabs: [first, first] }],
+    [
+      '文档缺少schema',
+      { ...valid, activeId: 'tab-a', tabs: [{ ...first, doc: { nodes: [], edges: [] } }] },
+    ],
+    [
+      '损坏节点',
+      {
+        ...valid,
+        activeId: 'tab-a',
+        tabs: [{ ...first, doc: { ...first.doc, nodes: [null] } }],
+      },
+    ],
+    [
+      '损坏配方',
+      {
+        ...valid,
+        activeId: 'tab-a',
+        tabs: [
+          {
+            ...first,
+            recipe: { ...first.recipe, set: { recipes: [null], defaultName: null } },
+          },
+        ],
+      },
+    ],
+    [
+      '配方文件映射非数组',
+      {
+        ...valid,
+        activeId: 'tab-a',
+        tabs: [{ ...first, recipe: { ...first.recipe, savedFiles: {} } }],
+      },
+    ],
+    [
+      '配方保存状态缺失',
+      { ...valid, activeId: 'tab-a', tabs: [{ ...first, recipeDirty: undefined }] },
+    ],
+  ];
+  for (const [name, payload] of invalid) {
+    assert.deepEqual(
+      [await writeFlowBackup(payload as FlowWorkspaceBackup, backend), backend.value],
+      [false, original],
+      `${name}：不覆盖已有备份`,
+    );
+    backend.value = JSON.stringify(payload);
+    assert.equal(await readFlowBackup(backend), null, `${name}：不恢复损坏载荷`);
+    backend.value = original;
+  }
+
+  await clearFlowBackup(backend);
+  let fail = true;
+  const write = backend.write.bind(backend);
+  backend.write = async (payload) => {
+    if (fail) throw new Error('QuotaExceededError');
+    await write(payload);
+  };
+  assert.equal(await writeFlowBackup(workspace(), backend), false);
+  assert.equal(await readFlowBackup(backend), null);
+  fail = false;
+  assert.equal(await writeFlowBackup(workspace(), backend), true);
+  assert.deepEqual(await readFlowBackup(backend), workspace());
+  backend.read = async () => {
+    throw new Error('SecurityError');
+  };
+  backend.clear = async () => {
+    throw new Error('SecurityError');
+  };
+  assert.equal(await readFlowBackup(backend), null);
+  assert.equal(await clearFlowBackup(backend), false);
+});
+
+test('关闭清理排在正在写入的备份后面，旧写入不会在清理后复活，入队时已冻结文档', async () => {
+  let release!: () => void;
+  let gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let value: FlowWorkspaceBackup | null = null;
+  const calls: string[] = [];
+  const backend = {
+    async write(payload: FlowWorkspaceBackup) {
+      calls.push('write');
+      await gate;
+      value = structuredClone(payload);
+    },
+    async clear() {
+      calls.push('clear');
+      value = null;
+    },
+    async read() {
+      calls.push('read');
+      return value;
+    },
+  };
+  const payload = workspace();
+  const writing = writeFlowBackup(payload, backend);
+  payload.tabs[0]!.doc.nodes.push({ id: 'late', op: 'util.reroute' });
+  await Promise.resolve();
+  release();
+  assert.equal(await writing, true);
+  assert.equal((await readFlowBackup(backend))!.tabs[0]!.doc.nodes.length, 1);
+
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writingAgain = writeFlowBackup(workspace(), backend);
+  const clearing = clearFlowBackup(backend);
+  const reading = readFlowBackup(backend);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['write', 'read', 'write']);
+  release();
+  assert.deepEqual(await Promise.all([writingAgain, clearing, reading]), [true, true, null]);
+  assert.deepEqual(calls, ['write', 'read', 'write', 'clear', 'read']);
+});
+
+test(
+  'IndexedDB不可用时没有内存或localStorage兜底冒充持久保存',
+  { skip: typeof indexedDB !== 'undefined' },
+  async () => {
+    assert.equal(await writeFlowBackup(workspace()), false);
+    assert.equal(await readFlowBackup(), null);
+    assert.equal(await clearFlowBackup(), false);
+  },
+);

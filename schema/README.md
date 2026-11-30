@@ -13,6 +13,14 @@
 | [`eval-sample.schema.json`](eval-sample.schema.json) | MCP / CLI ↔ 磁盘 | 评估样本 JSONL 的一行：图参数、工件标签和真值。CLI 另验 id 唯一、路径、单位与区间顺序。 |
 | [`overlay2d.schema.json`](overlay2d.schema.json) | core → 宿主 / MCP | 原图像素坐标中的叠画几何与标签。 |
 
+**TS 类型由这里生成。** `operator-manifest`、`graph-doc`、`execution-event` 三份 schema 生成
+[`packages/contract`](../packages/contract)（`@lyflow/contract`）里的 `.d.ts`，编辑器与 MCP 都从那里取契约类型，不再手写。
+改了这三份 schema 后运行 `pnpm --filter @lyflow/contract generate` 并提交生成物；`check.ps1 -Steps schema` 会重新生成一遍比对，
+不一致就失败。类型名取 `title`（`$defs` 没写 `title` 时取键名的 PascalCase），所以要给 TS 一侧起名字的内联对象、枚举或
+`oneOf` 分支加 `title`。`title` 只是注解，不影响校验。生成规则写在 `packages/contract/scripts/generate.mjs` 开头。
+Rust 侧 `bridge/src/graph.rs` 的 GraphDoc 结构是手写的（桥接层把 `ui`、`subgraphs`、`params` 当不透明 JSON 透传），
+它的单测逐个结构对照 `graph-doc.schema.json` 的字段与 `required`，改了 schema 的字段要同步改这些结构和测试样例。
+
 示例见 [`examples/`](examples/)，三个示例都已通过对应 schema 校验，
 `pnpm check` 每次都会重跑一遍。
 
@@ -53,5 +61,5 @@ python scripts/validate_schema.py schema/examples/graph-params.invalid.lyflow.js
 **配方的共享夹具**（`fixtures/recipes/`，param-recipe P3）：`graph.lyflow.json` 是一张带各种类型图参数的图，
 `graph.recipes/` 里每个配方文件触发一类失配（`ok` 没有、`extra` ①、`type` ②、`range` ③、`spec` / `nograph` ④），
 `expected.json` 记着这张图的 specDigest 规范形与摘要，以及每个文件期望的失配条目（类别、参数、建议）。
-编辑器的单测（`packages/editor/test/recipes.test.mjs`）逐条对着它断言，P4 的 CLI（Rust）用同一份；`pnpm check` 另外按
+编辑器的单测（`packages/editor/test/recipes.test.ts`）逐条对着它断言，P4 的 CLI（Rust）用同一份；`pnpm check` 另外按
 `schemaValid` 把每个配方文件对着 `recipe.schema.json` 过一遍（`nograph` 缺 `graph` 字段，按预期不通过，编辑器照样读）。

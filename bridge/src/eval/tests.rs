@@ -1,5 +1,11 @@
 //! eval.rs 的单元测试（从 eval.rs 里搬出来）。
 
+use super::engine::ordered_parallel;
+use super::report::{display_width, human_seconds};
+use super::samples::{
+    DirSpec, SortBy, glob_files, parse_dir_timestamp, parse_samples, samples_from_dir,
+    samples_from_files, wildcard_match,
+};
 use super::*;
 
 fn metric(spec: &str) -> MetricPath {
@@ -587,8 +593,11 @@ fn annotations_separate_failures_units_and_one_to_one_defects() {
 
 #[test]
 fn glob_turns_matching_files_into_samples() {
-    let dir = std::env::temp_dir().join("lyflow-eval-glob");
-    let _ = std::fs::remove_dir_all(&dir);
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-eval-glob-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     for frame in ["f1", "f2"] {
         let sub = dir.join(frame).join("p4");
         std::fs::create_dir_all(&sub).unwrap();
@@ -619,7 +628,7 @@ fn glob_turns_matching_files_into_samples() {
     assert!(wildcard_match("*Master*.pcd", "f1_master_0.pcd"));
 }
 
-/// 两份通配是两件事（m6-plan §10 第 6 条）：文件名不敏感、节点 id 敏感。
+/// 两份通配是两件事：文件名不敏感、节点 id 敏感。
 #[test]
 fn node_id_globs_are_case_sensitive_but_file_globs_are_not() {
     assert!(wildcard_match_cs("n_fb_*", "n_fb_line"));
@@ -633,8 +642,11 @@ fn node_id_globs_are_case_sensitive_but_file_globs_are_not() {
 
 #[test]
 fn glob_gives_colliding_stems_distinct_ids() {
-    let dir = std::env::temp_dir().join("lyflow-eval-glob-dup");
-    let _ = std::fs::remove_dir_all(&dir);
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-eval-glob-dup-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     for frame in ["f1", "f2"] {
         let sub = dir.join(frame);
         std::fs::create_dir_all(&sub).unwrap();
@@ -788,30 +800,22 @@ fn holdout_needs_a_key_value_pair() {
     assert!(parse_holdout("=b").is_err());
 }
 
-struct TempTree(PathBuf);
-
-impl Drop for TempTree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn tree(tag: &str, frames: &[(&str, &[&str])], subdir: Option<&str>) -> TempTree {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("lyflow-eval-{tag}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+fn tree(tag: &str, frames: &[(&str, &[&str])], subdir: Option<&str>) -> tempfile::TempDir {
+    let root = tempfile::Builder::new()
+        .prefix(&format!("lyflow-eval-{tag}-"))
+        .tempdir()
+        .unwrap();
     for (frame, files) in frames {
         let dir = match subdir {
-            Some(sub) => root.join(frame).join(sub),
-            None => root.join(frame),
+            Some(sub) => root.path().join(frame).join(sub),
+            None => root.path().join(frame),
         };
         std::fs::create_dir_all(&dir).expect("建目录");
         for f in *files {
             std::fs::write(dir.join(f), b"").expect("建文件");
         }
     }
-    TempTree(root)
+    root
 }
 
 fn pair_spec(root: &Path, subdir: Option<&str>, split: Option<&str>, sort: SortBy) -> DirSpec {
@@ -844,7 +848,7 @@ fn a_samples_dir_pairs_two_globs_per_frame() {
         Some("4"),
     );
     let (samples, note) =
-        samples_from_dir(&pair_spec(&t.0, Some("4"), None, SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), Some("4"), None, SortBy::Name)).expect("配对");
     assert!(note.is_none());
     assert_eq!(samples.len(), 3);
     assert_eq!(samples[0].id, "vin_14-09-2026-03-44-38");
@@ -882,7 +886,7 @@ fn the_timestamp_in_the_dir_name_beats_lexicographic_order() {
         None,
     );
     let (by_time, note) =
-        samples_from_dir(&pair_spec(&t.0, None, None, SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).expect("配对");
     assert!(note.is_none());
     assert_eq!(by_time[0].id, "b_10-09-2026-08-00-00");
     assert_eq!(by_time[1].id, "a_09-10-2026-08-00-00");
@@ -897,7 +901,7 @@ fn an_unparsable_dir_name_falls_back_to_lexicographic_and_says_so() {
         None,
     );
     let (samples, note) =
-        samples_from_dir(&pair_spec(&t.0, None, None, SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).expect("配对");
     assert_eq!(samples[0].id, "frame-001");
     assert_eq!(samples[1].id, "frame-002");
     let note = note.expect("要在 stderr 说一句");
@@ -911,7 +915,7 @@ fn split_half_tags_the_front_half_a_and_gives_it_the_odd_one() {
     let spec: Vec<(&str, &[&str])> = frames.iter().map(|f| (f.as_str(), files)).collect();
     let t = tree("half", &spec, None);
     let (samples, _) =
-        samples_from_dir(&pair_spec(&t.0, None, Some("half"), SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
     let tags: Vec<&str> = samples
         .iter()
         .map(|s| s.tags.get("half").map(String::as_str).unwrap_or(""))
@@ -922,7 +926,7 @@ fn split_half_tags_the_front_half_a_and_gives_it_the_odd_one() {
 #[test]
 fn zero_or_two_matches_name_the_frame_and_fail() {
     let t = tree("zero", &[("f_15-09-2026-08-00-00", &[SLAVE])], None);
-    let e = samples_from_dir(&pair_spec(&t.0, None, None, SortBy::Name)).unwrap_err();
+    let e = samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).unwrap_err();
     assert!(e.contains("f_15-09-2026-08-00-00"), "{e}");
     assert!(e.contains("*Master*.pcd"), "{e}");
 
@@ -934,7 +938,7 @@ fn zero_or_two_matches_name_the_frame_and_fail() {
         )],
         None,
     );
-    let e2 = samples_from_dir(&pair_spec(&t2.0, None, None, SortBy::Name)).unwrap_err();
+    let e2 = samples_from_dir(&pair_spec(t2.path(), None, None, SortBy::Name)).unwrap_err();
     assert!(e2.contains("f_15-09-2026-08-00-00"), "{e2}");
     assert!(e2.contains("a_Master_1.pcd"), "{e2}");
     assert!(e2.contains("b_Master_2.pcd"), "{e2}");
@@ -951,7 +955,7 @@ fn a_single_bind_binds_one_glob_per_frame() {
         None,
     );
     let spec = DirSpec {
-        root: t.0.clone(),
+        root: t.path().to_path_buf(),
         subdir: None,
         binds: vec!["r.path".to_string()],
         patterns: vec!["*.pcd".to_string()],
@@ -976,7 +980,7 @@ fn the_generated_sample_set_round_trips_through_jsonl() {
         None,
     );
     let (samples, _) =
-        samples_from_dir(&pair_spec(&t.0, None, Some("half"), SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
     let text = samples_jsonl(&samples);
     let back = parse_samples(&text, "<mem>").expect("回读");
     assert_eq!(back.len(), 2);

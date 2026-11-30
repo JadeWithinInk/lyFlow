@@ -1,6 +1,6 @@
 // 按输出类型选视图（docs/edge-peek-plan.md §4.3）。连线查看器按端口选、主预览按节点选，
 // 规则只在这一处：两边各写一份，迟早会出现「连线上看是表格、选中节点却是空白」。
-// 纯函数，不碰 store —— 单测直接测它（test/view-rule.test.mjs）。
+// 纯函数，不碰 store —— 单测直接测它（test/view-rule.test.ts）。
 
 import type { PeekView } from '../store/peek';
 import { bundleKindOf, type BundleDesc } from '../types/manifest';

@@ -2,7 +2,7 @@
 //! 变了就丢掉旧代、复制一份新的加载、自检、把新 manifest 推给前端。
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -57,28 +57,57 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) -> Option<PathBuf> {
             return;
         }
         println!("热重载已开启，正在盯 {}", watched.display());
-
-        let mut pending: Option<Instant> = None;
-        loop {
-            let timeout = pending.map_or(Duration::from_secs(3600), |_| QUIET);
-            match rx.recv_timeout(timeout) {
-                Ok(Ok(event)) => {
-                    if event.paths.iter().any(|p| same_file_name(p, &watched)) {
-                        pending = Some(Instant::now());
-                    }
-                }
-                Ok(Err(_)) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-            if pending.is_some_and(|t| t.elapsed() >= QUIET) {
-                pending = None;
-                reload(&app, &watched);
-            }
-        }
+        debounce(
+            &rx,
+            |p| same_file_name(p, &watched),
+            || reload(&app, &watched),
+        );
     });
 
     Some(source)
+}
+
+/// 等文件事件安静下来再动手：命中 `relevant` 的事件之后 QUIET 内没有新的命中才调一次 `settled`。
+/// 监视器被丢掉（通道断开）时返回。
+fn debounce(
+    rx: &Receiver<notify::Result<notify::Event>>,
+    relevant: impl Fn(&Path) -> bool,
+    mut settled: impl FnMut(),
+) {
+    let mut pending: Option<Instant> = None;
+    loop {
+        let timeout = pending.map_or(Duration::from_secs(3600), |_| QUIET);
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(event)) => {
+                if event.paths.iter().any(|p| relevant(p)) {
+                    pending = Some(Instant::now());
+                }
+            }
+            Ok(Err(_)) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        if pending.is_some_and(|t| t.elapsed() >= QUIET) {
+            pending = None;
+            settled();
+        }
+    }
+}
+
+/// manifest 换代（热重载、库重扫、Python 节点目录变化）后通知前端。
+pub(crate) fn emit_manifest_updated<R: Runtime>(
+    app: &AppHandle<R>,
+    generation: u32,
+    manifest: serde_json::Value,
+) {
+    let _ = app.emit(
+        EVENT_UPDATED,
+        ReloadOk {
+            generation,
+            operator_count: core_ffi::operator_count(&manifest),
+            manifest,
+        },
+    );
 }
 
 fn same_file_name(a: &Path, b: &Path) -> bool {
@@ -104,23 +133,13 @@ fn reload<R: Runtime>(app: &AppHandle<R>, source: &Path) {
             if let Err(error) = crate::commands::configure_python_catalog(app) {
                 emit_failed(app, vec![format!("Python 节点: {error}")]);
             }
-            let payload = core_ffi::core()
-                .and_then(|c| c.manifest_json().map_err(|e| e.to_string()))
-                .and_then(|raw| {
-                    serde_json::from_str::<serde_json::Value>(&raw).map_err(|e| e.to_string())
-                });
+            let payload = core_ffi::manifest_json()
+                .and_then(|raw| core_ffi::parse_core_json(&raw, " manifest "));
             match payload {
                 Ok(manifest) => {
-                    let count = manifest["operators"].as_array().map_or(0, Vec::len);
+                    let count = core_ffi::operator_count(&manifest);
                     println!("热重载：第 {generation} 代已就绪，{count} 个算子");
-                    let _ = app.emit(
-                        EVENT_UPDATED,
-                        ReloadOk {
-                            generation,
-                            manifest,
-                            operator_count: count,
-                        },
-                    );
+                    emit_manifest_updated(app, generation, manifest);
                 }
                 Err(e) => emit_failed(app, vec![e]),
             }
@@ -160,24 +179,7 @@ pub fn spawn_library<R: Runtime>(app: AppHandle<R>) {
         if watching == 0 {
             return;
         }
-        let mut pending: Option<Instant> = None;
-        loop {
-            let timeout = pending.map_or(Duration::from_secs(3600), |_| QUIET);
-            match rx.recv_timeout(timeout) {
-                Ok(Ok(event)) => {
-                    if event.paths.iter().any(|p| is_library_file(p)) {
-                        pending = Some(Instant::now());
-                    }
-                }
-                Ok(Err(_)) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-            if pending.is_some_and(|t| t.elapsed() >= QUIET) {
-                pending = None;
-                reload_library(&app);
-            }
-        }
+        debounce(&rx, is_library_file, || reload_library(&app));
     });
 }
 
@@ -203,16 +205,8 @@ fn reload_library<R: Runtime>(app: &AppHandle<R>) {
     // 它手里的 OperatorDesc 指针随即被重建注册表释放掉
     match crate::commands::rescan_library_paused(app, &runs) {
         Ok(refresh) => {
-            let count = refresh.manifest["operators"].as_array().map_or(0, Vec::len);
             println!("库算子已重扫：{} 个库算子", refresh.status.count);
-            let _ = app.emit(
-                EVENT_UPDATED,
-                ReloadOk {
-                    generation: core_ffi::generation(),
-                    manifest: refresh.manifest,
-                    operator_count: count,
-                },
-            );
+            emit_manifest_updated(app, core_ffi::generation(), refresh.manifest);
             if !refresh.status.problems.is_empty() {
                 emit_failed(app, refresh.status.problems);
             }

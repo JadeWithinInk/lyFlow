@@ -1,11 +1,12 @@
 // 预览里的测量工具（docs/measure-plan.md）：单击选点、两点测距。主预览（Viewer3D，两栏时 A / B 各一片云）与
 // 连线查看器的点云视图（peek/CloudView）共用这一份 —— 单击判定、吸附、标记点、生命周期都在这里。
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { pickMatrixOf, setMeasureMarks, type Scene } from '../lib/cloudScene';
 import { addPick, NO_MEASURE, pickCount, pickNearest, type Measure } from '../lib/pick';
 import type { CloudPayload } from '../types/execution';
+import { useLatest } from './useLatest';
 
 interface MeasureState {
   measure: Measure;
@@ -30,9 +31,10 @@ export function useMeasure(
   useEffect(() => {
     setMeasure(NO_MEASURE);
   }, [resetKey, on]);
+  const [cloudA, cloudB] = clouds;
   useEffect(() => {
     setMeasure((m) => (pickCount(m) > 0 && !m.stale ? { ...m, stale: true } : m));
-  }, [clouds[0], clouds[1]]);
+  }, [cloudA, cloudB]);
   useEffect(() => {
     if (!scene) return;
     setMeasureMarks(
@@ -42,8 +44,7 @@ export function useMeasure(
   }, [scene, measure]);
 
   // 单击选点：按下到松开位移 < 4 px 且 < 400 ms 才算单击，拖动照旧交给 OrbitControls 转视角
-  const cloudsRef = useRef(clouds);
-  cloudsRef.current = clouds;
+  const cloudsRef = useLatest(clouds);
   useEffect(() => {
     if (!on || !scene) return;
     const el = scene.renderer.domElement;
@@ -68,13 +69,13 @@ export function useMeasure(
     };
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
-    el.style.cursor = 'crosshair';
+    el.style.setProperty('cursor', 'crosshair');
     return () => {
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointerup', onUp);
-      el.style.cursor = '';
+      el.style.removeProperty('cursor');
     };
-  }, [scene, on]);
+  }, [scene, on, cloudsRef]);
 
   return { measure, clear: () => setMeasure(NO_MEASURE) };
 }

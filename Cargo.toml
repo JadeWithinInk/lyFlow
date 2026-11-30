@@ -13,11 +13,14 @@ lyflow-client = { path = "crates/lyflow-client" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+tempfile = "3"
 
 # 只用 #[expect]：抑制失效时编译器会报出来，理由写在 reason 里。
 [workspace.lints.clippy]
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+# 每个 unsafe 块与 unsafe impl 上面写一句 // SAFETY: 说明它为什么成立。
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 codegen-units = 1

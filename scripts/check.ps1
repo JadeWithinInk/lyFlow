@@ -90,6 +90,15 @@ if (Want "schema") {
   if ($LASTEXITCODE -ne 0) { throw "标注样本不符合 schema" }
   python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/eval-sample.invalid.json") (Join-Path $root "schema/eval-sample.schema.json") --expect-fail
   if ($LASTEXITCODE -ne 0) { throw "标注样本负例没有被拒绝" }
+
+  Step "契约类型 vs schema"
+  Push-Location $root
+  try {
+    pnpm --filter "@lyflow/contract" check
+    if ($LASTEXITCODE -ne 0) { throw "@lyflow/contract 的生成物与 schema 不一致" }
+    pnpm --filter "@lyflow/contract" typecheck
+    if ($LASTEXITCODE -ne 0) { throw "@lyflow/contract 类型检查失败" }
+  } finally { Pop-Location }
 }
 
 if (Want "bridge") {
@@ -130,6 +139,11 @@ if (Want "cli") {
     if ($LASTEXITCODE -ne 0) { throw "CLI 构建失败" }
     & $env:LYFLOW_CLI manifest --check | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "lyflow manifest --check 失败" }
+    # 各 solution 的场景测试经刚构建的 CLI 跑（solutions/*/tests/test_*.py，只用标准库）
+    foreach ($test in Get-ChildItem (Join-Path $root "solutions/*/tests/test_*.py")) {
+      python -I $test.FullName
+      if ($LASTEXITCODE -ne 0) { throw "场景测试失败: $($test.FullName)" }
+    }
   } finally { Pop-Location }
 }
 
@@ -141,6 +155,8 @@ if (Want "frontend") {
     # 漏掉的文件（比如只有宿主才用的入口）在这里才会暴露。
     pnpm --filter "@lyflow/editor" typecheck
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/editor 类型检查失败" }
+    pnpm lint
+    if ($LASTEXITCODE -ne 0) { throw "前端 lint 失败" }
     pnpm --filter "@lyflow/visualization" test
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/visualization tests failed" }
     pnpm --filter "@lyflow/editor" test

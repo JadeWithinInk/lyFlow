@@ -1,9 +1,6 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunProfileInput, RunSpec};
 use lyflow_lib::profile_wire::encode_profile;
 use serde_json::{Value, json};
-use std::ffi::{c_char, c_void};
-
-unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
 
 #[test]
 fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_losing_slots() {
@@ -25,7 +22,7 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
     let inputs = [input];
     let mut spec = RunSpec::new(&graph, "rust-profiles", "", &[]);
     spec.profile_inputs = &inputs;
-    let run = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let run = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     run.join();
     let view = core.output_profile(run.run_id(), "q", "out", 0, 0).unwrap();
     assert_eq!(view.point_count(), 3);
@@ -112,8 +109,7 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
     let boundary_inputs = [boundary.clone()];
     let mut boundary_spec = RunSpec::new(&graph, "rust-profile-envelope-boundary", "", &[]);
     boundary_spec.profile_inputs = &boundary_inputs;
-    let boundary_run =
-        unsafe { RunHandle::start(core.clone(), boundary_spec, event, Box::new(())) }.unwrap();
+    let boundary_run = RunHandle::start_with(core.clone(), boundary_spec, |_| {}).unwrap();
     boundary_run.join();
     let boundary_view = core
         .output_profile(boundary_run.run_id(), "q", "out", 0, 0)
@@ -138,8 +134,11 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
 
 #[test]
 fn cli_dump_profile_preserves_source_slots_and_descriptor() {
-    let dir = std::env::temp_dir().join(format!("lyflow-profile-cli-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-profile-cli-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     let graph = json!({"schemaVersion":1,"id":"cli-profile","name":"CLI Profile","nodes":[{"id":"source","op":"util.reroute","params":{}},{"id":"profile","op":"profile.from_cloud","params":{"frame":"sensor","unit":"mm","plane":"XZ","handedness":"right","sampleOrder":"acquisition","sourceId":"cli-source"}}],"edges":[{"id":"e","from":{"node":"source","port":"out"},"to":{"node":"profile","port":"cloud"}}]}).to_string();
     let graph_path = dir.join("graph.lyflow.json");
     let cloud_path = dir.join("input.pcd");
@@ -212,13 +211,15 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         &captured_bytes[captured_bytes.len() - 12..],
         &[0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn cli_requires_offline_migration_for_contract_upgrade_requests() {
-    let dir = std::env::temp_dir().join(format!("lyflow-upgrade-offline-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-upgrade-offline-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     let path = dir.join("graph.lyflow.json");
     let lyflow = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
@@ -263,8 +264,6 @@ fn cli_requires_offline_migration_for_contract_upgrade_requests() {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn lypr_fixture() -> Vec<u8> {
@@ -329,7 +328,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
     let inputs = [input];
     let mut spec = RunSpec::new(&graph, "decode-profile", "", &[]);
     spec.profile_inputs = &inputs;
-    let run = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let run = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     run.join();
     let view = core.output_profile(run.run_id(), "q", "out", 0, 0).unwrap();
     assert_eq!(view.flags(), 7);
@@ -498,9 +497,11 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
 
 #[test]
 fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run() {
-    let dir =
-        std::env::temp_dir().join(format!("lyflow-native-profile-cli-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-native-profile-cli-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     let graph_path = dir.join("graph.lyflow.json");
     let graph = json!({"schemaVersion":1,"id":"native-profile-cli","nodes":[{"id":"p","op":"util.reroute","params":{}},{"id":"q","op":"util.reroute","params":{}}],"edges":[{"id":"e","from":{"node":"p","port":"out"},"to":{"node":"q","port":"in"}}]});
     std::fs::write(&graph_path, graph.to_string()).unwrap();
@@ -654,7 +655,6 @@ fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run
     }
     assert!(!dir.join("bad-recording").exists());
     assert!(!dir.join("bad-output.lypr").exists());
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -672,17 +672,17 @@ fn native_profile_source_clean_fit_and_typed_metrology_roundtrip_through_lypr() 
     let input = [raw.clone()];
     let mut spec = RunSpec::new(&seed_graph, "lypr-seed", "", &[]);
     spec.profile_inputs = &input;
-    let seed = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let seed = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     seed.join();
     let view = core
         .output_profile(seed.run_id(), "source", "profile", 0, 0)
         .unwrap();
     let wire = encode_profile(&view).unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "lyflow-native-profile-chain-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("lyflow-native-profile-chain-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path();
     let graph = dir.join("m3-native-profile.lyflow.json");
     let source = dir.join("source.lypr");
     let clean = dir.join("clean.lypr");
@@ -816,5 +816,4 @@ fn native_profile_source_clean_fit_and_typed_metrology_roundtrip_through_lypr() 
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("第4行"));
     assert!(!bad_output.exists());
-    let _ = std::fs::remove_dir_all(dir);
 }

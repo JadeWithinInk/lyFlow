@@ -1321,7 +1321,7 @@ async function suiteLayout(cdp, report) {
   report.ok("dagre 把三个节点排成了从左到右", xs[0] < xs[1] && xs[1] < xs[2], JSON.stringify(xs));
   report.ok("整理布局进了撤销栈", String(laid.undoLabel).includes("整理"), String(laid.undoLabel));
   // 文档缺 ui.position 时打开即布局：needsInitialLayout / layoutGraph 是纯逻辑，
-  // 在 packages/editor/test/layout.test.mjs 里验
+  // 在 packages/editor/test/layout.test.ts 里验
 }
 
 // ------------------------------------------ 编辑与输入
@@ -2494,7 +2494,7 @@ async function suitePanels(cdp, report, ws) {
   `);
   report.eq("右键：工具栏上不弹浏览器自己的菜单（刷新、另存为），输入框里照旧有剪切 / 复制 / 粘贴", nativeMenu, { toolbar: true, input: false });
 
-  // 没存过盘的图也定时备份（lib/autosave.ts；逻辑的单测在 packages/editor/test/autosave.test.mjs）：
+  // 没存过盘的图也定时备份（lib/autosave.ts；逻辑的单测在 packages/editor/test/autosave.test.ts）：
   // 这里验真的 app data 位置与真的写盘。用户自己的那份已经被 harness 挪开了，收尾时挪回去
   await newDoc(cdp);
   await cdp.eval(`window.__lyflow.stores.graph.getState().addNode('gen.synthetic', { x: 0, y: 0 }); return true;`);
@@ -2634,7 +2634,7 @@ async function suiteViewerBody(cdp, report) {
     JSON.stringify({ hCleared, iKept }));
   await clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-range-auto"]'));
 
-  // 着色、色带、点大小、显示点数落 localStorage（重启后读回在 view-rule.test.mjs）
+  // 着色、色带、点大小、显示点数落 localStorage（重启后读回在 view-rule.test.ts）
   await setVal("viewer-shading", "height");
   await cdp.eval(`
     const el = document.querySelector('.viewer__size');
@@ -2738,7 +2738,7 @@ async function suiteViewerBody(cdp, report) {
   await cdp.waitFor(`document.querySelector('.viewer .viewer__count')?.textContent.replace(/\D/g, '').endsWith(${lit(String(nRest))})`,
     { timeoutMs: 10_000, what: "预览换成 rest 的点云" }).catch(() => {});
   report.eq("下拉框换到 rest：预览里是 rest 的点", await portView(), { port: "rest", total: nRest });
-  // 栏上的包围盒尺寸跟着显示的那片云走（写法在 pick.test.mjs）
+  // 栏上的包围盒尺寸跟着显示的那片云走（写法在 pick.test.ts）
   const extentNow = () => cdp.eval(`
     const el = document.querySelector('[data-testid="viewer-extent"]');
     const b = (document.querySelector('.viewer')?.getAttribute('data-cloud-bounds') ?? '').split(',').map(Number);

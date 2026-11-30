@@ -1,4 +1,4 @@
-//! 最小的 PCD 读取：CLI 的 `--input` 要把文件**原样**交给 core（m8-plan L18）。
+//! 最小的 PCD 读取：CLI 的 `--input` 要把文件**原样**交给 core。
 //!
 //! 为什么不借 core 的 `io.load_pcd` 再用 `lyflow_output_cloud` 取回来：那条取数通道（`lyflow_cloud_view`）
 //! 只有 xyz / intensity / normals，没有 rgb —— 而 gap 的模型定位把传感器写在 rgb 的 R 上的强度当特征，

@@ -758,13 +758,13 @@ function SubgraphInspector({ subgraphId, def }: { subgraphId: string; def: Subgr
         <div className="insp__meta">
           <code>sub:{subgraphId}</code>
           <span className="tag tag--version">
-            {def.nodes.length} 节点 · {def.inputs.length} 入 · {def.outputs.length} 出
+            {def.nodes.length} 节点 · {def.inputs?.length ?? 0} 入 · {def.outputs?.length ?? 0} 出
           </span>
         </div>
       </header>
       <section className="insp__group">
         <h4 className="insp__group-title">提升的参数</h4>
-        {def.params.length === 0 ? (
+        {!def.params?.length ? (
           <p className="insp__none">还没有提升任何参数。在内部节点的参数上右键即可提升。</p>
         ) : (
           def.params.map((p) => (

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { effectiveParams } from '../lib/params';
+import { xyOf } from '../lib/outputs';
 import { imageRoiParams } from '../lib/roiFrames';
 import { levelOf, resolveOutput } from '../lib/subgraph';
 import { transport } from '../transport';
@@ -113,16 +114,13 @@ export function ImagePane({
 
   // 运行中（自动运行、拖参数时的预览运行）状态会短暂变成「正在计算…」：这时继续画上一次取成功的那张图，
   // 画布不卸掉 —— 否则每跑一次放大的位置就丢了，拖框拖到一半也会断。跑完换新结果，视角不动（ImageCanvas）
-  const lastGood = useRef<{ runId: string; srcKey: string } | null>(null);
+  const [lastGood, setLastGood] = useState<{ runId: string; srcKey: string } | null>(null);
   // 画的是输入那张图时，节点自己出错（找圆找不到、裁剪框落在图外）照样画：这正是要看输入、把框拖回来的时候。
   // 上游没跑出来的话取元信息会失败，界面照实说（review 修正，PR #1）
   const ready = status === null || (src?.from === 'input' && nodeState === 'error');
-  if (ready && runId && srcKey) lastGood.current = { runId, srcKey };
-  const shownRunId = ready
-    ? runId
-    : lastGood.current && lastGood.current.srcKey === srcKey
-      ? lastGood.current.runId
-      : null;
+  if (ready && runId && srcKey && (lastGood?.runId !== runId || lastGood.srcKey !== srcKey))
+    setLastGood({ runId, srcKey });
+  const shownRunId = ready ? runId : lastGood && lastGood.srcKey === srcKey ? lastGood.runId : null;
 
   // 尺寸与位深：结果仓里那个输出的元信息（上游节点的 stats 不一定在当前层，按 runId 问一次最稳）
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -136,7 +134,12 @@ export function ImagePane({
     () => (imageOutputs ?? []).filter((output) => output.value?.unit === 'px'),
     [imageOutputs],
   );
-  const imageResults = useImageResults(
+  const {
+    canvasRef: imageCanvasRef,
+    toolbar: imageResultsToolbar,
+    exportPng: exportImagePng,
+    overlay: imageResultsOverlay,
+  } = useImageResults(
     m?.ownerNodeId === node.id ? imageRun : null,
     node.id,
     imageOutputs,
@@ -144,7 +147,6 @@ export function ImagePane({
     m ? m.height * m.scale : 0,
   );
   const [renderedKey, setRenderedKey] = useState<string | null>(null);
-  const imageCanvasRef = imageResults.canvasRef;
   const onRendered = useCallback(
     (canvas: HTMLCanvasElement | null, epoch?: string) => {
       imageCanvasRef.current = canvas;
@@ -201,6 +203,7 @@ export function ImagePane({
     };
     // src 每次渲染可能是新对象；它的内容已经在 metaKey 里。节点状态变了也再问一次：同一个 runId
     // 先前问的时候结果还没到（取不到就停在「不是图像」），跑完之后 metaKey 不变、不重问就一直停在那（review 第二轮）
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- src、outputs、runId 只在取到元信息那一刻读；跟着它们重问会在每次改图、每批输出统计到达时重复请求
   }, [metaKey, ready, nodeState, node.id]);
 
   // 说的是节点运行状态（status 来自 useViewerSource）时跟着给下一步；没图、取图出错这些不给
@@ -261,13 +264,13 @@ export function ImagePane({
             type="button"
             data-testid="viewer-image-export"
             disabled={!imageEpochReady(m.key, renderedKey) || m.ownerNodeId !== node.id}
-            onClick={() => void imageResults.exportPng()}
+            onClick={() => void exportImagePng()}
           >
             PNG
           </button>
         </div>
       }
-      {imageResults.toolbar}
+      {imageResultsToolbar}
       <ImageCanvas
         runId={imageRun}
         nodeId={src.nodeId}
@@ -283,7 +286,7 @@ export function ImagePane({
         overlay={(view) => (
           <>
             <ShapeOverlay view={view} shapes={shapes} colorOf={colorOf} />
-            {imageResults.overlay(view)}
+            {imageResultsOverlay(view)}
             {rois.length > 0 && (
               <RoiOverlay view={view} nodeId={node.id} op={op} roiNode={roiNode} rois={rois} />
             )}
@@ -325,9 +328,10 @@ function ShapeOverlay({
           'data-port': o.port,
           'data-kind': v.kind,
         };
-        if (v.kind === 'Box2D' && Array.isArray(v.min) && Array.isArray(v.max)) {
-          const [x0, y0] = view.toStage(v.min[0], v.min[1]);
-          const [x1, y1] = view.toStage(v.max[0], v.max[1]);
+        const [min, max] = [xyOf(v.min), xyOf(v.max)];
+        if (v.kind === 'Box2D' && min && max) {
+          const [x0, y0] = view.toStage(min[0], min[1]);
+          const [x1, y1] = view.toStage(max[0], max[1]);
           return <rect key={o.port} {...common} x={x0} y={y0} width={x1 - x0} height={y1 - y0} />;
         }
         if (v.kind === 'Circle2D' && v.center) {

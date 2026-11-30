@@ -67,6 +67,21 @@ pnpm e2e --only measure-build:suiteImagePreviewScale,noderun   # 只跑点名的
 只往小里压，上一组留下 0.2 的缩放它不管。以前记过的一处 —— `--only subgraph:suiteBigGraph,motion` 时 motion 的进场分组
 （平移之后有新节点进入视口）与 hover 分组的拖连线那条挂掉 —— 就是这么来的，两组开头定死视口之后过了。
 
+### 隔离、端口与并行
+
+自己起 app 的两种模式每次都用一个新建的 WebView2 数据目录（`WEBVIEW2_USER_DATA_FOLDER`），收尾时删掉。
+编辑器把没存盘的工作区备份在 WebView2 的 IndexedDB 里，验收搭的图都没存盘，收尾又是强杀。
+共用数据目录的话，下一次一开 app 就弹「恢复工作区？」，F5 被模态框挡住，分组卡在「新一次运行结束」上等满 120 秒。
+打包模式的页面来源不同（`tauri.localhost`），不会读到 dev 模式留下的备份。
+
+起 app 之前先检查端口，被占就立即报错，并列出占用的进程及其父进程：CDP 端口（`LYFLOW_CDP_PORT`，默认 9222）；
+dev 模式还要检查 Vite 端口（`bridge/tauri.conf.json` 的 `devUrl`，5173）。
+不检查的话，新起的 app 绑不上已被占的 CDP 端口，脚本会连到占着端口的那个实例，多半是上次被中断的验收留下的 lyflow-app。
+新的 Vite 起来后，那个页面会整页重载。报错里的进程如果是自己留下的，结束它再跑。
+
+同一台机器上并行跑时，每个 worktree 设自己的 `LYFLOW_CDP_PORT`。dev 模式的 Vite 端口固定，
+同一时刻只能有一个 `pnpm e2e`（打包模式不起 Vite）。
+
 调试脚本本身时，另开一个窗口跑
 
 ```bash
@@ -175,6 +190,8 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
 - **测试算子要 `LYFLOW_TEST_OPS=1`**。`test.param_showcase`（14 种参数类型各一个）编进了 core，
   但只在进程环境里有这个变量时才注册：`launchApp` 起 app 时自己设；`LYFLOW_E2E_ATTACH=1` 连的那个实例要自己带着它启动，
   否则 `params-panel` 的第一组直接中断，原因写着「test.param_showcase 没注册：起 app 时要 LYFLOW_TEST_OPS=1」。
+- **dev 模式的热重载要 `LYFLOW_WATCH_DLL`**。调试构建只在它指向一个存在的 DLL 时才开热重载，`editor-core` 的热重载分组断言它开着。
+  `launchApp` 起 `tauri dev` 时把它设成所用 SDK 的 `bin/lyflow_core.dll`（已设的不动）；`LYFLOW_E2E_ATTACH=1` 连的实例要自己带着它启动。
 - **参数面板的行是虚拟化的**（`params-panel.mjs`）：只有视口附近的行在 DOM 里。操作某一行之前先 `reveal`（把列表一屏一屏往下翻，
   直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.prow` 的键收齐（`listedKeys`，顺路把收起的 advanced 组点开）。
 - **`placeAtScreen` 的坐标是相对画布容器的**，不是窗口坐标 —— 参数面板开着时画布只剩几百像素宽，传窗口坐标会把节点摆到面板底下，

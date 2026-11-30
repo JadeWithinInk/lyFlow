@@ -216,7 +216,7 @@ fn record(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
     if total_limit == 0 {
         return Err("--max-total-bytes must be positive".into());
     }
-    let core = core()?;
+    let core = core_ffi::core()?;
     let loaded = load_graph(parsed, path, err)?;
     let inputs = load_inputs(&core, parsed)?;
     let diagnostics = input_diagnostics(&core, &loaded, &inputs)?;
@@ -359,13 +359,20 @@ fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
 #[cfg(windows)]
 fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(source: *const u16, target: *const u16, flags: u32) -> i32;
-    }
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 1 | 8) } == 0 {
+    // SAFETY: 两个参数都是本函数里以 0 结尾的 UTF-16 缓冲，调用期间一直有效。
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            target.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
         Err(std::io::Error::last_os_error().to_string())
     } else {
         Ok(())
@@ -492,7 +499,7 @@ fn decimal(value: &Value, name: &str) -> Result<u64, String> {
 
 fn replay(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Result<(), String> {
     let recording = Recording::open(parsed)?;
-    let core = core()?;
+    let core = core_ffi::core()?;
     let limit = max_bytes(parsed)?;
     let recompute = parsed.has("recompute") || parsed.one("graph").is_some();
     if !recompute && !parsed.many("input").is_empty() {
@@ -713,7 +720,7 @@ fn source_address<'a>(entries: &'a [Value], source: &str) -> Result<(&'a str, &'
 
 fn publish(parsed: &Parsed, out: &Sink, cancel: &Cancellation) -> Result<(), String> {
     let recording = Recording::open(parsed)?;
-    let core = core()?;
+    let core = core_ffi::core()?;
     let limit = max_bytes(parsed)?;
     let endpoint = required(parsed, "endpoint")?;
     let topic = required(parsed, "topic")?;
@@ -738,7 +745,7 @@ fn publish(parsed: &Parsed, out: &Sink, cancel: &Cancellation) -> Result<(), Str
 
 fn log(parsed: &Parsed, out: &Sink, cancel: &Cancellation) -> Result<(), String> {
     let recording = Recording::open(parsed)?;
-    let core = core()?;
+    let core = core_ffi::core()?;
     let limit = max_bytes(parsed)?;
     let output = required(parsed, "output")?;
     let source = required(parsed, "node")?;
@@ -854,18 +861,11 @@ fn log(parsed: &Parsed, out: &Sink, cancel: &Cancellation) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Directory(PathBuf);
-    impl Directory {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("lyflow-delivery-{}", ulid::new()));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Directory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn directory() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("lyflow-delivery-")
+            .tempdir()
+            .unwrap()
     }
     fn parsed(dir: &Path) -> Parsed {
         Parsed {
@@ -910,16 +910,16 @@ mod tests {
     }
     #[test]
     fn recording_index_contract_preserves_last_checkpoint_selection_integrity_and_containment() {
-        let dir = Directory::new();
+        let dir = directory();
         let mut value = index();
-        checkpoint(&dir.0, &value).unwrap();
-        write_new(&dir.0.join("first.lyframe"), b"raw").unwrap();
-        let mut options = parsed(&dir.0);
+        checkpoint(dir.path(), &value).unwrap();
+        write_new(&dir.path().join("first.lyframe"), b"raw").unwrap();
+        let mut options = parsed(dir.path());
         let recording = Recording::open(&options).unwrap();
         assert_eq!(recording.rows.len(), 2);
         assert!(recording.path("../escape").is_err());
         assert!(recording.path("/absolute").is_err());
-        assert!(write_new(&dir.0.join("first.lyframe"), b"new").is_err());
+        assert!(write_new(&dir.path().join("first.lyframe"), b"new").is_err());
         options
             .values
             .insert("from-sequence".into(), vec!["1".into()]);
@@ -928,11 +928,11 @@ mod tests {
             "b"
         );
         value["frames"][1]["metadata"]["timestampNs"] = json!("99");
-        checkpoint(&dir.0, &value).unwrap();
+        checkpoint(dir.path(), &value).unwrap();
         assert!(Recording::open(&options).unwrap_err().contains("ordered"));
         value["frames"][1]["metadata"]["timestampNs"] = json!("200");
         value["frames"][1]["metadata"]["frameId"] = json!("a");
-        checkpoint(&dir.0, &value).unwrap();
+        checkpoint(dir.path(), &value).unwrap();
         assert!(Recording::open(&options).is_err());
         assert!(decimal(&json!(9007199254740993u64), "timestampNs").is_err());
         assert_eq!(
@@ -940,20 +940,27 @@ mod tests {
             u64::MAX
         );
         let cancel = Cancellation::new();
-        let (size, sha) = hash_file(&dir.0.join("first.lyframe"), 3, &cancel).unwrap();
+        let (size, sha) = hash_file(&dir.path().join("first.lyframe"), 3, &cancel).unwrap();
         assert_eq!(size, 3);
         assert_eq!(sha, format!("{:x}", Sha256::digest(b"raw")));
-        assert!(hash_file(&dir.0.join("first.lyframe"), 2, &cancel).is_err());
+        assert!(hash_file(&dir.path().join("first.lyframe"), 2, &cancel).is_err());
         cancel.flag.store(true, Ordering::SeqCst);
         assert!(cancel.wait(Duration::from_secs(1)).is_err());
-        assert_eq!(std::fs::read(dir.0.join("first.lyframe")).unwrap(), b"raw");
-        let conflict = Directory::new();
-        std::fs::create_dir(conflict.0.join("index.json")).unwrap();
-        write_new(&conflict.0.join("index.json").join("existing"), b"keep").unwrap();
-        assert!(checkpoint(&conflict.0, &index()).is_err());
-        assert_eq!(std::fs::read_dir(&conflict.0).unwrap().count(), 1);
         assert_eq!(
-            std::fs::read(conflict.0.join("index.json").join("existing")).unwrap(),
+            std::fs::read(dir.path().join("first.lyframe")).unwrap(),
+            b"raw"
+        );
+        let conflict = directory();
+        std::fs::create_dir(conflict.path().join("index.json")).unwrap();
+        write_new(
+            &conflict.path().join("index.json").join("existing"),
+            b"keep",
+        )
+        .unwrap();
+        assert!(checkpoint(conflict.path(), &index()).is_err());
+        assert_eq!(std::fs::read_dir(conflict.path()).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read(conflict.path().join("index.json").join("existing")).unwrap(),
             b"keep"
         );
     }

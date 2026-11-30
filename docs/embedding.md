@@ -426,23 +426,24 @@ Rust 侧据此找到宿主持有的采集会话，组装源节点的注入输出
 
 ```rust
 use std::collections::BTreeMap;
-use lyflow_lib::host::{self, Cloud, SceneProvider};
+use lyflow_lib::host::{self, Cloud, SceneInputs, SceneProvider};
 
 impl SceneProvider for MyScenes {
-    fn inputs(&self, scene_id: &str, graph: &lyflow_lib::GraphDoc, manifest: &serde_json::Value)
-        -> Result<Vec<lyflow_lib::core_ffi::RunInput>, String>
+    fn scene_inputs(&self, scene_id: &str, graph: &lyflow_lib::GraphDoc, manifest: &serde_json::Value)
+        -> Result<SceneInputs, String>
     {
         let frame = self.sessions.lock().unwrap()
             .get(scene_id).cloned()
             .ok_or("点云会话已失效，请重新读取一次")?;
         let mut by_port = BTreeMap::new();
         by_port.insert("cloud".to_string(), Cloud { xyz: frame.xyz, intensity: frame.intensity });
-        host::inputs_for_source_op(graph, manifest, "io.load_pcd", &by_port)
+        let clouds = host::inputs_for_source_op(graph, manifest, "io.load_pcd", &by_port)?;
+        Ok(SceneInputs { clouds, ..SceneInputs::default() })
     }
 }
 ```
 
-注入原生 Profile 的宿主实现 `scene_inputs`，一次返回同一帧的注入数据。这里 `session_profile` 取得宿主已保存的 `RunProfileInput`，包含描述符、有效性及原始索引。
+注入原生 Profile 的宿主同样实现 `scene_inputs`，一次返回同一帧的注入数据。这里 `session_profile` 取得宿主已保存的 `RunProfileInput`，包含描述符、有效性及原始索引。
 
 ```rust
 use lyflow_lib::host::{self, SceneInputs, SceneProvider};
@@ -503,7 +504,7 @@ lyflow-client = { path = "…/LyFlow/crates/lyflow-client" }
 ```
 
 ```rust
-use lyflow_client::{Core, RunSpec};
+use lyflow_client::{Core, RunHandle, RunSpec};
 
 // 路径由宿主给 —— 安装布局里的 bin/，或自己构建的产物
 let core = Core::load_from(Path::new("D:/lyflow-runtime/bin/lyflow_core.dll"))?;
@@ -514,6 +515,10 @@ assert_eq!(core.abi_version(), lyflow_client::ABI_VERSION);
 // 顶层图参数：RunSpec 的 params_json: Option<&str>，或链式的 with_params_json
 let spec = RunSpec::new(&graph_json, &run_id, &base_dir, &[])
     .with_params_json(r#"{"gapOffset": 0.12}"#);
+
+// 回调在 core 的工作线程上收到每条事件的 JSON 文本，可能并发；它 panic 时只丢那一条事件
+let run = RunHandle::start_with(Arc::new(core), spec, |event_json| println!("{event_json}"))?;
+run.join();
 ```
 
 `ABI_VERSION` 与 C++ 侧的 `lyflow::kClientAbiVersion` 是同一个产品版本字符串。轮廓 / 点云的运行时注入、

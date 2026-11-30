@@ -100,7 +100,7 @@ export function drawOverlays(
         ? item['points'].map(map).filter((x): x is Point => x !== null)
         : [];
       const kind = item['kind'];
-      let anchor = points[0] ?? map(item['at'] ?? item['center'] ?? item['min']);
+      const anchor = points[0] ?? map(item['at'] ?? item['center'] ?? item['min']);
       if (kind === 'points')
         for (const [x, y] of points) {
           line([x - 3, y], [x + 3, y]);
@@ -152,7 +152,7 @@ export function drawOverlays(
             item['at'] ??
             item['center'] ??
             item['min'] ??
-            (Array.isArray(item['points']) ? item['points'][0] : null),
+            (Array.isArray(item['points']) ? (item['points'] as unknown[])[0] : null),
         });
         if (anchor)
           for (const [column, digit] of [...String(id)].entries()) {

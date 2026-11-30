@@ -39,6 +39,7 @@ interface NodeMotionRefs {
 }
 
 export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs): void {
+  const { root: rootRef, fx: fxRef, head: headRef } = refs;
   const motionOn = useMotionEnabled();
   // 进不进场只在挂载那一刻问一次：之后就算短命集合里还有它，也不该再播
   const [entering] = useState(() => motionOn && isEntering('node', id));
@@ -46,8 +47,8 @@ export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs
 
   // 进场放在 layout effect 里：在首帧绘制之前就把 opacity 压到 0，否则会先闪一下全亮
   useLayoutEffect(() => {
-    const root = refs.root.current;
-    const fx = refs.fx.current;
+    const root = rootRef.current;
+    const fx = fxRef.current;
     if (!entering || !root) return;
     root.dataset.entering = '1';
     const fade = animate(root, NODE_ENTER, TRANSITION.base);
@@ -65,9 +66,7 @@ export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs
       done();
       if (fx) resetGlow(fx);
     };
-    // 只在挂载时跑一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [entering, rootRef, fxRef]);
 
   // 状态切换（S1）：只对本次挂载期间发生的迁移播放。初值就是挂载时的状态，
   // 所以进出子图、虚拟化重挂的已完成节点不会闪。
@@ -80,17 +79,17 @@ export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs
     // 实时预览（拖参数触发的 preview run）一秒能跑好几轮，每轮都闪一次绿只是噪音（S2）。
     // 出错照闪照抖：那是要人看的。读当下的值就够，不必订阅
     if (state === 'done' && useExecutionStore.getState().preview) return;
-    const root = refs.root.current;
-    const fx = refs.fx.current;
+    const root = rootRef.current;
+    const fx = fxRef.current;
     if (!root || !fx) return;
-    stopAll(running.current, refs);
+    stopAll(running.current, rootRef, fxRef, headRef);
     root.dataset.flash = state;
     const flash = glowOnce(fx, state, GLOW_FLASH, { ...TRANSITION.slow, times: GLOW_FLASH_TIMES });
     running.current.push(flash);
     void flash.then(() => {
       if (root.dataset.flash === state) delete root.dataset.flash;
     });
-    const head = refs.head.current;
+    const head = headRef.current;
     if (state === 'error' && head) {
       const shake = animate(head, HEAD_SHAKE, { duration: HEAD_SHAKE_MS / 1000, ease: 'easeOut' });
       running.current.push(shake);
@@ -98,19 +97,17 @@ export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs
         head.style.transform = '';
       });
     }
-    // refs 是三个 useRef，身份不变；只跟着状态走
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, motionOn]);
+  }, [state, motionOn, rootRef, fxRef, headRef]);
 
   // 定位闪光（node-run U5）：复用 error 的红光，但不抖 —— 这个节点自己没有失败，只是被指认出来。
   // 关动效时不播：toast 里已经写明是哪几个上游，信息不丢
   useEffect(() => {
     if (!motionOn) return;
     return onNodeLocateFlash(id, () => {
-      const root = refs.root.current;
-      const fx = refs.fx.current;
+      const root = rootRef.current;
+      const fx = fxRef.current;
       if (!root || !fx) return;
-      stopAll(running.current, refs);
+      stopAll(running.current, rootRef, fxRef, headRef);
       root.dataset.flash = 'locate';
       const flash = glowOnce(fx, 'error', GLOW_FLASH, {
         ...TRANSITION.slow,
@@ -121,25 +118,27 @@ export function useNodeMotion(id: string, state: NodeState, refs: NodeMotionRefs
         if (root.dataset.flash === 'locate') delete root.dataset.flash;
       });
     });
-    // refs 身份不变
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, motionOn]);
+  }, [id, motionOn, rootRef, fxRef, headRef]);
 
-  useEffect(
-    () => () => stopAll(running.current, refs),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  useEffect(() => {
+    const list = running.current;
+    return () => stopAll(list, rootRef, fxRef, headRef);
+  }, [rootRef, fxRef, headRef]);
 }
 
 /** 打断正在播的闪光/抖动。stop() 停在半路，残留的 inline 值得自己擦：标题栏停在 +3px 上
  *  就再也回不来了。 */
-function stopAll(list: AnimationPlaybackControls[], refs: NodeMotionRefs): void {
+function stopAll(
+  list: AnimationPlaybackControls[],
+  rootRef: NodeMotionRefs['root'],
+  fxRef: NodeMotionRefs['fx'],
+  headRef: NodeMotionRefs['head'],
+): void {
   for (const a of list) a.stop();
   list.length = 0;
-  if (refs.head.current) refs.head.current.style.transform = '';
-  if (refs.fx.current) resetGlow(refs.fx.current);
-  if (refs.root.current) delete refs.root.current.dataset.flash;
+  if (headRef.current) headRef.current.style.transform = '';
+  if (fxRef.current) resetGlow(fxRef.current);
+  if (rootRef.current) delete rootRef.current.dataset.flash;
 }
 
 /** 光晕层播一次。结束后恢复成透明，data-kind 留着也无妨（opacity 为 0 看不见）。 */

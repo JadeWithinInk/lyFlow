@@ -1,5 +1,5 @@
 // 两节点输出并排对比（docs/compare-plan.md）。差异表每种类型的数值只在
-// packages/editor/test/compare-diff.test.mjs 里钉；这里只验真界面那一半：两栏、冻结、共用相机、换 B、A 跟随。
+// packages/editor/test/compare-diff.test.ts 里钉；这里只验真界面那一半：两栏、冻结、共用相机、换 B、A 跟随。
 import { sleep } from "./cdp.mjs";
 import {
   buildGraph,

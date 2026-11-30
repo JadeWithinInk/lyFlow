@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,7 +10,7 @@ import { readGraphDoc } from './graph.ts';
 import { digest, hashFile } from './hash.ts';
 import { object, projectValue } from './summary.ts';
 import { ArtifactStore, type ArtifactRef } from './artifacts.ts';
-import type { GraphDoc, ManifestBundle } from './types.ts';
+import type { GraphDoc, OperatorManifestBundle } from './types.ts';
 
 export interface SplitSpec {
   groupTag: string;
@@ -43,7 +44,7 @@ export interface Snapshot {
   splitAssignment: Record<string, string>;
   partition: string;
   build: Record<string, unknown>;
-  manifest: ManifestBundle;
+  manifest: OperatorManifestBundle;
   manifestHash: string;
   dependencies: FileIdentity[];
   effectiveParams: Record<string, unknown>[];
@@ -167,7 +168,7 @@ export function freezeSplits(
       samples.map((s) => {
         const group = object(s['tags'])[spec.groupTag];
         if (!['string', 'number', 'boolean'].includes(typeof group))
-          throw new Error(`样本 ${s['id']} 缺分组标签 ${spec.groupTag}`);
+          throw new Error(`样本 ${asText(s['id'])} 缺分组标签 ${spec.groupTag}`);
         return String(group);
       }),
     ),
@@ -186,7 +187,7 @@ export function freezeSplits(
     if (f > 0 && counts[i] === 0) {
       const donor = counts.map((n, i) => ({ n, i })).sort((a, b) => b.n - a.n)[0]!;
       counts[donor.i] = counts[donor.i]! - 1;
-      counts[i] = counts[i]! + 1;
+      counts[i] = counts[i] + 1;
     }
   });
   const nTrain = counts[0]!,
@@ -202,7 +203,7 @@ export function freezeSplits(
   return assignment;
 }
 /** Same arity precedence as CLI component_count: graph, manifest default, local subgraph. */
-function axisComponents(graph: GraphDoc, manifest: ManifestBundle, target: string): number {
+function axisComponents(graph: GraphDoc, manifest: OperatorManifestBundle, target: string): number {
   const dot = target.lastIndexOf('.'),
     nodeId = target.slice(0, dot),
     param = target.slice(dot + 1);
@@ -225,7 +226,7 @@ function axisComponents(graph: GraphDoc, manifest: ManifestBundle, target: strin
 export function expandAxes(
   axes: string[] | undefined,
   graph: GraphDoc,
-  manifest: ManifestBundle,
+  manifest: OperatorManifestBundle,
 ): Record<string, unknown>[] {
   let groups: Record<string, unknown>[] = [{}];
   for (const axis of axes ?? []) {
@@ -355,7 +356,9 @@ export class EvaluationStore {
     const info = (await cli(this.config, ['info'], signal)).find((v) => v['kind'] === 'core_info');
     if (!info || !info['buildIdentity']) throw new Error('CLI 缺构建身份，请使用带 info 的版本');
     const build = { ...info, cliExecutable: cliIdentity(this.config.cli) };
-    const manifest = (await cli(this.config, ['manifest'], signal))[0] as unknown as ManifestBundle;
+    const manifest = (
+      await cli(this.config, ['manifest'], signal)
+    )[0] as unknown as OperatorManifestBundle;
     if (!Array.isArray(manifest?.operators)) throw new Error('CLI manifest 不合法');
     const effective = await cli(this.config, paramsArgv({ graphPath, baseDir }), signal);
     const samples = input.samples
@@ -400,8 +403,8 @@ export class EvaluationStore {
           );
         })
         .flatMap((r) => [
-          `${r['node']}.${r['param']}`,
-          ...(r['graphParam'] ? [String(r['graphParam'])] : []),
+          `${asText(r['node'])}.${asText(r['param'])}`,
+          ...(r['graphParam'] ? [asText(r['graphParam'])] : []),
         ]),
     );
     const files = new Set<string>();
@@ -409,7 +412,7 @@ export class EvaluationStore {
       if (pathKeys.has(key) && typeof value === 'string' && value)
         files.add(path.resolve(baseDir, value));
     };
-    effective.forEach((r) => add(`${r['node']}.${r['param']}`, r['value']));
+    effective.forEach((r) => add(`${asText(r['node'])}.${asText(r['param'])}`, r['value']));
     samples.forEach((s) => {
       Object.entries(object(s['set'])).forEach(([k, v]) => add(k, v));
       Object.entries(object(s['graphParams'])).forEach(([k, v]) => add(k, v));
@@ -581,7 +584,7 @@ export class EvaluationStore {
       fs.writeFileSync(previous, '');
       await readRows(rowsPath, (r) => {
         if (r['status'] !== 'cancelled') {
-          const key = `${r['paramSet']}:${r['sample']}`;
+          const key = `${asText(r['paramSet'])}:${asText(r['sample'])}`;
           if (!seen.has(key)) {
             seen.add(key);
             fs.appendFileSync(previous, `${JSON.stringify(r)}\n`);
@@ -617,7 +620,7 @@ export class EvaluationStore {
             save(path.join(dir, 'state.json'), state);
           }
           if (line.value['kind'] === 'eval_row') {
-            const key = `${line.value['paramSet']}:${line.value['sample']}`;
+            const key = `${asText(line.value['paramSet'])}:${asText(line.value['sample'])}`;
             if (seen.has(key)) throw new Error('CLI 重复交出同一候选/样本组合');
             seen.add(key);
             fs.appendFileSync(rowsPath, `${line.text}\n`);

@@ -1,25 +1,36 @@
-// ExecutionEvent 的 TypeScript 镜像，契约在 schema/execution-event.schema.json。
-// 与 manifest 一样，这里只是给编辑器用的视图；改动顺序永远是 schema → C++ → 这里。
+// ExecutionEvent 的类型由 schema/execution-event.schema.json 生成（packages/contract）。
+// 这里放 C ABI 其余接口（校验、计划、缓存、取输出）的返回类型和二进制载荷的解码。
 
-import type { PortRef } from './graph';
+import type { Diagnostic, OutputValue, PortRef } from '@lyflow/contract';
 import { profileDescriptor as sharedProfileDescriptor } from '@lyflow/visualization';
 
-export type NodeState = 'idle' | 'pending' | 'running' | 'done' | 'error' | 'cancelled' | 'skipped';
-
-export type RunStatus = 'ok' | 'error' | 'cancelled';
-
-export type Phase = 'validate' | 'compile' | 'execute';
-
-export interface Diagnostic {
-  phase: Phase;
-  /** 机器可读短码。**不要穷举它做逻辑分支** —— core 随时可能加新的 code，
-   *  前端把未知 code 当通用错误显示就行（schema 里也是这么写的）。 */
-  code: string;
-  message: string;
-  /** 出错的参数名。红框直接标到那个输入框上（交互清单 P0 #15）。 */
-  paramPath?: string;
-  portName?: string;
-}
+export type {
+  ContractViolation,
+  Diagnostic,
+  ExecutionEvent,
+  GraphOutputRef,
+  LogEvent,
+  NodeProgressEvent,
+  NodeState,
+  NodeStateEvent,
+  NodeStats,
+  OutputStat,
+  OutputState,
+  OutputValue,
+  Phase,
+  PlanExtendedEvent,
+  RunDiagnostic,
+  RunFinishedEvent,
+  RunPlanNode,
+  RunStartedEvent,
+  RunStatus,
+  RunSummary,
+  StatValue,
+  SummaryDecision,
+  SummaryNode,
+  SummaryOutput,
+  SummaryStatus,
+} from '@lyflow/contract';
 
 /** `lyflow_validate` 返回的诊断，比事件里的多一个 nodeId 和 severity。 */
 export interface GraphDiagnostic extends Diagnostic {
@@ -71,7 +82,6 @@ export interface PlanNode {
   lazy: boolean;
 }
 
-/** `cache_stats` 的返回。 */
 /** `evictCache` 的回包（C ABI v12 `lyflow_cache_evict`）。 */
 export interface EvictResult {
   /** 删掉的缓存条目数（一个节点每个输出端口一条）。 */
@@ -90,246 +100,6 @@ export interface CacheStats {
   misses: number;
   evictions: number;
 }
-
-/** 非点云输出的值。`kind` 就是端口类型名，其余字段随类型而定（core 的 Data::valueJson）。
- *  坐标一律是米；Measurement 的 value 带自己的 unit。 */
-export interface OutputValue {
-  kind: string;
-  /** Box2D（两角）。Tensor 复用这两个键，但那里是标量统计量；Image 也用这两个键，是逐通道的数组
-   *  （非有限写成 null）—— 类型上不并进来，免得 Box2D 的读法都要多判一种，读 Image 的地方自己断言。 */
-  min?: [number, number] | number | null;
-  max?: [number, number] | number | null;
-  /** Line2D */
-  point?: [number, number];
-  dir?: [number, number];
-  hasSegment?: boolean;
-  start?: [number, number];
-  end?: [number, number];
-  /** Circle2D */
-  center?: [number, number];
-  radius?: number;
-  /** Point2D */
-  p?: [number, number];
-  /** Measurement。value 为 null 表示没测出来（C++ 侧的非有限值）。 */
-  value?: number | null;
-  ok?: boolean;
-  /** Measurement 的单位字串；四种 2D 几何上只有 "px" 一种写法（图像算子产出的像素坐标），缺省是米。 */
-  unit?: string;
-  message?: string;
-  verdict?: string;
-  nominal?: number;
-  upper?: number;
-  lower?: number;
-  /** Record */
-  type?: string;
-  data?: Record<string, unknown>;
-  /** Plane / Transform */
-  normal?: number[];
-  d?: number;
-  m?: number[];
-  /** Tensor。张量本身不进 IPC，只有形状与统计量。 */
-  shape?: number[];
-  count?: number;
-  /** Tensor 是标量；Image 是逐通道的数组。 */
-  mean?: number | (number | null)[] | null;
-  /** Image（docs/image-plan.md）。像素走二进制（getOutputImage），这里只有尺寸与逐通道统计。 */
-  width?: number;
-  height?: number;
-  channels?: number;
-  depth?: 'u8' | 'u16' | 'f32';
-  /** 预览时源头缩小过的图（ADR-0028）：一个像素对应原图 scale × scale 个像素。只在 > 1 时有。 */
-  scale?: number;
-  descriptor?: ProfileDescriptor;
-  validCount?: number;
-}
-
-export interface OutputStat {
-  port: string;
-  type: string;
-  elementCount: number;
-  sourceCloudId?: string;
-  /** 非点云输出才有。点云与 Indices 走二进制通道（ADR-0006）。 */
-  value?: OutputValue;
-}
-
-export interface NodeStats {
-  elementCount?: number;
-  byteSize?: number;
-  /** state=skipped 是因为命中缓存。与 bypassed 互斥。 */
-  cached?: boolean;
-  /** state=skipped 是因为节点被静音，输出由输入透传而来。 */
-  bypassed?: boolean;
-  /** 输出由宿主注入，compute 没有被调用（ADR-0017）。 */
-  provided?: boolean;
-  outputsAvailable: boolean;
-  /** state=skipped 的机器可读原因。目前只有 `not_demanded`（ADR-0016）：
-   *  这个节点只被惰性端口依赖，而那条端口没被 demand。前端画成半透明。 */
-  reason?: string;
-  outputs?: OutputStat[];
-}
-
-/** run_started.nodes 与 plan_extended.nodes 共用的形状。 */
-export interface RunPlanNode {
-  id: string;
-  cacheKey: string;
-  level: number;
-  bypass?: boolean;
-}
-
-/** 图级命名输出的声明（ADR-0017）。 */
-export interface GraphOutputRef {
-  name: string;
-  node: string;
-  port: string;
-}
-
-interface EventBase {
-  schemaVersion: number;
-  runId: string;
-  seq: number;
-  at?: string;
-}
-
-export interface RunStartedEvent extends EventBase {
-  kind: 'run_started';
-  nodeCount?: number;
-  /** 本次实际用了几个 worker（E2）。 */
-  maxParallel?: number;
-  plan?: string[];
-  targets?: string[];
-  /** 单节点运行（docs/node-run-plan.md R1）：只重算这几个，上游只取缓存。普通运行是空数组。 */
-  isolate: string[];
-  /** 强制重算的节点（修订一 V1）。普通运行是空数组。 */
-  force: string[];
-  /** 编译结果。精确 stale 与「将重算 N 个节点」提示靠它（ADR-0007）。
-   *  只被惰性端口依赖的节点不在这里，被 demand 时经 plan_extended 追加（ADR-0016）。 */
-  nodes?: RunPlanNode[];
-  /** GraphDoc 顶层 outputs 的编译结果（ADR-0017）。 */
-  outputs?: GraphOutputRef[];
-}
-
-/** 惰性闭包被 demand，追加进本次计划（ADR-0016）。nodes 与 run_started.nodes 同构。 */
-export interface PlanExtendedEvent extends EventBase {
-  kind: 'plan_extended';
-  demandedBy?: string;
-  port?: string;
-  nodes: RunPlanNode[];
-}
-
-export interface NodeStateEvent extends EventBase {
-  kind: 'node_state';
-  nodeId: string;
-  state: NodeState;
-  durationMs?: number;
-  stats?: NodeStats;
-  error?: Diagnostic;
-  errors?: Diagnostic[];
-}
-
-export interface NodeProgressEvent extends EventBase {
-  kind: 'node_progress';
-  nodeId: string;
-  progress: number;
-  message?: string;
-}
-
-/** summary 里 status 的三态（ADR-0022 H2）。与 `RunStatus` 不是一回事：
- *  带 fallback 的图可以 run_finished=ok 而 summary=degraded。 */
-export type SummaryStatus = 'ok' | 'degraded' | 'failed';
-
-/** 图级输出的三态（H3）。`inactive` 是「这一维本来就没有」，
- *  `failed` 是「本该有、崩了」—— 把它们混成一个 missing 是 M5 踩过的坑。 */
-export type OutputState = 'value' | 'inactive' | 'failed';
-
-export interface SummaryNode {
-  state: NodeState;
-  /** state=error/cancelled 时的错误码。 */
-  code?: string;
-  /** state=skipped 的机器可读原因，目前只有 not_demanded。 */
-  reason?: string;
-  durationMs?: number;
-  cached?: boolean;
-  bypassed?: boolean;
-  provided?: boolean;
-  outputsAvailable?: boolean;
-}
-
-export interface SummaryOutput {
-  state: OutputState;
-  node: string;
-  port: string;
-  type?: string;
-  elementCount?: number;
-  value?: OutputValue;
-  /** state=inactive 的原因：not_demanded | bypassed_no_source | not_run。 */
-  reason?: string;
-  /** state=failed 时沿边回溯到的最近的出错节点。 */
-  from?: string;
-  code?: string;
-}
-
-/** 一次决策（H4）：类型为 FallbackChoice 的 Record，外加它来自哪个端口。 */
-export interface SummaryDecision {
-  type: string;
-  port: string;
-  choice?: string;
-  reason?: string;
-  [key: string]: unknown;
-}
-
-/** core 产出的 run summary（ADR-0022）。前端不重建它，只显示。 */
-export interface RunSummary {
-  runId: string;
-  status: SummaryStatus;
-  durationMs?: number;
-  nodes: Record<string, SummaryNode>;
-  outputs: Record<string, SummaryOutput>;
-  decisions: Record<string, SummaryDecision>;
-  contractViolations: unknown[];
-}
-
-/** run 级、但各自指着一个节点的诊断。目前只有单节点运行的 upstream_not_ready（node-run R2）。 */
-export type RunDiagnostic = Omit<GraphDiagnostic, 'kind'>;
-
-interface RunFinishedBase extends EventBase {
-  kind: 'run_finished';
-  status: RunStatus;
-  durationMs?: number;
-  error?: Diagnostic;
-  /** 每个缺结果的上游一条。那些节点没有失败，所以不会有它们的 node_state。 */
-  diagnostics?: RunDiagnostic[];
-  /** ADR-0022。core 发的 run_finished 都带；宿主自己补发的（例如从没开跑就作废的那一条，ADR-0027）没有。 */
-  summary?: RunSummary;
-}
-
-/** attached 与 attachedStale 同进同出：只有带 targets 的运行（node-run R7，修订一 V2 推广到「运行到此」
- *  与智能运行）、且确实开跑过才有。 */
-type RunAttachments =
-  | { attached?: undefined; attachedStale?: undefined }
-  | {
-      /** 没执行、但结果仓里有它们当前 cacheKey 的结果、已挂进这次运行的节点 —— 按这次的 runId 取得到输出。 */
-      attached: string[];
-      /** 当前 cacheKey 挂不上、从上一次完成的运行挂来**旧**结果的节点（node-run 修订二）：
-       *  输出取得到，但已过期 —— 编辑器按精确 stale 画虚线框，不退回 idle。 */
-      attachedStale: string[];
-    };
-
-export type RunFinishedEvent = RunFinishedBase & RunAttachments;
-
-export interface LogEvent extends EventBase {
-  kind: 'log';
-  level: 'debug' | 'info' | 'warn' | 'error';
-  nodeId?: string;
-  message: string;
-}
-
-export type ExecutionEvent =
-  | RunStartedEvent
-  | PlanExtendedEvent
-  | NodeStateEvent
-  | NodeProgressEvent
-  | RunFinishedEvent
-  | LogEvent;
 
 /** `lyflow_run_outputs` 的返回：名字 → 该端口的元信息（ADR-0017）。 */
 export interface RunOutput {

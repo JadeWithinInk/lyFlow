@@ -1,19 +1,18 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunSpec};
 use serde_json::{Value, json};
-use std::ffi::{c_char, c_void};
 use std::process::Command;
-
-unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
 
 #[test]
 fn python_cli_and_embedded_execute_identical_graph_and_refresh_without_touching_native_nodes() {
     let exe = std::env::current_exe().unwrap();
     let source = exe.parent().unwrap();
-    let root = std::env::temp_dir().join(format!("lyflow-python-client-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("lyflow-python-client-")
+        .tempdir()
+        .unwrap();
     let core = core_ffi::core().unwrap();
     let executable = std::env::var("LYFLOW_TEST_PYTHON").unwrap_or_else(|_| "python".into());
-    let signature_file = root.join("signature.py");
+    let signature_file = root.path().join("signature.py");
     std::fs::write(&signature_file, r#"import hashlib
 import numpy as np
 from lyflow_python import node, PointCloud, Record
@@ -45,14 +44,16 @@ def signature(inputs, params, ctx):
                  {"id":"signature-edge","from":{"node":"offset","port":"cloud"},"to":{"node":"signature","port":"cloud"}}],
         "outputs":{"signature":{"node":"signature","port":"signature"}}});
     let graph_json = graph.to_string();
-    let run = unsafe {
-        RunHandle::start(
-            core.clone(),
-            RunSpec::new(&graph_json, "python-parity", root.to_str().unwrap(), &[]),
-            event,
-            Box::new(()),
-        )
-    }
+    let run = RunHandle::start_with(
+        core.clone(),
+        RunSpec::new(
+            &graph_json,
+            "python-parity",
+            root.path().to_str().unwrap(),
+            &[],
+        ),
+        |_| {},
+    )
     .unwrap();
     run.join();
     let original = core
@@ -75,8 +76,8 @@ def signature(inputs, params, ctx):
     drop(original);
     drop(shifted);
     drop(run);
-    let settings_file = root.join("settings.json");
-    let graph_file = root.join("graph.lyflow.json");
+    let settings_file = root.path().join("settings.json");
+    let graph_file = root.path().join("graph.lyflow.json");
     std::fs::write(&settings_file, config.to_string()).unwrap();
     std::fs::write(&graph_file, graph_json).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_lyflow"))
@@ -105,7 +106,7 @@ def signature(inputs, params, ctx):
         "{expected}"
     );
     assert_eq!(actual, expected);
-    let changed_file = root.join("changed.lyflow.json");
+    let changed_file = root.path().join("changed.lyflow.json");
     let mut changed = graph.clone();
     changed["nodes"][1]["params"]["offset"] = json!(0.5);
     std::fs::write(&changed_file, changed.to_string()).unwrap();
@@ -125,8 +126,8 @@ def signature(inputs, params, ctx):
     let difference: Value = serde_json::from_slice(&comparison.stdout).unwrap();
     assert_eq!(difference["empty"], false, "{difference}");
     assert!(difference.to_string().contains("offset"), "{difference}");
-    let marker = root.join("imported.txt");
-    let query_script = root.join("query.py");
+    let marker = root.path().join("imported.txt");
+    let query_script = root.path().join("query.py");
     std::fs::write(&query_script, format!("from pathlib import Path\nPath({}).touch()\nraise RuntimeError('queries must not import this file')\n", serde_json::to_string(&marker.to_string_lossy()).unwrap())).unwrap();
     let mut query_config = config.clone();
     query_config["packagePaths"] = json!([query_script]);
@@ -166,5 +167,5 @@ def signature(inputs, params, ctx):
             .iter()
             .any(|op| op["id"] == "py.example.offset")
     );
-    std::fs::remove_dir_all(&root).unwrap();
+    root.close().unwrap();
 }

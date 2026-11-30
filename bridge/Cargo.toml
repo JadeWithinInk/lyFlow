@@ -32,6 +32,7 @@ lyflow-client = { workspace = true, features = ["test-util"] }
 # mock_builder / get_ipc_response 关在 tauri 的 test feature 后面。写成 dev-dependency
 # 而不是给 lib 加 feature：它只在编测试时生效，`--features host` 的产物里没有它。
 tauri = { version = "2", features = ["test"] }
+tempfile.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -48,6 +49,10 @@ lyflow-client.workspace = true
 notify = { version = "8.2.0", default-features = false, optional = true }
 # 配方的规格摘要（specDigest，docs/recipe.md §3）。Tauri 本来就间接依赖它，锁文件里的同一个版本。
 sha2 = "0.10"
+
+# CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
 [features]
 default = ["desktop"]

@@ -40,6 +40,7 @@
   },
   "oneOf": [
     {
+      "title": "PlanExtendedEvent",
       "properties": {
         "kind": {
           "const": "plan_extended"
@@ -66,6 +67,7 @@
       ]
     },
     {
+      "title": "RunStartedEvent",
       "properties": {
         "kind": {
           "const": "run_started"
@@ -97,14 +99,14 @@
           "items": {
             "type": "string"
           },
-          "description": "单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组；老 core 不带这个字段。mode 仍是 full —— 预览与它不组合。"
+          "description": "单节点运行（docs/node-run-plan.md R1–R5）：只运行这些节点（子图节点按路径前缀展开），不在里面的上游只取缓存，下游不进计划。它们自己照常查缓存（修订一 V1），要真跑一遍看 force。普通运行时为空数组。mode 仍是 full —— 预览与它不组合。"
         },
         "force": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存；老 core 不带这个字段。"
+          "description": "强制重算的节点（修订一 V1）：跳过缓存查找、真跑、结果覆盖同 cacheKey 的旧结果。可与 targets、isolate、preview 组合。空数组 = 都照常查缓存。"
         },
         "nodes": {
           "type": "array",
@@ -117,6 +119,7 @@
           "type": "array",
           "description": "GraphDoc 顶层 outputs 的编译结果（ADR-0017）。宿主 run_finished 之后按名字取值。",
           "items": {
+            "title": "GraphOutputRef",
             "type": "object",
             "required": [
               "name",
@@ -149,10 +152,13 @@
         }
       },
       "required": [
-        "kind"
+        "kind",
+        "isolate",
+        "force"
       ]
     },
     {
+      "title": "NodeStateEvent",
       "properties": {
         "kind": {
           "const": "node_state"
@@ -162,6 +168,7 @@
           "description": "**展开后**的节点路径，用 / 分隔：`outer/inner/leaf`。前端按当前所在层级的前缀聚合到那一层的节点上（F2）。"
         },
         "state": {
+          "title": "NodeState",
           "enum": [
             "idle",
             "pending",
@@ -198,6 +205,7 @@
       ]
     },
     {
+      "title": "NodeProgressEvent",
       "properties": {
         "kind": {
           "const": "node_progress"
@@ -222,11 +230,13 @@
       ]
     },
     {
+      "title": "RunFinishedEvent",
       "properties": {
         "kind": {
           "const": "run_finished"
         },
         "status": {
+          "title": "RunStatus",
           "enum": [
             "ok",
             "error",
@@ -243,9 +253,12 @@
           "type": "array",
           "description": "run 级、但各自指着一个节点的诊断。目前只有单节点运行的 upstream_not_ready（node-run R2）：每个缺当前 cacheKey 结果的上游一条，nodeId 指它。这些节点并没有失败，所以不发 node_state；error 是第一条的快捷方式。",
           "items": {
+            "title": "RunDiagnostic",
             "type": "object",
             "required": [
               "nodeId",
+              "severity",
+              "phase",
               "code",
               "message"
             ],
@@ -260,11 +273,7 @@
                 ]
               },
               "phase": {
-                "enum": [
-                  "validate",
-                  "compile",
-                  "execute"
-                ]
+                "$ref": "#/$defs/error/properties/phase"
               },
               "code": {
                 "type": "string"
@@ -297,9 +306,18 @@
       "required": [
         "kind",
         "status"
-      ]
+      ],
+      "dependentRequired": {
+        "attached": [
+          "attachedStale"
+        ],
+        "attachedStale": [
+          "attached"
+        ]
+      }
     },
     {
+      "title": "LogEvent",
       "properties": {
         "kind": {
           "const": "log"
@@ -329,6 +347,7 @@
   ],
   "$defs": {
     "summary": {
+      "title": "RunSummary",
       "type": "object",
       "description": "一次运行的结构化收尾（ADR-0022）。由执行器产出——只有它同时握着全部节点状态、声明输出与结果仓。消费方不得从 node_state 事件重建这份对象。",
       "required": [
@@ -344,6 +363,7 @@
           "type": "string"
         },
         "status": {
+          "title": "SummaryStatus",
           "enum": [
             "ok",
             "degraded",
@@ -358,6 +378,7 @@
           "type": "object",
           "description": "节点 id（展开后的路径）-> 它的收尾状态。",
           "additionalProperties": {
+            "title": "SummaryNode",
             "type": "object",
             "required": [
               "state"
@@ -402,6 +423,7 @@
           "type": "object",
           "description": "图级命名输出（ADR-0017）的三态。名字 -> 状态。",
           "additionalProperties": {
+            "title": "SummaryOutput",
             "type": "object",
             "required": [
               "state",
@@ -410,6 +432,7 @@
             ],
             "properties": {
               "state": {
+                "title": "OutputState",
                 "enum": [
                   "value",
                   "inactive",
@@ -431,16 +454,8 @@
                 "type": "integer"
               },
               "value": {
-                "type": "object",
-                "description": "非点云输出的可读值，与 node_state.stats.outputs[].value 同一份（Data::valueJson）。带 kind 字段，等于端口类型名。",
-                "required": [
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/$defs/outputValue",
+                "description": "非点云输出的可读值，与 node_state.stats.outputs[].value 同一份（Data::valueJson）。带 kind 字段，等于端口类型名。"
               },
               "reason": {
                 "type": "string",
@@ -473,6 +488,7 @@
           "type": "object",
           "description": "全图每一个类型为 FallbackChoice 的 Record 输出（ADR-0022 H4）。按 Record 的 type 收，不按算子 id——任何包的决策算子照这个类型声明就自动进来。键是节点 id（同一节点有第二个时退成 <node>:<port>），值是那份 Record 的字段外加 port 与 type。",
           "additionalProperties": {
+            "title": "SummaryDecision",
             "type": "object",
             "required": [
               "type",
@@ -484,14 +500,24 @@
               },
               "port": {
                 "type": "string"
+              },
+              "choice": {
+                "type": "string",
+                "description": "FallbackChoice 选中的那一路。"
+              },
+              "reason": {
+                "type": "string",
+                "description": "选这一路的原因，空串表示没写。"
               }
-            }
+            },
+            "additionalProperties": true
           }
         },
         "contractViolations": {
           "type": "array",
           "description": "端口契约违反（ADR-0024）。执行器在输入绑定时检查 manifest 端口上的 contract，违反时该节点 error、code 是 contract_violation，同时在这里留一条「期望 vs 实际」——Status 只留得下一句话。按拓扑序排，两次运行逐字节一样。没有违反时是空数组，而不是这一项不出现。",
           "items": {
+            "title": "ContractViolation",
             "type": "object",
             "required": [
               "node",
@@ -521,6 +547,7 @@
       }
     },
     "planNode": {
+      "title": "RunPlanNode",
       "type": "object",
       "required": [
         "id",
@@ -546,6 +573,7 @@
       }
     },
     "stats": {
+      "title": "NodeStats",
       "type": "object",
       "description": "节点完成后的产出规模。节点上直接显示「12.3 万点」靠它。",
       "properties": {
@@ -580,6 +608,7 @@
         "outputs": {
           "type": "array",
           "items": {
+            "title": "OutputStat",
             "type": "object",
             "required": [
               "port",
@@ -599,16 +628,7 @@
                 "type": "integer"
               },
               "value": {
-                "type": "object",
-                "description": "非点云输出的可读值（几何参数、Measurement 数值）。点云与 Indices 走二进制通道，没有这个字段。带 kind 字段，等于端口类型名（Bundle 是 \"Bundle\"，另带 bundleKind 与 fields：每个字段的 name / type / elementCount / value?）。",
-                "required": [
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/$defs/outputValue"
               },
               "sourceCloudId": {
                 "type": "string",
@@ -617,9 +637,13 @@
             }
           }
         }
-      }
+      },
+      "required": [
+        "outputsAvailable"
+      ]
     },
     "error": {
+      "title": "Diagnostic",
       "type": "object",
       "required": [
         "phase",
@@ -628,6 +652,7 @@
       ],
       "properties": {
         "phase": {
+          "title": "Phase",
           "enum": [
             "validate",
             "compile",
@@ -648,6 +673,258 @@
         "portName": {
           "type": "string"
         }
+      }
+    },
+    "outputValue": {
+      "title": "OutputValue",
+      "type": "object",
+      "description": "非点云输出的可读值（core 的 Data::valueJson）：kind 等于端口类型名，其余字段随类型而定，下面列出各类型会写的字段。坐标一律是米，图像算子产出的 2D 几何是像素（unit = px）。点云与 Indices 走二进制通道，没有这个对象。",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "端口类型名；Bundle 端口是 Bundle<kind>。"
+        },
+        "min": {
+          "$ref": "#/$defs/statValue",
+          "description": "Box2D 的一角 [x, y]；Tensor 的最小值；Image 的逐通道最小值。"
+        },
+        "max": {
+          "$ref": "#/$defs/statValue",
+          "description": "Box2D 的另一角 [x, y]；Tensor 的最大值；Image 的逐通道最大值。"
+        },
+        "mean": {
+          "$ref": "#/$defs/statValue",
+          "description": "Tensor 的均值；Image 的逐通道均值。"
+        },
+        "point": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Line2D 过的一点。"
+        },
+        "dir": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Line2D 的单位方向。"
+        },
+        "hasSegment": {
+          "type": "boolean",
+          "description": "Line2D 是线段（带 start / end）还是无限长直线。"
+        },
+        "start": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "end": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "center": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Circle2D 的圆心。"
+        },
+        "radius": {
+          "type": "number"
+        },
+        "p": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Point2D 的坐标。"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Measurement 的数值；null 表示没测出来（非有限值）。"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "unit": {
+          "type": "string",
+          "description": "Measurement 的单位；2D 几何上只有 px 一种写法，缺省是米。"
+        },
+        "message": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Measurement 的判定：ok、margin、fail、high、low 等，空串表示没判定。"
+        },
+        "nominal": {
+          "type": "number"
+        },
+        "upper": {
+          "type": "number"
+        },
+        "lower": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string",
+          "description": "Record 的类型字串。"
+        },
+        "data": {
+          "type": "object",
+          "description": "Record 的内容。"
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Plane 的法向。"
+        },
+        "d": {
+          "type": "number",
+          "description": "Plane 方程的常数项。"
+        },
+        "m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Transform 的 4×4 矩阵，行主序。"
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "Tensor 的形状。"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Tensor 的元素数；Profile 的采样槽数。"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "channels": {
+          "type": "integer"
+        },
+        "depth": {
+          "enum": [
+            "u8",
+            "u16",
+            "f32"
+          ],
+          "description": "Image 每通道的位深。"
+        },
+        "scale": {
+          "type": "number",
+          "description": "预览时源头缩小过的图（ADR-0028）：一个像素对应原图 scale × scale 个像素，只在大于 1 时出现。"
+        },
+        "descriptor": {
+          "type": "object",
+          "description": "Profile 的几何描述，结构见 @lyflow/visualization 的 ProfileDescriptor。"
+        },
+        "validCount": {
+          "type": "integer",
+          "description": "Profile 的有效采样数。"
+        },
+        "fields": {
+          "type": "array",
+          "description": "Bundle 的字段，按声明顺序（Bundle 值另带 bundleKind）。",
+          "items": {
+            "title": "BundleFieldValue",
+            "type": "object",
+            "required": [
+              "name",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "elementCount": {
+                "type": "integer"
+              },
+              "value": {
+                "$ref": "#/$defs/outputValue"
+              }
+            }
+          }
+        }
+      }
+    },
+    "statValue": {
+      "title": "StatValue",
+      "description": "Box2D 的两角是 [x, y]，Tensor 的统计量是一个数，Image 的统计量逐通道（非有限值写成 null）。",
+      "type": [
+        "array",
+        "number",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
       }
     }
   }
