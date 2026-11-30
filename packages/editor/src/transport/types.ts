@@ -42,10 +42,9 @@ export interface RunBindings {
   missing: { nodeId: string; port: string }[];
 }
 
-/** `load_graph` 的回包。migrations 由前端以 applyMigrations 写回 doc（ADR-0008）。 */
+/** `load_graph` 的回包：磁盘上的 doc 原样返回，不改写。旧图的迁移诊断走 validateGraph。 */
 export interface LoadedGraph {
   doc: GraphDoc;
-  migrations: GraphDiagnostic[];
 }
 
 /** 热重载换代（ADR-0009）。当前 doc 不动，manifest store 整份替换。 */

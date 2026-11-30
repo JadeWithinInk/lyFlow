@@ -47,7 +47,7 @@ function fakeTransport({ untitled = UNTITLED, corrupt = false } = {}) {
     async readBackup(path) {
       const f = files.get(`${path}~`);
       if (!f || corrupt) throw new Error('读不出来');
-      return { doc: structuredClone(f.doc), migrations: [] };
+      return { doc: structuredClone(f.doc) };
     },
     async discardBackup(path) {
       files.delete(`${path}~`);
@@ -151,7 +151,7 @@ test('打开时备份比正文新：编辑器里问恢复 / 丢弃 / 取消 —�
     // 开 app 时没存过盘的那张：同样三选一，取消就是先留着
     const untitled = askRestoreUntitled({
       path: UNTITLED,
-      loaded: { doc: g().doc, migrations: [] },
+      loaded: { doc: g().doc },
       savedAt: null,
     });
     assert.match(useModalStore.getState().current?.message ?? '', /要恢复吗？选「取消」备份先留着/);

@@ -3,6 +3,7 @@
 ## 2.0.6
 
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
+- 编辑器打开旧图（含从自动备份恢复）时不再自动迁移、改写图。需要迁移的节点在画布上标红，检查器的「校验」栏写出目标版本、参数和说明，由用户手动修改，或用 `lyflow migrate <图> --write` 离线迁移。`load_graph` 与 HTTP `GET /lyflow/files/graph` 的回包去掉 `migrations` 字段，迁移诊断统一由校验接口给出。
 
 ## 2.0.5（已发布）
 

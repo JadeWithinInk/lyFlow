@@ -611,7 +611,7 @@ GS 在候选工作区嵌入 `@lyflow/editor` 做流程调试页：拓扑锁住�
 |---|---|
 | 增删节点（含 Delete、剪切、粘贴、复制节点、Ctrl+D） | 节点参数表单（含多选同算子一起改） |
 | 连线、断线、拖线改接、插入到连线中间、拖线松在空白处建节点 | 顶层图参数的取值与配方切换 |
-| 改节点算子类型；打开图时只要改连线的迁移整条不写回（节点停在老版本），只改版本与参数的照写 | 运行、运行到此、仅此节点、强制重算、取消 |
+| 改节点算子类型 | 运行、运行到此、仅此节点、强制重算、取消 |
 | 算子面板、工作流侧栏与片段、算子搜索弹层、从外部拖入、展开库算子 | 节点输出预览、连线内容查看器、Inspector、左侧参数 / 日志 / 帮助入口 |
 | 合成子图 / 解散子图、保存到库 | 进出子图查看、查找节点（Ctrl+F）、适配视图 |
 | 静音 / 旁路节点（改变数据流）；「恢复这组参数」锁着时不恢复静音状态，参数照恢复 | 挪节点位置、自动布局（只改坐标，算不算 dirty 由宿主经 `onDocChange` 自己决定） |
@@ -620,7 +620,7 @@ GS 在候选工作区嵌入 `@lyflow/editor` 做流程调试页：拓扑锁住�
 React Flow 一侧 `nodesConnectable`、`edgesReconnectable` 关掉；节点 / 连线右键菜单里改结构的项置灰。左侧导航只隐藏节点和工作流管理入口，
 保留参数、日志与帮助；工具栏不再重复提供这些开关，也不再提供新建和打开入口。标题栏的「＋」仍可新建工作流，锁定状态保持，新空图不能添加节点。
 检查器与参数面板里「纳入配方」「解除绑定」「删图参数」这类按钮没有置灰，点了被 store 拒、doc 不变。
-store 守卫的单元测试在 `packages/editor/test/graph-params-actions.test.mjs`、`migrations.test.mjs`。
+store 守卫的单元测试在 `packages/editor/test/graph-params-actions.test.mjs`。
 `scripts/e2e/m3.mjs` 的 `suitePanels` 验证锁定时结构入口隐藏、参数与日志可展开收起，以及锁状态和文档不变；这不代表端口拖线等全部锁定交互都已做过真实界面验收。
 
 ### 自定义 Transport 要实现什么
@@ -633,7 +633,7 @@ TS 接口里非可选的方法都要有；调试页真正用到的是下面这�
 | 用途 | 方法 / 事件 | 对应 `lyflow-client` |
 |---|---|---|
 | 算子表 | `getManifest()`、`getCoreInfo()` | `manifest_json`、`version` |
-| 打开图 | `loadGraph(path)` → `{doc, migrations: []}`。编辑器只按 `graphPath` 调它，GS 可以把 path 当成模板键，直接返回模板 doc（顶层图参数的 `default` 填成这一帧的有效值） | — |
+| 打开图 | `loadGraph(path)` → `{doc}`。编辑器只按 `graphPath` 调它，GS 可以把 path 当成模板键，直接返回模板 doc（顶层图参数的 `default` 填成这一帧的有效值） | — |
 | 校验 / stale | `validateGraph(doc, path, params)`、`planGraph(doc, path, targets, params)` | `validate_with_params`、`plan_with_params`；注入了图像时用 `plan_with_inputs` |
 | 运行 / 部分运行 | `runGraph(doc, path, {targets, isolate, force, params, mode})` → runId，`cancelRun(runId)` | `RunHandle::start`（`RunSpec` 带 `params_json`、`image_inputs`、targets / isolate / force） |
 | 执行事件 | `onExecutionEvent(cb)` | core 回调的事件 JSON 原样转发；被抢占或没起来的运行要自己补一对 `run_started` / `run_finished`（照 `bridge/src/execution.rs` 的 `never_started_event`） |

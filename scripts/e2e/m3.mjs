@@ -556,7 +556,7 @@ async function suiteBypassReroute(cdp, report) {
 // ------------------------------------------------------------- 迁移
 
 async function suiteMigration(cdp, report, ws) {
-  report.section("迁移：v1 的图打开即改写、可撤销、再打开不再提示");
+  report.section("迁移：v1 的图原样打开、不改写，迁移诊断标到问题节点");
 
   const fixture = path.join(ws.dir, "老版本 随机抽样.lyflow.json");
   fs.writeFileSync(
@@ -592,40 +592,23 @@ async function suiteMigration(cdp, report, ws) {
     "utf8",
   );
 
-  const loaded = await cdp.eval(`
+  const opened = await cdp.eval(`
     const b = window.__lyflow;
     const out = await b.transport.loadGraph(${lit(fixture)});
     b.stores.graph.getState().loadDoc(out.doc, ${lit(fixture)});
-    return out.migrations;
+    const s = b.snapshot();
+    return { keys: Object.keys(out), node: s.doc.nodes.find(x => x.id === 's'), dirty: s.dirty };
   `);
-  report.eq("load_graph 返回了一条迁移动作", loaded.length, 1);
+  report.eq("load_graph 只回 doc", opened.keys.join(","), "doc");
+  report.eq("doc 里仍是旧参数", opened.node?.params?.count, 777);
+  report.eq("doc 里仍是旧版本", opened.node?.opVersion, "1.0.0");
+  report.eq("打开不标脏", opened.dirty, false);
 
-  const applied = await cdp.eval(`
-    const g = window.__lyflow.stores.graph.getState();
-    const n = g.applyMigrations(${lit(loaded)});
-    const s = window.__lyflow.snapshot();
-    return { n, node: s.doc.nodes.find(x => x.id === 's'), dirty: s.dirty, undoLabel: s.undoLabel };
-  `);
-  report.eq("doc 里的参数换成了 keepCount", applied.node?.params?.keepCount, 777);
-  report.eq("doc 里的 opVersion 升到了 2.0.0", applied.node?.opVersion, "2.0.0");
-  report.eq("迁移置了 dirty", applied.dirty, true);
-  report.eq("迁移是一条撤销记录", applied.undoLabel, "迁移 1 个节点");
-
-  const undone = await cdp.eval(`
-    window.__lyflow.stores.graph.getState().undo();
-    return window.__lyflow.snapshot().doc.nodes.find(x => x.id === 's').params;
-  `);
-  report.eq("撤销之后回到旧参数", undone.count, 777);
-
-  // 重做 → 保存 → 再打开：不该再提示迁移
-  const again = await cdp.eval(`
-    const b = window.__lyflow;
-    b.stores.graph.getState().redo();
-    await b.transport.saveGraph(${lit(fixture)}, b.stores.graph.getState().doc);
-    const out = await b.transport.loadGraph(${lit(fixture)});
-    return out.migrations;
-  `);
-  report.eq("保存后再打开不再提示迁移", again.length, 0);
+  const codes = await cdp.waitFor(
+    `document.querySelector('[data-testid="node-invalid-s"]')?.getAttribute('data-codes')`,
+    { timeoutMs: 8000, what: "旧版本节点标红" },
+  );
+  report.ok("迁移诊断标到问题节点上", codes.split(",").includes("migration"), codes);
 
   // 顶层图参数：编辑器只原样保留，经 Tauri 后端保存再打开也不能丢。
   // 绑定目标 s.seed 从节点上拿掉 —— 同一个参数两处定义是 param_conflict。
@@ -643,10 +626,6 @@ async function suiteMigration(cdp, report, ws) {
     return JSON.stringify(back.doc.params);
   `);
   report.eq("顶层 params 经后端保存、打开、再保存原样保留", kept, JSON.stringify(graphParams));
-
-  const run = await runAndWait(cdp, () => pressF5(cdp));
-  report.eq("迁移后的图跑得通", run.status, "ok");
-  report.eq("抽样点数就是迁移过来的那个值", run.nodes["s"]?.elementCount, 777);
 }
 
 // ---------------------------------------------------------- 热重载装置

@@ -14,7 +14,7 @@ import { useNodeExecution } from '../store/execution';
 import { useGraphStore } from '../store/graph';
 import { useManifestStore } from '../store/manifest';
 import { useUiStore } from '../store/ui';
-import { errorsOf, useNodeValidation } from '../store/validation';
+import { diagnosticText, errorsOf, useNodeValidation } from '../store/validation';
 import type { NodeStats } from '../types/execution';
 import type { Port } from '../types/manifest';
 import { NodeRunButton } from './NodeRunButton';
@@ -178,7 +178,7 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
   const exec = useNodeExecution(id);
   // 精确到节点的 stale（交互清单 P1 #23）：判定在 C++，这里只读结论（ADR-0007）
   const stale = useNodeStale(id);
-  // 实时校验（m8-plan L16）：拼的时候就标红，不等运行。只看 error，warning 进 Inspector。
+  // 实时校验（m8-plan L16）：拼的时候就标红，不等运行。只看 error 与迁移诊断，其余 warning 进 Inspector。
   const invalid = errorsOf(useNodeValidation(id));
   const renaming = useUiStore((s) => s.renamingNode === id);
   // 鼠标指着的连线从这里出发或到这里（docs/motion-plan.md H3）
@@ -350,10 +350,10 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
           data-testid={`node-invalid-${id}`}
           data-codes={invalid.map((d) => d.code).join(',')}
           data-params={invalid.map((d) => d.paramPath ?? '').join(',')}
-          title={invalid.map((d) => d.message).join('\n')}
+          title={invalid.map(diagnosticText).join('\n')}
         >
           <span className="node__invalid-mark">!</span>
-          <span className="node__invalid-text">{invalid[0]!.message}</span>
+          <span className="node__invalid-text">{diagnosticText(invalid[0]!)}</span>
           {invalid.length > 1 && <span className="node__invalid-more">+{invalid.length - 1}</span>}
         </div>
       )}

@@ -39,12 +39,10 @@ pub struct CoreInfo {
     pub hot_reload: bool,
 }
 
-/// `load_graph` 的回包。迁移动作由前端以语义化动作写回 doc（ADR-0008）——
-/// 桥接层不改图，C++ 不拥有文档，诊断是两者之间唯一干净的通道。
+/// `load_graph` 的回包：磁盘上的 doc 原样返回，不改写。旧图的迁移诊断由 `validate_graph` 给出。
 #[derive(Serialize)]
 pub struct LoadedGraph {
     pub doc: GraphDoc,
-    pub migrations: Vec<serde_json::Value>,
 }
 
 fn manifest_value() -> Result<Arc<serde_json::Value>, String> {
@@ -274,24 +272,7 @@ fn load_graph_at(path: &Path) -> Result<LoadedGraph, String> {
     let doc: GraphDoc =
         serde_json::from_str(&text).map_err(|e| format!("{shown} 不是合法的 GraphDoc: {e}"))?;
     doc.validate_structure().map_err(|e| e.to_string())?;
-    let migrations = migrations_of(&doc, Some(path))?;
-    Ok(LoadedGraph { doc, migrations })
-}
-
-/// 走一遍 C++ 的 validate，把 kind=migration 的诊断挑出来。
-/// 别名重定向与主版本迁移都在里面，前端只管把它们写回 doc。
-fn migrations_of(doc: &GraphDoc, path: Option<&Path>) -> Result<Vec<serde_json::Value>, String> {
-    let core = core_ffi::core()?;
-    let json = serde_json::to_string(doc).map_err(|e| e.to_string())?;
-    let raw = core
-        .validate(&json, &base_dir_of(path))
-        .map_err(|e| e.to_string())?;
-    let diags: Vec<serde_json::Value> =
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))?;
-    Ok(diags
-        .into_iter()
-        .filter(|d| d["kind"] == "migration")
-        .collect())
+    Ok(LoadedGraph { doc })
 }
 
 // --------------------------------------------------------------------- 执行
@@ -1585,8 +1566,6 @@ mod tests {
         assert_eq!(back.nodes[1].params["leafSize"][0], 0.005);
         // ui 是纯 UI 状态，桥接层原样透传不解释（ADR-0002）
         assert_eq!(back.nodes[1].ui.as_ref().unwrap()["title"], "粗降采样");
-        // 两个节点都是当前版本，没有迁移可做
-        assert!(loaded.migrations.is_empty(), "{:?}", loaded.migrations);
 
         // 存盘格式必须是可 diff 的：缩进 + 结尾换行
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1785,47 +1764,6 @@ mod tests {
             assert!(stats[key].is_number(), "{key} 不是数字: {stats}");
         }
         assert!(stats["budgetBytes"].as_u64().unwrap() > 0);
-    }
-
-    /// ADR-0008：C++ 出诊断，前端写回。桥接层只负责把迁移动作从诊断里挑出来。
-    #[test]
-    fn load_graph_returns_migrations_for_an_old_document() {
-        let dir = std::env::temp_dir().join("lyflow-test-migration");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("old.lyflow.json");
-        std::fs::write(
-            &path,
-            r#"{
-                "schemaVersion": 1,
-                "id": "01J8XQZ4K7N3M2R5V8W1YB6TCD",
-                "nodes": [
-                    {"id": "g", "op": "gen.synthetic", "opVersion": "1.0.0",
-                     "params": {"pointCount": 1000}},
-                    {"id": "s", "op": "filter.random_sample", "opVersion": "1.0.0",
-                     "params": {"count": 250, "seed": 3}}
-                ],
-                "edges": [
-                    {"id": "e", "from": {"node": "g", "port": "cloud"},
-                                "to": {"node": "s", "port": "cloud"}}
-                ]
-            }"#,
-        )
-        .unwrap();
-
-        let loaded = load_graph_at(&path).expect("load_graph 失败");
-        assert_eq!(loaded.doc.nodes.len(), 2);
-        assert_eq!(loaded.migrations.len(), 1, "{:?}", loaded.migrations);
-        let m = &loaded.migrations[0];
-        assert_eq!(m["kind"], "migration");
-        assert_eq!(m["nodeId"], "s");
-        assert_eq!(m["op"], "filter.random_sample");
-        assert_eq!(m["opVersion"], "2.0.0");
-        assert_eq!(m["params"]["keepCount"], 250);
-        assert!(m["params"].get("count").is_none());
-        // 文档本身没被改写：写回 doc 是前端的事，桥接层不改图
-        assert_eq!(loaded.doc.nodes[1].params["count"], 250);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

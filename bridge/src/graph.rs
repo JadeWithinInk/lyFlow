@@ -179,7 +179,7 @@ impl GraphDoc {
         }
     }
 
-    /// 把一条迁移诊断写回顶层节点（ADR-0008 / ADR-0025），与前端 applyMigrations 同一套语义：
+    /// 把一条迁移诊断写回顶层节点（ADR-0008 / ADR-0025），只供 `lyflow migrate --write` 离线使用：
     /// op / opVersion / params 整份替换；edits 里删边、插节点、加边。插进来的节点摆在被迁移
     /// 节点的左下方，标题写进 ui.title。nodeId 不是顶层节点（子图里的路径）时什么都不做，返回 false。
     pub fn apply_migration(&mut self, m: &serde_json::Value) -> bool {

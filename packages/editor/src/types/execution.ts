@@ -1,7 +1,6 @@
 // ExecutionEvent 的 TypeScript 镜像，契约在 schema/execution-event.schema.json。
 // 与 manifest 一样，这里只是给编辑器用的视图；改动顺序永远是 schema → C++ → 这里。
 
-import type { PortRef } from './graph';
 import { profileDescriptor as sharedProfileDescriptor } from '@lyflow/visualization';
 
 export type NodeState = 'idle' | 'pending' | 'running' | 'done' | 'error' | 'cancelled' | 'skipped';
@@ -29,30 +28,14 @@ export interface GraphDiagnostic extends Diagnostic {
   kind?: 'diagnostic' | 'migration';
 }
 
-/** 迁移动作（ADR-0008）：C++ 只说「该改成什么」，写回 doc 是 applyMigrations 的事。
- *  params 是**完整**的参数对象而不是补丁 —— 改名参数没法用补丁表达。 */
+/** 迁移诊断：节点存的是旧版本，core 给出当前版本下该写成什么。编辑器不写回，只拿它提示用户手动修改
+ *  （或用 `lyflow migrate <图> --write` 离线迁移）。params 是完整的参数对象而不是补丁。 */
 export interface MigrationAction extends GraphDiagnostic {
   kind: 'migration';
   op: string;
   opVersion: string;
   params: Record<string, unknown>;
   notes?: string[];
-  /** 端口增删时的连线改写（ADR-0025）。节点 id 已由 core 分配好，照做即可。 */
-  edits?: MigrationEdits;
-}
-
-export interface MigrationEdits {
-  removeEdges: { id?: string; from: PortRef; to: PortRef }[];
-  addNodes: {
-    id: string;
-    op: string;
-    opVersion?: string;
-    params: Record<string, unknown>;
-    title?: string;
-    /** 插进来的节点摆在它旁边。 */
-    near?: string;
-  }[];
-  addEdges: { id?: string; from: PortRef; to: PortRef }[];
 }
 
 export function isMigration(d: GraphDiagnostic): d is MigrationAction {

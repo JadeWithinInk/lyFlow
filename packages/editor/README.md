@@ -95,8 +95,7 @@ interface LyFlowEditorProps {
   含拖线松在空白处建节点）；`replaceNodeOp`、`inlineLibrary`、`composeSubgraph`、`dissolveSubgraph`、保存到库；
   `setBypass`（静音改的是数据流）；图参数与图级输出的结构（`promoteToGraphParam`、`bindToGraphParam`、
   `unbindFromGraphParam`、`removeGraphParam`、`renameGraphParam`、`setGraphParamSpec`、`moveBaseEditToRecipe`、
-  `promoteParam`、`unpromoteParam`、`markGraphOutput`、`removeGraphOutput`）。`applyMigrations` 只拦带连线改写
-  （edits）的那几条，整条不写回；只改版本与参数的照写。`restoreParams` 照常恢复参数，但不恢复静音。
+  `promoteParam`、`unpromoteParam`、`markGraphOutput`、`removeGraphOutput`）。`restoreParams` 照常恢复参数，但不恢复静音。
 - 照常的：`setParam` / `setParamMany` / `restoreParams`、`editGraphParamValue` / `setGraphParamDefault`、配方动作、
   挪位置与布局、折叠、改名、运行（整图、到某节点、仅此节点、强制重算、取消）、预览、检查器、日志、进出子图、查找节点、
   适配视图、打开与保存。
@@ -284,7 +283,7 @@ pnpm e2e:http                             # 桩 + Chrome + 宿主，一条龙
 
 `bypass`（静音：不调 compute，输出从类型兼容的输入透传）是**执行语义**不是 UI 状态，
 所以它在 `node.bypass` 而不是 `node.ui` 里，而且**进撤销栈**。前端必须一路带着它 ——
-复制粘贴、迁移写回这类「重建节点对象」而不是就地改的路径漏掉它，用户存盘时静音就没了。
+复制粘贴这类「重建节点对象」而不是就地改的路径漏掉它，用户存盘时静音就没了。
 `GraphDoc.x` 同理，是老客户端打开新版本写的图时不丢数据的未知字段容器。
 
 ## stale 是读来的，不是算出来的
@@ -303,13 +302,12 @@ pnpm e2e:http                             # 桩 + Chrome + 宿主，一条龙
 在它下游的节点（预览上的那个 —— 钉住的，没钉就是选中的 —— 与对比里没冻结的 B，`lib/nodeRun.ts` 的 `previewTargets`）—— 不然钉在下游时拖上游的参数，
 画面一动不动（ADR-0011 修订）。
 
-## 迁移是一条可撤销的动作
+## 旧图不在加载时迁移
 
-打开老图时 `load_graph` 回的是 `{ doc, migrations }`，前端把那批动作交给
-`applyMigrations`：一条撤销记录、置 dirty、toast 提示
-（[ADR-0008](../../docs/adr/0008-migration-as-diagnostic.md)）。
-
-不静默改写，是因为那是**用户的文档被改了**。撤销栈里必须有这一步，标题栏必须显示未保存标记。
+打开或从备份恢复图时，`load_graph` 只回 `{ doc }`，编辑器原样载入，不改写、不标脏。
+core 在校验时给出 `kind: "migration"` 的诊断，`store/validation.ts` 把它和其他诊断一样挂到节点上：
+画布上标红，Inspector 的「校验」一栏写出目标版本、参数和说明。用户手动修改，
+或用 `lyflow migrate <图> --write` 离线迁移后重新打开（规则见 [AGENTS.md](../../AGENTS.md)「分层与旧图处理」）。
 
 ## 动效
 

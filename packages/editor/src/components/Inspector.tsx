@@ -31,11 +31,12 @@ import { useGraphParamOverrides, useRecipeStore } from '../store/recipe';
 import { formatValue } from '../lib/recipes';
 import { useUiStore } from '../store/ui';
 import {
+  diagnosticText,
   useGraphParamValidation,
   useNodeValidation,
   useValidationStore,
 } from '../store/validation';
-import type { OutputStat } from '../types/execution';
+import { isMigration, type MigrationAction, type OutputStat } from '../types/execution';
 import type { OperatorDesc, Param } from '../types/manifest';
 import { LIBRARY_OP_PREFIX, subgraphIdOf, type GraphNode, type SubgraphDef } from '../types/graph';
 
@@ -451,6 +452,24 @@ function NodeIdChip({ id }: { id: string }) {
   );
 }
 
+/** 迁移诊断：编辑器不改写旧图，写出要改成什么，由用户手动修改或离线迁移。 */
+function MigrationHint({ d }: { d: MigrationAction }) {
+  return (
+    <span className="insp__migration" data-testid="inspector-migration">
+      <span>{diagnosticText(d)}</span>
+      {d.notes?.map((note, i) => (
+        <span key={i}>{note}</span>
+      ))}
+      <span>
+        参数改为 <code>{JSON.stringify(d.params)}</code>
+      </span>
+      <span>
+        也可运行 <code>lyflow migrate &lt;图&gt; --write</code> 离线迁移
+      </span>
+    </span>
+  );
+}
+
 function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
   const setNodeUi = useGraphStore((s) => s.setNodeUi);
   const [showDocs, toggleDocs] = useParamDocs();
@@ -590,7 +609,7 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
             {validation.map((d, i) => (
               <li key={i} data-severity={d.severity} data-param={d.paramPath ?? undefined}>
                 <code className="insp__errcode">{d.code}</code>
-                <span>{d.message}</span>
+                {isMigration(d) ? <MigrationHint d={d} /> : <span>{d.message}</span>}
               </li>
             ))}
           </ul>

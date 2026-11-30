@@ -1509,7 +1509,7 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
 
     let mut written = Value::Null;
     if parsed.has("write") && (graph_migrated || !migrations.is_empty()) {
-        // 与前端 applyMigrations 同一套语义：params 是完整对象而不是补丁（ADR-0008），
+        // params 是完整对象而不是补丁（ADR-0008），
         // edits 里的连线改动一并写回（ADR-0025）
         for m in &migrations {
             if !loaded.doc.apply_migration(m) {

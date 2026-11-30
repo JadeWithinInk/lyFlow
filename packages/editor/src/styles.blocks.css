@@ -63,6 +63,17 @@
   color: var(--warn);
 }
 
+.insp__migration {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.insp__migration code {
+  overflow-wrap: anywhere;
+}
+
 /* ---------------------------------------------------------- 片段库（L14） */
 
 .op-row--snippet .op-row__glyph,

@@ -57,7 +57,6 @@ import {
 } from '../lib/subgraph';
 import { planReplace, type ReplacePlan } from '../lib/replace';
 import { canConnect, type ConnectVerdict, type GraphContext } from '../lib/typecheck';
-import type { MigrationAction, MigrationEdits } from '../types/execution';
 import type { OperatorDesc, Param, SnippetDesc } from '../types/manifest';
 import {
   GRAPH_SCHEMA_VERSION,
@@ -155,35 +154,6 @@ function allIds(doc: GraphDoc): Set<string> {
   add(doc);
   for (const def of Object.values(doc.subgraphs ?? {})) add(def);
   return s;
-}
-
-/** 迁移诊断里的连线改写（ADR-0025），与 bridge 的 GraphDoc::apply_migration 同一套语义：
- *  删边、插节点（摆在被迁移节点的左下方）、加边。id 撞了就加 _2、_3…… */
-function applyMigrationEdits(d: GraphDoc, nodeId: string, edits: MigrationEdits): void {
-  const same = (a: PortRef, b: PortRef) => a.node === b.node && a.port === b.port;
-  d.edges = d.edges.filter(
-    (e) => !edits.removeEdges.some((r) => same(e.from, r.from) && same(e.to, r.to)),
-  );
-  const near = d.nodes.find((n) => n.id === nodeId)?.ui?.position;
-  edits.addNodes.forEach((n, k) => {
-    if (d.nodes.some((x) => x.id === n.id)) return;
-    const ui: NodeUi = {};
-    if (near) ui.position = { x: near.x - 220, y: near.y + 140 * (k + 1) };
-    if (n.title) ui.title = n.title;
-    d.nodes.push({
-      id: n.id,
-      op: n.op,
-      ...(n.opVersion ? { opVersion: n.opVersion } : {}),
-      params: { ...n.params },
-      ...(Object.keys(ui).length > 0 ? { ui } : {}),
-    });
-  });
-  for (const e of edits.addEdges) {
-    const base = e.id ?? 'm';
-    let id = base;
-    for (let k = 2; d.edges.some((x) => x.id === id); k += 1) id = `${base}_${k}`;
-    d.edges.push({ id, from: { ...e.from }, to: { ...e.to } });
-  }
 }
 
 /** immer 的 draft 在 recipe 结束后就失效，抄进新对象之前先取出一份普通数据。
@@ -458,13 +428,6 @@ interface GraphState {
   /** 原地复制选中节点（Ctrl+D）。keepInputs：副本的输入接到原件的同一个上游、输出空着（Shift+D，并排调两组参数比一比）；
    *  在子图里，从子图入口进来的那几条（不是边，是 inputs[].to）也接上。一条撤销。 */
   duplicateNodes(ids: readonly string[], opts?: { keepInputs?: boolean }): PasteResult;
-  /** 把 C++ 给的迁移动作写回 doc（ADR-0008）。返回真正改动的节点数。 */
-  /** relayout 给了、迁移又往图里加了节点时，在同一步里按它重排（打开一张一个坐标都没有的图时：加出来的节点按 near 摆，
-   *  会压在刚排好的那一列上）。 */
-  applyMigrations(
-    actions: readonly MigrationAction[],
-    relayout?: (doc: GraphDoc) => readonly { id: string; position: { x: number; y: number } }[],
-  ): number;
 
   // -- 子图（ADR-0010）-----------------------------------------------------
   /** 把选中的节点合成一个子图。返回新节点与子图的 id。 */
@@ -585,12 +548,6 @@ function emitCommitted(change: CommittedChange): void {
 }
 
 const TOPOLOGY_LOCKED = '拓扑已锁定';
-
-/** 迁移动作是否改连线：拓扑锁着时这种整条不写回。 */
-function migrationTouchesTopology(a: MigrationAction): boolean {
-  const e = a.edits;
-  return !!e && e.removeEdges.length + e.addNodes.length + e.addEdges.length > 0;
-}
 
 export const useGraphStore = create<GraphState>((set, get) => {
   /** 正在跑的 batch 有几层。> 0 时 transact 只改不记，由 batch 合成一条。 */
@@ -1481,45 +1438,6 @@ export const useGraphStore = create<GraphState>((set, get) => {
         });
         return made;
       });
-    },
-
-    applyMigrations(all, relayout) {
-      // 拓扑锁着：只写回不改连线的（改算子版本、参数）；要改连线的整条留着不写，节点停在老版本
-      const actions =
-        all.some(migrationTouchesTopology) && locked()
-          ? all.filter((a) => !migrationTouchesTopology(a))
-          : all;
-      if (actions.length === 0) return 0;
-      let changed = 0;
-      transact(actions.length === 1 ? '迁移 1 个节点' : `迁移 ${actions.length} 个节点`, (d) => {
-        const touched = new Set<GraphNode>();
-        const apply = (nodes: GraphNode[], action: MigrationAction) => {
-          for (const node of nodes) {
-            if (node.id !== action.nodeId) continue;
-            node.op = action.op;
-            node.opVersion = action.opVersion;
-            // params 是**完整**对象而不是补丁：改名参数没法用补丁表达
-            node.params = { ...action.params };
-            touched.add(node);
-          }
-        };
-        for (const action of actions) {
-          apply(d.nodes, action);
-          for (const def of Object.values(d.subgraphs ?? {})) apply(def.nodes, action);
-          // 连线改写只落在顶层（ADR-0025）：与 lyflow migrate --write 同一套语义
-          if (action.edits && d.nodes.some((n) => n.id === action.nodeId)) {
-            applyMigrationEdits(d, action.nodeId, action.edits);
-          }
-        }
-        changed = touched.size;
-        if (relayout && actions.some((a) => (a.edits?.addNodes.length ?? 0) > 0)) {
-          for (const m of relayout(current(d) as GraphDoc)) {
-            const node = d.nodes.find((n) => n.id === m.id);
-            if (node) node.ui = { ...node.ui, position: m.position };
-          }
-        }
-      });
-      return changed;
     },
 
     composeSubgraph(ids) {

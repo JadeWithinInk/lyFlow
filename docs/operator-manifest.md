@@ -370,11 +370,10 @@ manifest 顶层可能多一段 `importers`（[ADR-0017](adr/0017-graph-outputs-i
 | 变更 | 版本 | 老图 |
 |---|---|---|
 | 加可选参数、改文案、改默认值 | patch / minor | 直接打开，必要时提示默认值变更 |
-| 改参数含义、删参数、改端口类型 | major | 打开时警告，走迁移表 |
+| 改参数含义、删参数、改端口类型 | major | 校验时给出迁移诊断，用户手动修改或离线迁移 |
 | 重命名算子 | 保留 `aliases: ["old.id"]` | 自动重定向 |
 
-迁移表放在 C++ 侧，前端只负责把结果写回文档
-（[ADR-0008](adr/0008-migration-as-diagnostic.md)）：
+迁移表放在 C++ 侧（[ADR-0008](adr/0008-migration-as-diagnostic.md)）：
 
 ```cpp
 op.version = "2.0.0";
@@ -384,8 +383,9 @@ op.migrations = { Migration{1, &migrateFromV1} };   // json(const json&)
 `Registry::validate()` 要求链条覆盖 `1..currentMajor-1` 且无断档，缺一环启动就报。
 校验阶段套用迁移后产出一条 `kind: "migration"` 的诊断
 （`{ nodeId, op, opVersion, params, notes[] }`，severity 是 warning），
-执行器**在内存里**用迁移后的值继续跑 —— 老图当场就能运行，不必先存一次盘。
-前端把这批动作交给 `applyMigrations`：一条撤销记录、置 dirty、toast 提示。
+执行器**在内存里**用迁移后的值继续跑。
+编辑器加载图时不写回：迁移诊断标到问题节点上，由用户手动修改，或用 `lyflow migrate <图> --write`
+离线写回（[AGENTS.md](../AGENTS.md)「分层与旧图处理」）。
 
 迁移逻辑不能在前端，否则脚本生成的图和 headless 执行走不到迁移；
 写回不能在 C++，因为它不拥有文档（ADR-0002）。
@@ -399,7 +399,7 @@ op.migrations = { Migration{1, nullptr, &migrateTopologyFromV1} };  // 只动连
 ```
 
 core 在内存里照做，迁移诊断多一个 `edits`（`removeEdges` / `addNodes` / `addEdges`，id 都已分配好），
-编辑器的 `applyMigrations` 与 `lyflow migrate --write` 照着写回。凑不成等价接法的就删边，
+`lyflow migrate --write` 照着写回。凑不成等价接法的就删边，
 notes 写明哪几项从此不再记录。
 
 没打 `opVersion` 的节点按 v1 的写法去试迁移，只有真改动了才出迁移诊断 ——

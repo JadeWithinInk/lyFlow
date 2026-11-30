@@ -9,14 +9,14 @@ import { pathPrefix, type SubPath } from '../lib/subgraph';
 import { transport } from '../transport';
 import { runParamsOf } from './recipe';
 import { useUiStore } from './ui';
-import type { GraphDiagnostic } from '../types/execution';
+import { isMigration, type GraphDiagnostic } from '../types/execution';
 import type { GraphDoc } from '../types/graph';
 
 /** 拖框时每帧都改参数，攒一下再问；比 plan 的 150 ms 稍长，拖动停下来之后一眨眼就出结果。 */
 const DEBOUNCE_MS = 200;
 
 interface ValidationState {
-  /** 事件里的 nodeId 是**路径**（子图内部是 `outer/inner`），键原样。只收 error / warning，不收迁移。 */
+  /** 事件里的 nodeId 是**路径**（子图内部是 `outer/inner`），键原样。迁移诊断也在里面。 */
   byNode: ReadonlyMap<string, GraphDiagnostic[]>;
   /** 不属于任何节点的那些（nodeId 为空）：图参数的取值不合它自己的规格（param-recipe P1.2，
    *  paramPath 是图参数名）、图级结构问题。Inspector 的图参数简表按 paramPath 挂到对应那一行。 */
@@ -38,7 +38,6 @@ export const useValidationStore = create<ValidationState>((set) => ({
     const byNode = new Map<string, GraphDiagnostic[]>();
     const graphLevel: GraphDiagnostic[] = [];
     for (const d of diags) {
-      if (d.kind === 'migration') continue;
       if (!d.nodeId) {
         graphLevel.push(d);
         continue;
@@ -127,8 +126,14 @@ export function useNodeValidation(localId: string): GraphDiagnostic[] {
   return useValidationStore((s) => validationAt(path, s.byNode).get(localId) ?? NONE);
 }
 
+/** 画布上标红的：error，加上迁移诊断。core 把迁移记成 warning，但编辑器不写回，图里仍是旧写法，要用户改。 */
 export function errorsOf(diags: readonly GraphDiagnostic[]): GraphDiagnostic[] {
-  return diags.filter((d) => d.severity === 'error');
+  return diags.filter((d) => d.severity === 'error' || isMigration(d));
+}
+
+/** 诊断显示的那句话。迁移诊断的原文说「已从…迁移到…」，编辑器并没有改写，换成要用户做什么。 */
+export function diagnosticText(d: GraphDiagnostic): string {
+  return isMigration(d) ? `旧版本节点，需手动改成 ${d.op} v${d.opVersion}` : d.message;
 }
 
 /** 某个顶层图参数身上的校验诊断（nodeId 为空、paramPath 是它的名字）。 */
