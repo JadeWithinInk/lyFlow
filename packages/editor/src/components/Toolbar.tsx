@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useDismiss } from '../hooks/useDismiss';
 import { usePendingChanges } from '../hooks/usePendingChanges';
@@ -628,21 +629,17 @@ function RunControls({
   onCancel: () => void;
 }) {
   const runStatus = useExecutionStore((s) => s.runStatus);
-  // 按字符串订阅：进度事件不让两个按钮重渲
-  const [runMode, cancelMode] = useExecutionStore((s) => {
-    const c = runControlsOf(s);
-    return `${c.run}|${c.cancel}`;
-  }).split('|');
+  // 浅比较订阅：进度事件不让按钮和计数重渲
+  const { run: runMode, cancel: cancelMode } = useExecutionStore(useShallow(runControlsOf));
   const rerun = runMode === 'rerun';
   const startedAt = useExecutionStore((s) => s.startedAt);
   const durationMs = useExecutionStore((s) => s.durationMs);
-  const nodes = useExecutionStore((s) => s.nodes);
+  const summary = useExecutionStore(useShallow((s) => summarize(s.nodes)));
   const stale = useExecutionStore((s) => s.stale);
   const error = useExecutionStore((s) => s.error);
   const nodeCount = useGraphStore((s) => s.doc.nodes.length);
 
   const running = runStatus === 'running';
-  const summary = summarize(nodes);
 
   return (
     <div className="toolbar__group toolbar__group--run">
