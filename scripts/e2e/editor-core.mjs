@@ -1336,7 +1336,15 @@ async function suiteEditing(cdp, report) {
   const empty = await hint();
   report.ok("空画布给出添加算子、搜索键和打开快捷键",
     typeof empty === "string" && empty.includes("添加算子") && empty.includes("Tab") && empty.includes("Ctrl+O"), String(empty));
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="canvas-add-operator"]'));
+  // 视口刚定死、面板还在重排：按钮位置连续两次读数不变了再点，否则落点会错开按钮
+  let addAt = null;
+  for (let i = 0; i < 30; i += 1) {
+    const now = await centerOf(cdp, '[data-testid="canvas-add-operator"]');
+    if (now && addAt && now.x === addAt.x && now.y === addAt.y) break;
+    addAt = now;
+    await nextFrames(cdp);
+  }
+  await clickAt(cdp, addAt);
   await settle(cdp, `!!document.querySelector('.search-popup__input')`, "空画布的添加按钮打开算子搜索");
   report.ok("真点空画布的添加按钮打开算子搜索", await cdp.eval(`return !!document.querySelector('.search-popup__input');`));
   await pressEscape(cdp);
