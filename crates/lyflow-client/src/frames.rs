@@ -358,18 +358,13 @@ impl Core {
             ))
         }
     }
-    /// 状态字符串：空串是成功，其余是失败原因。
+    /// 帧与会话接口的状态字符串，失败时是 [`CoreError::Operation`]。
     ///
     /// # Safety
     /// 同 [`Core::take_owned`]。
-    unsafe fn frame_status(&self, raw: *mut c_char) -> Result<(), CoreError> {
+    pub(crate) unsafe fn frame_status(&self, raw: *mut c_char) -> Result<(), CoreError> {
         // SAFETY: 按本函数的约定。
-        let text = unsafe { self.take_owned(raw) }?;
-        if text.is_empty() {
-            Ok(())
-        } else {
-            Err(CoreError::Operation(text))
-        }
+        unsafe { self.take_status(raw, CoreError::Operation) }
     }
     pub fn runtime_capabilities(&self) -> Result<String, CoreError> {
         let call = self.frames.capabilities;

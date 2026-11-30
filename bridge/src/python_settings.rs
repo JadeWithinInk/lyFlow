@@ -112,7 +112,7 @@ pub fn apply(config: &PythonRuntimeConfig) -> Result<Value, String> {
     let raw = crate::core_ffi::core()?
         .configure_python(&config.core_json().to_string())
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("Python 状态无效: {e}"))
+    crate::core_ffi::parse_core_json(&raw, " Python 状态 ")
 }
 
 pub fn status() -> Result<Value, String> {

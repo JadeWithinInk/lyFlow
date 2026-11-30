@@ -1012,7 +1012,7 @@ pub(crate) fn diagnostics_of(core: &Arc<Core>, loaded: &Loaded) -> Result<Vec<Va
     let raw = core
         .validate(&loaded.json, &loaded.base_dir)
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))
+    core_ffi::parse_core_json(&raw, "诊断")
 }
 
 fn input_diagnostics(
@@ -1137,15 +1137,9 @@ fn cmd_plan(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         Ok(r) => r,
         Err(e) => return fail(err, &e.to_string(), EXIT_FAILED),
     };
-    let items: Vec<Value> = match serde_json::from_str(&raw) {
+    let items: Vec<Value> = match core_ffi::parse_core_json(&raw, "计划") {
         Ok(v) => v,
-        Err(e) => {
-            return fail(
-                err,
-                &format!("core 返回的计划不是合法 JSON: {e}"),
-                EXIT_FAILED,
-            );
-        }
+        Err(e) => return fail(err, &e, EXIT_FAILED),
     };
     json_line(out, &Value::Array(items.clone()));
     // 校验没过时 core 返回的是诊断数组，靠有没有 cacheKey 区分（ADR-0007）
@@ -1286,15 +1280,9 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         }
         return if usage { EXIT_USAGE } else { EXIT_INVALID };
     }
-    let view: Value = match serde_json::from_str(&raw) {
+    let view: Value = match core_ffi::parse_core_json(&raw, "参数视图") {
         Ok(v) => v,
-        Err(e) => {
-            return fail(
-                err,
-                &format!("core 返回的参数视图不是合法 JSON: {e}"),
-                EXIT_FAILED,
-            );
-        }
+        Err(e) => return fail(err, &e, EXIT_FAILED),
     };
 
     let wanted: Vec<String> = parsed.many("node").to_vec();
@@ -1453,8 +1441,14 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         let migrated = match core.migrate(&loaded.json, request.as_deref()) {
             Ok(doc) => doc,
             Err(e) => {
-                let Ok(diags) = serde_json::from_str::<Vec<Value>>(&e) else {
-                    return fail(err, &e, EXIT_FAILED);
+                let diags = match &e {
+                    lyflow_client::CoreError::Diagnostics(text) => {
+                        serde_json::from_str::<Vec<Value>>(text).ok()
+                    }
+                    _ => None,
+                };
+                let Some(diags) = diags else {
+                    return fail(err, &e.to_string(), EXIT_FAILED);
                 };
                 json_line(
                     out,
@@ -1565,16 +1559,12 @@ fn cmd_manifest(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     }
     match core.manifest_json() {
         // core 那份是缩进过的，压成一行才对得上「stdout 是 JSON Lines」
-        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+        Ok(raw) => match core_ffi::parse_core_json::<Value>(&raw, " manifest ") {
             Ok(v) => {
                 json_line(out, &v);
                 EXIT_OK
             }
-            Err(e) => fail(
-                err,
-                &format!("core 返回的 manifest 不是合法 JSON: {e}"),
-                EXIT_FAILED,
-            ),
+            Err(e) => fail(err, &e, EXIT_FAILED),
         },
         Err(e) => fail(err, &e.to_string(), EXIT_FAILED),
     }
@@ -1777,9 +1767,9 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     // 它一 drop 就 lyflow_run_free，结果仓的索引跟着没了。
     if parsed.has("outputs") {
         match core.run_outputs(result.run_id()) {
-            Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(raw) => match core_ffi::parse_core_json::<Value>(&raw, "图输出") {
                 Ok(v) => json_line(out, &v),
-                Err(e) => return fail(err, &format!("图输出不是合法 JSON: {e}"), EXIT_FAILED),
+                Err(e) => return fail(err, &e, EXIT_FAILED),
             },
             Err(e) => return fail(err, &e.to_string(), EXIT_FAILED),
         }
@@ -1869,7 +1859,8 @@ fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
 
     let graph_json = match core.import(kind, &text, &base_dir) {
         Ok(g) => g,
-        Err(diags) => {
+        Err(e) => {
+            let diags = e.to_string();
             line(err, "导入失败：");
             if let Ok(items) = serde_json::from_str::<Vec<Value>>(&diags) {
                 for d in &items {
@@ -2282,7 +2273,7 @@ pub(crate) fn defaults_by_op(
     core: &Arc<Core>,
 ) -> Result<BTreeMap<String, BTreeMap<String, Value>>, String> {
     let raw = core.manifest_json().map_err(|e| e.to_string())?;
-    let manifest: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let manifest: Value = core_ffi::parse_core_json(&raw, " manifest ")?;
     let mut out = BTreeMap::new();
     for op in manifest["operators"]
         .as_array()

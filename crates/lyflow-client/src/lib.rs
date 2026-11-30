@@ -63,6 +63,15 @@ unsafe fn borrowed_slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
     }
 }
 
+/// 成功是 GraphDoc 对象，失败是诊断数组 —— 与 lyflow_plan 同一套区分办法。
+fn graph_or_diagnostics(raw: String) -> Result<String, CoreError> {
+    if raw.starts_with('{') {
+        Ok(raw)
+    } else {
+        Err(CoreError::Diagnostics(raw))
+    }
+}
+
 /// DLL 里的静态字符串（版本号、源码修订），null 给 None。
 ///
 /// # Safety
@@ -452,6 +461,16 @@ pub enum CoreError {
     NoSuchOutput,
     #[error("core 操作失败: {0}")]
     Operation(String),
+    /// core 拒绝了这次请求，文本是 core 给出的原因（落盘缓存目录、写出结果）。
+    #[error("{0}")]
+    Rejected(String),
+    /// 导入或迁移没过，文本是 core 给出的诊断数组（'[' 开头）。
+    #[error("{0}")]
+    Diagnostics(String),
+    #[error("算子描述自检有 {} 条问题：\n  - {}", .0.len(), .0.join("\n  - "))]
+    SelfCheck(Vec<String>),
+    #[error("manifest 不是合法 JSON: {0}")]
+    InvalidManifest(serde_json::Error),
 }
 
 /// 函数表的签名，与 `c_api.h` 的导出一一对应。
@@ -756,6 +775,24 @@ impl Core {
         Ok(result?)
     }
 
+    /// core 的状态字符串：空串是成功，其余是失败原因，用 `fail` 包成错误。
+    ///
+    /// # Safety
+    /// 同 [`Core::take_owned`]。
+    unsafe fn take_status(
+        &self,
+        ptr: *mut c_char,
+        fail: fn(String) -> CoreError,
+    ) -> Result<(), CoreError> {
+        // SAFETY: 按本函数的约定。
+        let text = unsafe { self.take_owned(ptr) }?;
+        if text.is_empty() {
+            Ok(())
+        } else {
+            Err(fail(text))
+        }
+    }
+
     pub fn version(&self) -> String {
         // SAFETY: lyflow_version 无参数，返回 DLL 里的静态字符串；DLL 由 self 持有。
         unsafe { static_cstr((self.version)()) }
@@ -977,22 +1014,13 @@ impl Core {
 
     /// 加载之后立刻验一遍契约。坏的一代绝不能顶掉好的那一代（ADR-0009）。
     /// 启动自检：算子描述干净、manifest 是合法 JSON。宿主该在加载后立刻调它。
-    pub fn self_check(&self) -> Result<(), String> {
-        let problems = self.manifest_problems().map_err(|e| e.to_string())?;
+    pub fn self_check(&self) -> Result<(), CoreError> {
+        let problems = self.manifest_problems()?;
         if !problems.is_empty() {
-            return Err(format!(
-                "算子描述自检有 {} 条问题：
-  - {}",
-                problems.len(),
-                problems.join(
-                    "
-  - "
-                )
-            ));
+            return Err(CoreError::SelfCheck(problems));
         }
-        let raw = self.manifest_json().map_err(|e| e.to_string())?;
-        serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|e| format!("manifest 不是合法 JSON: {e}"))?;
+        let raw = self.manifest_json()?;
+        serde_json::from_str::<serde_json::Value>(&raw).map_err(CoreError::InvalidManifest)?;
         Ok(())
     }
 
@@ -1028,17 +1056,15 @@ impl Core {
 
     /// 落盘缓存放在 `<dir>/<build_identity>/` 下，`dir` 空串 = 关。
     /// `build_identity` 使用产品版本与明确源码修订；源码修订为空时不能启用跨进程缓存。
-    pub fn cache_set_dir(&self, dir: &str, build_identity: &str) -> Result<(), String> {
-        let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let (d, identity) = (cs(dir)?, cs(build_identity)?);
+    pub fn cache_set_dir(&self, dir: &str, build_identity: &str) -> Result<(), CoreError> {
+        let d = CString::new(dir)?;
+        let identity = CString::new(build_identity)?;
         // SAFETY: 两个参数都是活到调用返回的 NUL 结尾字符串。
-        let message =
-            unsafe { self.take_owned((self.cache_set_dir)(d.as_ptr(), identity.as_ptr())) }
-                .map_err(|e| e.to_string())?;
-        if message.is_empty() {
-            Ok(())
-        } else {
-            Err(message)
+        unsafe {
+            self.take_status(
+                (self.cache_set_dir)(d.as_ptr(), identity.as_ptr()),
+                CoreError::Rejected,
+            )
         }
     }
 
@@ -1051,7 +1077,7 @@ impl Core {
         Ok(if raw.is_empty() { None } else { Some(raw) })
     }
 
-    /// 把某个输出整份写盘。Err 里是一句人话的失败原因。
+    /// 把某个输出整份写盘。core 拒绝时是 [`CoreError::Rejected`]，带一句人话的原因。
     pub fn output_save(
         &self,
         run_id: &str,
@@ -1059,24 +1085,18 @@ impl Core {
         port: &str,
         path: &str,
         format: &str,
-    ) -> Result<(), String> {
-        let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let (r, n, p, f, fmt) = (cs(run_id)?, cs(node_id)?, cs(port)?, cs(path)?, cs(format)?);
+    ) -> Result<(), CoreError> {
+        let r = CString::new(run_id)?;
+        let n = CString::new(node_id)?;
+        let p = CString::new(port)?;
+        let f = CString::new(path)?;
+        let fmt = CString::new(format)?;
         // SAFETY: 五个参数都是活到调用返回的 NUL 结尾字符串。
-        let message = unsafe {
-            self.take_owned((self.output_save)(
-                r.as_ptr(),
-                n.as_ptr(),
-                p.as_ptr(),
-                f.as_ptr(),
-                fmt.as_ptr(),
-            ))
-        }
-        .map_err(|e| e.to_string())?;
-        if message.is_empty() {
-            Ok(())
-        } else {
-            Err(message)
+        unsafe {
+            self.take_status(
+                (self.output_save)(r.as_ptr(), n.as_ptr(), p.as_ptr(), f.as_ptr(), fmt.as_ptr()),
+                CoreError::Rejected,
+            )
         }
     }
 
@@ -1108,35 +1128,28 @@ impl Core {
         unsafe { self.take_owned(raw) }.map(Some)
     }
 
-    /// 走注册好的导入器把一段文本变成图。Err 里是诊断数组的文本（'[' 开头）。
-    pub fn import(&self, kind: &str, text: &str, base_dir: &str) -> Result<String, String> {
-        let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let (k, t, b) = (cs(kind)?, cs(text)?, cs(base_dir)?);
+    /// 走注册好的导入器把一段文本变成图。导入不过时是 [`CoreError::Diagnostics`]。
+    pub fn import(&self, kind: &str, text: &str, base_dir: &str) -> Result<String, CoreError> {
+        let k = CString::new(kind)?;
+        let t = CString::new(text)?;
+        let b = CString::new(base_dir)?;
         // SAFETY: 三个参数都是活到调用返回的 NUL 结尾字符串。
-        let raw = unsafe { self.take_owned((self.import)(k.as_ptr(), t.as_ptr(), b.as_ptr())) }
-            .map_err(|e| e.to_string())?;
-        // 成功是 GraphDoc 对象，失败是诊断数组 —— 与 lyflow_plan 同一套区分办法。
-        if raw.starts_with('{') {
-            Ok(raw)
-        } else {
-            Err(raw)
-        }
+        let raw = unsafe { self.take_owned((self.import)(k.as_ptr(), t.as_ptr(), b.as_ptr())) }?;
+        graph_or_diagnostics(raw)
     }
 
     /// 离线图迁移。`request_json` 为 None 时用图自身的 `contractUpgrade`。成功是迁移后的
-    /// GraphDoc（'{' 开头），Err 里是诊断数组的文本（'[' 开头）或调用错误。
-    pub fn migrate(&self, graph_json: &str, request_json: Option<&str>) -> Result<String, String> {
-        let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let graph = cs(graph_json)?;
-        let request = request_json.map(cs).transpose()?;
+    /// GraphDoc，迁移不过时是 [`CoreError::Diagnostics`]。
+    pub fn migrate(
+        &self,
+        graph_json: &str,
+        request_json: Option<&str>,
+    ) -> Result<String, CoreError> {
+        let graph = CString::new(graph_json)?;
+        let request = request_json.map(CString::new).transpose()?;
         // SAFETY: 图是活到调用返回的 NUL 结尾字符串，请求为 None 时给 null。
-        let raw = unsafe { self.take_owned((self.migrate)(graph.as_ptr(), opt_ptr(&request))) }
-            .map_err(|e| e.to_string())?;
-        if raw.starts_with('{') {
-            Ok(raw)
-        } else {
-            Err(raw)
-        }
+        let raw = unsafe { self.take_owned((self.migrate)(graph.as_ptr(), opt_ptr(&request))) }?;
+        graph_or_diagnostics(raw)
     }
 
     /// 取某节点某端口的点云预览。返回的 `CloudView` 在 Drop 里还给 core。

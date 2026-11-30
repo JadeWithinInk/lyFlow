@@ -61,9 +61,7 @@ fn manifest_value() -> Result<Arc<serde_json::Value>, String> {
         let raw = core_ffi::manifest_json()?;
         // 在边界上解析一次，等于顺手验证了 C++ 那个手写 JSON writer 的输出。
         // 它坏掉的话应该在这里炸，而不是让前端拿到半截 JSON 去猜。
-        let value: Arc<serde_json::Value> = serde_json::from_str(&raw)
-            .map(Arc::new)
-            .map_err(|e| format!("core 返回的 manifest 不是合法 JSON: {e}"))?;
+        let value = Arc::new(core_ffi::parse_core_json(&raw, " manifest ")?);
         let mut cache = MANIFEST.write().unwrap_or_else(|e| e.into_inner());
         if MANIFEST_REVISION.load(Ordering::Acquire) != revision {
             continue;
@@ -219,7 +217,7 @@ pub async fn get_runtime_capabilities() -> Result<serde_json::Value, String> {
         let raw = core_ffi::core()?
             .runtime_capabilities()
             .map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行时能力不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "运行时能力")
     })
     .await
 }
@@ -229,7 +227,7 @@ pub async fn get_run_bindings(run_id: String) -> Result<serde_json::Value, Strin
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.run_bindings(&run_id).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行结果绑定不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "运行结果绑定")
     })
     .await
 }
@@ -283,8 +281,7 @@ fn migrations_of(doc: &GraphDoc, path: Option<&Path>) -> Result<Vec<serde_json::
     let raw = core
         .validate(&json, &base_dir_of(path))
         .map_err(|e| e.to_string())?;
-    let diags: Vec<serde_json::Value> =
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))?;
+    let diags: Vec<serde_json::Value> = core_ffi::parse_core_json(&raw, "诊断")?;
     Ok(diags
         .into_iter()
         .filter(|d| d["kind"] == "migration")
@@ -351,7 +348,7 @@ fn validate_graph_at(
     let raw = core
         .validate_with_params(&json, &base_dir_of(graph_path), params_json.as_deref())
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("core 返回的诊断不是合法 JSON: {e}"))
+    core_ffi::parse_core_json(&raw, "诊断")
 }
 
 /// 启动一次运行。立刻返回 run id，状态通过 `execution-event` 事件流推。
@@ -470,7 +467,7 @@ fn plan_graph_at(
             params_json.as_deref(),
         )
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("core 返回的计划不是合法 JSON: {e}"))
+    core_ffi::parse_core_json(&raw, "计划")
 }
 
 #[tauri::command]
@@ -526,8 +523,7 @@ fn evict_cache_at(
             params_json.as_deref(),
         )
         .map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("core 返回的清缓存结果不是合法 JSON: {e}"))?;
+    let value: serde_json::Value = core_ffi::parse_core_json(&raw, "清缓存结果")?;
     // 图编不过时 core 回的是诊断数组：清不了，把第一条说出来
     if let Some(diags) = value.as_array() {
         let first = diags
@@ -543,7 +539,7 @@ fn evict_cache_at(
 pub async fn cache_stats() -> Result<serde_json::Value, String> {
     off_main(|| {
         let raw = core_ffi::core()?.cache_stats().map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的缓存统计不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "缓存统计")
     })
     .await
 }
@@ -556,7 +552,7 @@ pub async fn get_output_info(run_id: String, node_id: String) -> Result<serde_js
         let raw = core
             .output_info(&run_id, &node_id)
             .map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的输出信息不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "输出信息")
     })
     .await
 }
@@ -567,7 +563,7 @@ pub async fn get_run_outputs(run_id: String) -> Result<serde_json::Value, String
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.run_outputs(&run_id).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("core 返回的图输出不是合法 JSON: {e}"))
+        core_ffi::parse_core_json(&raw, "图输出")
     })
     .await
 }
@@ -1064,7 +1060,7 @@ pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core.library_definition(&op_id).map_err(|e| e.to_string())?;
-        raw.map(|text| serde_json::from_str(&text).map_err(|e| format!("库定义不是合法 JSON: {e}")))
+        raw.map(|text| core_ffi::parse_core_json(&text, "库定义"))
             .transpose()
     })
     .await
