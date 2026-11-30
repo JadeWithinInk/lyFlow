@@ -8,6 +8,7 @@ import { useGraphStore } from '../store/graph';
 import { recipeSet, recipesUsable, selectRecipe, useRecipeStore } from '../store/recipe';
 import { exportRecipeTo, importRecipeFrom, recipeFileOwner } from '../store/recipeFiles';
 import { useUiStore } from '../store/ui';
+import { errorMessage } from '../lib/errors';
 
 const toast = (text: string, kind: 'info' | 'warn' = 'info') =>
   useUiStore.getState().showToast(text, kind);
@@ -128,7 +129,7 @@ export async function importRecipeInteractive(): Promise<string | null> {
     }
     return name;
   } catch (e) {
-    if (owns()) toast(e instanceof Error ? e.message : String(e), 'warn');
+    if (owns()) toast(errorMessage(e), 'warn');
     return null;
   }
 }
@@ -143,7 +144,7 @@ export async function exportRecipeInteractive(name: string): Promise<boolean> {
     toast(`已导出 ${path}`);
     return true;
   } catch (e) {
-    if (owns()) toast(e instanceof Error ? e.message : String(e), 'warn');
+    if (owns()) toast(errorMessage(e), 'warn');
     return false;
   }
 }

@@ -24,6 +24,7 @@ import { useUiStore } from '../store/ui';
 import { type CloudPayload, type NodeState, type OutputStat } from '../types/execution';
 import type { GraphNode } from '../types/graph';
 import type { OperatorDesc } from '../types/manifest';
+import { errorMessage } from '../lib/errors';
 
 /** 当前展示的东西。永远一起换：拆成几个 useState 的话，切换节点时会出现「标题是新节点、
  *  点云还是旧节点」的中间态 —— 肉眼看不见，但验收脚本会稳定读到它。 */
@@ -288,7 +289,7 @@ export function useViewerSource({
           if (cancelled) return;
           shown(statusOf(payload), payload);
         } catch (e) {
-          shown(failed ?? (e instanceof Error ? e.message : String(e)), null);
+          shown(failed ?? errorMessage(e), null);
         } finally {
           // 这里**不看 cancelled**：切换节点会作废旧请求，若那时不放下 loading，
           // 而新节点又不需要发请求（比如没有点云输出），界面就永远停在「正在取点云…」。

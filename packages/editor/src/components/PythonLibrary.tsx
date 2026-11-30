@@ -4,6 +4,7 @@ import { dialogs } from '../lib/dialogs';
 import { cleanPathText } from '../lib/params';
 import { pythonConfigProblem } from '../lib/pythonConfig';
 import { usePythonStore } from '../store/python';
+import { errorMessage } from '../lib/errors';
 
 import '../styles.python.css';
 
@@ -45,7 +46,7 @@ export function PythonLibrary() {
       if (kind === 'executable') state.edit({ executable: cleanPathText(chosen) });
       else add(chosen);
     } catch (error) {
-      usePythonStore.setState({ error: error instanceof Error ? error.message : String(error) });
+      usePythonStore.setState({ error: errorMessage(error) });
     }
   };
   const status = state.settings?.status;

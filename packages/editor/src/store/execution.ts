@@ -20,6 +20,7 @@ import type {
   RunSummary,
 } from '../types/execution';
 import type { GraphDoc } from '../types/graph';
+import { errorMessage } from '../lib/errors';
 
 // 可选字段一律写成 `?: T | undefined`：tsconfig 开了 exactOptionalPropertyTypes，
 // 展开赋值时那些字段的类型本来就是 T | undefined。
@@ -848,7 +849,7 @@ export async function startRun(
     );
   } catch (e) {
     if (ticket !== runTicket) throw e;
-    store.failRun(e instanceof Error ? e.message : String(e));
+    store.failRun(errorMessage(e));
     throw e;
   } finally {
     pendingStarts -= 1;

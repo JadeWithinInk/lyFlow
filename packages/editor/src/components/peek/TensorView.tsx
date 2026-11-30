@@ -8,6 +8,8 @@ import { PEEK_FROZEN, usePeekStore, type PeekOpts, type TensorLayout } from '../
 import { transport } from '../../transport';
 import { decodeTensor, type StatValue, type TensorPayload } from '../../types/execution';
 import type { PeekViewProps } from './types';
+import { errorMessage } from '../../lib/errors';
+import { clamp } from '../../lib/math';
 
 import '../../styles.peek.tensor.css';
 
@@ -156,10 +158,10 @@ function makePlan(
   }
 
   const plane = w * h;
-  const slice = n > 0 ? Math.min(Math.max(0, Math.floor(sliceIndex)), n - 1) : 0;
+  const slice = n > 0 ? clamp(Math.floor(sliceIndex), 0, n - 1) : 0;
   const rgb = channelOpt === 'rgb' && c >= 3;
   const asked = typeof channelOpt === 'number' ? Math.floor(channelOpt) : 0;
-  const channel = rgb ? 0 : Math.min(Math.max(0, asked), Math.max(0, c - 1));
+  const channel = rgb ? 0 : clamp(asked, 0, Math.max(0, c - 1));
 
   let offset = slice * plane;
   let count = plane;
@@ -233,7 +235,7 @@ function sliceExtent(payload: TensorPayload, plan: SlicePlan): { lo: number; hi:
 function normalizer(lo: number, hi: number): (v: number) => number {
   const span = hi - lo;
   if (!Number.isFinite(span) || span <= 0) return () => 0.5;
-  return (v) => Math.max(0, Math.min(1, (v - lo) / span));
+  return (v) => clamp((v - lo) / span, 0, 1);
 }
 
 function drawImage(
@@ -288,9 +290,9 @@ function drawImage(
       continue;
     }
     shade(norm(v), color);
-    px[o] = Math.round(Math.max(0, Math.min(1, color.r)) * 255);
-    px[o + 1] = Math.round(Math.max(0, Math.min(1, color.g)) * 255);
-    px[o + 2] = Math.round(Math.max(0, Math.min(1, color.b)) * 255);
+    px[o] = Math.round(clamp(color.r, 0, 1) * 255);
+    px[o + 1] = Math.round(clamp(color.g, 0, 1) * 255);
+    px[o + 2] = Math.round(clamp(color.b, 0, 1) * 255);
   }
   ctx.putImageData(img, 0, 0);
 }
@@ -440,7 +442,7 @@ export function TensorView({ win, src }: PeekViewProps) {
       } catch (e) {
         if (cancelled) return;
         setLoaded(null);
-        setError(lockedRun ? PEEK_FROZEN : e instanceof Error ? e.message : String(e));
+        setError(lockedRun ? PEEK_FROZEN : errorMessage(e));
       } finally {
         if (!cancelled) setLoading(false);
       }

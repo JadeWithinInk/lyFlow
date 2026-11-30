@@ -40,6 +40,7 @@ import { MeasureReadout } from '../MeasureReadout';
 import { ViewPresetButtons, useViewPresetEvents } from '../ViewPresetButtons';
 import { gridSpec, sameFrame, type ViewPreset } from '../../lib/viewFit';
 import type { PeekViewProps } from './types';
+import { errorMessage } from '../../lib/errors';
 
 const MAX_POINTS_CHOICES = [100_000, 200_000, 500_000, 2_000_000];
 const FROZEN = PEEK_FROZEN;
@@ -233,7 +234,7 @@ export function CloudView({ win, src }: PeekViewProps) {
         if (cancelled) return;
         show(payload.pointCount === 0 ? '该端口的点云是空的' : null, payload, target.base);
       } catch (e) {
-        show(lockedRun ? FROZEN : e instanceof Error ? e.message : String(e));
+        show(lockedRun ? FROZEN : errorMessage(e));
       } finally {
         // 这里**不看 cancelled**：换窗口/换 run 会作废旧请求，若那时不放下 loading，
         // 而新的目标又不需要发请求（比如根本没有可画的云），界面就永远停在「正在取点云…」。

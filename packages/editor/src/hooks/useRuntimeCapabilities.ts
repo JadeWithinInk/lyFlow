@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { transport } from '../transport';
 import { useManifestStore } from '../store/manifest';
 import { useUiStore } from '../store/ui';
+import { errorMessage } from '../lib/errors';
 
 export function useRuntimeCapabilities() {
   const coreInfo = useManifestStore((state) => state.coreInfo);
@@ -19,12 +20,7 @@ export function useRuntimeCapabilities() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        useUiStore
-          .getState()
-          .showToast(
-            `读取运行时能力失败：${error instanceof Error ? error.message : String(error)}`,
-            'warn',
-          );
+        useUiStore.getState().showToast(`读取运行时能力失败：${errorMessage(error)}`, 'warn');
       });
     return () => {
       cancelled = true;

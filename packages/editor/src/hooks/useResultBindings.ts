@@ -4,6 +4,7 @@ import { useExecutionStore } from '../store/execution';
 import { resultBindingsChanged } from '../lib/resultBindings';
 import type { OutputInfo } from '../types/execution';
 import { useRuntimeCapabilities } from './useRuntimeCapabilities';
+import { errorMessage } from '../lib/errors';
 
 interface RelatedOutput extends OutputInfo {
   nodeId: string;
@@ -66,7 +67,7 @@ export function useResultBindings(runId: string | null, enabled = true) {
         }
         if (!cancelled) setState({ runId, outputs, error: '' });
       } catch (error) {
-        if (!cancelled) setState({ runId, outputs: [], error: String(error) });
+        if (!cancelled) setState({ runId, outputs: [], error: errorMessage(error) });
       }
     })();
     return () => {

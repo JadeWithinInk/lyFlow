@@ -15,6 +15,7 @@ import { canConnect, type GraphContext } from './typecheck';
 import { valueEquals } from './params';
 import type { GraphDoc, SubgraphDef } from '../types/graph';
 import type { OperatorDesc, Param } from '../types/manifest';
+import { clamp } from './math';
 
 export interface ReplacePlan {
   /** 新的稀疏参数。 */
@@ -63,7 +64,7 @@ export function carryParams(
     }
     const lo = typeof decl.min === 'number' ? decl.min : -Infinity;
     const hi = typeof decl.max === 'number' ? decl.max : Infinity;
-    const clampOne = (x: unknown) => (typeof x === 'number' ? Math.min(hi, Math.max(lo, x)) : x);
+    const clampOne = (x: unknown) => (typeof x === 'number' ? clamp(x, lo, hi) : x);
     const next = Array.isArray(value) ? value.map(clampOne) : clampOne(value);
     if (!valueEquals(next, value)) clamped.push(name);
     if (!valueEquals(next, decl.default)) out[name] = next;

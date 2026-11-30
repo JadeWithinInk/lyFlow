@@ -6,6 +6,7 @@ import { useUiStore } from './ui';
 import type { RampName } from '../lib/ramps';
 import type { ShadingMode } from '../lib/cloudScene';
 import type { GraphDoc, PortRef } from '../types/graph';
+import { clamp } from '../lib/math';
 
 /** fields = Bundle 的字段表（m8-plan L17）：先列字段，点进字段再按字段类型换视图。 */
 export type PeekView = 'cloud3d' | 'cloud2d' | 'tensor' | 'image' | 'value' | 'indices' | 'fields';
@@ -112,8 +113,8 @@ export function clampPeekScreen(
   const maxX = Math.max(minX, bounds.right - PEEK_MIN_VISIBLE);
   const maxY = Math.max(bounds.top, bounds.bottom - PEEK_MIN_VISIBLE);
   return {
-    x: Math.min(Math.max(screen.x, minX), maxX),
-    y: Math.min(Math.max(screen.y, bounds.top), maxY),
+    x: clamp(screen.x, minX, maxX),
+    y: clamp(screen.y, bounds.top, maxY),
   };
 }
 

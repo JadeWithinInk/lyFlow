@@ -6,7 +6,7 @@ import dagre from '@dagrejs/dagre';
 import type { GraphDoc } from '../types/graph';
 
 /** 没量到真实尺寸时的兜底。节点宽度基本固定，高度按端口数变。 */
-const DEFAULT_SIZE = { width: 220, height: 90 };
+export const NODE_FALLBACK_SIZE = { width: 220, height: 90 };
 
 interface LayoutOptions {
   /** 只排这些节点，其余原地不动。空/未给 = 整图。 */
@@ -35,7 +35,7 @@ export function layoutGraph(doc: GraphDoc, options: LayoutOptions = {}): LayoutM
 
   const ids = new Set(nodes.map((n) => n.id));
   for (const n of nodes) {
-    const size = options.measured?.get(n.id) ?? DEFAULT_SIZE;
+    const size = options.measured?.get(n.id) ?? NODE_FALLBACK_SIZE;
     g.setNode(n.id, { width: size.width, height: size.height });
   }
   for (const e of doc.edges) {

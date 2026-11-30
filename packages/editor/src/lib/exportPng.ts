@@ -1,6 +1,7 @@
 import { dialogs } from './dialogs';
 import { useUiStore } from '../store/ui';
 import { transport } from '../transport';
+import { errorMessage } from './errors';
 
 function pngFileName(baseName: string): string {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
@@ -37,6 +38,6 @@ export async function exportCanvasPng(canvas: HTMLCanvasElement, baseName: strin
     await transport.writeFileBytes(picked, bytes);
     useUiStore.getState().showToast(`已导出 ${picked}`);
   } catch (e) {
-    useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+    useUiStore.getState().showToast(errorMessage(e), 'warn');
   }
 }

@@ -27,6 +27,7 @@ import { transport, type LibraryRefresh, type LibrarySettings } from '../transpo
 
 import { RecipeMenu } from './RecipeMenu';
 import { PythonLibrary } from './PythonLibrary';
+import { errorMessage } from '../lib/errors';
 
 type ToolbarIconName =
   | 'save'
@@ -407,7 +408,7 @@ function LibraryMenu() {
     try {
       setSettings(await transport.getLibrarySettings());
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
   };
   useEffect(() => {
@@ -431,7 +432,7 @@ function LibraryMenu() {
         );
       await load();
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     } finally {
       setBusy(false);
     }
@@ -451,7 +452,7 @@ function LibraryMenu() {
       const d = await pickPath({ mode: 'dir' });
       if (d) add(d);
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
   };
 

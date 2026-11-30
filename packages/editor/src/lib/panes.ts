@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // 三栏（算子面板 | 画布 | 右栏）怎么分一行的宽度。纯函数，Workspace 每次渲染算一遍。
 
 interface SidePane {
@@ -20,7 +21,7 @@ export function fitSidePanes(
 ): { left: number; right: number } {
   const over = left.width + right.width + canvasMin - total;
   if (!(total > 0) || over <= 0) return { left: left.width, right: right.width };
-  const fromRight = Math.max(0, Math.min(over, right.width - right.min));
-  const fromLeft = Math.max(0, Math.min(over - fromRight, left.width - left.min));
+  const fromRight = clamp(over, 0, right.width - right.min);
+  const fromLeft = clamp(over - fromRight, 0, left.width - left.min);
   return { left: left.width - fromLeft, right: right.width - fromRight };
 }

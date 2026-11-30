@@ -26,6 +26,7 @@ import {
 import type { SubPath } from '../lib/subgraph';
 import { holdTransport } from '../transport';
 import type { GraphDoc } from '../types/graph';
+import { errorMessage } from '../lib/errors';
 
 const NONE: Readonly<Record<string, unknown>> = Object.freeze({});
 
@@ -213,8 +214,7 @@ async function pumpReports(): Promise<void> {
           error: null,
         });
       } catch (e) {
-        if (!wanted && host.current())
-          useReportStore.setState({ error: e instanceof Error ? e.message : String(e) });
+        if (!wanted && host.current()) useReportStore.setState({ error: errorMessage(e) });
       }
     }
   } finally {
