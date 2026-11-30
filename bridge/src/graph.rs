@@ -391,6 +391,76 @@ mod tests {
         ));
     }
 
+    /// 这些结构不拒绝未知字段：schema 加了字段而这里没跟上，serde 会在读写一遍时把它悄悄丢掉。
+    /// 所以逐个结构对照 schema/graph-doc.schema.json：样例覆盖 schema 的全部字段、读写一遍原样回来、
+    /// 去掉任一字段后能不能读取与 schema 的 required 一致。
+    #[test]
+    fn structs_match_graph_doc_schema() {
+        use serde::{Serialize, de::DeserializeOwned};
+        use std::collections::BTreeSet;
+
+        fn check<T: Serialize + DeserializeOwned>(
+            name: &str,
+            def: &serde_json::Value,
+            full: &serde_json::Value,
+        ) {
+            let keys = |v: &serde_json::Value| -> BTreeSet<String> {
+                v.as_object().unwrap().keys().cloned().collect()
+            };
+            assert_eq!(
+                keys(full),
+                keys(&def["properties"]),
+                "{name}：样例要覆盖 schema 的全部字段"
+            );
+            let back =
+                serde_json::to_value(serde_json::from_value::<T>(full.clone()).unwrap()).unwrap();
+            assert_eq!(&back, full, "{name}：读写一遍后字段变了");
+            let required: BTreeSet<&str> = def["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r.as_str().unwrap())
+                .collect();
+            for field in keys(full) {
+                let mut partial = full.clone();
+                partial.as_object_mut().unwrap().remove(&field);
+                assert_eq!(
+                    serde_json::from_value::<T>(partial).is_err(),
+                    required.contains(field.as_str()),
+                    "{name}.{field}：是否必填与 schema 不一致"
+                );
+            }
+        }
+
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../schema/graph-doc.schema.json")).unwrap();
+        let defs = &schema["$defs"];
+        let port_ref = serde_json::json!({"node": "n", "port": "out"});
+        let edge =
+            serde_json::json!({"id": "e", "from": port_ref, "to": {"node": "m", "port": "in"}});
+        let node = serde_json::json!({
+            "id": "n", "op": "t.op", "opVersion": "1.0.0", "bypass": true,
+            "params": {"k": 1}, "ui": {"position": {"x": 1.0, "y": 2.0}}
+        });
+        let output = serde_json::json!({"node": "n", "port": "out", "label": "结果"});
+        let doc = serde_json::json!({
+            "schemaVersion": 1, "id": "g", "name": "图", "meta": {"app": "test"},
+            "contractUpgrade": {"rules": []}, "nodes": [node], "edges": [edge],
+            "groups": [{"id": "grp", "nodes": ["n"]}],
+            "subgraphs": {"s": {"nodes": [], "edges": []}}, "outputs": {"o": output},
+            "params": {"p": {"default": 1, "binds": ["n.k"]}}, "x": {"k": 1}
+        });
+        check::<GraphDoc>("GraphDoc", &schema, &doc);
+        check::<Node>("node", &defs["node"], &node);
+        check::<Edge>("edge", &defs["edge"], &edge);
+        check::<PortRef>("portRef", &defs["portRef"], &port_ref);
+        check::<GraphOutput>(
+            "outputs.*",
+            &schema["properties"]["outputs"]["additionalProperties"],
+            &output,
+        );
+    }
+
     /// ui 是纯 UI 状态，桥接层原样透传，round-trip 不能丢（ADR-0002）。
     #[test]
     fn preserves_ui_and_unknown_fields_through_roundtrip() {
