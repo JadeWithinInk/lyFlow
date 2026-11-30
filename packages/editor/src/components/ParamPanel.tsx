@@ -653,8 +653,7 @@ const PanelParamRow = memo(function PanelParamRow({
   focused: boolean;
   onLocate: (key: string) => void;
 }) {
-  const { param, node, path, binding } = row;
-  const disabled = !row.enabled || row.readOnly !== null;
+  const { param, node, path, binding, disabled } = row;
   const error = row.diags.find((d) => d.severity === 'error');
   const recipe = useRecipeOverride(binding?.graphParam);
   const base = useGraphStore((s) =>
@@ -727,7 +726,7 @@ const PanelParamRow = memo(function PanelParamRow({
         {recipe && binding && (
           <RecipeActions recipe={recipe} graphParam={binding.graphParam} testKey={row.key} />
         )}
-        {row.modified && row.readOnly === null && row.enabled && (
+        {row.resettable && (
           <button
             type="button"
             className="prow__icon"

@@ -60,7 +60,37 @@ export interface GraphParamRow extends RowBase {
   value: unknown;
 }
 
-export interface NodeParamRow extends RowBase {
+/** 一行节点参数的状态。检查器与参数面板共用这一份判据。 */
+export interface ParamRowState {
+  /** 联动条件（enabledWhen）成立。 */
+  enabled: boolean;
+  /** 只读的原因。null = 可编辑。 */
+  readOnly: string | null;
+  /** 控件禁用：联动条件不成立，或只读。 */
+  disabled: boolean;
+  /** 显示的值与算子默认值不同。按值判，不看 params 里有没有这个键：params 里写着一个等于默认的值不算改过。 */
+  modified: boolean;
+  /** 显示「恢复默认」：改过且能改。 */
+  resettable: boolean;
+}
+
+/** effective 是节点的有效参数，被图参数绑定的已换成图参数的值（withBoundValues）。
+ *  promoted 是这个内参被提升成的子图参数名。 */
+export function paramRowState(
+  param: Param,
+  effective: Record<string, unknown>,
+  binding: GraphBinding | null,
+  promoted: string | null,
+): ParamRowState {
+  const enabled = isEnabled(param, effective);
+  // 已提升的内参在内部只读（F4）；整条链通到图参数的例外，改它 = 改图参数（P1 的取舍 5）
+  const readOnly = promoted && !binding ? `已提升为子图参数 ${promoted}，在外层实例上改` : null;
+  const disabled = !enabled || readOnly !== null;
+  const modified = !valueEquals(effective[param.name], param.default);
+  return { enabled, readOnly, disabled, modified, resettable: modified && !disabled };
+}
+
+export interface NodeParamRow extends RowBase, ParamRowState {
   kind: 'param';
   /** 节点所在的层级（ui.path 或更深：展开进子图定义的那几行）。 */
   path: SubPath;
@@ -73,9 +103,6 @@ export interface NodeParamRow extends RowBase {
   value: unknown;
   /** 这个节点的完整有效参数（联动条件、ROI 缩略图用）。 */
   effective: Record<string, unknown>;
-  enabled: boolean;
-  /** 只读的原因。null = 可编辑。 */
-  readOnly: string | null;
   binding: GraphBinding | null;
   /** 这个内参被提升成了哪个子图参数（F4）。 */
   promoted: string | null;
@@ -213,10 +240,7 @@ export function buildPanelModel({
               fullNodeId: full,
               value,
               effective,
-              enabled: isEnabled(param, effective),
-              // 已提升的内参在内部只读（F4）；整条链通到图参数的例外，改它 = 改图参数（P1 的取舍 5）
-              readOnly:
-                promoted && !binding ? `已提升为子图参数 ${promoted}，在外层实例上改` : null,
+              ...paramRowState(param, effective, binding, promoted),
               binding,
               promoted,
               shared,
@@ -224,7 +248,6 @@ export function buildPanelModel({
               advanced: g.advanced,
               depth,
               type: param.type,
-              modified: !valueEquals(value, param.default),
               recipe: binding !== null,
               diags: diagMap?.get(param.name) ?? NO_DIAGS,
               // 节点 id 用展开后的全路径：子图定义里的行按实例（`s2/in1`）也搜得到
