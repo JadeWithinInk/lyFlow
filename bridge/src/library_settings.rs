@@ -15,9 +15,27 @@ pub(crate) const ENV: &str = "LYFLOW_LIBRARY_DIRS";
 /// 桌面壳在 `tauri.conf.json` 里的 identifier，也是 app data 下的目录名。
 const APP_IDENTIFIER: &str = "com.lyflow.app";
 
-/// 桌面壳的 app data 目录（Tauri `app_data_dir` 的规则：系统数据目录下的 identifier）。
+/// 环境变量 `LYFLOW_APP_DATA_DIR`：整个换掉 app data 目录（库目录设置、`library/`、`snippets/`、Python 配置、
+/// 最近文件、未存盘图的自动备份都在它下面）。给并行的验收与测试用，每次运行各用一个临时目录；
+/// 不设或为空时用系统默认位置，桌面正式运行的路径不变。
+pub(crate) const APP_DATA_ENV: &str = "LYFLOW_APP_DATA_DIR";
+
+/// 环境变量指定的 app data 目录。桌面壳（取不到 AppHandle 的路径之外）与 CLI 都先看它。
+pub(crate) fn app_data_override() -> Option<PathBuf> {
+    resolve_app_data_dir(std::env::var_os(APP_DATA_ENV))
+}
+
+fn resolve_app_data_dir(configured: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    configured.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// 桌面壳的 app data 目录（Tauri `app_data_dir` 的规则：系统数据目录下的 identifier；设了 `LYFLOW_APP_DATA_DIR` 时用它）。
 /// CLI 没有 AppHandle，按同一规则自己算，两边才读写同一份设置。系统数据目录取不到时为 None。
 pub(crate) fn app_data_dir() -> Option<PathBuf> {
+    app_data_override().or_else(system_app_data_dir)
+}
+
+fn system_app_data_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -163,5 +181,15 @@ mod tests {
 
         std::fs::write(settings_file(&dir), "not json").unwrap();
         assert!(read_extra(&dir).is_empty(), "读不懂当空");
+    }
+
+    #[test]
+    fn app_data_override_is_used_only_when_non_empty() {
+        assert_eq!(
+            resolve_app_data_dir(Some("D:/e2e-data".into())),
+            Some(PathBuf::from("D:/e2e-data"))
+        );
+        assert_eq!(resolve_app_data_dir(Some("".into())), None, "空值当没设");
+        assert_eq!(resolve_app_data_dir(None), None);
     }
 }

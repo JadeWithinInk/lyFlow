@@ -659,11 +659,7 @@ pub struct SnippetScan {
 }
 
 pub fn snippet_dirs<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Vec<String>, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("拿不到 app data 目录: {e}"))?
-        .join("snippets");
+    let dir = app_data_dir(app)?.join("snippets");
     let mut dirs = vec![dir.to_string_lossy().into_owned()];
     if let Ok(extra) = std::env::var("LYFLOW_SNIPPET_DIRS") {
         for d in extra.split(';').filter(|d| !d.is_empty()) {
@@ -877,7 +873,11 @@ pub fn library_dirs<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Vec<String>
     ))
 }
 
+/// app data 目录：设了 `LYFLOW_APP_DATA_DIR`（见 library_settings）时用它，否则是 Tauri 按 identifier 算出的系统位置。
 fn app_data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = library_settings::app_data_override() {
+        return Ok(dir);
+    }
     app.path()
         .app_data_dir()
         .map_err(|e| format!("拿不到 app data 目录: {e}"))
@@ -1177,10 +1177,7 @@ pub struct RecentEntry {
 }
 
 fn recent_file<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("拿不到 app data 目录: {e}"))?;
+    let dir = app_data_dir(app)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败: {e}", dir.display()))?;
     Ok(dir.join("recent.json"))
 }
