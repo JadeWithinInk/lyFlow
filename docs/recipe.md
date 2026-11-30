@@ -42,7 +42,7 @@
 | `note` | 可选的备注。 |
 | `updatedAt` | 最后一次改这个配方的时刻（ISO 8601）。 |
 
-编辑器读文件是宽松的：缺 `schemaVersion` / `name` / `values` / `graph` 的照读（缺 `graph` 报失配 ④），不认识的顶层字段丢掉、
+读文件是宽松的：缺 `schemaVersion` / `name` / `values` / `graph` 的照读（缺 `graph` 报失配 ④），不认识的顶层字段丢掉、
 下次写时去掉；不是 JSON、顶层不是对象、`schemaVersion` 太新的读不出来，列在「配方管理」页底部。
 
 ## 2. 目录约定
@@ -66,8 +66,8 @@
      码点序排序，没有或为空写 `null`。
    - 没有 `type` 的老格式：`[名字, null, null, null, null]`（它的 min/max 在 core 里本来就不算规格，P1.2）。
 2. 五元组按名字的 **Unicode 码点序**排（不是 UTF-16 码元序；Rust 的 `String` 比较按 UTF-8 字节，与码点序一致）。
-3. 整个数组用 `JSON.stringify` 序列化：无空白；数用 ECMAScript 的 Number::toString（`0.0001`、`1e+21`；Rust 侧用 ryu-js 同一格式）；
-   字符串按 JSON 转义，非 ASCII 原样。
+3. 整个数组序列化成紧凑的 JSON：无空白；数用 ECMAScript 的 Number::toString（`0.0001`、`1e+21`），所以同一个数写成 `1`、
+   `1.0` 还是 `1e0` 摘要都一样；字符串按 JSON 转义，非 ASCII 原样。
 4. 摘要 = `"sha256:"` + 对第 3 步 UTF-8 字节的 SHA-256（64 位小写十六进制）。
 
 label、单位、group、softMin/softMax、step、default、binds、doc 都**不进**摘要：改它们不改变「什么值合法」。
@@ -75,11 +75,10 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 
 ## 4. 四类失配
 
-加载时（以及之后 doc 或配方每变一次）对每个配方算一份报告。实现有两份：编辑器的纯函数 `recipeReport`
-（`packages/editor/src/lib/recipes.ts`）与 CLI 的 `recipe_report`（`bridge/src/recipe.rs`，MCP 经 CLI 用它），
-**两边对着同一组夹具**：[`schema/fixtures/recipes/`](../schema/fixtures/recipes/)（`graph.lyflow.json` + `graph.recipes/`
-里每类一个配方文件 + `expected.json` 里期望的条目，连 `message` / `fixLabel` 的文案一起，`@lyflow/editor` 的单测与
-`cargo test` 逐字比）。规则改了，两边与夹具一起改。
+加载时（以及之后 doc 或配方每变一次）对每个配方算一份报告。实现只有一份：`bridge/src/recipe.rs` 的 `recipe_report`。
+CLI、MCP（经 CLI）直接用它，编辑器经 transport 调（Tauri 的 `recipe_rules` 命令、HTTP 的 `POST /lyflow/recipes/rules`）。
+夹具在 [`schema/fixtures/recipes/`](../schema/fixtures/recipes/)（`graph.lyflow.json` + `graph.recipes/` 里每类一个配方文件 +
+`expected.json` 里期望的条目，连 `message` / `fixLabel` 的文案一起，`cargo test` 逐字比）。规则改了，与夹具一起改。
 
 报告的顺序：④ 在前（整个配方的事），然后按参数名的码点序；**每个参数至多一条**，取第一个不满足的：① → ② → ③。
 一条 = `{ kind, param, fix }`，`fix` 是 `{action: "delete"}`、`{action: "set", value}` 或 `{action: "rebase"}`。
@@ -94,7 +93,7 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 **有 ①–③ 的配方不能运行**（界面上的每一种运行都在开跑前拦下并写明原因），其余配方与「基础」不受影响。④ 只提示。
 没有 `type` 的老格式图参数只查 ①（core 也不按它校验）。配方里**缺**某个值不算失配：稀疏，用基础。
 
-类型判据与 core 的 `coerceParam` + `checkRange` 同一套（P1.2），转换建议是编辑器加的：
+类型判据与 core 的 `coerceParam` + `checkRange` 同一套（P1.2），转换建议是这里另加的（core 只判不转）：
 
 | type | 合法 | ② 的转换 |
 |---|---|---|
@@ -109,6 +108,7 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 | `curve` | `{points, interp}`（格式见 [operator-manifest.md](operator-manifest.md)「transform 与 curve 的值」） | 格式不对不转（删除）；y 越界是 ③ |
 
 「全部按建议修复」把整份报告一次修完（一次撤销），单条的按钮只修那一条；修过的配方记成当前图（§5 的 touch）。
+编辑器里报告在 doc 或配方变了之后向后端要；新报告回来之前界面照旧显示上一份，过期的回包不落地。
 
 ## 5. 编辑语义（编辑器）
 
@@ -138,7 +138,8 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 不做合并（计划「不做」一节）。**管理动作都只改内存**，Ctrl+S 才落盘；**导出**例外，它立即把配方按当前格式写到选的位置。
 **导入**把外部配方文件读进内存（存盘时写进配方目录），重名时让用户改名；文件里记的图 id 与摘要原样保留，不一样就报 ④。
 
-一个配方被**改过**（任何一种编辑、修失配、改名），它的 `graph` 就换成当前图的 id 与摘要、`updatedAt` 换成那一刻：
+一个配方被**改过**（任何一种编辑、修失配、改名），它的 `graph` 就换成当前图的 id 与摘要（内存里记的是那一刻的图参数，
+摘要在查失配、存盘时由后端算）、`updatedAt` 换成那一刻：
 它从此是对着这张图维护的，④ 随之消失。只是打开、切换、设为默认不算改过。
 
 ## 6. 自动备份
@@ -149,9 +150,10 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 
 ## 7. 传输层与路径安全
 
-`Transport` 的五个方法（`listRecipeDir` / `readRecipeFile` / `writeRecipeFile` / `deleteRecipeFile` / `renameRecipeFile`），
-Tauri（`bridge/src/commands.rs`「配方文件」）与 HTTP（[http-transport.md](http-transport.md)「配方文件」，参考实现
-`packages/editor/test-server`）都实现，Static transport 只读。文本进、文本出，后端只挡路径：
+`Transport` 的 `recipeRules`（规则，见 §4）与五个文件方法（`listRecipeDir` / `readRecipeFile` / `writeRecipeFile` /
+`deleteRecipeFile` / `renameRecipeFile`），Tauri（`bridge/src/commands.rs`「配方」）与 HTTP（[http-transport.md](http-transport.md)
+「配方文件」「配方规则」，参考实现 `packages/editor/test-server`）都实现；Static transport 没有规则、文件只读。
+文件方法文本进、文本出，后端只挡路径：
 
 - 配方目录（最后一段以 `.recipes` 结尾）里的 `*.lyflow-recipe.json`、`index.json`、`autosave~.json`：读、写、删；
   `*.lyflow-recipe.json` 之间在同一个目录里改名（目标已存在拒绝，只差大小写的除外）；

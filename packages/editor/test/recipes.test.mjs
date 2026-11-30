@@ -1,32 +1,18 @@
-// param-recipe P3：配方的纯逻辑与 store 动作。文件格式、规格摘要（specDigest）的规范化、四类失配对着共享夹具
-// （schema/fixtures/recipes/，P4 的 CLI 用同一份）、撤销（K7）、编辑语义（K4 / K6）。
+// param-recipe P3：配方在编辑器里的状态与调用 —— 稀疏写值、配方名、撤销（K7）、编辑语义（K4 / K6）、
+// 失配报告的请求与落地、文件读写的归属。规则（文件格式、specDigest、四类失配与建议）只在 Rust，
+// 测在 bridge/src/recipe.rs；这里的后端规则用替身，只让调用链跑通。
 // 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params_p3.mjs 里走真实 app。
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import {
-  applyFixes,
-  EMPTY_SET,
-  graphRefOf,
-  parseIndex,
-  parseRecipeText,
-  recipeDirOf,
-  recipeNameProblem,
-  recipeReport,
-  serializeIndex,
-  serializeRecipe,
-  specCanonical,
-  specDigest,
-  withValue,
-} from '../src/lib/recipes.ts';
-import { sha256Hex } from '../src/lib/sha256.ts';
+import { EMPTY_SET, recipeNameProblem, withValue } from '../src/lib/recipes.ts';
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import {
   currentRecipeBlocker,
   recipesDirty,
+  requestRecipeReports,
   resetRecipes,
   runParamsOf,
   selectRecipe,
@@ -49,14 +35,7 @@ import { useExecutionStore } from '../src/store/execution.ts';
 import { setTransport } from '../src/transport/index.ts';
 
 const root = new URL('../../../', import.meta.url);
-const readText = (rel) => readFileSync(new URL(rel, root), 'utf8');
-const readJson = (rel) => JSON.parse(readText(rel));
-
-const FIX = 'schema/fixtures/recipes/';
-const fixtureDoc = readJson(`${FIX}graph.lyflow.json`);
-const expected = readJson(`${FIX}expected.json`);
-
-// ------------------------------------------------------------ SHA-256
+const readJson = (rel) => JSON.parse(readFileSync(new URL(rel, root), 'utf8'));
 
 function verifyCases(cases, arrange) {
   for (const [name, verify, fresh = true] of cases) {
@@ -70,328 +49,60 @@ function verifyCases(cases, arrange) {
   }
 }
 
-test('sha256：标准测试向量、跨块的长输入、中文（UTF-8 字节）与 node:crypto 逐字节相同', () => {
-  assert.equal(
-    sha256Hex('abc'),
-    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-  );
-  assert.equal(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
-  for (const s of [
-    'x'.repeat(55),
-    'x'.repeat(56),
-    'x'.repeat(64),
-    '车型A·左前门'.repeat(40),
-    '𝒳 emoji 😀',
-  ]) {
-    assert.equal(
-      sha256Hex(s),
-      createHash('sha256').update(s, 'utf8').digest('hex'),
-      JSON.stringify(s.slice(0, 20)),
-    );
-  }
-});
-
-// ------------------------------------------------------------ specDigest 的规范化
-
-const gp = (extra = {}) => ({ default: 1, binds: ['n.a'], ...extra });
-
-test('specDigest跨语言契约：共享摘要、规格敏感性、Unicode排序与数值规范化', () => {
-  verifyCases(
-    [
-      [
-        'specDigest：与共享夹具里记着的规范形和摘要一致（P4 的 Rust 实现对着同一个数）',
-        () => {
-          assert.equal(specCanonical(fixtureDoc), expected.specCanonical);
-          assert.equal(specDigest(fixtureDoc), expected.specDigest);
-          assert.match(specDigest(fixtureDoc), /^sha256:[0-9a-f]{64}$/);
-        },
-        false,
-      ],
-      [
-        'specDigest：只看名字、类型、min、max、options 的 value；书写顺序与展示字段不算规格',
-        () => {
-          const one = (name, spec) => ({ params: { [name]: gp(spec) } });
-          const float01 = { type: 'float', min: 0, max: 1 };
-          const enumAB = {
-            type: 'enum',
-            options: [
-              { value: 'a', label: 'A' },
-              { value: 'b', label: 'B' },
-            ],
-          };
-          // [说明, a, b, 摘要应当相同？]
-          const cases = [
-            [
-              '图参数的书写顺序',
-              { params: { x: gp(float01), y: gp({ type: 'int' }) } },
-              { params: { y: gp({ type: 'int' }), x: gp(float01) } },
-              true,
-            ],
-            [
-              'label / 单位 / group / 软限位 / step / default / binds / doc / advanced',
-              { params: { x: gp(float01), y: gp({ type: 'int' }) } },
-              {
-                params: {
-                  x: gp({
-                    ...float01,
-                    label: '别的名字',
-                    unit: 'mm',
-                    group: 'g',
-                    softMin: 0.2,
-                    softMax: 0.8,
-                    step: 0.1,
-                    default: 0.5,
-                    binds: ['m.b', 'k.c'],
-                    doc: '…',
-                  }),
-                  y: gp({ type: 'int', advanced: true }),
-                },
-              },
-              true,
-            ],
-            [
-              'options 的顺序与 label',
-              one('m', enumAB),
-              one('m', {
-                type: 'enum',
-                options: [
-                  { value: 'b', label: '乙' },
-                  { value: 'a', label: '甲' },
-                ],
-              }),
-              true,
-            ],
-            [
-              'options 少了一项',
-              one('m', enumAB),
-              one('m', { type: 'enum', options: [{ value: 'a', label: 'A' }] }),
-              false,
-            ],
-            ['名字', one('m', enumAB), one('n', enumAB), false],
-            ['加了 min', one('x', { type: 'float', min: 0 }), one('x', { type: 'float' }), false],
-            [
-              'max 变了',
-              one('x', { type: 'float', max: 1 }),
-              one('x', { type: 'float', max: 2 }),
-              false,
-            ],
-            ['类型', one('x', { type: 'float' }), one('x', { type: 'int' }), false],
-            // 没有 type 的老格式：只有名字算数（min / max 在 core 里本来就不算规格）
-            ['老格式的 max', one('x', { max: 5 }), one('x', {}), true],
-            ['老格式补上 type', one('x', {}), one('x', { type: 'float' }), false],
-          ];
-          for (const [what, a, b, same] of cases) {
-            if (same) assert.equal(specDigest(a), specDigest(b), `${what}：不该改摘要`);
-            else assert.notEqual(specDigest(a), specDigest(b), `${what}：该改摘要`);
-          }
-          // 没有图参数也有一个确定的摘要（空数组）
-          assert.equal(specCanonical({}), '[]');
-        },
-        false,
-      ],
-      [
-        'specDigest：名字按码点序排（BMP 外的字符也与 Rust 的字节序一致），数用 ECMAScript 的格式',
-        () => {
-          // U+FF5E（BMP 内，UTF-16 码元 0xFF5E）与 U+1F600（BMP 外，码元 0xD83D…）：码元序里后者在前，码点序里在后
-          const doc = {
-            params: {
-              '\u{1F600}': gp({ type: 'float' }),
-              '\uFF5E': gp({ type: 'float', min: 0.1, max: 1e21 }),
-            },
-          };
-          const rows = JSON.parse(specCanonical(doc));
-          assert.deepEqual(
-            rows.map((r) => r[0]),
-            ['\uFF5E', '\u{1F600}'],
-          );
-          assert.ok(specCanonical(doc).includes('0.1,1e+21'), specCanonical(doc));
-        },
-        false,
-      ],
-    ],
-    setup,
-  );
-});
-
-// ------------------------------------------------------------ 四类失配：共享夹具
-
-test('失配诊断与修复：共享四类报告、原型键安全、按建议修复及未涉及值不变', () => {
-  const files = readdirSync(new URL(`${FIX}graph.recipes/`, root)).filter((f) =>
-    f.endsWith('.lyflow-recipe.json'),
-  );
-  assert.deepEqual(
-    files.sort(),
-    Object.keys(expected.recipes).sort(),
-    '夹具目录与 expected.json 列的文件对不上',
-  );
-  for (const file of files) {
-    const parsed = parseRecipeText(
-      readText(`${FIX}graph.recipes/${file}`),
-      file.replace('.lyflow-recipe.json', ''),
-    );
-    assert.ok(!('error' in parsed), file);
-    const entry = {
-      id: 't',
-      name: file,
-      values: parsed.values,
-      graph: parsed.graph,
-      updatedAt: null,
-    };
-    const before = recipeReport(fixtureDoc, entry);
-    const want = expected.recipes[file];
-    assert.equal(before.blocking, want.blocking, `${file} 的 blocking`);
-    assert.deepEqual(
-      before.items.map((m) => ({
-        kind: m.kind,
-        param: m.param,
-        fix: m.fix,
-        message: m.message,
-        fixLabel: m.fixLabel,
-      })),
-      want.items,
-      `${file} 的条目与修复文案`,
-    );
-    for (const m of before.items) assert.ok(m.message && m.fixLabel, `${file} ${m.param} 缺文案`);
-    const fixed = applyFixes(entry, before.items, fixtureDoc, '2026-09-24T00:00:00.000Z');
-    const after = recipeReport(fixtureDoc, fixed);
-    assert.equal(after.items.length, 0, `${file} 修复后：${JSON.stringify(after.items)}`);
-    if (before.items.length === 0) assert.equal(fixed, entry, `${file}：没失配就不该改`);
-    else assert.deepEqual(fixed.graph, graphRefOf(fixtureDoc), file);
-    const touched = new Set(before.items.map((m) => m.param).filter(Boolean));
-    for (const [key, value] of Object.entries(entry.values)) {
-      if (!touched.has(key))
-        assert.deepEqual(fixed.values[key], value, `${file}：${key} 不在报告里却被改了`);
+/** 后端配方规则的替身：parse 读回 JSON，serialize 记下是对着哪张图写的，report 交给 reportOf。 */
+function fakeRules(reportOf = () => ({ items: [], blocking: 0 }), calls = []) {
+  return async (req) => {
+    calls.push(req);
+    switch (req.op) {
+      case 'report':
+        return req.recipes.map(reportOf);
+      case 'parse':
+        return {
+          recipes: req.files.map((f) => {
+            const o = JSON.parse(f.text);
+            return { name: o.name ?? f.name, values: o.values ?? {}, graph: null, updatedAt: null };
+          }),
+          index: null,
+        };
+      case 'serialize':
+        return {
+          recipes: req.recipes.map((e) =>
+            JSON.stringify({ graphId: req.graph.id, values: e.values }),
+          ),
+          index: null,
+        };
+      default:
+        throw new Error(`替身不认识 ${req.op}`);
     }
-  }
-  const values = JSON.parse('{"constructor": 1, "toString": 2, "__proto__": 3}');
-  const inherited = recipeReport(fixtureDoc, { values, graph: graphRefOf(fixtureDoc) });
-  assert.deepEqual(
-    inherited.items.map((m) => [m.kind, m.param]),
-    [
-      ['extra', '__proto__'],
-      ['extra', 'constructor'],
-      ['extra', 'toString'],
-    ],
-    '只认图参数自己的键',
-  );
-  assert.equal(inherited.blocking, 3, '原型键也是多余参数');
-});
-
-// ------------------------------------------------------------ 文件格式、目录、名字
-
-test('配方文件契约：稀疏值和字段顺序、schema、配方/index往返及非法输入', () => {
-  let entry = {
-    id: 'a',
-    name: '车型A·左前门',
-    values: {},
-    graph: graphRefOf(fixtureDoc),
-    updatedAt: '2026-09-24T01:02:03.000Z',
   };
-  entry = withValue(entry, fixtureDoc, 'cutMax', 2.5);
-  entry = withValue(entry, fixtureDoc, 'leafSize', [0.03, 0.03, 0.03]);
-  entry = withValue(entry, fixtureDoc, 'tint', [0.29, 0.62, 1]);
-  assert.deepEqual(Object.keys(entry.values), ['cutMax', 'leafSize']);
-  assert.equal(
-    withValue(entry, fixtureDoc, 'cutMax', 1.2).values.cutMax,
-    undefined,
-    '写回基础值 = 删掉覆盖',
-  );
-  const text = serializeRecipe(entry, fixtureDoc);
-  assert.ok(text.endsWith('\n'));
-  const raw = JSON.parse(text);
-  assert.deepEqual(Object.keys(raw), ['schemaVersion', 'name', 'graph', 'values', 'updatedAt']);
-  assert.deepEqual(Object.keys(raw.values), ['leafSize', 'cutMax'], '按 doc.params 的顺序');
-  assert.equal(raw.graph.specDigest, expected.specDigest);
-  const back = parseRecipeText(text, '别的名字');
-  assert.equal(back.name, entry.name);
-  assert.deepEqual(back.values, entry.values);
-  assert.deepEqual(back.notes, []);
+}
+
+// ------------------------------------------------------------ 稀疏写值与配方名
+
+test('配方值与名字：等于基础的值不存，名字按 Windows 文件名的规矩、重名不分大小写、不能叫「基础」', () => {
+  const doc = { id: 'g', params: { cutMax: { type: 'float', default: 1.2, binds: [] } } };
+  const entry = { id: 'a', name: 'A', values: {}, graph: null, updatedAt: null };
+  const set1 = withValue(entry, doc, 'cutMax', 2.5);
+  assert.deepEqual(set1.values, { cutMax: 2.5 });
+  assert.equal(withValue(set1, doc, 'cutMax', 2.5), set1, '同值不换对象');
+  assert.deepEqual(withValue(set1, doc, 'cutMax', 1.2).values, {}, '写回基础值 = 删掉覆盖');
 
   const schema = readJson('schema/recipe.schema.json');
-  for (const [name, value] of [
-    ['不带备注', raw],
-    ['带备注', JSON.parse(serializeRecipe({ ...entry, note: '备注' }, fixtureDoc))],
-  ]) {
-    for (const key of schema.required) assert.ok(key in value, `${name}缺必填字段 ${key}`);
-    for (const key of Object.keys(value))
-      assert.ok(key in schema.properties, `${name}多余字段 ${key}`);
-    assert.equal(value.schemaVersion, schema.properties.schemaVersion.const, name);
-    assert.match(value.name, new RegExp(schema.properties.name.pattern), name);
-    assert.match(
-      value.graph.specDigest,
-      new RegExp(schema.properties.graph.properties.specDigest.pattern),
-      name,
-    );
-    assert.deepEqual(
-      Object.keys(value.graph).sort(),
-      [...schema.properties.graph.required].sort(),
-      name,
-    );
-    for (const key of Object.keys(value.values))
-      assert.match(key, new RegExp(schema.properties.values.propertyNames.pattern), name);
-    assert.ok(!Number.isNaN(Date.parse(value.updatedAt)), `${name}时间戳`);
-  }
   const namePattern = new RegExp(schema.properties.name.pattern);
   for (const bad of ['a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\u0001b']) {
     assert.ok(!namePattern.test(bad), `schema 该拒 ${JSON.stringify(bad)}`);
     assert.ok(recipeNameProblem(EMPTY_SET, bad), `编辑器该拒 ${JSON.stringify(bad)}`);
   }
-  const set = { recipes: [entry, { ...entry, id: 'b', name: '车型B' }], defaultName: '车型B' };
-  const index = JSON.parse(serializeIndex(set));
-  assert.deepEqual(index, { default: '车型B', order: [entry.name, '车型B'] });
-  assert.deepEqual(parseIndex(serializeIndex(set)), {
-    defaultName: '车型B',
-    order: [entry.name, '车型B'],
-  });
-  const indexSchema = readJson('schema/recipe-index.schema.json');
-  for (const key of Object.keys(index))
-    assert.ok(key in indexSchema.properties, `index.json 多了 ${key}`);
-  assert.deepEqual(parseIndex('坏的'), { defaultName: null, order: [] });
-  for (const [name, input] of [
-    ['无效JSON', '{'],
-    ['数组', '[1]'],
-    ['不支持版本', '{"schemaVersion": 9}'],
-  ]) {
-    assert.ok('error' in parseRecipeText(input, 'x'), name);
+  const set = {
+    recipes: [{ id: '1', name: '车型A', values: {}, graph: null, updatedAt: null }],
+    defaultName: null,
+  };
+  assert.equal(recipeNameProblem(set, '车型B·右前门'), null);
+  assert.ok(recipeNameProblem(set, '车型a'));
+  assert.equal(recipeNameProblem(set, '车型A', '车型A'), null, '改名时跟自己不算重名');
+  for (const bad of ['', ' a', 'CON', 'lpt1', 'a.', '基础']) {
+    assert.ok(recipeNameProblem(EMPTY_SET, bad), JSON.stringify(bad));
   }
-  const loose = parseRecipeText('{"values": {"a": 1}, "extra": 1}', '文件名');
-  assert.equal(loose.name, '文件名');
-  assert.equal(loose.graph, null);
-  assert.equal(loose.notes.length, 3);
-});
-
-test('配方文件命名：目录推导、Windows文件名与大小写冲突', () => {
-  verifyCases(
-    [
-      [
-        '配方目录：图文件同目录的 <图文件名去扩展名>.recipes/，分隔符跟着图路径走',
-        () => {
-          assert.equal(recipeDirOf('C:\\工程\\车门缝隙.lyflow.json'), 'C:\\工程\\车门缝隙.recipes');
-          assert.equal(recipeDirOf('graphs/demo.LYFLOW.json'), 'graphs/demo.recipes');
-          assert.equal(recipeDirOf('demo.json'), 'demo.recipes');
-          assert.equal(recipeDirOf('/srv/a.b/g'), '/srv/a.b/g.recipes');
-        },
-        false,
-      ],
-      [
-        '配方名：按 Windows 文件名的规矩、重名不分大小写、不能叫「基础」',
-        () => {
-          const set = {
-            recipes: [{ id: '1', name: '车型A', values: {}, graph: null, updatedAt: null }],
-            defaultName: null,
-          };
-          assert.equal(recipeNameProblem(set, '车型B·右前门'), null);
-          assert.ok(recipeNameProblem(set, '车型a'));
-          assert.equal(recipeNameProblem(set, '车型A', '车型A'), null, '改名时跟自己不算重名');
-          for (const bad of ['', ' a', 'a/b', 'a:b', 'a?', 'CON', 'lpt1', 'a.', '基础']) {
-            assert.ok(recipeNameProblem(EMPTY_SET, bad), JSON.stringify(bad));
-          }
-        },
-        false,
-      ],
-    ],
-    setup,
-  );
 });
 
 // ------------------------------------------------------------ store：编辑语义与撤销（K4、K6、K7）
@@ -563,7 +274,7 @@ test('基础与配方编辑路由：恢复、写回基础和基础改动转为�
   );
 });
 
-test('配方参数事务：拖动合并、图参数改名与失配阻断及修复撤销', () => {
+test('配方参数事务：拖动合并与图参数改名', () => {
   verifyCases(
     [
       [
@@ -585,51 +296,91 @@ test('配方参数事务：拖动合并、图参数改名与失配阻断及修�
           assert.equal(runParamsOf(g().doc).binTol, 0.009);
         },
       ],
-      [
-        '失配阻止运行（P3.7）：当前配方有 ①–③ 时给出原因；其余配方与基础不受影响；按建议修复一步撤销',
-        () => {
-          g().createRecipe('A');
-          g().createRecipe('B');
-          g().setRecipeValue('A', 'leafSize', [5, 5, 5]); // 越过 max 1
-          selectRecipe('A');
-          const why = currentRecipeBlocker(g().doc);
-          assert.match(why, /配方「A」有 1 处失配/);
-          assert.match(why, /leafSize/);
-          selectRecipe('B');
-          assert.equal(currentRecipeBlocker(g().doc), null);
-          selectRecipe(null);
-          assert.equal(currentRecipeBlocker(g().doc), null);
-          const report = recipeReport(g().doc, r().set.recipes[0]);
-          g().fixRecipe('A', report.items);
-          assert.deepEqual(r().set.recipes[0].values.leafSize, [1, 1, 1]);
-          g().undo();
-          assert.deepEqual(r().set.recipes[0].values.leafSize, [5, 5, 5]);
-        },
-      ],
     ],
     setup,
   );
 });
 
-test('配方文件所有权：延迟读取、选择路径和确认不污染其他标签，取消或失败后可继续', async () => {
-  const deferred = () => {
-    let resolve;
-    let reject;
-    const promise = new Promise((done, fail) => {
-      resolve = done;
-      reject = fail;
-    });
-    return { promise, resolve, reject };
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+};
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('失配报告：后端的报告阻止运行、按建议修复一步撤销；后发的请求赢，过期回包不落地', async () => {
+  setup();
+  const range = {
+    kind: 'range',
+    param: 'leafSize',
+    message: '第 1 个分量不能大于 1',
+    fix: { action: 'set', value: [1, 1, 1] },
+    fixLabel: '夹到限位：[1,1,1]',
   };
-  const tick = () => new Promise((resolve) => setImmediate(resolve));
-  const text = serializeRecipe(
-    { id: 'imported', name: 'Imported', values: {}, graph: null, updatedAt: null },
-    example,
-  );
+  const blocked = { items: [range], blocking: 1 };
+  const clean = { items: [], blocking: 0 };
+  const calls = [];
+  setTransport({
+    kind: 'tauri',
+    recipeRules: fakeRules((e) => (Object.hasOwn(e.values, 'leafSize') ? blocked : clean), calls),
+  });
+  try {
+    g().createRecipe('A');
+    g().createRecipe('B');
+    g().setRecipeValue('A', 'leafSize', [5, 5, 5]);
+    assert.equal(currentRecipeBlocker(g().doc), null, '基础不用问后端');
+    selectRecipe('A');
+    const why = await currentRecipeBlocker(g().doc);
+    assert.match(why, /配方「A」有 1 处失配/);
+    assert.match(why, /leafSize（越界：第 1 个分量不能大于 1）/);
+    assert.equal(calls.at(-1).recipes.length, 1, '报告没落地时只问当前配方');
+    selectRecipe('B');
+    assert.equal(await currentRecipeBlocker(g().doc), null);
+    g().fixRecipe('A', blocked.items);
+    assert.deepEqual(r().set.recipes[0].values.leafSize, [1, 1, 1]);
+    assert.equal(r().set.recipes[0].graph.spec, g().doc.params, '修过的配方记成当前图');
+    g().undo();
+    assert.deepEqual(r().set.recipes[0].values.leafSize, [5, 5, 5]);
+
+    const pending = [];
+    setTransport({
+      kind: 'tauri',
+      recipeRules: (req) => {
+        const d = deferred();
+        pending.push({ req, d });
+        return d.promise;
+      },
+    });
+    const answer = (i, report) => pending[i].d.resolve(pending[i].req.recipes.map(() => report));
+    requestRecipeReports(g().doc, r().set);
+    g().setRecipeValue('B', 'planeTol', 0.02);
+    requestRecipeReports(g().doc, r().set);
+    assert.equal(pending.length, 1, '同一时刻只有一个请求在路上');
+    answer(0, blocked);
+    await tick();
+    assert.equal(pending.length, 2, '路上时又变了：接着算最新的那份');
+    assert.equal(pending[1].req.recipes[1].values.planeTol, 0.02);
+    answer(1, clean);
+    await tick();
+    selectRecipe('A');
+    assert.equal(await currentRecipeBlocker(g().doc), null, '落地的是后发的那份');
+    assert.equal(pending.length, 2, '已经落地的报告直接用，不再问后端');
+  } finally {
+    setTransport({ kind: 'static' });
+  }
+});
+
+test('配方文件所有权：延迟读取、选择路径和确认不污染其他标签，取消或失败后可继续', async () => {
+  const text = JSON.stringify({ schemaVersion: 1, name: 'Imported', values: {} });
+  const rules = fakeRules();
   function arrange(readRecipeFile) {
     settleModal(null);
     setDialogs(undefined);
-    setTransport({ kind: 'static', readRecipeFile });
+    setTransport({ kind: 'static', readRecipeFile, recipeRules: rules });
     invalidateRecipeLoad();
     useExecutionStore.getState().reset();
     useUiStore.setState({ previewing: false, path: [], autoRun: false });
@@ -671,7 +422,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(await switchTab('a'), true);
       assert.deepEqual(r().set.recipes, []);
       const returning = deferred();
-      setTransport({ kind: 'static', readRecipeFile: () => returning.promise });
+      setTransport({ kind: 'static', readRecipeFile: () => returning.promise, recipeRules: rules });
       const second = importRecipeFrom('external.lyflow-recipe.json');
       await tick();
       assert.equal(await switchTab('b'), true);
@@ -680,10 +431,14 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(await second, null, '切走再回原标签也使旧导入失效');
       assert.deepEqual(r().set.recipes, []);
       const changedHost = deferred();
-      setTransport({ kind: 'static', readRecipeFile: () => changedHost.promise });
+      setTransport({
+        kind: 'static',
+        readRecipeFile: () => changedHost.promise,
+        recipeRules: rules,
+      });
       const third = importRecipeFrom('external.lyflow-recipe.json');
       await tick();
-      setTransport({ kind: 'static', readRecipeFile: async () => text });
+      setTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
       changedHost.resolve(text);
       assert.equal(await third, null, '宿主改变时丢弃旧后端返回的配方');
       assert.deepEqual(r().set.recipes, []);
@@ -762,7 +517,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(await switchTab('a'), true);
       setDialogs({ ...browserDialogs, pickRecipePath: async () => null });
       assert.equal(await importRecipeInteractive(), null);
-      setTransport({ kind: 'static', readRecipeFile: async () => text });
+      setTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
       setDialogs({ ...browserDialogs, pickRecipePath: async () => 'external.lyflow-recipe.json' });
       assert.equal(await importRecipeInteractive(), 'Imported');
       assert.equal(r().current, 'Imported');
@@ -803,6 +558,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(await switchTab('a'), true);
       setTransport({
         kind: 'static',
+        recipeRules: rules,
         writeRecipeFile: async (path, value) => {
           writes.push([path, value]);
         },
@@ -863,12 +619,14 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       );
       setTransport({
         kind: 'static',
+        recipeRules: rules,
         writeRecipeFile: async (path, value) => {
           writes.push([path, JSON.parse(value)]);
           await gate.promise;
         },
       });
       const direct = exportRecipeTo('Shared', 'direct-output.lyflow-recipe.json');
+      await tick();
       assert.equal(writes.length, 1);
       assert.equal(await switchTab('b'), true);
       resetRecipes('B.recipes', 'ready');
@@ -885,7 +643,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       gate.resolve();
       await direct;
       assert.deepEqual(writes[0][1].values, { origin: 'A' });
-      assert.equal(writes[0][1].graph.id, 'a', '直接导出在等待写入前已捕获原图和原配方');
+      assert.equal(writes[0][1].graphId, 'a', '直接导出在等待写入前已捕获原图和原配方');
       assert.equal(await switchTab('a'), true);
       setDialogs({
         ...browserDialogs,
@@ -905,13 +663,14 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       const before = { doc: g().doc, set: r().set, saved: r().saved, current: r().current };
       setTransport({
         kind: 'static',
+        recipeRules: rules,
         writeRecipeFile: async (path, value) => {
           writes.push([path, JSON.parse(value)]);
         },
       });
       assert.equal(await exportRecipeInteractive('Shared'), true);
       assert.deepEqual(writes[2][1].values, { origin: 'A' });
-      assert.equal(writes[2][1].graph.id, 'a');
+      assert.equal(writes[2][1].graphId, 'a');
       assert.equal(g().doc, before.doc);
       assert.equal(r().set, before.set);
       assert.equal(r().saved, before.saved);
