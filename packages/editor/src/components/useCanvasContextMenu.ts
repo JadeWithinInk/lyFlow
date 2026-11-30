@@ -6,11 +6,7 @@ import type { EdgeMenuState } from './EdgeContextMenu';
 import type { ContextMenuState } from './NodeContextMenu';
 import type { PaneMenuState } from './PaneContextMenu';
 
-export function useCanvasContextMenu({
-  wrapper,
-}: {
-  wrapper: RefObject<HTMLDivElement | null>;
-}) {
+export function useCanvasContextMenu({ wrapper }: { wrapper: RefObject<HTMLDivElement | null> }) {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [edgeMenu, setEdgeMenu] = useState<EdgeMenuState | null>(null);
   const [paneMenu, setPaneMenu] = useState<PaneMenuState | null>(null);
@@ -90,7 +86,7 @@ export function useCanvasContextMenu({
       owner.removeEventListener('pointerdown', onPointer, true);
       owner.removeEventListener('wheel', onWheel, true);
     };
-  }, [menuOpen, closeMenu]);
+  }, [menuOpen, closeMenu, wrapper]);
   return {
     menu,
     edgeMenu,

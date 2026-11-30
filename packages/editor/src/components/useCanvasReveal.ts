@@ -114,5 +114,5 @@ export function useCanvasReveal({
       });
     }, 60);
     return () => clearTimeout(timer);
-  }, [revealRequest, fitView, motionOn, getViewport, setCenter]);
+  }, [revealRequest, fitView, motionOn, getViewport, setCenter, wrapper, measured]);
 }

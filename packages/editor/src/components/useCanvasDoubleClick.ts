@@ -90,28 +90,31 @@ export function useCanvasDoubleClick({
     [screenToFlowPosition],
   );
 
-  const openPeek = useCallback((edgeId: string, screen: { x: number; y: number }) => {
-    const ui = useUiStore.getState();
-    const edge = levelView().edges.find((e) => e.id === edgeId);
-    if (!edge) return;
-    const peek = usePeekStore.getState();
-    const existing = findWindowForEdge(peek.windows, edgeId, ui.path);
-    if (existing) {
-      peek.focus(existing.id);
-      flashPeek(wrapper.current, existing.id);
-      return;
-    }
-    const rect = wrapper.current?.getBoundingClientRect();
-    const at = { x: screen.x + 12, y: screen.y + 12 };
-    const doc = useGraphStore.getState().doc;
-    peek.open({
-      edgeId,
-      path: ui.path,
-      from: edge.from,
-      screen: rect ? clampPeekScreen(rect, at, PEEK_DEFAULT_SIZE) : at,
-      view: defaultViewFor(peekSourceOf(doc, ui.path, edge.from).type),
-    });
-  }, []);
+  const openPeek = useCallback(
+    (edgeId: string, screen: { x: number; y: number }) => {
+      const ui = useUiStore.getState();
+      const edge = levelView().edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const peek = usePeekStore.getState();
+      const existing = findWindowForEdge(peek.windows, edgeId, ui.path);
+      if (existing) {
+        peek.focus(existing.id);
+        flashPeek(wrapper.current, existing.id);
+        return;
+      }
+      const rect = wrapper.current?.getBoundingClientRect();
+      const at = { x: screen.x + 12, y: screen.y + 12 };
+      const doc = useGraphStore.getState().doc;
+      peek.open({
+        edgeId,
+        path: ui.path,
+        from: edge.from,
+        screen: rect ? clampPeekScreen(rect, at, PEEK_DEFAULT_SIZE) : at,
+        view: defaultViewFor(peekSourceOf(doc, ui.path, edge.from).type),
+      });
+    },
+    [wrapper],
+  );
 
   const onEdgeDoubleClick = useCallback(
     (e: React.MouseEvent, edge: Edge) => {

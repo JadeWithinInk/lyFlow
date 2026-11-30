@@ -54,7 +54,7 @@ export function useCanvasDrop({
       }
       addNodeWithAutoConnect(opId, position);
     },
-    [screenToFlowPosition],
+    [screenToFlowPosition, wrapper],
   );
   return {
     onDragOver,

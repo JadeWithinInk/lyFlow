@@ -43,32 +43,35 @@ export function useCanvasDrag({
     [cancelLayout],
   );
 
-  const onNodeDrag: OnNodeDrag<LyNode> = useCallback((e, node) => {
-    // Shift 临时关掉吸附与参考线：需要摆一个「差一点」的位置时总得有出路
-    const shift = 'shiftKey' in e && e.shiftKey;
-    setSnapping(!shift);
-    if (shift) {
-      setGuides([]);
-      return;
-    }
-    const current = levelView();
-    const me = rectOf(current, node.id, measured.current);
-    const found: Guide[] = [];
-    const pairs = (axis: 'x' | 'y', mine: number[], theirs: number[]) => {
-      for (let i = 0; i < mine.length; i += 1) {
-        const a = mine[i] as number;
-        const b = theirs[i] as number;
-        if (Math.abs(a - b) < GUIDE_TOLERANCE) found.push({ axis, at: b });
+  const onNodeDrag: OnNodeDrag<LyNode> = useCallback(
+    (e, node) => {
+      // Shift 临时关掉吸附与参考线：需要摆一个「差一点」的位置时总得有出路
+      const shift = 'shiftKey' in e && e.shiftKey;
+      setSnapping(!shift);
+      if (shift) {
+        setGuides([]);
+        return;
       }
-    };
-    for (const other of current.nodes) {
-      if (other.id === node.id) continue;
-      const r = rectOf(current, other.id, measured.current);
-      pairs('x', [me.x, me.x + me.w / 2, me.x + me.w], [r.x, r.x + r.w / 2, r.x + r.w]);
-      pairs('y', [me.y, me.y + me.h / 2, me.y + me.h], [r.y, r.y + r.h / 2, r.y + r.h]);
-    }
-    setGuides(found.slice(0, 4));
-  }, []);
+      const current = levelView();
+      const me = rectOf(current, node.id, measured.current);
+      const found: Guide[] = [];
+      const pairs = (axis: 'x' | 'y', mine: number[], theirs: number[]) => {
+        for (let i = 0; i < mine.length; i += 1) {
+          const a = mine[i] as number;
+          const b = theirs[i] as number;
+          if (Math.abs(a - b) < GUIDE_TOLERANCE) found.push({ axis, at: b });
+        }
+      };
+      for (const other of current.nodes) {
+        if (other.id === node.id) continue;
+        const r = rectOf(current, other.id, measured.current);
+        pairs('x', [me.x, me.x + me.w / 2, me.x + me.w], [r.x, r.x + r.w / 2, r.x + r.w]);
+        pairs('y', [me.y, me.y + me.h / 2, me.y + me.h], [r.y, r.y + r.h / 2, r.y + r.h]);
+      }
+      setGuides(found.slice(0, 4));
+    },
+    [measured],
+  );
 
   // 拖 React Flow 的选区框（nodesselection）：同拖节点一样整段一条撤销，不做对齐参考线与边命中。这层框在
   // styles.editor.css 里不接指针（拖任一个选中的节点就整组走），宿主改了样式让它接时这里兜着 —— 不然每一帧各记一条
@@ -112,7 +115,7 @@ export function useCanvasDrag({
       }
       return false;
     },
-    [ctx],
+    [ctx, measured],
   );
 
   const onNodeDragStop: OnNodeDrag<LyNode> = useCallback(

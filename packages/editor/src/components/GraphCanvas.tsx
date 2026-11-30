@@ -344,7 +344,7 @@ export function GraphCanvas({
    * 量完存在 internals 上的那份。所以量测结果必须回流到节点对象上，这条边不能简单砍掉。
    *
    * 回流意味着存在一条 量测 -> setState -> 新节点对象 -> setNodes -> 重新量测 的回路，
-   * 下面 onNodesChange 里的容差与熔断是给它加的阻尼；lib/mapping.ts 的引用归一让没变的
+   * useCanvasChanges 里 onNodesChange 的容差与熔断是给它加的阻尼；lib/mapping.ts 的引用归一让没变的
    * 节点保持同一个对象，把每轮的重建面从"整张图"缩到"真的变了的那个节点"。
    */
   const measured = useRef(new Map<string, { width: number; height: number }>());
@@ -382,7 +382,7 @@ export function GraphCanvas({
   }, [doc, path]);
 
   // 选中里这一层已经没有的 id 剪掉（撤销掉一次添加、右键删除……）。以前是 onSelectionChange 顺带剪的 ——
-  // React Flow 报回来的选中里自然没有它们；那个回调拿掉之后（见 onNodesChange 里的注释）由这里管
+  // React Flow 报回来的选中里自然没有它们；那个回调拿掉之后（见 useCanvasChanges 里 onNodesChange 的注释）由这里管
   useEffect(() => {
     const ui = useUiStore.getState();
     const nodeIds = new Set(view.nodes.map((n) => n.id));

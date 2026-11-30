@@ -1,9 +1,4 @@
-import type {
-  Connection,
-  Edge,
-  FinalConnectionState,
-  ReactFlowInstance,
-} from '@xyflow/react';
+import type { Connection, Edge, FinalConnectionState, ReactFlowInstance } from '@xyflow/react';
 import { useCallback, useRef, type RefObject } from 'react';
 
 import { levelView } from '../lib/canvasLevel';
@@ -165,7 +160,7 @@ export function useCanvasConnect({
         pendingSide: pending.side,
       });
     },
-    [ctx, screenToFlowPosition],
+    [ctx, screenToFlowPosition, wrapper],
   );
 
   const onReconnectStart = useCallback(() => {
@@ -239,7 +234,7 @@ export function useCanvasConnect({
         pendingSide: 'output',
       });
     },
-    [ctx, screenToFlowPosition],
+    [ctx, screenToFlowPosition, wrapper],
   );
 
   /** 拖线过程中实时判定能不能落。这是「手感」那一层，

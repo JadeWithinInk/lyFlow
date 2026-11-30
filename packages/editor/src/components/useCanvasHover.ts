@@ -63,7 +63,7 @@ export function useCanvasHover({
     };
     apply(useUiStore.getState());
     return useUiStore.subscribe(apply);
-  }, []);
+  }, [wrapper]);
 
   // 框选期间不淡化（H2）：拖出来的框会扫过一大片节点
   const onSelectionStart = useCallback(() => {
@@ -81,7 +81,7 @@ export function useCanvasHover({
       for (const id of kept.nodes) mapping.current.nodes.delete(id);
       setResyncTick((t) => t + 1);
     }
-  }, [keepSelected]);
+  }, [keepSelected, mapping, setResyncTick]);
   return {
     selecting,
     onNodeMouseEnter,

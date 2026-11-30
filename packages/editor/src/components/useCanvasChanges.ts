@@ -61,7 +61,7 @@ export function useCanvasChanges({
       const removed = changes.filter((c) => c.type === 'remove').map((c) => c.id);
       if (removed.length > 0) graph.deleteNodes(removed);
 
-      // 量测尺寸：不进 GraphDoc，但要回流到节点对象上供 MiniMap 使用（见上面 measured 的注释）。
+      // 量测尺寸：不进 GraphDoc，但要回流到节点对象上供 MiniMap 使用（见 GraphCanvas 里 measured 的注释）。
       // 只在尺寸真的变了时才 bump，否则会和 React Flow 的重新量测互相触发。
       // 严格 !== 曾经假设 ResizeObserver 两次量出的同一个稳定尺寸会是完全相等的浮点数，
       // 但 Windows 下的分数 DPI 缩放会让同一个节点连续两次量出例如 142.3999939 / 142.4000015
@@ -114,7 +114,7 @@ export function useCanvasChanges({
       // 框选只选上第一个碰到的节点、选区也不出现。
       applySelectChanges(changes, 'nodes', keepSelected.current?.nodes);
     },
-    [keepSelected],
+    [keepSelected, measured, setMeasuredTick],
   );
 
   const onEdgesChange = useCallback(
