@@ -116,6 +116,8 @@ interface LyFlowEditorProps {
 
 Rust/Tauri 宿主通过 `lyflow_lib::host::attach`（`host` feature）装配 managed state 与启动逻辑，并用 `lyflow_handler!` 注册 LyFlow 命令及宿主自己的命令。命令名、事件名与现成 `TauriTransport` 配套；接入方式见 [嵌入指南](../../docs/embedding.md)，以 [host.rs](../../bridge/src/host.rs) 的实际接口为准。
 
+宿主可以在运行中给 `transport` 换一个新对象（例如切换后端地址）：执行事件与热重载事件的订阅改挂到新传输上，旧传输上还没回来的请求结果直接丢弃。
+
 自定义后端须实现 [Transport](src/transport/types.ts)。Transport 同时包含引擎执行与宿主文件服务，并非每个方法都直接对应一个 C ABI 函数。
 
 | 能力 | 必须保持的契约 |
@@ -402,8 +404,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
 - **事件可能比 `run_graph` 的返回值先到。** C++ 是先起线程再返回句柄，所以认不出
   runId 的事件先进 `orphans`，`beginRun` 时按 runId 认领。直接丢的话小图会整场跑完
   而界面什么都没发生。
-- **订阅守卫必须守 Promise 本身。** 守 `unlisten !== null` 不够：它在 await 之后
-  才赋值，而 StrictMode 的挂载→卸载→再挂载会让两次都看到 null，结果注册两个监听器。
+- **订阅返回的是 Promise。** 卸载可能早于 `onXxx()` resolve（StrictMode 的挂载→卸载→再挂载必然如此），
+  cleanup 读到的 unlisten 还是 null，监听就漏了。组件里一律用 `useTransportListener`，
+  store 里用 `followTransport`：resolve 晚于退订时当场退掉，宿主换传输时跟过去。
 - **快捷键精确匹配修饰键。** Shift 必须精确匹配，避免 `Shift+F5` 被 `F5` 抢先处理；例外是 `?` 这类本来就需要 Shift 才能输入的符号。
 - **`onReconnectEnd` 的第四个参数各版本形态不一。** 猜错的后果是把一条刚重连好的边
   直接删掉。改成在 `onReconnect` 里自己记一笔，`onReconnectEnd` 只看那一笔。

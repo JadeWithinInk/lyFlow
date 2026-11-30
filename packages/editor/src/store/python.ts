@@ -7,11 +7,11 @@ import {
   unsupportedPythonSettings,
 } from '../lib/pythonConfig';
 import {
-  activeTransport,
+  holdTransport,
+  type HeldTransport,
   type PythonRefresh,
   type PythonRuntimeConfig,
   type PythonSettings,
-  type Transport,
 } from '../transport';
 import { useManifestStore } from './manifest';
 import { useUiStore } from './ui';
@@ -34,7 +34,7 @@ interface PythonState {
   refresh(): Promise<boolean>;
 }
 
-let owner: Transport | null = null;
+let owner: HeldTransport | null = null;
 let generation = 0;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -66,10 +66,11 @@ export const usePythonStore = create<PythonState>((set, get) => ({
     set((state) => ({ draft: { ...state.draft, ...change }, dirty: true, error: null }));
   },
   load: async () => {
-    const host = activeTransport();
-    if (host === owner && (get().busy || get().loading)) return;
-    const changed = owner !== host;
-    owner = host;
+    const held = holdTransport();
+    const changed = !owner?.current();
+    if (!changed && (get().busy || get().loading)) return;
+    owner = held;
+    const { host } = held;
     const request = ++generation;
     set({
       loading: true,
@@ -81,10 +82,10 @@ export const usePythonStore = create<PythonState>((set, get) => ({
       const settings = host.getPythonSettings
         ? await host.getPythonSettings()
         : unsupportedPythonSettings();
-      if (request !== generation || activeTransport() !== host) return;
+      if (request !== generation || !held.current()) return;
       set({ settings, ...(!get().dirty ? { draft: structuredClone(settings.config) } : {}) });
     } catch (error) {
-      if (request === generation && activeTransport() === host) {
+      if (request === generation && held.current()) {
         set({ settings: unsupportedPythonSettings(), error: messageOf(error) });
       }
     } finally {
@@ -97,15 +98,16 @@ export const usePythonStore = create<PythonState>((set, get) => ({
 
 async function changeRuntime(action: 'save' | 'refresh'): Promise<boolean> {
   const state = usePythonStore.getState();
-  const host = activeTransport();
+  const held = owner;
   if (
     state.busy ||
     state.loading ||
     !state.settings?.supported ||
     !state.settings.editable ||
-    owner !== host
+    !held?.current()
   )
     return false;
+  const { host } = held;
   const config = normalizePythonConfig(state.draft);
   const problem =
     action === 'save'
@@ -127,7 +129,7 @@ async function changeRuntime(action: 'save' | 'refresh'): Promise<boolean> {
   try {
     const result =
       action === 'save' ? await host.setPythonSettings!(config) : await host.refreshPythonNodes!();
-    if (request !== generation || activeTransport() !== host) return false;
+    if (request !== generation || !held.current()) return false;
     applyRefresh(result);
     const saved = {
       executable: result.status.executable,
@@ -146,7 +148,7 @@ async function changeRuntime(action: 'save' | 'refresh'): Promise<boolean> {
     });
     return true;
   } catch (error) {
-    if (request === generation && activeTransport() === host)
+    if (request === generation && held.current())
       usePythonStore.setState({ error: messageOf(error) });
     return false;
   } finally {

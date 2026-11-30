@@ -33,7 +33,7 @@ import {
   useExecutionStore,
 } from '../src/store/execution.ts';
 import { useUiStore } from '../src/store/ui.ts';
-import { setTransport } from '../src/transport/index.ts';
+import { followTransport, setTransport } from '../src/transport/index.ts';
 
 let seqs = new Map();
 const ev = (runId, kind, rest = {}) => {
@@ -242,6 +242,39 @@ const sgOps = new Map([
   ['filter.statistical_outlier', { label: '统计离群点剔除' }],
   ['lib.denoise', { label: '库去噪' }],
 ]);
+
+test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；同一个传输不重订，换了就退旧订新，停掉后不再跟', async () => {
+  const log = [];
+  const host = (name, ready = Promise.resolve()) => ({
+    kind: 'fake',
+    onExecutionEvent() {
+      log.push(`sub ${name}`);
+      return ready.then(() => () => log.push(`unsub ${name}`));
+    },
+  });
+  const listen = () => followTransport((h) => h.onExecutionEvent(() => {}));
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  let open;
+  setTransport(host('slow', new Promise((resolve) => (open = resolve))));
+  listen()();
+  open();
+  await tick();
+  assert.deepEqual(log, ['sub slow', 'unsub slow'], '卸载早于订阅就绪：就绪时当场退掉');
+
+  log.length = 0;
+  const a = host('a');
+  setTransport(a);
+  const stop = listen();
+  await tick();
+  setTransport(a);
+  setTransport(host('b'));
+  await tick();
+  stop();
+  setTransport(a);
+  await tick();
+  assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
+});
 
 test('子图事件定位：路径与名称、错误来源聚合、重复定位保持路径并推进请求', () => {
   const cases = [

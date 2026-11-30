@@ -20,6 +20,7 @@ import { NavigationRail, type NavigationPanel } from './components/NavigationRai
 import { WorkspaceLibrary } from './components/WorkspaceLibrary';
 import { usePaneLayout } from './hooks/usePaneLayout';
 import { useShortcuts } from './hooks/useShortcuts';
+import { useTransportListener } from './hooks/useTransportListener';
 import {
   autosaveTick,
   discardUntitledBackup,
@@ -82,7 +83,7 @@ import { followGraphPath, loadRecipesFor, restoreRecipeAutosave } from './store/
 import { useUiStore } from './store/ui';
 import { scheduleValidate } from './store/validation';
 import { useRunHistoryStore } from './store/runHistory';
-import { setTransport, transport, type Transport } from './transport';
+import { setTransport, type Transport } from './transport';
 import { setDialogs, type EditorDialogs } from './lib/dialogs';
 import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
@@ -202,36 +203,26 @@ function Workspace({
   }, []);
 
   // -- 热重载（ADR-0009）：换 manifest，当前 doc 一个字不动 -------------------
-  useEffect(() => {
-    let stop: (() => void) | null = null;
-    let stopFail: (() => void) | null = null;
-    const updated = transport.onManifestUpdated((e) => {
+  useTransportListener((host) =>
+    host.onManifestUpdated((e) => {
       useManifestStore.getState().replaceBundle(e.manifest, e.generation);
       const graph = useGraphStore.getState();
       useUiStore.getState().showToast(`core 已热重载（${e.operatorCount} 个算子）`);
       // 算子可能被删掉了：重新编译一次，缺算子的节点会在画布上变成「算子缺失」
       void schedulePlan(graph.doc, graph.filePath);
       scheduleValidate(graph.doc, graph.filePath);
-    });
-    const failed = transport.onCoreReloadFailed((e) => {
+    }),
+  );
+  useTransportListener((host) =>
+    host.onCoreReloadFailed((e) => {
       useUiStore
         .getState()
         .showToast(
           `core 热重载失败，仍在用第 ${e.generation} 代：${e.problems[0] ?? '未知原因'}`,
           'warn',
         );
-    });
-    void updated.then((fn) => {
-      stop = fn;
-    });
-    void failed.then((fn) => {
-      stopFail = fn;
-    });
-    return () => {
-      stop?.();
-      stopFail?.();
-    };
-  }, []);
+    }),
+  );
 
   // -- 自动运行管所有改参数的方式（2026-10-04，修订 ADR-0011）：提交了一步就攒起来补一次正式运行 -------------
   useEffect(() => onCommitted(autoRunOnCommit), []);
