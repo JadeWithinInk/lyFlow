@@ -240,7 +240,7 @@ async function suiteEditAndRun(cdp, report, ws) {
     const param = op.params.find((p) => p.type === 'path').name;
     const id = b.stores.graph.getState().addNode(op.id, { x: 40, y: 320 });
     b.stores.ui.getState().setSelection([id], []);
-    await new Promise((r) => setTimeout(r, 400));
+    for (let i = 0; i < 75 && !document.querySelector('[data-testid="param-' + param + '"]'); i += 1) await new Promise((r) => setTimeout(r, 40));
     const row = document.querySelector('[data-testid="param-' + param + '"]');
     const out = { op: op.id, row: !!row, browse: !!row?.querySelector('.ctl-btn') };
     b.stores.graph.getState().undo();
@@ -302,6 +302,7 @@ async function suiteAnimationsProp(cdp, report) {
   report.section("宿主 animations={false}：关掉之后进场与生长都不播，打开恢复");
 
   const toggle = async () => {
+    const before = await cdp.eval(`return document.querySelector('[data-lyflow-editor="1"]').getAttribute('data-motion');`);
     const p = await cdp.eval(`
       const r = document.querySelector('[data-testid="host-animations"]').getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -309,7 +310,7 @@ async function suiteAnimationsProp(cdp, report) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y, buttons: 0 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1 });
-    await sleep(200);
+    await cdp.waitFor(`document.querySelector('[data-lyflow-editor="1"]').getAttribute('data-motion') !== ${lit(before)}`, { what: "动效开关翻过来" });
   };
   /** 加两个节点、连一条线，记下进场/生长标记出现过几次，以及新节点两帧后的透明度。 */
   const probe = () => cdp.eval(`
@@ -340,7 +341,7 @@ async function suiteAnimationsProp(cdp, report) {
   `);
 
   await newDoc(cdp);
-  await sleep(500);
+  await cdp.waitFor(`!document.querySelector('[data-entering], [data-growing], .react-flow__node')`, { what: "上一轮的节点与动效标记清空" });
   await toggle();
   const off = await probe();
   report.ok("开关关掉：编辑器根上是 lyflow-motion-off", off.motion === "off" && off.off, JSON.stringify(off));
@@ -348,7 +349,7 @@ async function suiteAnimationsProp(cdp, report) {
     { opacity: off.opacity, entering: off.entering, growing: off.growing }, { opacity: 1, entering: 0, growing: 0 });
 
   await newDoc(cdp);
-  await sleep(500);
+  await cdp.waitFor(`!document.querySelector('[data-entering], [data-growing], .react-flow__node')`, { what: "上一轮的节点与动效标记清空" });
   await toggle();
   const on = await probe();
   report.ok("开关打开：动效恢复，新节点又播进场、新连线又会长", on.motion === "on" && !on.off && on.entering > 0 && on.growing > 0,

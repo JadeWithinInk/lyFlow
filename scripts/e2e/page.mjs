@@ -123,8 +123,24 @@ export const blurActive = (cdp) =>
 export async function undoByKey(cdp) {
   await blurActive(cdp);
   await pressCtrl(cdp, "Z");
+  // 撤销落在图、配方、输入框等不同的栈里，没有统一的完成信号；要等具体结果的调用点自己再等条件
   await sleep(200);
 }
+
+/** 等页面里的条件成立，返回是否等到。等不到不抛错：交给紧跟着的断言报出实际值。 */
+export async function settle(cdp, expression, what, timeoutMs = 5000) {
+  try {
+    await cdp.waitFor(expression, { timeoutMs, what });
+    return true;
+  } catch (e) {
+    if (String(e?.message).startsWith("等待超时")) return false;
+    throw e;
+  }
+}
+
+/** 检查器正显示这个节点（子图里是路径 id）的页面表达式。 */
+export const inspectorShows = (id) =>
+  `document.querySelector('[data-testid="inspector-node-id"]')?.textContent === ${lit(`#${id}`)}`;
 
 /** 等页面再过 n 帧（默认 2）：React 提交并绘制完。只适合纯前端的同步更新；牵涉 IPC、定时器、防抖的要等具体条件。 */
 export const nextFrames = (cdp, n = 2) =>
@@ -166,7 +182,8 @@ export async function revealInList(cdp, selector) {
   `);
 }
 
-/** 按选择器点一下（DOM click，不走真鼠标）再等 150 ms 让界面跟上。返回 'ok' 或 'missing'。 */
+/** 按选择器点一下（DOM click，不走真鼠标）再等 150 ms 让界面跟上。返回 'ok' 或 'missing'。
+ *  调用点五花八门，没有统一的完成信号；要等具体结果的调用点自己再等条件。 */
 export async function clickSelector(cdp, selector) {
   return cdp.eval(`
     const el = document.querySelector(${lit(selector)});
@@ -181,7 +198,7 @@ export async function clickSelector(cdp, selector) {
 export async function pickRecipe(cdp, name) {
   await clickSelector(cdp, '[data-testid="recipe-toggle"]');
   const r = await clickSelector(cdp, `[data-testid="recipe-option"][data-name=${lit(name)}]`);
-  await sleep(120);
+  await settle(cdp, `!document.querySelector('[data-testid="recipe-menu"]')`, "配方下拉框收起");
   return r;
 }
 
@@ -199,6 +216,7 @@ export async function dragMouse(cdp, from, to, { steps = 12, button = "left", mo
   await cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved", x: from.x + 2, y: from.y, ...common,
   });
+  // 拖动节奏：第一段位移之后留一拍，之后每步间隔 12 ms，模拟真实手速（指针移动按帧处理）
   await sleep(20);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -211,6 +229,7 @@ export async function dragMouse(cdp, from, to, { steps = 12, button = "left", mo
     await sleep(12);
   }
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, ...common });
+  // 松手之后给连线、吸附、插入这类异步收尾一拍；measure-build 的计时按这 120 ms 补算
   await sleep(120);
 }
 
@@ -241,16 +260,29 @@ export async function normalizeZoom(cdp, maxScale = 0.8) {
       if (btn) btn.click();
       return true;
     `);
-    await sleep(120);
+    await settle(cdp, `new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a < ${scale}`, "缩放按钮生效");
   }
-  await sleep(150);
+  // 缩放按钮带过渡动画：等缩放值连续三次读数不变
+  let steady = 0;
+  let last = null;
+  for (let i = 0; i < 40 && steady < 3; i += 1) {
+    const now = await viewportScale(cdp);
+    steady = now === last ? steady + 1 : 0;
+    last = now;
+    await nextFrames(cdp, 1);
+  }
 }
 
 /** 把画布视口定死在 v（x / y 是屏幕像素的平移，zoom 是缩放）。normalizeZoom 只会往小里压：上一组留下 0.2 的缩放时
  *  它不管，下一组拿真鼠标点的、靠平移把节点拉进视口的就对不上（scripts/e2e/README.md 记过的那处顺序依赖）。 */
 export async function setViewport(cdp, v) {
   await cdp.eval(`window.__lyflow.setViewport(${lit(v)}); return true;`);
-  await sleep(150);
+  await settle(
+    cdp,
+    `(() => { const m = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform);
+      return Math.abs(m.e - ${Number(v.x)}) < 1 && Math.abs(m.f - ${Number(v.y)}) < 1 && Math.abs(m.a - ${Number(v.zoom)}) < 0.001; })()`,
+    "画布视口到位",
+  );
 }
 
 /** 画布本身的位置与大小。摆位前先问一句，免得把节点放到右侧面板底下。 */
@@ -277,7 +309,18 @@ export async function placeAtScreen(cdp, placement) {
     window.__lyflow.stores.graph.getState().applyLayout(moves);
     return true;
   `);
-  await sleep(300);
+  await settle(
+    cdp,
+    `(() => {
+      const c = document.querySelector('.react-flow').getBoundingClientRect();
+      return Object.entries(${lit(placement)}).every(([id, p]) => {
+        const r = document.querySelector('[data-testid="node-' + id + '"]')?.getBoundingClientRect();
+        return !!r && Math.abs(r.left - c.left - p.x) < 4 && Math.abs(r.top - c.top - p.y) < 4;
+      });
+    })()`,
+    "节点摆到指定的屏幕位置",
+  );
+  await nextFrames(cdp);
 }
 
 /** 当前画布缩放。连线吸附的容差是**画布坐标**，屏幕上的像素数要按它换算。 */
@@ -395,6 +438,7 @@ export async function clickAt(cdp, p, { button = "left", modifiers = 0 } = {}) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y, buttons: 0, modifiers });
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", buttons: BUTTON_MASK[button] ?? 1, ...common });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...common });
+  // 点击的结果各不相同，没有统一的完成信号；要等具体结果的调用点自己再等条件
   await sleep(150);
 }
 

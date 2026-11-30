@@ -15,6 +15,7 @@ import {
   pressKey,
   openInspectorAdvanced,
   dragMouse,
+  inspectorShows,
   dragSelection,
   lit,
   mustOk,
@@ -34,6 +35,7 @@ import {
   runAndWait,
   saveGraphTo,
   select,
+  settle,
   setViewport,
   selectAndReadViewer,
   viewerBounds,
@@ -87,20 +89,6 @@ function shown(ids) {
     return !!el && getComputedStyle(el).visibility === 'visible'; })`;
 }
 
-/** 检查器正显示这个节点。 */
-const inspecting = (id) => `document.querySelector('[data-testid="inspector-node-id"]')?.textContent === ${lit(`#${id}`)}`;
-
-/** 等页面里的条件成立。等不到不中断这一组：交给紧跟着的断言报出实际值。 */
-async function settle(cdp, expression, what, timeoutMs = 5000) {
-  try {
-    await cdp.waitFor(expression, { timeoutMs, what });
-    return true;
-  } catch (e) {
-    if (String(e?.message).startsWith("等待超时")) return false;
-    throw e;
-  }
-}
-
 /** 做一个改图的动作（按键、点菜单、拖动），等撤销栈长度变了、界面画完。 */
 async function edited(cdp, act, what) {
   const before = await cdp.eval(`return ${PAST};`);
@@ -122,14 +110,20 @@ async function steadyCenter(cdp, selector, what) {
   return centerOf(cdp, selector);
 }
 
-/** 往搜索弹层里打字，等结果列表换成这次查询的、第一行是高亮行（回车选的就是它）。 */
-async function typeQuery(cdp, text) {
+/** 往搜索弹层里打字，等结果列表换成这次查询的、第一行是高亮行（回车选的就是它）。
+ *  firstOp 给了就等第一行正是这个算子：列表会先渲染一版再按排序换一版，只看「变了」会落在前一版上。 */
+async function typeQuery(cdp, text, firstOp = null) {
   const rows = `[...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId).join(',')`;
   await settle(cdp, SEARCH_READY, "搜索弹层就绪");
   await nextFrames(cdp);
+  // 列表行的 mouseenter 会把高亮挪到鼠标底下那一行：把鼠标移开，免得列表一重排高亮就被它抢走
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, buttons: 0 });
   const before = await cdp.eval(`return ${rows};`);
   await cdp.send("Input.insertText", { text });
-  await settle(cdp, `document.querySelector('.search-popup__input')?.value === ${lit(text)} && ${rows} !== ${lit(before)} &&
+  const listed = firstOp === null
+    ? `${rows} !== ${lit(before)}`
+    : `document.querySelector('.search-popup__row')?.dataset.opId === ${lit(firstOp)}`;
+  await settle(cdp, `document.querySelector('.search-popup__input')?.value === ${lit(text)} && ${listed} &&
     document.querySelector('.search-popup__row')?.classList.contains('is-active') === true`, `搜索「${text}」的结果列表更新`);
   await nextFrames(cdp);
 }
@@ -467,7 +461,7 @@ async function suiteBypassReroute(cdp, report) {
     return { note: r?.querySelector('.search-popup__port')?.textContent ?? null,
              placeholder: document.querySelector('.search-popup__input')?.placeholder ?? null };
   `);
-  await typeQuery(cdp, "voxel");
+  await typeQuery(cdp, "voxel", "filter.voxel_grid");
   await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车把体素插到线上");
   const viaMenu = { chain: await chainOf(), steps: (await pastNow()) - pastMenu };
   await edited(cdp, () => pressCtrl(cdp, "z"), "Ctrl+Z 撤掉插入");
@@ -477,7 +471,7 @@ async function suiteBypassReroute(cdp, report) {
   await settle(cdp, `window.__lyflow.stores.ui.getState().selectedEdges.size === 1`, "真点选中了那条连线");
   await pressKey(cdp, "Tab", 9);
   await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
-  await typeQuery(cdp, "voxel");
+  await typeQuery(cdp, "voxel", "filter.voxel_grid");
   await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车把体素插到选中的线上");
   report.eq("连线右键「插入算子…」与选中连线按 Tab：搜索里插得进的排前面并写着进出端口，选体素插到 gen 与 sor 中间，一条撤销",
     { note: offered.note !== null, between: /之间/.test(offered.placeholder ?? ""), viaMenu, undoneInsert, viaTab: await chainOf() },
@@ -507,7 +501,7 @@ async function suiteBypassReroute(cdp, report) {
              named: /换成/.test(document.querySelector('.search-popup__input')?.placeholder ?? '') };
   `);
   const pastReplace = await pastNow();
-  await typeQuery(cdp, "随机采样");
+  await typeQuery(cdp, "随机采样", "filter.random_sample");
   await edited(cdp, () => pressKey(cdp, "Enter", 13), "回车换成随机采样");
   const replaced = {
     chain: await chainOf(),
@@ -548,7 +542,7 @@ async function suiteBypassReroute(cdp, report) {
   await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
   const branchNote = await cdp.eval(`return document.querySelector('.search-popup__input')?.placeholder ?? null;`);
   const moreBefore = await cdp.eval(`return document.querySelector('[data-testid="search-more"]')?.textContent ?? null;`);
-  await typeQuery(cdp, "随机采样");
+  await typeQuery(cdp, "随机采样", "filter.random_sample");
   // 搜索弹层底下写着当前那一行的算子说明与进出端口；列不下的写「还有 N 个」
   const detail = await cdp.eval(`
     const d = document.querySelector('[data-testid="search-detail"]');
@@ -571,7 +565,7 @@ async function suiteBypassReroute(cdp, report) {
     JSON.stringify({ branchNote, t1, genBox, voxBox, t1Box }));
   await pressKey(cdp, "Tab", 9);
   await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
-  await typeQuery(cdp, "voxel");
+  await typeQuery(cdp, "voxel", "filter.voxel_grid");
   await pressKey(cdp, "Enter", 13);
   await tabPicked(t1.id);
   const t2 = await tabState();
@@ -591,7 +585,7 @@ async function suiteBypassReroute(cdp, report) {
   `);
   await pressKey(cdp, "Tab", 9);
   await settle(cdp, SEARCH_READY, "Tab 打开搜索弹层");
-  await typeQuery(cdp, "voxel");
+  await typeQuery(cdp, "voxel", "filter.voxel_grid");
   await pressKey(cdp, "Enter", 13);
   await tabPicked(t1.id);
   const t3 = await tabState();
@@ -739,7 +733,7 @@ async function suiteParamLinkage(cdp, report) {
     [{ from: ["gen", "cloud"], to: ["rs", "cloud"] }],
   );
   await select(cdp, ids.rs);
-  await settle(cdp, inspecting(ids.rs), "检查器换成随机采样");
+  await settle(cdp, inspectorShows(ids.rs), "检查器换成随机采样");
 
   const byMode = async () =>
     cdp.eval(`
@@ -775,7 +769,7 @@ async function suiteParamLinkage(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([id], []);
     return id;
   `);
-  await settle(cdp, inspecting(pass), "检查器换成直通滤波");
+  await settle(cdp, inspectorShows(pass), "检查器换成直通滤波");
   // keepOrganized 在「高级」组里：Inspector 默认收起（与参数面板同一规则），展开才看得到
   const folded = await cdp.eval(`
     return {
@@ -1343,6 +1337,7 @@ async function suiteEditing(cdp, report) {
   report.ok("空画布给出添加算子、搜索键和打开快捷键",
     typeof empty === "string" && empty.includes("添加算子") && empty.includes("Tab") && empty.includes("Ctrl+O"), String(empty));
   await clickAt(cdp, await centerOf(cdp, '[data-testid="canvas-add-operator"]'));
+  await settle(cdp, `!!document.querySelector('.search-popup__input')`, "空画布的添加按钮打开算子搜索");
   report.ok("真点空画布的添加按钮打开算子搜索", await cdp.eval(`return !!document.querySelector('.search-popup__input');`));
   await pressEscape(cdp);
   const ids = await buildGraph(cdp, CHAIN_NODES, CHAIN_EDGES);
@@ -1408,7 +1403,7 @@ async function suiteEditing(cdp, report) {
 
   // 参数右键菜单
   await select(cdp, ids.voxel);
-  await settle(cdp, `${inspecting(ids.voxel)} && !!document.querySelector('[data-testid="param-leafSize"]')`, "检查器换成体素");
+  await settle(cdp, `${inspectorShows(ids.voxel)} && !!document.querySelector('[data-testid="param-leafSize"]')`, "检查器换成体素");
   const menu = await cdp.eval(`
     const row = document.querySelector('[data-testid="param-leafSize"]');
     if (!row) return 'no-row';
@@ -1446,7 +1441,7 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []);
     return true;
   `);
-  await settle(cdp, `${inspecting(ids.gen)} && document.querySelector('[data-testid="param-drag-pointCount"]')?.value === '30000'`,
+  await settle(cdp, `${inspectorShows(ids.gen)} && document.querySelector('[data-testid="param-drag-pointCount"]')?.value === '30000'`,
     "检查器换成 gen、点数是 30000");
   const dragTarget = await centerOf(cdp, '[data-testid="param-drag-pointCount"]');
   if (dragTarget) {
@@ -1976,7 +1971,7 @@ async function suiteEditing(cdp, report) {
     window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []);
     return true;
   `);
-  await settle(cdp, `${inspecting(ids.gen)} && !document.querySelector('[data-testid="library-menu"]')`, "检查器换成 gen、库菜单收起");
+  await settle(cdp, `${inspectorShows(ids.gen)} && !document.querySelector('[data-testid="library-menu"]')`, "检查器换成 gen、库菜单收起");
   await cdp.eval(`
     for (const el of document.querySelectorAll('[data-testid^="inspector-advanced-"]')) {
       const s = el.matches('summary, button') ? el : el.querySelector('summary, button');
@@ -2235,7 +2230,7 @@ async function suitePanels(cdp, report, ws) {
 
   // 参数框里打了字、没失焦就按 Ctrl+S：先提交再存（以前 Ctrl+S 在输入框里不响应，打的字也没进文件）
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`);
-  await settle(cdp, `${inspecting(ids.gen)} && !!document.querySelector('[data-testid="param-drag-pointCount"]')`, "检查器换成 gen");
+  await settle(cdp, `${inspectorShows(ids.gen)} && !!document.querySelector('[data-testid="param-drag-pointCount"]')`, "检查器换成 gen");
   await cdp.eval(`document.querySelector('[data-testid="param-drag-pointCount"]').focus(); return true;`);
   await pressKey(cdp, "a", 65, ["ctrl"]);
   await cdp.send("Input.insertText", { text: "2468" });
@@ -2283,7 +2278,7 @@ async function suitePanels(cdp, report, ws) {
   report.eq("标签 F2 重命名时按 Esc：名字与撤销栈都不动", await nameState(), n1);
   // 检查器里的节点标题同一个框（CommitText）：一个字一个字地敲完回车，一条撤销
   await cdp.eval(`window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`);
-  await settle(cdp, `${inspecting(ids.gen)} && !!document.querySelector('[data-testid="inspector-title"]')`, "检查器换成 gen");
+  await settle(cdp, `${inspectorShows(ids.gen)} && !!document.querySelector('[data-testid="inspector-title"]')`, "检查器换成 gen");
   const titleState = () => cdp.eval(`
     const g = window.__lyflow.stores.graph.getState();
     return { title: g.doc.nodes.find((n) => n.id === ${lit(ids.gen)}).ui?.title ?? null, past: g.past.length };

@@ -13,6 +13,7 @@ import {
   clickAt,
   lit,
   newDoc,
+  nextFrames,
   pressEscape,
   pressF5,
   pressKey,
@@ -422,13 +423,16 @@ async function suiteCancel(cdp, report) {
     { timeoutMs: 15_000, what: '运行开始' },
   );
   // 等它真的跑起来再取消，否则测的是「还没开始就取消」
-  await sleep(400);
+  await cdp.waitFor(
+    `[...window.__lyflow.stores.execution.getState().nodes.values()].some((n) => n.state === 'running')`,
+    { timeoutMs: 15_000, what: '有节点在 running' },
+  );
   // 输入框里的 Esc 归那个框：运行中在参数框里打了字、按 Esc 撤回，运行照跑。以前运行跟着被取消了 ——
   // 快捷键的监听挂在编辑器根元素上，比框自己的 onKeyDown 先到
   await cdp.eval(
     `window.__lyflow.stores.ui.getState().setSelection([${lit(ids.gen)}], []); return true;`,
   );
-  await sleep(200);
+  await nextFrames(cdp);
   // 取消是异步的（core 收尾之后才变 cancelled），看状态分不出来：数一数发出去的取消请求
   await cdp.eval(`
     const t = window.__lyflow.transport;
@@ -443,6 +447,7 @@ async function suiteCancel(cdp, report) {
   await pressKey(cdp, 'a', 65, ['ctrl']);
   await cdp.send('Input.insertText', { text: '1234' });
   await pressEscape(cdp);
+  // 反向断言：确认这一下 Esc 没有发出取消，留一拍让它有机会（错误地）发出
   await sleep(300);
   report.eq(
     '运行中在参数框里按 Esc：撤回打的字，没有发取消',

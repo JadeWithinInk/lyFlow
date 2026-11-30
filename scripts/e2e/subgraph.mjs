@@ -13,6 +13,7 @@ import {
   centerOf,
   clickAt,
   dragMouse,
+  inspectorShows,
   lit,
   mustOk,
   newDoc,
@@ -26,6 +27,7 @@ import {
   setViewport,
   runAndWait,
   select,
+  settle,
   selectAndReadViewer,
   stubClipboard,
   answerPickPath,
@@ -48,14 +50,6 @@ const CHAIN_EDGES = [
 ];
 
 const snapshot = (cdp) => cdp.eval(`return window.__lyflow.snapshot();`);
-
-/** 等页面里的条件成立；等不到也不中断，让紧跟的断言报出实际值。 */
-const settle = (cdp, expression, what, timeoutMs = 5000) =>
-  cdp.waitFor(expression, { timeoutMs, what }).catch(() => null);
-
-/** 检查器换到了这个节点（子图里是路径 id）。 */
-const inspectorShows = (id) =>
-  `document.querySelector('[data-testid="inspector-node-id"]')?.textContent === ${lit(`#${id}`)}`;
 
 /** 走 store 合成子图。右键菜单那条路在提升参数的分组里单独验。 */
 async function compose(cdp, ids) {
@@ -558,7 +552,7 @@ async function suiteNested(cdp, report) {
   // store 先关，弹层要等下一次渲染才卸掉：焦点还在它的输入框里时按的键归它
   const finderGone = `!window.__lyflow.stores.ui.getState().finderOpen && !document.querySelector('[data-testid="node-finder"]')`;
   await pressCtrl(cdp, "f");
-  await settle(cdp, finderReady, "查找节点打开、输入框拿到焦点");
+  await settle(cdp, `${finderReady} && document.activeElement.value === ""`, "查找节点打开、输入框拿到焦点且是空查询");
   report.ok("Ctrl+F 打开查找节点", await cdp.eval(`return !!document.querySelector('[data-testid="node-finder"]');`));
   const voxelLabel = await cdp.eval(`return window.__lyflow.stores.manifest.getState().operatorsById.get('filter.voxel_grid').label;`);
   await cdp.send("Input.insertText", { text: voxelLabel });
@@ -613,7 +607,7 @@ async function suiteNested(cdp, report) {
     return { selected: [...s.selectedNodes], open: s.finderOpen, toast: s.toast?.text ?? null, maximized: s.viewerMaximized };
   `), { selected: [ids.gen], open: false, toast: "选中了这一层的 1 个节点（另有 1 个在别的层，没选）", maximized: false });
   await pressCtrl(cdp, "f");
-  await settle(cdp, finderReady, "查找节点打开、输入框拿到焦点");
+  await settle(cdp, `${finderReady} && document.activeElement.value === ""`, "查找节点打开、输入框拿到焦点且是空查询");
   await cdp.send("Input.insertText", { text: "op:statistical" });
   await settle(cdp, `JSON.stringify([...document.querySelectorAll('[data-testid="node-finder-row"]')].map((r) => r.dataset.id))
       === ${lit(JSON.stringify([sorPath]))}`, "op:statistical 筛出 sor");
