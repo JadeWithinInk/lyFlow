@@ -1,5 +1,6 @@
 //! cli.rs 的单元与集成测试（从 cli.rs 里搬出来：那一个文件原来四千多行，一半是测试）。
 
+use super::run::read_cloud_file;
 use super::test_support::*;
 use super::*;
 
