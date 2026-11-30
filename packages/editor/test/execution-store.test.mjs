@@ -314,8 +314,18 @@ test('子图事件定位：路径与名称、错误来源聚合、重复定位�
     ['b/only', { state: 'error', errors: [err] }],
     ['c/p', { state: 'error', errors: [err] }],
     ['c/q', { state: 'error', errors: [err, err] }],
+    ['d/hit', { state: 'skipped', errors: [], stats: { cached: true, outputsAvailable: true } }],
+    ['d/mute', { state: 'skipped', errors: [], stats: { bypassed: true, outputsAvailable: true } }],
+    [
+      'e/lazy',
+      { state: 'skipped', errors: [], stats: { reason: 'not_demanded', outputsAvailable: false } },
+    ],
   ]);
   const top = aggregatedNodes([], nodes);
+  // 子图里全是 skipped：聚合出读数，而不是缺 stats（缺了节点上会误标成「未被需要」）
+  assert.deepEqual(top.get('d').stats, { outputsAvailable: true });
+  assert.deepEqual(top.get('e').stats, { outputsAvailable: false, reason: 'not_demanded' });
+  assert.equal(top.get('a').stats, undefined, '没全 skipped 不聚合读数');
   assert.equal(top.get('top'), nodes.get('top'), '叶子节点原样复用');
   assert.deepEqual(
     [top.get('a').state, top.get('a').errorSource, top.get('a').children],

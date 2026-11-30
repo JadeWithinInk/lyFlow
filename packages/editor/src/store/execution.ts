@@ -576,10 +576,34 @@ function reduceExecutions(list: readonly NodeExecution[], ids: readonly string[]
     durationMs: duration > 0 ? duration : undefined,
     progress: list.length > 0 ? finished / list.length : undefined,
     errors,
+    stats: state === 'skipped' ? skippedStats(list) : undefined,
     children: { total: list.length, finished },
     errorSource: errorSources[0],
     errorSources: errorSources.length > 0 ? errorSources : undefined,
   };
+}
+
+/** 子图里全是 skipped 时的聚合读数：内部有一个节点的输出可取，子图就算可取；
+ *  全被缓存、全被静音、全没被需要，才分别算缓存、静音、没被需要。 */
+function skippedStats(list: readonly NodeExecution[]): NodeStats {
+  const all = (test: (s: NodeStats | undefined) => boolean) => list.every((n) => test(n.stats));
+  return {
+    outputsAvailable: list.some((n) => n.stats?.outputsAvailable === true),
+    ...(all((s) => s?.cached === true) ? { cached: true } : {}),
+    ...(all((s) => s?.bypassed === true) ? { bypassed: true } : {}),
+    ...(all((s) => s?.reason === 'not_demanded') ? { reason: 'not_demanded' } : {}),
+  };
+}
+
+function sameStats(a: NodeStats | undefined, b: NodeStats | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.outputs || b.outputs) return false;
+  return (
+    a.outputsAvailable === b.outputsAvailable &&
+    a.cached === b.cached &&
+    a.bypassed === b.bypassed &&
+    a.reason === b.reason
+  );
 }
 
 function sameAggregate(a: NodeExecution | undefined, b: NodeExecution): boolean {
@@ -588,7 +612,7 @@ function sameAggregate(a: NodeExecution | undefined, b: NodeExecution): boolean 
     a.state === b.state &&
     a.durationMs === b.durationMs &&
     a.progress === b.progress &&
-    a.stats === b.stats &&
+    sameStats(a.stats, b.stats) &&
     a.message === b.message &&
     a.errors.length === b.errors.length &&
     a.children?.finished === b.children?.finished &&
