@@ -11,7 +11,8 @@ import {
   withBoundValues,
   type GraphBinding,
 } from '../lib/graphParams';
-import { groupParams, effectiveParams, isEnabled, isVisible, valueEquals } from '../lib/params';
+import { groupParams, effectiveParams, isVisible, valueEquals } from '../lib/params';
+import { paramRowState } from '../lib/paramPanel';
 import { PARAM_DOCS_KEY, paramFacts } from '../lib/paramDoc';
 import { readStoredBool, writeStoredBool } from '../lib/prefs';
 import { frameKeyOfGroup, pickFrame, roiFramesOf } from '../lib/roiFrames';
@@ -343,15 +344,13 @@ function ParamRow({
 }) {
   const setParam = useGraphStore((s) => s.setParam);
   const value = effective[param.name];
-  // 已提升的内参在内部只读：真正的值来自外层表单，两处都能改就没人知道谁赢（F4）。
-  // 例外是整条链一直通到图参数的（纳入配方）：那时「外层」就是图参数，改这一行 = 改它，
-  // 与顶层被绑定的行同一个语义（setParam 在 store 里路由），没有第二个写入处
   const promoted = promotedBy(def, node.id, param.name);
-  const disabled = !isEnabled(param, effective) || (promoted !== undefined && !binding);
-  // 稀疏存储的直接可视化：params 里有这个键 = 用户改过它。被图参数提供的行看值本身。
-  const overridden = binding
-    ? !valueEquals(value, param.default)
-    : node.params?.[param.name] !== undefined;
+  const { disabled, modified, resettable } = paramRowState(
+    param,
+    effective,
+    binding,
+    promoted?.name ?? null,
+  );
 
   return (
     <div
@@ -362,7 +361,7 @@ function ParamRow({
       data-graph-param={binding ? binding.graphParam : undefined}
     >
       <div className="insp-param__label">
-        <span className={overridden ? 'is-overridden' : ''} title={param.doc}>
+        <span className={modified ? 'is-overridden' : ''} title={param.doc}>
           {param.label || param.name}
         </span>
         {promoted && (
@@ -379,7 +378,7 @@ function ParamRow({
             由图参数 {binding.graphParam} 提供
           </span>
         )}
-        {overridden && (!promoted || binding) && (
+        {resettable && (
           <button
             type="button"
             className="insp-param__reset"
@@ -908,11 +907,15 @@ function MultiParams({ nodes, op }: { nodes: GraphNode[]; op: OperatorDesc }) {
             )}
             {visible.map((p) => {
               const values = each.map((e) => e[p.name]);
-              // 已提升的内参只读、联动条件在哪个节点上不满足就禁用 —— 与单个节点的检查器同一规则
-              const locked = nodes.some(
-                (n) =>
-                  promotedBy(def, n.id, p.name) !== undefined &&
-                  !resolveGraphBinding(doc, path, n.id, p.name),
+              // 有一个节点上禁用（已提升的内参只读、联动条件不满足）就禁用 —— 与单个节点的检查器同一规则
+              const disabled = nodes.some(
+                (n, i) =>
+                  paramRowState(
+                    p,
+                    each[i]!,
+                    resolveGraphBinding(doc, path, n.id, p.name),
+                    promotedBy(def, n.id, p.name)?.name ?? null,
+                  ).disabled,
               );
               return (
                 <MultiParamRow
@@ -920,7 +923,7 @@ function MultiParams({ nodes, op }: { nodes: GraphNode[]; op: OperatorDesc }) {
                   param={p}
                   ids={ids}
                   values={values}
-                  disabled={locked || !each.every((e) => isEnabled(p, e))}
+                  disabled={disabled}
                 />
               );
             })}
