@@ -5,10 +5,6 @@ export function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function asText(value: unknown): string {
-  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
-}
-
 export function valueAt(value: unknown, path: string): unknown {
   let current = value;
   for (const key of path ? path.split('.') : []) {

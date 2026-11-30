@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { resultSummary } from '@lyflow/visualization';
+import { resultSummary, asText } from '@lyflow/visualization';
 
-import { asText, num } from '../../lib/format';
+import { num } from '../../lib/format';
 import type { OutputStat, OutputValue } from '../../types/execution';
 import { ResultScene } from '../ResultScene';
 

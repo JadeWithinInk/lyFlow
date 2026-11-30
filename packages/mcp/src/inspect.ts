@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -11,7 +12,7 @@ import { paramsArgv } from './argv.ts';
 import { runCli } from './cli.ts';
 import { ArtifactStore, artifactRefSchema } from './artifacts.ts';
 import { digest } from './hash.ts';
-import { asText, object } from './summary.ts';
+import { object } from './summary.ts';
 import { ok, output, readOnly, tool } from './tool.ts';
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {

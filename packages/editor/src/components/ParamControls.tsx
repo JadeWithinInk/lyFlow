@@ -1,11 +1,11 @@
 // 参数控件。**前端唯一的「算子知识」**：一张 param.type -> React 控件的映射表（docs/operator-manifest.md）。
 // 撤销粒度贯穿全文件：输入框失焦/回车才提交，滑块与数字框拖动用 begin()/commit() 包住一整段（见 README）。
 
+import { asText } from '@lyflow/visualization';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useMenuPlacement } from '../hooks/useMenuPlacement';
 import { copyText, readClipboard } from '../lib/clipboard';
-import { asText } from '../lib/format';
 import { stepFor } from '../lib/params';
 import { curveProblem } from '../lib/curve';
 import { dialogs } from '../lib/dialogs';

@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,7 +10,6 @@ import { z } from 'zod';
 import type { JsonLine } from './cli.ts';
 import type { Config } from './config.ts';
 import { HttpError } from './http.ts';
-import { asText } from './summary.ts';
 
 export type ToolResult = {
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];

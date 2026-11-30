@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,7 +8,7 @@ import { evalArgv, paramsArgv, patchArgv, samplesArgv, type EvalInput } from './
 import { runCli, type JsonLine } from './cli.ts';
 import { readGraphDoc } from './graph.ts';
 import { digest, hashFile } from './hash.ts';
-import { asText, object, projectValue } from './summary.ts';
+import { object, projectValue } from './summary.ts';
 import { ArtifactStore, type ArtifactRef } from './artifacts.ts';
 import type { GraphDoc, ManifestBundle } from './types.ts';
 

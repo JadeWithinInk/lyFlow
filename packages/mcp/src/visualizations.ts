@@ -3,14 +3,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { sceneBounds, type SceneSpec, type Layer } from '@lyflow/visualization';
+import { sceneBounds, type SceneSpec, type Layer, asText } from '@lyflow/visualization';
 import { renderPng, renderGridPng } from '@lyflow/visualization/node';
 import type { Config } from './config.ts';
 import { HttpError, type LyFlowHttp } from './http.ts';
 import { decodeCloud } from './cloud.ts';
 import { fetchImage, toPicture, encodePng } from './image.ts';
 import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.ts';
-import { asText, object } from './summary.ts';
+import { object } from './summary.ts';
 import { digest } from './hash.ts';
 import { image, ok, output, readOnly, tool } from './tool.ts';
 

@@ -3,6 +3,7 @@
 // 行的全集、搜索、过滤与折叠的判据都在 lib/paramPanel.ts；这里只管画、事件与定位。
 // 控件与 Inspector 是同一份（ParamControls 的映射表），行右键菜单也是同一个。
 
+import { asText } from '@lyflow/visualization';
 import { useReactFlow } from '@xyflow/react';
 import {
   memo,
@@ -14,7 +15,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { asText } from '../lib/format';
 import { graphParamNameProblem } from '../lib/graphParams';
 import { useMotionEnabled, viewportMs } from '../lib/motion';
 import {

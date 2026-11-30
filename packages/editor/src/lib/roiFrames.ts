@@ -2,11 +2,11 @@
 // 在同一片底图的坐标系里（locate_template：一个模板槽的四个框 = 一组，底图是那个槽的左右模板）。
 // 视图一次只画一组，切换条列出所有组；Inspector 里所选组所在的参数组展开。纯逻辑，不碰 DOM。
 
+import { asText } from '@lyflow/visualization';
 import type { GraphDoc, GraphNode } from '../types/graph';
 import type { CloudPayload } from '../types/execution';
 import { levelOf, resolveOutput, type SubPath } from './subgraph';
 import { bundleKindOf, type BundleDesc, type OperatorDesc, type Param } from '../types/manifest';
-import { asText } from './format';
 import { effectiveParams, isVisible } from './params';
 
 interface RoiFrame {

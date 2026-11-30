@@ -1,3 +1,4 @@
+import { asText } from '@lyflow/visualization';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,7 +11,7 @@ import {
   rowMetric,
   type Snapshot,
 } from './evaluations.ts';
-import { asText, object, projectValue } from './summary.ts';
+import { object, projectValue } from './summary.ts';
 import { patchArgv } from './argv.ts';
 import { runCli } from './cli.ts';
 import { checkStructure, readGraphDoc } from './graph.ts';

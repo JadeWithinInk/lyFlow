@@ -139,6 +139,7 @@ export function poseCollection(value: unknown): PoseCollection | null;
 export function poseGeometry(value: unknown, options?: ResultOptions): PoseShape[];
 export function poseScene2D(value: unknown, options?: ResultOptions): SceneSpec;
 export function structuredScene(value: unknown): SceneSpec | null;
+export function asText(value: unknown): string;
 export function resultSummary(value: unknown): {
   title: string;
   frame?: string;
