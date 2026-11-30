@@ -90,7 +90,7 @@ fn identity_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// `lyflow cache info|clear --cache-dir <dir> [--stale]`。v1 不做自动淘汰：占用靠 info 看、靠 clear 清。
+/// `lyflow cache info|clear --cache-dir <dir> [--stale]`。不做自动淘汰：占用靠 info 看、靠 clear 清。
 pub(crate) fn cmd_cache(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let action = parsed.positional.first().map(String::as_str);
     let Some(dir) = dir_of(parsed) else {

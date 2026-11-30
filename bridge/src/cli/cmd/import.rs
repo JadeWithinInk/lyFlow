@@ -16,7 +16,7 @@ pub(crate) fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         );
         return EXIT_USAGE;
     };
-    // --fine 是「同一种格式的细粒度那一版」：导入器把它注册成 `<kind>:fine`（m8-plan L12）。
+    // --fine 是「同一种格式的细粒度那一版」：导入器把它注册成 `<kind>:fine`。
     let fine_kind;
     let kind = if parsed.has("fine") && !kind.ends_with(":fine") {
         fine_kind = format!("{kind}:fine");
@@ -24,7 +24,7 @@ pub(crate) fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     } else {
         kind
     };
-    let core = match core() {
+    let core = match core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };

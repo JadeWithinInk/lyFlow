@@ -24,7 +24,7 @@ pub(crate) fn binding_graph_param<'a>(
     })
 }
 
-/// `--set` 命中被顶层参数绑定的参数：一处定义（J7），报错并指向 `--param`。
+/// `--set` 命中被顶层参数绑定的参数：一处定义，报错并指向 `--param`。
 pub(crate) fn set_conflict(doc: &GraphDoc, node: &str, param: &str, spec: &str) -> Option<String> {
     binding_graph_param(doc, node, param).map(|name| {
         format!(
@@ -137,8 +137,8 @@ fn apply_set(doc: &mut GraphDoc, spec: &str) -> Result<(), String> {
 }
 
 /// 读图并应用取值选项，顺序定死：基础（图里的 default）→ `--recipe` → `--param` → `--set`。
-/// `--recipe` 与 `--param` 都落成图参数的 default，后写的赢，所以 `--param` 覆盖配方里的同名值
-/// （param-recipe P4.1）。配方的失配 ①–③ 在这里就拦下（退出码 4），④ 只在 err 上提示。
+/// `--recipe` 与 `--param` 都落成图参数的 default，后写的赢，所以 `--param` 覆盖配方里的同名值。
+/// 配方的失配 ①–③ 在这里就拦下（退出码 4），④ 只在 err 上提示。
 pub(crate) fn load_graph(parsed: &Parsed, path: &str, err: &Sink) -> Result<Loaded, String> {
     let file = PathBuf::from(path);
     let text = std::fs::read_to_string(&file).map_err(|e| format!("读取 {path} 失败: {e}"))?;
@@ -166,8 +166,4 @@ pub(crate) fn load_graph(parsed: &Parsed, path: &str, err: &Sink) -> Result<Load
         base_dir,
         path: file,
     })
-}
-
-pub(crate) fn core() -> Result<Arc<Core>, String> {
-    core_ffi::core()
 }

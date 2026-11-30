@@ -10,7 +10,7 @@ pub(crate) fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             Ok(v) => v,
             Err(e) => return fail(err, &e, EXIT_USAGE),
         };
-    let core = match core() {
+    let core = match core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };

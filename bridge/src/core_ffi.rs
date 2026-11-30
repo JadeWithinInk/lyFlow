@@ -102,7 +102,7 @@ pub fn generation() -> u32 {
     slot().generation.load(Ordering::Acquire)
 }
 
-/// 换一代 core：复制成 `lyflow_core.gen<N>.dll` 再加载（E4，Windows 会锁住原文件）。
+/// 换一代 core：复制成 `lyflow_core.gen<N>.dll` 再加载（Windows 会锁住原文件）。
 /// 自检不过就保留旧代返回 Err —— 半坏的一代比旧的一代难查得多。
 pub fn reload_from(source: &Path) -> Result<u32, String> {
     // 名字带 pid 之后每个进程留下自己的一份，不顺手扫 deps/ 会越攒越多
@@ -123,8 +123,6 @@ pub fn reload_from(source: &Path) -> Result<u32, String> {
     Ok(next)
 }
 
-// 下面四个是给不需要拿 Arc 的调用点用的便捷包装。
-
 /// 解析 core 返回的 JSON 文本。core 的 JSON 是手写 writer 产出的，在边界上解析一次，
 /// 坏了就在这里报出是哪一份，而不是让调用方拿到半截 JSON 去猜。
 pub(crate) fn parse_core_json<T: serde::de::DeserializeOwned>(
@@ -134,16 +132,19 @@ pub(crate) fn parse_core_json<T: serde::de::DeserializeOwned>(
     serde_json::from_str(raw).map_err(|e| format!("core 返回的{what}不是合法 JSON: {e}"))
 }
 
+/// manifest 里的算子个数。
+pub(crate) fn operator_count(manifest: &serde_json::Value) -> usize {
+    manifest["operators"].as_array().map_or(0, Vec::len)
+}
+
+// 下面两个是给不需要拿 Arc 的调用点用的便捷包装。
+
 pub fn version() -> String {
     core().map(|c| c.version()).unwrap_or_default()
 }
 
 pub fn manifest_json() -> Result<String, String> {
     core()?.manifest_json().map_err(|e| e.to_string())
-}
-
-pub fn manifest_problems() -> Result<Vec<String>, String> {
-    core()?.manifest_problems().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -157,7 +158,11 @@ mod tests {
 
         assert_eq!(v["schemaVersion"], 1);
         let ops = v["operators"].as_array().expect("operators 不是数组");
-        assert!(ops.len() >= 15, "M2 应当有 15 个算子，实际 {}", ops.len());
+        assert!(
+            ops.len() >= 15,
+            "标准包至少有 15 个算子，实际 {}",
+            ops.len()
+        );
 
         // 每个算子引用的端口类型都必须在类型表里 —— C++ 侧 validate() 已经查过，
         // 这里再查一遍是为了确认「查过的那份」和「导出的那份」是同一份。
@@ -167,7 +172,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        // Bundle<kind>（m8-plan L1）：kind 必须在 bundles 段里声明，字段类型必须在类型表里
+        // Bundle<kind>：kind 必须在 bundles 段里声明，字段类型必须在类型表里
         let bundles: Vec<&str> = v["bundles"]
             .as_array()
             .map(|a| a.iter().map(|b| b["kind"].as_str().unwrap()).collect())
@@ -242,12 +247,17 @@ mod tests {
 
         // 扫的是本测试自己的空目录：cleanup 是进程外可见的动作，
         // 对着共用的 deps/ 扫会删掉并行跑着的另一个测试刚落地的那一代。
-        let dir = std::env::temp_dir().join(format!("lyflow-gen-cleanup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(cleanup_generations_in(&dir), 0);
-        std::fs::write(dir.join(generation_path(9).file_name().unwrap()), b"x").unwrap();
-        assert_eq!(cleanup_generations_in(&dir), 1);
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::Builder::new()
+            .prefix("lyflow-gen-cleanup-")
+            .tempdir()
+            .unwrap();
+        assert_eq!(cleanup_generations_in(dir.path()), 0);
+        std::fs::write(
+            dir.path().join(generation_path(9).file_name().unwrap()),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(cleanup_generations_in(dir.path()), 1);
     }
 
     #[test]
@@ -263,7 +273,7 @@ mod tests {
         });
         let raw = core.validate(&doc.to_string(), "").unwrap();
         let diags: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
-        assert!(diags.len() >= 2, "D5 要求一次返回全部诊断: {raw}");
+        assert!(diags.len() >= 2, "校验要一次返回全部诊断: {raw}");
         assert!(diags.iter().any(|d| d["code"] == "bad_param"));
         assert!(diags.iter().any(|d| d["code"] == "unknown_op"));
     }

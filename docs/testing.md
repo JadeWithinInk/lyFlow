@@ -14,6 +14,7 @@
 | `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend、mcp 步骤。MCP 集成测试需要先构建 debug CLI。 |
 | `cargo test --locked -p lyflow-client` | Rust 客户端的加载契约：不同主、次版本系列的运行库在绑定业务导出前被拒绝；同系列运行库须导出全部 C ABI 符号，缺任何一个都报 `MissingSymbol` 并拒绝加载，不会推迟到调用时。 |
 | `cargo test --locked -p lyflow-app` | SDK DLL 的加载、ABI 封送、命令行执行、缓存、宿主注入与 Python 节点。配方规则（文件读写、配方目录、specDigest、四类失配与修复建议）只在这一层对着 `schema/fixtures/recipes/` 断言，编辑器单测只测调用、状态与显示。跨进程缓存按首次运行实际落盘的节点核对命中。热重载在独立测试进程中替换 DLL，其他并行用例继续使用自己的引擎状态。 |
+| `./scripts/check.ps1 -Steps cli` | 构建不带 Tauri 的 CLI，核对随包 manifest，再用它跑各 solution 的场景测试 `solutions/*/tests/test_*.py`（只用 Python 标准库，CLI 路径取 `LYFLOW_CLI`）。例如 gap 的 StandardGap 导入：默认积木图与 `--fine` 细粒度图都能通过 validate，datum 框拖错后执行前就报 `bad_param`。 |
 | `pnpm --filter @lyflow/editor test`、`pnpm --filter @lyflow/visualization test` | 图操作、撤销、标签、运行状态与事件订阅、图像和点云显示、HTTP 传输的路径与错误传递（可选路由只把 404 当作不支持）。React 18/19 的类型检查见编辑器的 `typecheck`。 |
 | `pnpm --filter @lyflow/mcp test` | MCP 工具、资源、HTTP/CLI 的真实运行结果与调参流程；每个工具的 annotations 与 outputSchema，结构化结果经 SDK 两端校验。直接运行 TS 源码，不先编译。指定本地 CLI 时，集成冒烟的依赖缺失会直接报错。 |
 | `pnpm e2e:packaged --only noderun:suiteSmart` | 从构建产物暂存独立目录，启动 Tauri/WebView2，执行点云图并验证单节点运行和缓存。桌面及 CLI 须已构建，分组选择见[交互验收](../scripts/e2e/README.md)。 |

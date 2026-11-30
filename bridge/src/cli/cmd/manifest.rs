@@ -1,7 +1,7 @@
 use crate::cli::*;
 
 pub(crate) fn cmd_manifest(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
-    let core = match core() {
+    let core = match core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };

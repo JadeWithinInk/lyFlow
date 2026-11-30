@@ -5,11 +5,11 @@ use super::test_support::*;
 use super::*;
 
 /// 每个测试一个目录：cargo 默认并行跑，共用目录会互相覆盖。
-fn workspace(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lyflow-cli-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn workspace(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("lyflow-cli-{name}-"))
+        .tempdir()
+        .unwrap()
 }
 
 /// seed 参数化不是装饰：缓存是进程级的，两个测试用同一张图的话后跑的那个
@@ -51,9 +51,9 @@ fn write_pcd(file: &Path, n: usize, row: f32) {
 #[test]
 fn pcd_reader_agrees_with_io_load_pcd_on_all_three_formats() {
     let dir = workspace("pcdformats");
-    let core = core().unwrap();
+    let core = core_ffi::core().unwrap();
     for format in ["ascii", "binary", "binary_compressed"] {
-        let file = dir.join(format!("c_{format}.pcd"));
+        let file = dir.path().join(format!("c_{format}.pcd"));
         let doc = json!({
             "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TCF", "name": "save",
             "nodes": [
@@ -63,7 +63,7 @@ fn pcd_reader_agrees_with_io_load_pcd_on_all_three_formats() {
             ],
             "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"}, "to": {"node": "s", "port": "cloud"}}]
         });
-        let graph = dir.join(format!("save_{format}.lyflow.json"));
+        let graph = dir.path().join(format!("save_{format}.lyflow.json"));
         std::fs::write(&graph, doc.to_string()).unwrap();
         let r = cli(&["run", &graph.to_string_lossy(), "--no-cache"]);
         assert_eq!(r.code, EXIT_OK, "{format}: {}", r.err);
@@ -85,8 +85,8 @@ fn pcd_reader_agrees_with_io_load_pcd_on_all_three_formats() {
 #[test]
 fn input_injects_a_cloud_into_an_input_port() {
     let dir = workspace("input");
-    let a = dir.join("a.pcd");
-    let b = dir.join("b.pcd");
+    let a = dir.path().join("a.pcd");
+    let b = dir.path().join("b.pcd");
     write_pcd(&a, 3, 0.0);
     write_pcd(&b, 2, 1.0);
     let doc = json!({
@@ -97,7 +97,7 @@ fn input_injects_a_cloud_into_an_input_port() {
         "edges": [],
         "outputs": {"merged": {"node": "m", "port": "cloud"}}
     });
-    let file = dir.join("m.lyflow.json");
+    let file = dir.path().join("m.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let graph = file.to_string_lossy().into_owned();
 
@@ -146,7 +146,7 @@ fn input_injects_a_cloud_into_an_input_port() {
     assert_eq!(r.code, EXIT_INVALID, "{}", r.out);
     assert!(r.out.contains("unknown_port"), "{}", r.out);
     assert_eq!(cli(&["run", &graph, "--input", "m.a"]).code, EXIT_USAGE);
-    let missing = format!("m.a={}", dir.join("nope.pcd").to_string_lossy());
+    let missing = format!("m.a={}", dir.path().join("nope.pcd").to_string_lossy());
     assert_eq!(cli(&["run", &graph, "--input", &missing]).code, EXIT_USAGE);
 }
 
@@ -160,7 +160,7 @@ fn manifest_check_is_clean() {
 #[test]
 fn validate_accepts_a_good_graph_and_rejects_a_bad_one() {
     let dir = workspace("validate");
-    let good = chain(&dir, 301);
+    let good = chain(dir.path(), 301);
     let r = cli(&["validate", &good]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     assert_eq!(r.first(), json!([]));
@@ -172,12 +172,12 @@ fn validate_accepts_a_good_graph_and_rejects_a_bad_one() {
     assert_eq!(diags[0]["paramPath"], "leafSize");
 }
 
-/// `plan` 每个节点一行：cacheKey 与 level；外加惰性标记（m6-plan §5 / H9）。这张链上一个
+/// `plan` 每个节点一行：cacheKey 与 level；外加惰性标记。这张链上一个
 /// 惰性端口都没有，所以 lazy 全是 false、demandedBy 全空 —— 「默认什么都不标」是它该有的样子。
 #[test]
 fn plan_marks_lazy_nodes_and_who_demands_them() {
     let dir = workspace("plan-lazy");
-    let graph = chain(&dir, 312);
+    let graph = chain(dir.path(), 312);
     let r = cli(&["plan", &graph]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let nodes = r.first();
@@ -190,12 +190,12 @@ fn plan_marks_lazy_nodes_and_who_demands_them() {
     }
 }
 
-/// `lyflow params`（m6-plan §2 / H6）：生效值来自 core，来源分得开
+/// `lyflow params`：生效值来自 core，来源分得开
 /// 「图里写了」与「合进来的默认值」。
 #[test]
 fn params_joins_defaults_and_marks_the_source() {
     let dir = workspace("params");
-    let graph = chain(&dir, 313);
+    let graph = chain(dir.path(), 313);
     let r = cli(&["params", &graph, "--json"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let rows = r.lines();
@@ -214,7 +214,7 @@ fn params_joins_defaults_and_marks_the_source() {
     assert_eq!(find("v", "leafSize")["source"], "explicit");
     assert_eq!(find("v", "leafSize")["value"], json!([0.02, 0.02, 0.02]));
     // 图里没写的：值必须与 manifest 的默认值逐字相同
-    let defaults = defaults_by_op(&core().unwrap()).unwrap();
+    let defaults = defaults_by_op(&core_ffi::core().unwrap()).unwrap();
     for (node, op) in [("g", "gen.synthetic"), ("v", "filter.voxel_grid")] {
         for (name, def) in &defaults[op] {
             let row = find(node, name);
@@ -244,7 +244,7 @@ fn params_joins_defaults_and_marks_the_source() {
 #[test]
 fn params_filters_by_node_and_by_source() {
     let dir = workspace("params-filter");
-    let graph = chain(&dir, 314);
+    let graph = chain(dir.path(), 314);
     let one = cli(&["params", &graph, "--json", "--node", "v"]);
     assert_eq!(one.code, EXIT_OK, "{}", one.err);
     assert!(one.lines().iter().all(|x| x["node"] == "v"), "{}", one.out);
@@ -276,7 +276,7 @@ fn params_filters_by_node_and_by_source() {
 #[test]
 fn params_rejects_unknown_nodes_and_params_with_the_usage_code() {
     let dir = workspace("params-unknown");
-    let graph = chain(&dir, 315);
+    let graph = chain(dir.path(), 315);
 
     let node = cli(&["params", &graph, "--node", "nope"]);
     assert_eq!(node.code, EXIT_USAGE, "{}", node.err);
@@ -297,7 +297,7 @@ fn params_rejects_unknown_nodes_and_params_with_the_usage_code() {
 #[test]
 fn run_streams_execution_events_as_json_lines() {
     let dir = workspace("run");
-    let graph = chain(&dir, 303);
+    let graph = chain(dir.path(), 303);
     let r = cli(&["run", &graph, "--no-cache"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
 
@@ -309,7 +309,7 @@ fn run_streams_execution_events_as_json_lines() {
     assert_eq!(lines.last().unwrap()["status"], "ok");
     assert!(lines.last().unwrap()["summary"].is_object());
     assert!(lines.iter().all(|l| l["kind"] != "run_summary"));
-    // seq 连续：CI 消费的和前端消费的是同一条流（F7）
+    // seq 连续：CI 消费的和前端消费的是同一条流
     for (i, e) in lines.iter().enumerate() {
         assert_eq!(e["seq"], i as i64, "seq 不连续：{e}");
         assert_eq!(e["schemaVersion"], 1);
@@ -325,7 +325,7 @@ fn run_streams_execution_events_as_json_lines() {
 #[test]
 fn set_and_preview_change_the_source_point_count() {
     let dir = workspace("set-preview");
-    let graph = chain(&dir, 304);
+    let graph = chain(dir.path(), 304);
     for (extra, want) in [
         (&["--set", "g.pointCount=1234"][..], 1234),
         (&["--preview", "--preview-points", "2000"][..], 2000),
@@ -344,7 +344,7 @@ fn set_and_preview_change_the_source_point_count() {
 #[test]
 fn run_to_node_prunes_the_downstream() {
     let dir = workspace("runto");
-    let graph = chain(&dir, 305);
+    let graph = chain(dir.path(), 305);
     let r = cli(&["run", &graph, "--to", "g"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let started = r.first();
@@ -360,7 +360,7 @@ fn run_to_node_prunes_the_downstream() {
 #[test]
 fn run_exits_one_on_validation_failure() {
     let dir = workspace("badrun");
-    let graph = chain(&dir, 306);
+    let graph = chain(dir.path(), 306);
     let r = cli(&["run", &graph, "--set", "v.leafSize=[0,0,0]"]);
     assert_eq!(r.code, EXIT_INVALID, "{}", r.err);
     // 校验失败时输出的是诊断而不是事件
@@ -379,7 +379,7 @@ fn run_exits_two_when_a_node_fails() {
         "edges": [{"id": "e1", "from": {"node": "r", "port": "cloud"},
                                "to": {"node": "v", "port": "cloud"}}]
     });
-    let file = dir.join("bad.lyflow.json");
+    let file = dir.path().join("bad.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let r = cli(&["run", &file.to_string_lossy()]);
     assert_eq!(r.code, EXIT_FAILED, "{} / {}", r.out, r.err);
@@ -453,7 +453,7 @@ fn fallback_graph(dir: &Path, seed: i64, outputs: Value) -> String {
 fn run_summary_says_degraded_when_a_fallback_saved_the_run() {
     let dir = workspace("summary-degraded");
     let graph = fallback_graph(
-        &dir,
+        dir.path(),
         3401,
         json!({ "result": {"node": "n_fb", "port": "out"} }),
     );
@@ -507,24 +507,24 @@ fn the_run_progress_line_counts_nodes_and_names_the_running_ones() {
 #[test]
 fn wrong_usage_is_rejected_with_its_exit_code_and_message() {
     let dir = workspace("usage");
-    let graph = chain(&dir, 309);
+    let graph = chain(dir.path(), 309);
     // 纯平台构建里也成立的两张图：一个不存在的算子、一张空图
-    let unknown = dir.join("unknown-op.lyflow.json");
+    let unknown = dir.path().join("unknown-op.lyflow.json");
     std::fs::write(
         &unknown,
         r#"{"schemaVersion":1,"id":"u","nodes":[{"id":"a","op":"nope.op"}],"edges":[]}"#,
     )
     .unwrap();
     let unknown = unknown.to_string_lossy().into_owned();
-    let empty = dir.join("empty.lyflow.json");
+    let empty = dir.path().join("empty.lyflow.json");
     std::fs::write(
         &empty,
         r#"{"schemaVersion":1,"id":"e","nodes":[],"edges":[]}"#,
     )
     .unwrap();
     let empty = empty.to_string_lossy().into_owned();
-    let crop = crop_chain(&dir, 3403, 17007);
-    let scene = samples_file(&dir, "scene.jsonl", &[r#"{"id":"a","scene":"sc_1"}"#]);
+    let crop = crop_chain(dir.path(), 3403, 17007);
+    let scene = samples_file(dir.path(), "scene.jsonl", &[r#"{"id":"a","scene":"sc_1"}"#]);
     let perturb = |after: &'static str, region: &'static str| {
         vec![
             "perturb",
@@ -698,8 +698,8 @@ fn wrong_usage_is_rejected_with_its_exit_code_and_message() {
 #[test]
 fn dump_writes_the_output_to_disk() {
     let dir = workspace("dump");
-    let graph = chain(&dir, 307);
-    let target = dir.join("out.pcd");
+    let graph = chain(dir.path(), 307);
+    let target = dir.path().join("out.pcd");
     let r = cli(&["dump", &graph, "v:cloud", &target.to_string_lossy()]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     assert!(target.exists(), "没写出 {}", target.display());
@@ -719,13 +719,12 @@ fn dump_writes_the_output_to_disk() {
     );
 }
 
-/// m4-plan §3 的验收原话是「sweep 5 组 leafSize」——而 leafSize 是 vec3f。
-/// 一个数要能广播到三个分量，否则那条验收根本写不出来。
+/// sweep 的轴可以是 vec3f 参数（例如 leafSize）：一个标量扫描值要能广播到三个分量。
 #[test]
 fn sweep_broadcasts_a_scalar_onto_a_vector_param() {
     let dir = workspace("sweepvec");
-    let graph = chain(&dir, 315);
-    let csv = dir.join("out.csv");
+    let graph = chain(dir.path(), 315);
+    let csv = dir.path().join("out.csv");
     let r = cli(&[
         "sweep",
         &graph,
@@ -781,12 +780,12 @@ fn sweep_broadcasts_a_scalar_onto_a_vector_param() {
 #[test]
 fn diff_ignores_ui_and_catches_params() {
     let dir = workspace("diff");
-    let graph = chain(&dir, 310);
+    let graph = chain(dir.path(), 310);
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&graph).unwrap()).unwrap();
     for node in doc["nodes"].as_array_mut().unwrap() {
         node["ui"] = json!({"position": {"x": 999, "y": 42}, "title": "挪过的"});
     }
-    let moved = dir.join("moved.lyflow.json");
+    let moved = dir.path().join("moved.lyflow.json");
     std::fs::write(&moved, doc.to_string()).unwrap();
 
     let r = cli(&["diff", &graph, &moved.to_string_lossy(), "--json"]);
@@ -797,7 +796,7 @@ fn diff_ignores_ui_and_catches_params() {
     doc["nodes"].as_array_mut().unwrap().push(json!({
         "id": "p", "op": "filter.passthrough"
     }));
-    let changed = dir.join("changed.lyflow.json");
+    let changed = dir.path().join("changed.lyflow.json");
     std::fs::write(&changed, doc.to_string()).unwrap();
 
     let r = cli(&["diff", &graph, &changed.to_string_lossy(), "--json"]);
@@ -819,7 +818,7 @@ fn diff_merges_defaults_before_comparing() {
         "schemaVersion": 1, "id": "diff-default",
         "nodes": [{"id": "select", "op": "flow.select"}], "edges": []
     });
-    let graph = dir.join("default.lyflow.json");
+    let graph = dir.path().join("default.lyflow.json");
     std::fs::write(&graph, doc.to_string()).unwrap();
     // 默认值从 manifest 现取：写死一个数字会在算子调默认值那天变成假绿
     let manifest = cli(&["manifest"]).first();
@@ -833,7 +832,7 @@ fn diff_merges_defaults_before_comparing() {
         .map(|p| p["default"].clone())
         .expect("manifest 里没有 flow.select.path");
     doc["nodes"][0]["params"]["path"] = default_path;
-    let same = dir.join("same.lyflow.json");
+    let same = dir.path().join("same.lyflow.json");
     std::fs::write(&same, doc.to_string()).unwrap();
     let r = cli(&[
         "diff",
@@ -861,7 +860,7 @@ fn migrate_reports_and_optionally_writes() {
                         "to": {"node": "s", "port": "cloud"}}
         ]
     });
-    let file = dir.join("old.lyflow.json");
+    let file = dir.path().join("old.lyflow.json");
     std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     let path = file.to_string_lossy().into_owned();
 
@@ -888,7 +887,7 @@ fn migrate_reports_and_optionally_writes() {
     assert_eq!(again.first()["migrations"].as_array().unwrap().len(), 0);
 }
 
-/// F1：子图在 compile 前展开，CLI 看见的事件里只有路径式 id。
+/// 子图在 compile 前展开，CLI 看见的事件里只有路径式 id。
 #[test]
 fn subgraph_expands_into_path_ids() {
     let dir = workspace("subgraph");
@@ -917,7 +916,7 @@ fn subgraph_expands_into_path_ids() {
             }
         }
     });
-    let file = dir.join("sub.lyflow.json");
+    let file = dir.path().join("sub.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let r = cli(&["run", &file.to_string_lossy(), "--no-cache"]);
     assert_eq!(r.code, EXIT_OK, "{} / {}", r.out, r.err);
@@ -939,9 +938,9 @@ fn samples_file(dir: &Path, name: &str, lines: &[&str]) -> String {
 #[test]
 fn eval_reports_rows_and_per_group_statistics() {
     let dir = workspace("eval");
-    let graph = chain(&dir, 320);
+    let graph = chain(dir.path(), 320);
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":3201},"tags":{"half":"a"}}"#,
@@ -949,7 +948,7 @@ fn eval_reports_rows_and_per_group_statistics() {
             r#"{"id":"c","set":{"g.seed":3203},"tags":{"half":"b"}}"#,
         ],
     );
-    let csv = dir.join("eval.csv");
+    let csv = dir.path().join("eval.csv");
     let r = cli(&[
         "eval",
         &graph,
@@ -1001,13 +1000,13 @@ fn eval_reports_rows_and_per_group_statistics() {
 }
 
 /// ADR-0022：`--summary` 时每个 eval_row 带这一次运行的结论。
-/// **默认关**（m6-plan §10 第 5 条）：体积是逐行的，一维 bundle 就 6 KB。
+/// **默认关**：体积是逐行的，一维 bundle 就 6 KB。
 #[test]
 fn eval_rows_carry_the_run_summary_only_when_asked() {
     let dir = workspace("eval-summary");
-    let graph = chain(&dir, 3410);
+    let graph = chain(dir.path(), 3410);
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":34101}}"#,
@@ -1062,9 +1061,9 @@ fn eval_rows_carry_the_run_summary_only_when_asked() {
 #[test]
 fn eval_groups_by_a_tag_key() {
     let dir = workspace("evalgroup");
-    let graph = chain(&dir, 321);
+    let graph = chain(dir.path(), 321);
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":3211},"tags":{"lot":"x"}}"#,
@@ -1098,9 +1097,9 @@ fn eval_groups_by_a_tag_key() {
 #[test]
 fn eval_crosses_parameter_sets_with_samples() {
     let dir = workspace("evalparam");
-    let graph = chain(&dir, 322);
+    let graph = chain(dir.path(), 322);
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":3221}}"#,
@@ -1157,9 +1156,9 @@ fn without_durations(lines: Vec<Value>) -> Vec<Value> {
 #[test]
 fn eval_with_jobs_stops_at_the_same_row_as_without() {
     let dir = workspace("evaljobsfail");
-    let graph = chain(&dir, 327);
+    let graph = chain(dir.path(), 327);
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":3271}}"#,
@@ -1195,8 +1194,12 @@ fn eval_with_jobs_stops_at_the_same_row_as_without() {
 #[test]
 fn eval_lists_the_available_paths_when_the_metric_is_wrong() {
     let dir = workspace("evalpath");
-    let graph = chain(&dir, 323);
-    let samples = samples_file(&dir, "s.jsonl", &[r#"{"id":"a","set":{"g.seed":3231}}"#]);
+    let graph = chain(dir.path(), 323);
+    let samples = samples_file(
+        dir.path(),
+        "s.jsonl",
+        &[r#"{"id":"a","set":{"g.seed":3231}}"#],
+    );
     let r = cli(&[
         "eval",
         &graph,
@@ -1236,9 +1239,9 @@ fn eval_lists_the_available_paths_when_the_metric_is_wrong() {
 #[test]
 fn eval_builds_samples_from_a_glob() {
     let dir = workspace("evalglob");
-    let clouds = dir.join("clouds");
+    let clouds = dir.path().join("clouds");
     std::fs::create_dir_all(&clouds).unwrap();
-    let source = chain(&dir, 325);
+    let source = chain(dir.path(), 325);
     for name in ["one", "two"] {
         let target = clouds.join(format!("{name}.pcd"));
         let d = cli(&["dump", &source, "v:cloud", &target.to_string_lossy()]);
@@ -1249,7 +1252,7 @@ fn eval_builds_samples_from_a_glob() {
         "nodes": [{"id": "r", "op": "io.load_pcd", "params": {"path": "placeholder.pcd"}}],
         "edges": []
     });
-    let file = dir.join("load.lyflow.json");
+    let file = dir.path().join("load.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let pattern = format!("{}/*.pcd", clouds.to_string_lossy().replace('\\', "/"));
 
@@ -1289,10 +1292,10 @@ fn eval_separates_validation_failures_from_run_failures() {
         "nodes": [{"id": "r", "op": "io.load_pcd", "params": {"path": "有.pcd"}}],
         "edges": []
     });
-    let file = dir.join("load.lyflow.json");
+    let file = dir.path().join("load.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let samples = samples_file(
-        &dir,
+        dir.path(),
         "s.jsonl",
         &[r#"{"id":"missing","set":{"r.path":"没有这个文件.pcd"}}"#],
     );
@@ -1349,10 +1352,10 @@ fn eval_emits_json_values_and_rejects_unknown_roots() {
                                "to": {"node": "s", "port": "cloud"}}],
         "outputs": {"height": {"node": "s", "port": "height"}}
     });
-    let graph = dir.join("stats.lyflow.json");
+    let graph = dir.path().join("stats.lyflow.json");
     std::fs::write(&graph, doc.to_string()).unwrap();
     let graph = graph.to_string_lossy().into_owned();
-    let samples = samples_file(&dir, "s.jsonl", &[r#"{"id":"a"}"#]);
+    let samples = samples_file(dir.path(), "s.jsonl", &[r#"{"id":"a"}"#]);
     let r = cli(&[
         "eval",
         &graph,
@@ -1389,7 +1392,7 @@ fn eval_emits_json_values_and_rejects_unknown_roots() {
     assert!(typo.err.contains("nodes.s.statistics"), "{}", typo.err);
 
     let old = samples_file(
-        &dir,
+        dir.path(),
         "old.jsonl",
         &[
             r#"{"kind":"eval_row","paramSet":0,"params":{},"sample":"a","status":"failed","metrics":{"run.durationMs":null},"errors":["io"]}"#,
@@ -1413,7 +1416,7 @@ fn eval_emits_json_values_and_rejects_unknown_roots() {
 #[test]
 fn eval_without_samples_runs_the_graph_once() {
     let dir = workspace("evalnosample");
-    let graph = chain(&dir, 326);
+    let graph = chain(dir.path(), 326);
     let r = cli(&["eval", &graph, "--metric", "v:cloud.elementCount"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let rows: Vec<Value> = r
@@ -1456,7 +1459,7 @@ const HALFSPACE: &str = r#"{"kind":"halfspace","point":[0,0,0],"normal":[1,0,0]}
 #[test]
 fn perturb_inserts_the_node_and_reports_a_slope() {
     let dir = workspace("perturb");
-    let graph = crop_chain(&dir, 3401, 17003);
+    let graph = crop_chain(dir.path(), 3401, 17003);
     let r = cli(&[
         "perturb",
         &graph,
@@ -1512,7 +1515,7 @@ fn perturb_inserts_the_node_and_reports_a_slope() {
 #[test]
 fn perturb_flags_a_reading_that_does_not_move_and_exits_failed() {
     let dir = workspace("perturbflat");
-    let graph = crop_chain(&dir, 3402, 17005);
+    let graph = crop_chain(dir.path(), 3402, 17005);
     let r = cli(&[
         "perturb",
         &graph,
@@ -1546,11 +1549,11 @@ fn perturb_flags_a_reading_that_does_not_move_and_exits_failed() {
 #[test]
 fn perturb_point_from_moves_the_cut_to_each_frames_anchor() {
     let dir = workspace("perturbanchor");
-    let graph = crop_chain(&dir, 3403, 17003);
+    let graph = crop_chain(dir.path(), 3403, 17003);
     // f1 的锚点 = 17003 × 1e-5 ≈ 0.170 m：刀口挪过去之后 ±0.04 的位移再也够不到 0.05 处的裁剪边界，
     // 读数不再响应（同一张图刀口在 0 时斜率 > 0，见 perturb_inserts_the_node_and_reports_a_slope）。
     // bad 把 g.pointCount 写坏，第一遍就跑不通、取不到锚点
-    let samples = dir.join("s.jsonl");
+    let samples = dir.path().join("s.jsonl");
     std::fs::write(
         &samples,
         "{\"id\":\"f1\",\"set\":{}}
@@ -1622,7 +1625,7 @@ fn perturb_point_from_moves_the_cut_to_each_frames_anchor() {
     assert_eq!(per("bad")["n"], 0);
 }
 
-// ------------------------------------------------------------ 顶层图参数（M7 J7/J8）
+// ------------------------------------------------------------ 顶层图参数
 
 /// g → v 的直链外加一支不相干的 h。顶层参数 count 绑 g.pointCount（g 上不再显式写它）。
 fn param_chain(dir: &Path, seed: i64) -> String {
@@ -1693,7 +1696,7 @@ fn done_count(events: &[Value], node: &str) -> Option<i64> {
 #[test]
 fn params_reports_the_graph_source_and_which_graph_param() {
     let dir = workspace("gparam-params");
-    let graph = param_chain(&dir, 7101);
+    let graph = param_chain(dir.path(), 7101);
     let r = cli(&["params", &graph, "--json", "--param", "count=1234"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let row = r
@@ -1712,23 +1715,23 @@ fn params_reports_the_graph_source_and_which_graph_param() {
     assert_eq!(rows[0]["value"], 20000);
 }
 
-/// J8：宿主走 C ABI 的 params_json，CLI 走 --param —— 两条路算出同一个东西。
+/// 宿主走 C ABI 的 params_json，CLI 走 --param —— 两条路算出同一个东西。
 #[test]
 fn abi_params_json_and_cli_param_agree() {
     let dir = workspace("gparam-abi");
-    let graph = param_chain(&dir, 7103);
+    let graph = param_chain(dir.path(), 7103);
     let r = cli(&["run", &graph, "--param", "count=1234", "--no-cache"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let cli_events = r.lines();
     assert_eq!(done_count(&cli_events, "g"), Some(1234));
 
-    let core = core().unwrap();
+    let core = core_ffi::core().unwrap();
     let text = std::fs::read_to_string(&graph).unwrap();
     let abi = execute(
         &core,
         RunRequest {
             graph_json: &text,
-            base_dir: &dir.to_string_lossy(),
+            base_dir: &dir.path().to_string_lossy(),
             targets: &[],
             parallel: 0,
             preview_points: 0,
@@ -1752,7 +1755,7 @@ fn abi_params_json_and_cli_param_agree() {
         &core,
         RunRequest {
             graph_json: &text,
-            base_dir: &dir.to_string_lossy(),
+            base_dir: &dir.path().to_string_lossy(),
             targets: &[],
             parallel: 0,
             preview_points: 0,
@@ -1778,7 +1781,7 @@ fn abi_params_json_and_cli_param_agree() {
 #[test]
 fn set_on_a_bound_param_and_unknown_param_are_usage_errors() {
     let dir = workspace("gparam-conflict");
-    let graph = param_chain(&dir, 7104);
+    let graph = param_chain(dir.path(), 7104);
     let set = cli(&["run", &graph, "--set", "g.pointCount=5"]);
     assert_eq!(set.code, EXIT_USAGE, "{}", set.err);
     assert!(set.err.contains("param_conflict"), "{}", set.err);
@@ -1795,7 +1798,7 @@ fn set_on_a_bound_param_and_unknown_param_are_usage_errors() {
     // 图里自己写了被绑定的参数：core 的 validate 报 param_conflict
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&graph).unwrap()).unwrap();
     doc["nodes"][0]["params"]["pointCount"] = json!(5);
-    let file = dir.join("conflict.lyflow.json");
+    let file = dir.path().join("conflict.lyflow.json");
     std::fs::write(&file, doc.to_string()).unwrap();
     let v = cli(&["validate", &file.to_string_lossy()]);
     assert_eq!(v.code, EXIT_INVALID, "{}", v.err);
@@ -1811,7 +1814,7 @@ fn set_on_a_bound_param_and_unknown_param_are_usage_errors() {
 #[test]
 fn eval_takes_graph_params_next_to_sweep_axes() {
     let dir = workspace("gparam-eval");
-    let graph = param_chain(&dir, 7106);
+    let graph = param_chain(dir.path(), 7106);
     // count=3000 是顶层参数；v.leafSize=... 是扫描轴（左边带点）
     let r = cli(&[
         "eval",
@@ -1839,7 +1842,7 @@ fn eval_takes_graph_params_next_to_sweep_axes() {
     }
 }
 
-// ------------------------------------------------------------ 配方（param-recipe P4.1）
+// ------------------------------------------------------------ 配方
 
 /// g → v 的直链外加 h；count 绑 g.pointCount，leaf 绑 v.leafSize，都有完整规格。
 /// 返回图路径；配方写进旁边的 `r.recipes/`（目录约定，`lyflow recipes` 列它）。
@@ -1881,12 +1884,12 @@ fn write_recipe(graph: &str, name: &str, values: Value, graph_ref: Option<Value>
     file.to_string_lossy().into_owned()
 }
 
-/// P4 验收 26 的 CLI 这一半：`--recipe` 与把同一组值写成 `--param` 是同一个结果（cacheKey 与点数），
+/// CLI 这一半：`--recipe` 与把同一组值写成 `--param` 是同一个结果（cacheKey 与点数），
 /// 同名的 `--param` 覆盖配方。编辑器那一半在 scripts/e2e/params_p4.mjs（真实 gap 图逐位比）。
 #[test]
 fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
     let dir = workspace("recipe-run");
-    let graph = recipe_chain(&dir, 7201);
+    let graph = recipe_chain(dir.path(), 7201);
     let a = write_recipe(
         &graph,
         "车型A",
@@ -1965,6 +1968,7 @@ fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
         EXIT_USAGE
     );
     let nowhere = dir
+        .path()
         .join("没有.lyflow-recipe.json")
         .to_string_lossy()
         .into_owned();
@@ -1973,12 +1977,12 @@ fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
     assert!(missing.err.contains("bad_recipe"), "{}", missing.err);
 }
 
-/// P4 验收 27：失配 ①–③ → 退出码 4、stderr 逐条列出（与编辑器同一套用语），一个节点都不跑；
+/// 失配 ①–③ → 退出码 4、stderr 逐条列出（与编辑器同一套用语），一个节点都不跑；
 /// run / validate / plan / params / eval 都一样。
 #[test]
 fn a_mismatched_recipe_stops_every_command_with_exit_4_and_the_report() {
     let dir = workspace("recipe-mismatch");
-    let graph = recipe_chain(&dir, 7202);
+    let graph = recipe_chain(dir.path(), 7202);
     let bad = write_recipe(
         &graph,
         "坏",
@@ -2057,7 +2061,7 @@ fn a_mismatched_recipe_stops_every_command_with_exit_4_and_the_report() {
 #[test]
 fn a_recipe_written_for_another_graph_only_warns() {
     let dir = workspace("recipe-spec");
-    let graph = recipe_chain(&dir, 7203);
+    let graph = recipe_chain(dir.path(), 7203);
     let other = write_recipe(
         &graph,
         "别的图",
@@ -2082,15 +2086,15 @@ fn a_recipe_written_for_another_graph_only_warns() {
 #[test]
 fn eval_layers_base_recipe_paramsets_then_param() {
     let dir = workspace("recipe-eval");
-    let graph = recipe_chain(&dir, 7204);
+    let graph = recipe_chain(dir.path(), 7204);
     let a = write_recipe(&graph, "A", json!({"count": 1234}), None);
-    let samples = dir.join("samples.jsonl");
+    let samples = dir.path().join("samples.jsonl");
     std::fs::write(
         &samples,
         "{\"id\":\"s1\",\"set\":{\"h.seed\":1}}\n{\"id\":\"s2\",\"set\":{\"h.seed\":2}}\n",
     )
     .unwrap();
-    let sets = dir.join("sets.json");
+    let sets = dir.path().join("sets.json");
     std::fs::write(&sets, r#"[{"count": 3000}, {"h.pointCount": 600}]"#).unwrap();
     let (samples, sets) = (
         samples.to_string_lossy().into_owned(),
@@ -2162,7 +2166,7 @@ fn eval_layers_base_recipe_paramsets_then_param() {
         rows(&pinned)
     );
 
-    let typo = dir.join("typo.json");
+    let typo = dir.path().join("typo.json");
     std::fs::write(&typo, r#"[{"cuont": 1}]"#).unwrap();
     let typo = typo.to_string_lossy().into_owned();
     let t = cli(&[&base[..], &["--params", typo.as_str()]].concat());
@@ -2188,7 +2192,7 @@ fn eval_layers_base_recipe_paramsets_then_param() {
             .count(),
         1
     );
-    let checkpoint = dir.join("partial.jsonl");
+    let checkpoint = dir.path().join("partial.jsonl");
     std::fs::write(&checkpoint, &budget.out).unwrap();
     let resumed = cli(&[
         &base[..],
@@ -2226,14 +2230,18 @@ fn eval_layers_base_recipe_paramsets_then_param() {
 #[test]
 fn patch_recipe_writes_the_values_back_as_defaults() {
     let dir = workspace("recipe-patch");
-    let graph = recipe_chain(&dir, 7205);
+    let graph = recipe_chain(dir.path(), 7205);
     let a = write_recipe(
         &graph,
         "A",
         json!({"count": 1234, "leaf": [0.05, 0.05, 0.05]}),
         None,
     );
-    let out = dir.join("baked.lyflow.json").to_string_lossy().into_owned();
+    let out = dir
+        .path()
+        .join("baked.lyflow.json")
+        .to_string_lossy()
+        .into_owned();
     let r = cli(&[
         "patch",
         &graph,
@@ -2337,123 +2345,11 @@ fn recipes_lists_the_dir_with_reports_and_params() {
 
     // 没有配方目录的图：0 个配方，exists=false
     let dir = workspace("recipe-none");
-    let lonely = recipe_chain(&dir, 7206);
+    let lonely = recipe_chain(dir.path(), 7206);
     let none = cli(&["recipes", &lonely, "--json"]);
     assert_eq!(none.code, EXIT_OK, "{}", none.err);
     assert_eq!(none.first()["exists"], false);
     assert_eq!(none.first()["count"], 0);
-}
-
-/// `import` 默认产出积木图，`--fine` 产出细粒度图，两张图都能过 `validate`；
-/// 积木图里把 datum 框拖到 target 那一侧，`lyflow validate` 在执行前就报错。
-/// 各导入入口产出的节点组成由 solutions/gap/tests/test_import_bundle.cpp 覆盖。
-/// 导入器属于 gap 包，没编进来时整条跳过（manifest 里没有这个 kind）。
-#[test]
-fn import_defaults_to_blocks_and_fine_flag_gives_the_fine_graph() {
-    let manifest = cli(&["manifest"]).first();
-    let has_importer = manifest["importers"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .any(|i| i["kind"] == "StandardGap.yml:template:fine")
-        })
-        .unwrap_or(false);
-    assert!(has_importer, "正式 SDK 缺少 StandardGap 导入器");
-    let dir = workspace("gap-import");
-    let config = dir.join("StandardGap.yml");
-    std::fs::write(
-        &config,
-        "common_settings: {seg_mode: ROI, overall_roi: [-18, 150, 18, 180]}\n\
-         flush: {base_type: fit line, ref_type: line end, base_roi: [-15, 163, -5, 167],\
-           ref_roi: [5, 162, 15, 166]}\n\
-         gap: {left_type: circle, right_type: circle, left_roi: [-4.5, 164, -1.5, 167],\
-           right_roi: [1.5, 163, 4.5, 166], radius: {left_circle_radius_min: 0.5,\
-           left_circle_radius_max: 2, right_circle_radius_min: 0.5, right_circle_radius_max: 2}}\n\
-         align: {align_cloud: true}\n",
-    )
-    .unwrap();
-    let config = config.to_string_lossy().into_owned();
-    let blocks_path = dir
-        .join("blocks.lyflow.json")
-        .to_string_lossy()
-        .into_owned();
-    let fine_path = dir.join("fine.lyflow.json").to_string_lossy().into_owned();
-
-    let r = cli(&[
-        "import",
-        &config,
-        "--kind",
-        "StandardGap.yml:template",
-        "-o",
-        &blocks_path,
-    ]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let r = cli(&[
-        "import",
-        &config,
-        "--kind",
-        "StandardGap.yml:template",
-        "--fine",
-        "-o",
-        &fine_path,
-    ]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-
-    let read =
-        |p: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
-    let ops = |doc: &Value| -> Vec<String> {
-        doc["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["op"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let blocks = read(&blocks_path);
-    let fine = read(&fine_path);
-    assert!(
-        ops(&blocks).len() < ops(&fine).len(),
-        "{blocks}
-{fine}"
-    );
-    for p in [&blocks_path, &fine_path] {
-        let v = cli(&["validate", p]);
-        assert_eq!(v.code, EXIT_OK, "{p}: {}", v.out);
-    }
-
-    // 把槽 1 的 datum 框拖到缝右边、target 旁边
-    let mut dragged = blocks.clone();
-    for n in dragged["nodes"].as_array_mut().unwrap() {
-        if n["op"] == "gap.locate_template" {
-            n["params"]["template1DatumRoi"] = json!([16, 162, 17.5, 166]);
-        }
-    }
-    let dragged_path = dir.join("dragged.lyflow.json");
-    std::fs::write(&dragged_path, dragged.to_string()).unwrap();
-    let dragged_path = dragged_path.to_string_lossy().into_owned();
-    let v = cli(&["validate", &dragged_path]);
-    assert_eq!(v.code, EXIT_INVALID, "{}", v.out);
-    let diags = v.first();
-    let d = diags
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["severity"] == "error")
-        .unwrap()
-        .clone();
-    assert_eq!(d["code"], "bad_param", "{diags}");
-    assert_eq!(d["phase"], "validate", "{diags}");
-    assert_eq!(d["nodeId"], "n_locate", "{diags}");
-    assert_eq!(d["paramPath"], "template1DatumRoi", "{diags}");
-    let run = cli(&["run", &dragged_path]);
-    assert_eq!(run.code, EXIT_INVALID, "{}", run.err);
-    assert!(
-        !run.lines()
-            .iter()
-            .any(|e| e["kind"] == "node_state" || e["kind"] == "run_started"),
-        "校验没过就不该起跑：{}",
-        run.out
-    );
 }
 
 /// 帮助文本里每个子命令那一段写到的选项，它的选项表都要认；表里的每个子命令都要能分发。

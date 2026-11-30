@@ -78,7 +78,7 @@ pub(crate) struct Engine<'a> {
     pub parallel: i32,
     pub no_cache: bool,
     /// 每行带一份 run summary（ADR-0022）。**默认关**，`--summary` 打开 ——
-    /// 体积是逐行的，一维 bundle 就 6 KB（m6-plan §10 第 5 条）。
+    /// 体积是逐行的，一维 bundle 就 6 KB。
     pub summary: bool,
     /// `--jobs`：同时跑几次。1 = 一次接一次。多于 1 时行仍按顺序交出（run_jobs）。
     pub jobs: usize,

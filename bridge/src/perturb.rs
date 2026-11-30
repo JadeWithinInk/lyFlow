@@ -1,17 +1,16 @@
 use serde_json::{Map, Value, json};
 
 use crate::cli::{
-    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_USAGE, Loaded, Parsed, Sink, core, json_line,
-    line, load_graph, parse_axis,
+    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_USAGE, Loaded, Parsed, Sink, json_line, line,
+    load_graph, parse_axis,
 };
 use crate::eval::{
-    Engine, EngineError, Grouping, MetricPath, ParamSet, Row, Sample, collect_samples, csv_text,
-    parse_metric,
+    Engine, Grouping, MetricPath, ParamSet, Row, Sample, collect_samples, csv_text, parse_metric,
+    report_engine_error,
 };
 use crate::graph::{Edge, GraphDoc, Node, PortRef};
 
 pub(crate) const DEFAULT_TOLERANCE: f64 = 0.1;
-const MAX_LISTED_PATHS: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Region {
@@ -418,28 +417,6 @@ pub(crate) fn summarize_fits(fits: &[SampleFit], tolerance: f64) -> Summary {
     }
 }
 
-/// Engine 的两种失败：内部错误退出 3；指标（或锚点）路径取不到就列出这张图上可用的路径、按用法错误退出。
-fn report_engine_error(e: EngineError, err: &Sink) -> i32 {
-    match e {
-        EngineError::Failed(e) => {
-            line(err, &e);
-            EXIT_FAILED
-        }
-        EngineError::Usage(message, available) => {
-            line(err, &message);
-            if available.is_empty() {
-                line(err, "这张图跑完一次后没有任何标量路径可取");
-            } else {
-                line(err, "这张图上可用的标量路径：");
-                for p in available.iter().take(MAX_LISTED_PATHS) {
-                    line(err, &format!("  {p}"));
-                }
-            }
-            EXIT_USAGE
-        }
-    }
-}
-
 fn num(v: Option<f64>) -> Value {
     v.map(|x| json!(x)).unwrap_or(Value::Null)
 }
@@ -547,7 +524,7 @@ pub(crate) fn cmd_perturb(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         }
     };
 
-    let core = match core() {
+    let core = match crate::core_ffi::core() {
         Ok(c) => c,
         Err(e) => {
             line(err, &e);

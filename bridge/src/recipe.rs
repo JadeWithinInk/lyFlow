@@ -4,7 +4,7 @@
 //! 规则写在 docs/recipe.md，只有这一份实现：编辑器经 transport 调 [`rules`]（Tauri 的 `recipe_rules`
 //! 命令、HTTP 宿主经 `lyflow recipe-rules`），CLI、MCP 直接用这里的函数。夹具在 `schema/fixtures/recipes/`。
 //!
-//! 配方 = 顶层图参数的稀疏覆盖（K1），有效值 = default ← 配方（K4）。core 不知道配方的存在（K3）：
+//! 配方 = 顶层图参数的稀疏覆盖，有效值 = default ← 配方。core 不知道配方的存在：
 //! CLI 把配方里的值写成对应图参数的 default（与 `--param` 同一条路，所以 `--param` 排在后面、优先），
 //! 宿主自己合成 `params_json`（docs/embedding.md「按名字切换配方」）。
 
@@ -546,7 +546,7 @@ impl Mismatch {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub items: Vec<Mismatch>,
-    /// ①–③ 的条数：不为 0 时这个配方不能运行（P3.7）。④ 只提示。
+    /// ①–③ 的条数：不为 0 时这个配方不能运行。④ 只提示。
     pub blocking: usize,
 }
 
@@ -563,8 +563,8 @@ struct Check {
     fix_label: String,
 }
 
-/// 失配报告（P3.7）。顺序：④ 在前，然后按参数名的码点序；每个参数至多一条，取第一个不满足的：
-/// ① → ② → ③。没有 type 的老格式图参数只查 ①（core 也不按它校验，P1.2）。
+/// 失配报告。顺序：④ 在前，然后按参数名的码点序；每个参数至多一条，取第一个不满足的：
+/// ① → ② → ③。没有 type 的老格式图参数只查 ①（core 也不按它校验）。
 pub fn recipe_report(
     doc_id: &str,
     params: &Map<String, Value>,
@@ -774,7 +774,7 @@ fn hex_color(s: &str) -> Option<Vec<f64>> {
 }
 
 /// 一个值对着图参数规格查 ②（类型不符）与 ③（越界 / 不在 options 里），并给出修复建议。
-/// 判据与 core 的 coerceParam + checkRange 同一套（P1.2），建议与编辑器的 checkValue 逐条相同：
+/// 判据与 core 的 coerceParam + checkRange 同一套，建议与编辑器的 checkValue 逐条相同：
 /// 能转换就转换（再夹进限位），不能就删；越界夹到限位；不在 options 里改为默认。
 fn check_value(gp: &Value, v: &Value) -> Option<Check> {
     let min = gp.get("min").filter(|m| m.is_number()).and_then(num);
@@ -950,7 +950,7 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
 
 // ------------------------------------------------------------ 取值
 
-/// 运行时交给 core 的 `{名字: 值}`：图里声明着的每个图参数取「配方的值，没有就 default」（K4）。
+/// 运行时交给 core 的 `{名字: 值}`：图里声明着的每个图参数取「配方的值，没有就 default」。
 /// 配方里多出来的名字不进来（那是失配 ①）。宿主拼 `params_json` 就是这一步。
 pub fn effective_params(
     params: &Map<String, Value>,
@@ -1015,7 +1015,7 @@ pub(crate) fn apply_recipe_option(
     };
     if specs.len() > 1 {
         return Err(format!(
-            "bad_recipe: --recipe 只能给一个（收到 {} 个）：配方之间不叠加（K4）",
+            "bad_recipe: --recipe 只能给一个（收到 {} 个）：配方之间不叠加",
             specs.len()
         ));
     }
@@ -1613,7 +1613,7 @@ mod tests {
         );
     }
 
-    /// P4.1 的一致性断言：夹具目录里每个配方文件的报告与 expected.json 逐条相同 ——
+    /// 一致性断言：夹具目录里每个配方文件的报告与 expected.json 逐条相同 ——
     /// 类别、参数、建议（fix，按 JSON 文本比）、文案（message、fixLabel），以及 blocking 的条数。
     #[test]
     fn reports_match_the_shared_fixture_item_for_item() {

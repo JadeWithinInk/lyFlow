@@ -59,8 +59,8 @@ pub(crate) use cmd::{
     component_count, defaults_by_op, diagnostics_of, diff_docs, has_errors, parse_axis, render_diff,
 };
 pub(crate) use load::{
-    Loaded, apply_graph_param, axis_param_specs, core, graph_param_specs, jobs_of, load_exit,
-    load_graph, parallel_of, set_conflict, uint_opt,
+    Loaded, apply_graph_param, axis_param_specs, graph_param_specs, jobs_of, load_exit, load_graph,
+    parallel_of, set_conflict, uint_opt,
 };
 #[cfg(feature = "host")]
 pub(crate) use run::read_cloud_file;
@@ -144,10 +144,9 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
 pub fn library_dirs() -> Vec<String> {
     use crate::library_settings as ls;
     // 设置界面加的目录存在 app 的 app data 里（library-dirs.json），CLI 读同一个文件
-    let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+    let Some(app_data) = ls::app_data_dir() else {
         return ls::env_dirs();
     };
-    let app_data = base.join("com.lyflow.app");
     let default = app_data.join("library").to_string_lossy().into_owned();
     ls::compose(&default, &ls::read_extra(&app_data), &ls::env_dirs())
 }

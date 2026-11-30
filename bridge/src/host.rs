@@ -1,7 +1,7 @@
 //! 把整个 IPC 层交给外部 Rust/Tauri 宿主（docs/embedding.md「Rust/Tauri 宿主」）。
 //!
 //! 宿主自己建 `tauri::Builder`、自己开窗、自己注册自己的命令；LyFlow 这边出
-//! `attach()`（managed state + 启动步骤）与 `lyflow_handler!`（37 条命令的清单）。
+//! `attach()`（managed state + 启动步骤）与 `lyflow_handler!`（全部命令的清单）。
 //! LyFlow 自己的 `run()` 走的是同一对东西 —— 分叉的实现会长出只在其中一边出现的 bug。
 
 use std::collections::BTreeMap;
@@ -37,23 +37,7 @@ pub trait SceneProvider: Send + Sync {
         scene_id: &str,
         graph: &GraphDoc,
         manifest: &serde_json::Value,
-    ) -> Result<SceneInputs, String> {
-        self.inputs(scene_id, graph, manifest)
-            .map(|clouds| SceneInputs {
-                clouds,
-                ..SceneInputs::default()
-            })
-    }
-
-    /// 只注入点云的宿主可继续实现此方法。
-    fn inputs(
-        &self,
-        _scene_id: &str,
-        _graph: &GraphDoc,
-        _manifest: &serde_json::Value,
-    ) -> Result<Vec<RunInput>, String> {
-        Err("宿主未提供场景数据".into())
-    }
+    ) -> Result<SceneInputs, String>;
 }
 
 /// 宿主对 IPC 层的全部旋钮。全是 `Option`，`None` 一律表示「和 LyFlow 桌面壳一样」。
@@ -143,16 +127,9 @@ pub fn config<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Arc<HostConfig> {
 pub fn startup_self_check() -> Result<(), String> {
     // 最常见的失败原因是 lyflow_core.dll 不在 exe 旁边。CoreError 的文本里已经
     // 写了它该在哪 —— 白屏加一句「加载失败」是最难排查的形态。
-    let problems =
-        core_ffi::manifest_problems().map_err(|e| format!("无法读取 lyflow-core 自检结果: {e}"))?;
-    if !problems.is_empty() {
-        let mut msg = format!("lyflow-core 算子描述自检失败（{} 条）：", problems.len());
-        for p in &problems {
-            msg.push_str("\n  - ");
-            msg.push_str(p);
-        }
-        return Err(msg);
-    }
+    let core = core_ffi::core().map_err(|e| format!("无法加载 lyflow-core: {e}"))?;
+    core.self_check()
+        .map_err(|e| format!("lyflow-core 自检失败：{e}"))?;
 
     // 上一代的 gen DLL 那时还被自己锁着，删不掉；清理只能放在下次启动（ADR-0009）。
     let stale = core_ffi::cleanup_old_generations();
@@ -290,7 +267,7 @@ fn output_ports(manifest: &serde_json::Value, op: &str) -> Result<Vec<String>, S
 
 // ------------------------------------------------------------------ 命令清单
 
-/// LyFlow 的 37 条命令，加上宿主自己的那些，合成一个 `invoke_handler`。
+/// LyFlow 的全部命令，加上宿主自己的那些，合成一个 `invoke_handler`。
 ///
 /// ```ignore
 /// .invoke_handler(lyflow_lib::lyflow_handler![my_open_scene, my_close_scene])
