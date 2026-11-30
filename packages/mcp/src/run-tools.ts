@@ -121,7 +121,7 @@ export function registerRunTools(
     },
     tool(async (args, extra) => {
       const graph = resolveGraph(args);
-      // 配方（param-recipe P4.2）：失配先拦，取值经信封的 params 交给后端（K3：core 不知道配方）
+      // 配方：失配先拦，取值经信封的 params 交给后端（core 不认识配方）
       let recipe: RecipeRow | null = null;
       if (args.recipe) {
         const checked = await recipeParams(config, graph, args.graphPath, args.recipe);
@@ -187,7 +187,7 @@ export function registerRunTools(
             runId: result.runId,
             ...snapshotInfo,
             ...(result.cancellation ? { cancellation: result.cancellation } : {}),
-            // 三态来自 core（H2）。超时是 MCP 这一侧的事，core 那边还没收尾。
+            // 三态来自 core。超时是 MCP 这一侧的事，core 那边还没收尾。
             status: result.cancelled ? 'cancelled' : result.timedOut ? 'timeout' : summary.status,
             executionStatus: summary.status,
             assessments: Object.fromEntries(

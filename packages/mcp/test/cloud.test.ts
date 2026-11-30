@@ -276,9 +276,10 @@ test('view_output_image 按段取齐（fetchImage）：每段 4 行的 10 行图
 });
 
 test('可视化快照身份、字段引用与指标不猜值', async () => {
-  const { inputIdentity, pointer, metricValue, captureSchema, displayNumber } = await import(
+  const { inputIdentity, pointer, captureSchema, displayNumber } = await import(
     '../src/visualizations.js'
   );
+  const { rowMetric } = await import('../src/evaluations.js');
   const snapshot = {
     schemaVersion: 1,
     snapshotId: 'a',
@@ -310,10 +311,19 @@ test('可视化快照身份、字段引用与指标不猜值', async () => {
   assert.throws(() => pointer({}, 'data'), /JSON pointer/);
   assert.equal(displayNumber(1.001352790556848), '1.00135');
   assert.equal(displayNumber(0.000000123456789), '1.23457e-7');
-  assert.equal(metricValue({ metrics: { gap: 1.001352790556848 } }, 'gap'), 1.001352790556848);
-  assert.equal(metricValue({ metrics: { gap: { value: 0 } } }, 'gap'), 0);
-  assert.equal(metricValue({ metrics: { gap: { value: null } } }, 'gap'), null);
-  assert.equal(metricValue({ metrics: { gap: Infinity } }, 'gap'), null);
+  for (const [row, metric, want] of [
+    [{ metrics: { gap: 1.001352790556848 } }, 'gap', 1.001352790556848],
+    [{ metrics: { gap: { value: 0 } } }, 'gap', 0],
+    [{ metrics: { gap: { value: null } } }, 'gap', null],
+    [{ metrics: { gap: Infinity } }, 'gap', null],
+    [{ metrics: {}, quality: { metrics: { poseFail: 1 } } }, 'quality.poseFail', 1],
+    [
+      { metrics: { 'quality.poseFail': 0 }, quality: { metrics: { poseFail: 1 } } },
+      'quality.poseFail',
+      0,
+    ],
+  ] as const)
+    assert.equal(rowMetric(row, metric), want, JSON.stringify(row));
   assert.equal(captureSchema.safeParse({ policy: 'selected' }).success, false);
   assert.equal(
     captureSchema.safeParse({ policy: 'selected', outputs: [{ nodeId: 'n', port: 'p' }] }).success,

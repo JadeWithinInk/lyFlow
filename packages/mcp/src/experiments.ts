@@ -3,12 +3,18 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { EvaluationStore, readRows, fileIdentity, type Snapshot } from './evaluations.js';
+import {
+  EvaluationStore,
+  readRows,
+  fileIdentity,
+  rowMetric,
+  type Snapshot,
+} from './evaluations.js';
 import { object, projectValue } from './summary.js';
 import { patchArgv } from './argv.js';
 import { runCli } from './cli.js';
 import { readGraphDoc } from './graph.js';
-import { digest } from './inspect.js';
+import { digest } from './hash.js';
 import { ok, tool } from './tool.js';
 
 const decisionTruth = z.object({ output: z.string().min(1), ok: z.boolean() }).passthrough();
@@ -311,14 +317,6 @@ function lockedSpecs(snapshot: Snapshot, index: number): string {
       ]),
   );
 }
-function comparisonMetric(row: Record<string, unknown>, metric: string): number | null {
-  const value =
-    object(row['metrics'])[metric] ??
-    (metric.startsWith('quality.')
-      ? object(object(row['quality'])['metrics'])[metric.slice(8)]
-      : undefined);
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
 /** Match CLI Grouping::name_of, using the CLI's normalized tags and holdout decision. */
 function comparisonGroup(snapshot: Snapshot, row: Record<string, unknown>): string {
   const side = snapshot.args.holdout ? (row['holdout'] === true ? 'holdout' : 'train') : null;
@@ -419,8 +417,8 @@ export async function compareEvaluations(
     }
     map.delete(String(r['sample']));
     const delta = objectives.map((o) => {
-      const x = comparisonMetric(old, o.metric),
-        y = comparisonMetric(r, o.metric);
+      const x = rowMetric(old, o.metric),
+        y = rowMetric(r, o.metric);
       return {
         metric: o.metric,
         before: x,

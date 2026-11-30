@@ -6,7 +6,7 @@ import type { Config } from './config.js';
 import { evalArgv, paramsArgv, patchArgv, samplesArgv, type EvalInput } from './argv.js';
 import { runCli, type JsonLine } from './cli.js';
 import { readGraphDoc } from './graph.js';
-import { digest } from './inspect.js';
+import { digest, hashFile } from './hash.js';
 import { object, projectValue } from './summary.js';
 import { ArtifactStore, type ArtifactRef } from './artifacts.js';
 import type { GraphDoc, ManifestBundle } from './types.js';
@@ -88,10 +88,8 @@ export function fileIdentity(file: string): FileIdentity {
   const resolved = fs.realpathSync(file);
   const hash = crypto.createHash('sha256');
   const directory = fs.statSync(resolved).isDirectory();
-  let bytes = 0,
-    entries = 0;
+  let bytes = 0;
   const visit = (current: string, relative: string): void => {
-    if (++entries > 100000) throw new Error(`Input identity exceeds 100000 entries: ${resolved}`);
     const stat = fs.lstatSync(current);
     if (stat.isSymbolicLink()) throw new Error(`Input directory contains a symlink: ${current}`);
     if (stat.isDirectory()) {
@@ -102,18 +100,7 @@ export function fileIdentity(file: string): FileIdentity {
     }
     if (!stat.isFile()) throw new Error(`Unsupported input entry: ${current}`);
     if (directory) hash.update(`file:${JSON.stringify(relative)}:${stat.size}\n`);
-    const fd = fs.openSync(current, 'r'),
-      buf = Buffer.alloc(128 * 1024);
-    try {
-      for (let n; (n = fs.readSync(fd, buf)) > 0; ) {
-        bytes += n;
-        if (bytes > 256 * 1024 * 1024 * 1024)
-          throw new Error(`Input identity exceeds 256 GiB: ${resolved}`);
-        hash.update(buf.subarray(0, n));
-      }
-    } finally {
-      fs.closeSync(fd);
-    }
+    bytes += hashFile(hash, current);
   };
   visit(resolved, '');
   return { path: resolved, bytes, sha256: hash.digest('hex') };
@@ -271,6 +258,13 @@ export async function readRows(
       const row = object(JSON.parse(line));
       if (row['kind'] === 'eval_row') visit(row);
     }
+}
+export function rowMetric(row: Record<string, unknown>, metric: string): number | null {
+  let value = object(row['metrics'])[metric];
+  if (value !== null && typeof value === 'object') value = object(value)['value'];
+  else if (value == null && metric.startsWith('quality.'))
+    value = object(object(row['quality'])['metrics'])[metric.slice('quality.'.length)];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 export function rowFailed(r: Record<string, unknown>): boolean {
   const q = object(object(r['quality'])['metrics']);

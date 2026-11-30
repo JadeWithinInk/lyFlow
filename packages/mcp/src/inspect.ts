@@ -10,25 +10,9 @@ import { resolveGraph } from './graph.js';
 import { paramsArgv } from './argv.js';
 import { runCli } from './cli.js';
 import { ArtifactStore } from './artifacts.js';
+import { digest } from './hash.js';
 import { object } from './summary.js';
 import { ok, tool } from './tool.js';
-
-export function digest(value: unknown): string {
-  const canonical = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(canonical)
-      : v !== null && typeof v === 'object'
-        ? Object.fromEntries(
-            Object.entries(object(v))
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, x]) => [k, canonical(x)]),
-          )
-        : v;
-  return crypto
-    .createHash('sha256')
-    .update(JSON.stringify(canonical(value)) ?? 'null')
-    .digest('hex');
-}
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {
   const remote = await http.manifest();

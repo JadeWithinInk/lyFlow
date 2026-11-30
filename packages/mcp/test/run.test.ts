@@ -18,7 +18,7 @@ import {
 } from '../src/evaluations.js';
 import { assessCandidate, compareEvaluations, generateCandidates } from '../src/experiments.js';
 import { loadConfig } from '../src/config.js';
-import { digest } from '../src/inspect.js';
+import { digest } from '../src/hash.js';
 import type { ManifestBundle } from '../src/types.js';
 
 test('复杂记录分页保留全量分布，artifact 在原文件改变后仍可读取', async () => {

@@ -9,16 +9,16 @@ import type { Config } from './config.js';
 import { HttpError, type LyFlowHttp } from './http.js';
 import { decodeCloud } from './cloud.js';
 import { fetchImage, toPicture, encodePng } from './image.js';
-import { EvaluationStore, readRows, rowFailed } from './evaluations.js';
+import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.js';
 import { object } from './summary.js';
-import { digest } from './inspect.js';
+import { digest } from './hash.js';
 import { image, ok, tool } from './tool.js';
 
 export const captureSchema = z
   .object({
     policy: z.enum(['all', 'selected', 'failures', 'metrics']).default('all'),
     outputs: z.array(z.object({ nodeId: z.string().min(1), port: z.string().min(1) })).optional(),
-    maxBytes: z.number().int().nonnegative().max(2147483648).optional(),
+    maxBytes: z.number().int().nonnegative().optional(),
   })
   .refine((c) => c.policy !== 'selected' || !!c.outputs?.length, 'selected requires outputs');
 const pair = z.tuple([z.number().finite(), z.number().finite()]);
@@ -59,17 +59,17 @@ const layerSchema = z.object({
 });
 const viewSchema = z.object({
   bounds: boundsSchema.optional(),
-  width: z.number().int().min(320).max(4096).optional(),
-  height: z.number().int().min(240).max(4096).optional(),
+  width: z.number().int().min(320).optional(),
+  height: z.number().int().min(240).optional(),
 });
 const sceneInput = {
   imageRange: pair
     .optional()
     .describe('Shared image intensity range; default computed from captured image'),
   frame: frameSchema,
-  layers: z.array(layerSchema).min(1).max(32),
+  layers: z.array(layerSchema).min(1),
   view: viewSchema.optional(),
-  maxPoints: z.number().int().min(1).max(200000).default(50000),
+  maxPoints: z.number().int().min(1).default(50000),
 };
 type LayerInput = z.infer<typeof layerSchema>;
 type ViewInput = {
@@ -393,13 +393,6 @@ class Visualizations {
     };
   }
 }
-export function metricValue(row: Record<string, unknown>, metric: string): number | null {
-  const metrics = object(row['metrics']);
-  const v = metrics[metric];
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  const n = object(v)['value'];
-  return typeof n === 'number' && Number.isFinite(n) ? n : null;
-}
 export function registerVisualizationTools(
   server: McpServer,
   config: Config,
@@ -427,8 +420,8 @@ export function registerVisualizationTools(
       description:
         '核对输入内容身份并使用统一坐标范围。a/b layers可显式映射不同节点端口；geometry从保存结果读取。overlay时A蓝B橙。',
       inputSchema: {
-        a: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1).max(32) }),
-        b: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1).max(32) }),
+        a: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
+        b: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
         frame: frameSchema,
         view: viewSchema.optional(),
         imageRange: pair.optional(),
@@ -529,7 +522,7 @@ export function registerVisualizationTools(
         sample: z.string().optional(),
         order: z.enum(['ascending', 'descending']).default('descending'),
         offset: z.number().int().nonnegative().default(0),
-        limit: z.number().int().min(1).max(20).default(8),
+        limit: z.number().int().min(1).default(8),
       },
     },
     tool(async (a) => {
@@ -552,10 +545,10 @@ export function registerVisualizationTools(
       });
       const score = (r: Record<string, unknown>) => {
         if (!a.metric) return null;
-        const v = metricValue(r, a.metric);
+        const v = rowMetric(r, a.metric);
         if (!a.baselineEvaluationId) return v;
         const b = baseline.get(String(r['sample']));
-        const bv = b ? metricValue(b, a.metric) : null;
+        const bv = b ? rowMetric(b, a.metric) : null;
         return v === null || bv === null ? null : Math.abs(v - bv);
       };
       if (a.metric)
@@ -591,9 +584,9 @@ export function registerVisualizationTools(
             const result = await visuals.scene(row['snapshotId'], a);
             result.scene.title = `${row['sample']} · set ${row['paramSet']} · ${row['status']}`;
             if (a.metric) {
-              const value = metricValue(row, a.metric),
+              const value = rowMetric(row, a.metric),
                 prior = baseline.get(String(row['sample'])),
-                baselineValue = prior ? metricValue(prior, a.metric) : null;
+                baselineValue = prior ? rowMetric(prior, a.metric) : null;
               const delta = value === null || baselineValue === null ? null : value - baselineValue;
               const unit = a.metricUnit ? ` ${a.metricUnit}` : '';
               let annotation = `${a.metric}: ${value === null ? 'unavailable' : displayNumber(value) + unit}`;

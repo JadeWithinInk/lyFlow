@@ -34,7 +34,7 @@ export interface EvalInput extends SampleSelector {
   csv?: string | undefined;
   baseDir?: string | undefined;
   set?: string[] | undefined;
-  /// 配方文件路径（param-recipe P4）：作用于所有样本，叠在基础之上、参数组与 param 之下。
+  /// 配方文件路径：作用于所有样本，叠在基础之上、参数组与 param 之下。
   recipe?: string | undefined;
   noCache?: boolean | undefined;
   /// 每行 eval_row 带一份 run summary（ADR-0022）。默认关：体积是逐行的。
@@ -175,7 +175,7 @@ interface ParamsInput {
   node?: string[] | undefined;
   only?: 'explicit' | 'default' | 'bound' | 'graph' | undefined;
   set?: string[] | undefined;
-  /// 配方文件路径（param-recipe P4）：图参数取「default ← 配方」之后的值。
+  /// 配方文件路径：图参数取「default ← 配方」之后的值。
   recipe?: string | undefined;
   baseDir?: string | undefined;
   graphParams?: Record<string, unknown> | undefined;

@@ -16,7 +16,7 @@ interface CoreNodeSummary {
   outputsAvailable?: boolean;
 }
 
-/** 图级输出的三态（ADR-0022 H3）：有值 / 本来就没有 / 本该有但崩了。 */
+/** 图级输出的三态（ADR-0022）：有值 / 本来就没有 / 本该有但崩了。 */
 interface CoreOutputSummary {
   state: string;
   node: string;
@@ -33,12 +33,12 @@ interface CoreOutputSummary {
 
 interface CoreRunSummary {
   runId?: string;
-  /** ok | degraded | failed（H2）。与 run_finished.status 不是一回事。 */
+  /** ok | degraded | failed。与 run_finished.status 不是一回事。 */
   status: string;
   durationMs?: number;
   nodes: Record<string, CoreNodeSummary>;
   outputs: Record<string, CoreOutputSummary>;
-  /** 全图每一个 FallbackChoice（H4）。 */
+  /** 全图每一个 FallbackChoice。 */
   decisions: Record<string, Record<string, unknown>>;
   contractViolations: unknown[];
 }
