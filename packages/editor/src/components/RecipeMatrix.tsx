@@ -12,7 +12,7 @@ import { BASE_LABEL, formatValue, KIND_LABEL } from '../lib/recipes';
 import { augmentOperators } from '../lib/subgraph';
 import { useGraphStore } from '../store/graph';
 import { useManifestStore } from '../store/manifest';
-import { selectRecipe, useRecipeReports, useRecipeStore } from '../store/recipe';
+import { selectRecipe, useRecipeReports, useRecipeStore, useRecipesUsable } from '../store/recipe';
 import { useUiStore } from '../store/ui';
 import type { GraphParam } from '../types/graph';
 import type { Param, ParamType } from '../types/manifest';
@@ -42,7 +42,7 @@ export function RecipeMatrix() {
   const set = useRecipeStore((s) => s.set);
   const current = useRecipeStore((s) => s.current);
   const overrides = useRecipeStore((s) => s.overrides);
-  const dir = useRecipeStore((s) => s.dir);
+  const usable = useRecipesUsable();
   const reports = useRecipeReports(doc);
   const ops = useMemo(() => augmentOperators(baseOps, doc.subgraphs), [baseOps, doc.subgraphs]);
 
@@ -209,8 +209,8 @@ export function RecipeMatrix() {
           </button>
         )}
         <span className="ppanel__spacer" />
-        {!dir && <span className="insp__hint">图还没存过盘：先保存图才能建配方</span>}
-        {dir && set.recipes.length === 0 && (
+        {!usable && <span className="insp__hint">图还没存过盘：先保存图才能建配方</span>}
+        {usable && set.recipes.length === 0 && (
           <button
             type="button"
             className="qs-btn sm tonal lf-btn"

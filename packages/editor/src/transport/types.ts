@@ -3,6 +3,7 @@
 
 import type { CoreInfo, OperatorManifestBundle, SnippetDesc } from '../types/manifest';
 import type { GraphDoc, SubgraphDef } from '../types/graph';
+import type { Mismatch, ParsedRecipe, RecipeGraphRef } from '../lib/recipes';
 import type {
   CacheStats,
   EvictResult,
@@ -173,6 +174,46 @@ export interface RecipeDirListing {
   files: RecipeDirEntry[];
 }
 
+/** 配方规则请求里的图：只看 id 与顶层图参数。 */
+export interface RecipeRulesGraph {
+  id: string;
+  params: GraphDoc['params'];
+}
+
+/** 配方规则请求里的一个配方（内存里的 RecipeEntry 去掉 id）。 */
+export interface RecipeRulesEntry {
+  name?: string;
+  values: Readonly<Record<string, unknown>>;
+  note?: string | undefined;
+  graph: RecipeGraphRef | null;
+  updatedAt?: string | null;
+}
+
+/** 配方规则（docs/recipe.md）。规则只在 Rust 实现一份：Tauri 的 `recipe_rules` 命令，
+ *  HTTP 的 `POST /lyflow/recipes/rules`（宿主经 `lyflow recipe-rules`）。 */
+export type RecipeRulesRequest =
+  | { op: 'dir'; graphPath: string }
+  | { op: 'report'; graph: RecipeRulesGraph; recipes: RecipeRulesEntry[] }
+  | { op: 'parse'; files: { name: string; text: string }[]; index?: string | undefined }
+  | {
+      op: 'serialize';
+      graph: RecipeRulesGraph;
+      recipes: RecipeRulesEntry[];
+      index?: { defaultName: string | null; order: string[] } | undefined;
+      now: string;
+    };
+
+export interface RecipeRulesResponse {
+  /** 图文件旁边的配方目录。 */
+  dir: string;
+  report: { items: Mismatch[]; blocking: number }[];
+  parse: {
+    recipes: (ParsedRecipe | { error: string })[];
+    index: { defaultName: string | null; order: string[] } | null;
+  };
+  serialize: { recipes: string[]; index: string | null };
+}
+
 export interface Transport {
   readonly kind: TransportKind;
   getRuntimeCapabilities?(): Promise<RuntimeCapabilities>;
@@ -259,10 +300,10 @@ export interface Transport {
    *  untitled.lyflow.json（lib/autosave.ts）。 */
   untitledBackupPath?(): Promise<string>;
 
-  // ---- 配方文件（param-recipe P3.2）。文本进、文本出：格式与校验在编辑器（lib/recipes.ts），
-  // 后端只管读写与路径约束（docs/recipe.md「路径安全」）：配方目录（`*.recipes/`）里的 `*.lyflow-recipe.json`、
-  // `index.json`、`autosave~.json`，外加任意位置的 `*.lyflow-recipe.json`（导入时读、导出时写）。
-  // HTTP 后端另外只认工作区里的路径。Static transport 只读。
+  // ---- 配方。规则经 recipeRules；下面五个只管读写文本与路径约束（docs/recipe.md「路径安全」）：
+  // 配方目录（`*.recipes/`）里的 `*.lyflow-recipe.json`、`index.json`、`autosave~.json`，外加任意位置的
+  // `*.lyflow-recipe.json`（导入时读、导出时写）。HTTP 后端另外只认工作区里的路径。Static transport 只读、没有规则。
+  recipeRules<R extends RecipeRulesRequest>(request: R): Promise<RecipeRulesResponse[R['op']]>;
   listRecipeDir(dir: string): Promise<RecipeDirListing>;
   readRecipeFile(path: string): Promise<string>;
   /** 父目录不在就建。text 必须是一个 JSON 对象的文本（后端解析一遍确认，原样写下）。 */

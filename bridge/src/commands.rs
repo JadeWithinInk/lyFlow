@@ -1320,16 +1320,22 @@ pub fn discard_backup<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> Res
     }
 }
 
-// ---- 配方文件（param-recipe P3.2）
+// ---- 配方
 //
-// 文本进、文本出：配方的格式、失配判定都在编辑器（P4 的 CLI 再在 Rust 里实现一遍），桥接层只管读写
-// 与路径约束 —— 前端能调到的只有这几种文件，任意路径读写口不开：
+// 规则（格式、目录、规格摘要、失配）只有 recipe.rs 一份，编辑器经 `recipe_rules` 调；
+// 下面五个命令只管读写与路径约束 —— 前端能调到的只有这几种文件，任意路径读写口不开：
 // - 配方目录（名字以 `.recipes` 结尾的目录，图文件旁边的 `<图名>.recipes/`）里的
 //   `*.lyflow-recipe.json`、`index.json`、`autosave~.json`：读、写、删；`*.lyflow-recipe.json` 之间改名；
 // - 任意位置的 `*.lyflow-recipe.json`：读（导入）、写（导出，路径是用户在对话框里选的）。
 // 路径一律要绝对路径、不许有 `..`。
 
 const RECIPE_DIR_SUFFIX: &str = ".recipes";
+
+/// 配方规则：解析、序列化配方文件与 index.json，算失配报告与配方目录。纯计算，不碰盘。
+#[tauri::command]
+pub fn recipe_rules(request: recipe::RulesRequest) -> serde_json::Value {
+    recipe::rules(request)
+}
 
 #[derive(Serialize, Debug)]
 pub struct RecipeDirEntry {

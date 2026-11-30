@@ -407,7 +407,7 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 ### 配方文件（param-recipe P3.2）
 
 配方是图文件旁边 `<图名>.recipes/` 目录里的 `*.lyflow-recipe.json`（格式与目录约定见 [recipe.md](recipe.md)）。
-后端只管读写与路径约束，**文本进、文本出**：格式、失配判定都在编辑器。
+下面五个只管读写与路径约束，**文本进、文本出**；格式、目录约定与失配判定走下一节的「配方规则」。
 
 | 请求 | 回包 |
 |---|---|
@@ -423,6 +423,21 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 - 读、写：配方目录里的 `*.lyflow-recipe.json`、`index.json`、`autosave~.json`，或工作区里任意位置的 `*.lyflow-recipe.json`（导入时读、导出时写）；
 - 删、改名：只在配方目录里；改名只在 `*.lyflow-recipe.json` 之间、同一个目录里；
 - 路径里不许有 `..`，解析后不许逃出工作区根。
+
+### 配方规则
+
+`POST /lyflow/recipes/rules`，体是一个请求，回包是对应的结果。规则只在 Rust 实现（`bridge/src/recipe.rs`），
+参考实现把请求体原样写进临时文件、交给 `lyflow recipe-rules <请求.json>`，stdout 的那一行 JSON 就是回包；CLI 失败回 400。
+
+| `op` | 请求的其它字段 | 回包 |
+|---|---|---|
+| `dir` | `graphPath` | 配方目录的路径（字符串），前缀与分隔符跟着 `graphPath` |
+| `report` | `graph: {id, params}`，`recipes: [{values, graph}]` | 与 `recipes` 一一对应的 `[{ items: [{kind, param, message, fix, fixLabel}], blocking }]` |
+| `parse` | `files: [{name, text}]`（`name` 是文件名去扩展名），`index?`（index.json 的文本） | `{ recipes: [{name, values, note?, graph, updatedAt} 或 {error}], index: {defaultName, order} \| null }` |
+| `serialize` | `graph`，`recipes: [{name, values, note?, graph, updatedAt}]`，`index?: {defaultName, order}`，`now` | `{ recipes: [文件文本], index: 文本 \| null }` |
+
+配方的 `graph` 是 `null`、`{id, specDigest}`（从文件读来的），或 `{id, spec}`（编辑器里改过的配方：`spec` 是改的那一刻的
+顶层图参数，摘要由后端算）。
 
 `GET /lyflow/recent` → `[{ "path": "…", "openedAt": 1730000000000 }]`；
 `POST /lyflow/recent` 收 `{ "path": "…" }`，返回更新后的整张表。

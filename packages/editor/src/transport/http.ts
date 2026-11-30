@@ -23,6 +23,8 @@ import type {
   ManifestUpdated,
   RecentEntry,
   RecipeDirListing,
+  RecipeRulesRequest,
+  RecipeRulesResponse,
   RunOptions,
   SnippetScan,
   Transport,
@@ -407,6 +409,9 @@ export class HttpTransport implements Transport {
       headers: { 'Content-Type': 'application/octet-stream' },
       body: contents as unknown as BodyInit,
     });
+  }
+  recipeRules<R extends RecipeRulesRequest>(request: R): Promise<RecipeRulesResponse[R['op']]> {
+    return this.#send<RecipeRulesResponse[R['op']]>('POST', '/lyflow/recipes/rules', request);
   }
   // 配方文件（param-recipe P3.2）：path / dir 同样是相对工作区根的路径，逃出工作区一律 403
   listRecipeDir(dir: string): Promise<RecipeDirListing> {

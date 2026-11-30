@@ -25,11 +25,11 @@ import { newDocId, newLocalId } from '../lib/ids';
 import {
   applyFixes,
   findRecipe,
-  graphRefOf,
   newRecipeId,
   recipeNameProblem,
   renameParamInSet,
   replaceRecipe,
+  stampOf,
   touch,
   withoutValue,
   withValue,
@@ -80,6 +80,7 @@ import {
   currentOverrides,
   noteBaseEdit,
   recipeSet,
+  recipesUsable,
   useRecipeStore,
 } from './recipe';
 import { useCompareStore } from './compare';
@@ -1933,7 +1934,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
 
     createRecipe(name, copyFrom) {
       const recipes = recipeSet();
-      if (useRecipeStore.getState().dir === null) {
+      if (!recipesUsable()) {
         set({ lastRejection: '图还没存过盘：先保存图，配方存在图文件旁边的 <图名>.recipes/ 里' });
         return false;
       }
@@ -1949,7 +1950,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         name,
         values: source ? structuredClone(source.values) : {},
         note: source?.note,
-        graph: graphRefOf(doc),
+        graph: stampOf(doc),
         updatedAt: nowIso(),
       };
       transact(
@@ -2007,7 +2008,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
 
     addImportedRecipe(entry) {
       const recipes = recipeSet();
-      if (useRecipeStore.getState().dir === null) {
+      if (!recipesUsable()) {
         set({ lastRejection: '图还没存过盘：先保存图，配方存在图文件旁边的 <图名>.recipes/ 里' });
         return false;
       }

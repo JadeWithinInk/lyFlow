@@ -125,7 +125,7 @@ Rust/Tauri 宿主通过 `lyflow_lib::host::attach`（`host` feature）装配 man
 | 描述与校验 | `getManifest`、`getCoreInfo`、`validateGraph` 和 `planGraph` 返回权威描述、诊断与计划。校验和计划的 `params` 必须与实际运行使用的顶层图参数一致。 |
 | 执行与结果 | `runGraph` 返回 runId，状态通过 `onExecutionEvent` 到达；`cancelRun` 取消请求。`getOutputInfo`、`getRunOutputs` 和二进制取数方法按 runId 与展开后的节点路径读取结果。 |
 | 运行选项 | 原样传递 `targets`、`isolate`、`force`、`mode`、`previewMaxPoints`、`previewBudgetMs`、`sceneId`、`params`。`isolate` 与 preview 不组合；部分运行和强制重算语义见 [嵌入指南](../../docs/embedding.md)。 |
-| 文件与备份 | 图文件、最近文件、备份、配方文件、二进制写入由宿主实现。配方 I/O 文本进出，格式和失配由编辑器校验；路径限制见 [配方契约](../../docs/recipe.md)。 |
+| 文件与备份 | 图文件、最近文件、备份、配方文件、二进制写入由宿主实现。配方 I/O 文本进出；格式、目录约定和失配由 `recipeRules` 交给 Rust（Tauri 命令或 `lyflow recipe-rules`）；路径限制见 [配方契约](../../docs/recipe.md)。 |
 | 库与更新 | 库目录、库算子定义、导入器与刷新状态由宿主提供；`onManifestUpdated` 和 `onCoreReloadFailed` 传递重新加载结果。 |
 | 可选能力 | `getOutputImage`、`loadCloudFile`、`listSnippets`、`untitledBackupPath` 及 Python 管理方法允许不实现；编辑器按可用能力降级。图像预览缺失时只显示已有统计信息，模板底图缺失时只画 ROI 框，Python 未支持时给出能力提示。 |
 
@@ -211,7 +211,7 @@ CSS 由组件自己 `import`，宿主不用单独引样式文件。
 
 - stores：`useGraphStore`、`useUiStore`、`useManifestStore`、`useExecutionStore`、`useCacheStore`、`useRecipeStore`
 - 配方：`selectRecipe`、`recipesDirty`、`loadRecipesFor`、`recipesLoaded`、`importRecipeFrom`、`exportRecipeTo`，
-  纯函数 `specDigest`、`recipeReport`、`recipeDirOf`、`serializeRecipe`、`parseRecipeText`（改配方仍走 graph store 的动作）
+  `serializeRecipes`（经 transport 调 Rust 的规则；改配方仍走 graph store 的动作）
 - 动作：`startRun`、`cancelCurrentRun`、`requestPlan`、`schedulePlan`、`onNodeTransition`
 - 工具：`levelOf`、`fullId`、`pathPrefix`、`layoutGraph`、`needsInitialLayout`、`decodeCloud`
 - 类型：`GraphDoc`、`GraphNode`、`ExecutionEvent`、`OperatorDesc`、`RunOutputs` 等
@@ -483,8 +483,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
 
 文件格式、覆盖规则与失配处理见 [配方契约](../../docs/recipe.md)。
 
-- **三层**：`lib/recipes.ts` 是纯函数（文件格式、目录约定、配方名、specDigest、四类失配与修复建议；有单测，并对着
-  `schema/fixtures/recipes/` 的共享夹具，与 Rust 实现共用）；`store/recipe.ts` 存配方集合、当前配方与存盘簿记；
+- **三层**：规则（文件格式、目录约定、specDigest、四类失配与修复建议）只在 Rust（`bridge/src/recipe.rs`），`lib/recipeRules.ts`
+  经 transport 调；`lib/recipes.ts` 是编辑器的状态操作与显示（配方名、改值、按建议修、排序）；`store/recipe.ts` 存配方集合、
+  当前配方、存盘簿记与后端算回来的失配报告（后发的请求赢，回来之前显示上一份）；
   `store/recipeFiles.ts` 是 I/O（打开图时读 `<图名>.recipes/`、Ctrl+S 写回、外部修改检测、自动备份、导入导出）。
 - **撤销**：改配方集合的动作都在 **graph store** 里（它握着撤销栈），`HistoryEntry` 同时快照 `doc` 与 `recipes`；
   `transact(label, docRecipe, recipesStep)` 一步里可以同时改两样（「写回基础」「改为只在本配方生效」）。`begin/commit` 也快照配方，
@@ -497,18 +498,19 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   「载入前那份空集合」的快照换成读到的（`rebaseHistoryRecipes`）。
 - **写值的唯一入口**仍是 `editGraphParamValue`：选着配方写配方、选着基础写 default；`setParam` 命中被绑定的参数时
   转给它。选着配方改没纳入的参数时，`setParam` 顺手记一笔 `baseEdits`（为「改为只在本配方生效」保留改动前的值）。
-- **失配阻止运行**在 `startRun` 里：当前配方有 ①–③ 就 failRun 并写明哪个配方的哪几处；显式给了 `params` 的运行不受约束。
+- **失配阻止运行**在 `startRun` 里：当前配方有 ①–③ 就 failRun 并写明哪个配方的哪几处（报告没落地就当场问一次后端）；
+  显式给了 `params` 的运行不受约束。
 - **界面**：`components/RecipeMenu.tsx`（工具栏下拉框）、`RecipeMatrix.tsx`（矩阵）、`RecipeManager.tsx`（管理与失配报告）、
   `recipeActions.ts`（问名字、确认、选文件，然后调 store 动作）、`Modal.tsx`；样式在 `styles.recipe.css`。
   按节点页的行（`ParamPanel.tsx`）用 `.prow__stripe` 与 `.prow__tags` 画覆盖标记。
-- **窗口桥**：`window.__lyflow.recipes`（`loaded` / `importFrom` / `exportTo` / `specDigest` / `autosave` / `restoreAutosave`）
+- **窗口桥**：`window.__lyflow.recipes`（`loaded` / `importFrom` / `exportTo` / `specDigest`（异步） / `autosave` / `restoreAutosave`）
   与 `snapshot().recipe`（当前配方、取值、配方集合、合并后的脏标记）。
 
 ## 配方的 CLI / MCP / 宿主一侧
 
 CLI `--recipe`、MCP 的 `recipe` / `list_recipes` 与宿主按名字切换，使用 [配方契约](../../docs/recipe.md) 和 [嵌入接口](../../docs/embedding.md)。
 
-`lib/recipes.ts` 与 Rust 的 `bridge/src/recipe.rs` 实现同一套规则，使用 `schema/fixtures/recipes/expected.json` 共享夹具；失配报告的字段、文案与修复建议需同步修改。成员检查只认 `doc.params` 自身的键，不能从原型链读取同名属性。
+规则只有 `bridge/src/recipe.rs` 一份，夹具在 `schema/fixtures/recipes/`；编辑器只经 transport 调，不在 TS 里另写。
 
 窄窗口通过响应式样式收敛工具栏内边距和次要状态文字；工作流名称在顶部标签中显示，文件操作集中在保存菜单与工作流面板。交互及宽度回归使用 `scripts/e2e/m3.mjs`、`params_p4.mjs`，不依赖已删除的旧图名输入框。
 

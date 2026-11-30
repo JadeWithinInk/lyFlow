@@ -449,6 +449,7 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       planGraph: () => plan.promise,
       validateGraph: () => validation.promise,
       listRecipeDir: () => listing.promise,
+      recipeRules: async () => 'C:/flows/A.recipes',
     });
     try {
       const plans = requestPlan(g().doc, g().filePath);
