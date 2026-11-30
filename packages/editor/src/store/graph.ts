@@ -58,7 +58,7 @@ import {
 import { planReplace, type ReplacePlan } from '../lib/replace';
 import { canConnect, type ConnectVerdict, type GraphContext } from '../lib/typecheck';
 import type { MigrationAction, MigrationEdits } from '../types/execution';
-import type { OperatorDesc, Param, SnippetDesc } from '../types/manifest';
+import type { OperatorDesc, Param, ParamSpec, SnippetDesc } from '../types/manifest';
 import {
   GRAPH_SCHEMA_VERSION,
   LIBRARY_OP_PREFIX,
@@ -68,7 +68,6 @@ import {
   type GraphLevel,
   type GraphNode,
   type NodeUi,
-  type ParamSpec,
   type PortRef,
   type SubgraphDef,
   type SubParam,
@@ -492,7 +491,7 @@ interface GraphState {
   /** 改规格（label、限位、单位、group……）。patch 里值为 undefined 的键删掉。 */
   setGraphParamSpec(
     name: string,
-    patch: { [K in keyof ParamSpec]?: ParamSpec[K] | undefined },
+    patch: { [K in keyof Omit<ParamSpec, 'type' | 'default'>]?: ParamSpec[K] | undefined },
   ): void;
   /** 在被图参数绑定的那一行上编辑（P1.4 / K6）：选着配方写进配方，选着「基础」写 default。
    *  P1 当前配方恒为「基础」。setParam 命中被绑定的参数时也走这里 —— 不再写成节点上的显式值。 */
@@ -941,8 +940,8 @@ export const useGraphStore = create<GraphState>((set, get) => {
         // 子图里：子图入口接到被删节点上的那几条（inputs[].to）也摘掉，以前留着，下次运行 core 报 unknown_port
         if (lvl !== d) {
           for (const input of (lvl as SubgraphDef).inputs ?? []) {
-            const kept = input.to.filter((t) => !kill.has(t.node));
-            if (kept.length !== input.to.length) input.to = kept;
+            const kept = input.to?.filter((t) => !kill.has(t.node));
+            if (kept && kept.length !== input.to?.length) input.to = kept;
           }
         }
         // 顶层图参数指着被删节点的 bind 一并摘掉，否则存下来就是一条 unknown_bind。
@@ -1475,11 +1474,11 @@ export const useGraphStore = create<GraphState>((set, get) => {
           const def = level(d);
           if (def === d) return;
           for (const input of (def as SubgraphDef).inputs ?? []) {
-            const extra = input.to.flatMap((t) => {
+            const extra = (input.to ?? []).flatMap((t) => {
               const copy = made.idMap.get(t.node);
               return copy ? [{ node: copy, port: t.port }] : [];
             });
-            if (extra.length > 0) input.to.push(...extra);
+            if (extra.length > 0) (input.to ??= []).push(...extra);
           }
         });
         return made;
@@ -1561,7 +1560,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         remapGraphOutputs(d, before, levelKeyOf(path), (segs, k, port) => {
           if (segs[k] !== nodeId) return undefined;
           if (k === segs.length - 1) {
-            const from = def.outputs.find((o) => o.name === port)?.from;
+            const from = def.outputs?.find((o) => o.name === port)?.from;
             const id = from ? rename.get(from.node) : undefined;
             return from && id
               ? { node: [...segs.slice(0, k), id].join('/'), port: from.port }
@@ -1616,10 +1615,10 @@ export const useGraphStore = create<GraphState>((set, get) => {
             if (kept.length !== (sp.binds ?? []).length) sp.binds = kept;
           }
           for (const input of def.inputs ?? []) {
-            const kept = input.to.filter(
+            const kept = input.to?.filter(
               (t) => t.node !== nodeId || !dropInputs.has(`${input.name}\u0000${t.port}`),
             );
-            if (kept.length !== input.to.length) input.to = kept;
+            if (kept && kept.length !== input.to?.length) input.to = kept;
           }
         }
         for (const name of plan.droppedOutputs) {
@@ -1660,7 +1659,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         set({ lastRejection: '这个参数已经提升过了' });
         return null;
       }
-      const taken = new Set(def.params.map((p) => p.name));
+      const taken = new Set((def.params ?? []).map((p) => p.name));
       let name = paramName;
       for (let i = 2; taken.has(name); i += 1) name = `${paramName}_${i}`;
       // 提升时把当前值当成外参的默认值，界面上的数字不会因为提升而跳变
@@ -1697,7 +1696,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
           const node = def.nodes.find((n) => n.id === bind.node);
           if (node) node.params = { ...(node.params ?? {}), [bind.param]: promoted.default };
         }
-        def.params = def.params.filter((p) => p.name !== paramName);
+        def.params = (def.params ?? []).filter((p) => p.name !== paramName);
         // 外层节点上那个键也要跟着走，否则展开时会报 unknown_param
         const strip = (nodes: GraphNode[]) => {
           for (const n of nodes) {

@@ -124,7 +124,7 @@ export const RESULT_LIMITS: Readonly<{
   layers: number;
 }>;
 export function resultColor(identity: unknown): string;
-export interface ProfileDescriptor {
+export type ProfileDescriptor = {
   schemaVersion: 1;
   frame: string;
   unit: 'm' | 'mm';
@@ -133,7 +133,7 @@ export interface ProfileDescriptor {
   sampleOrder: 'unknown' | 'acquisition';
   sourceId: string;
   sourceCount: number;
-}
+};
 export function profileDescriptor(value: unknown): ProfileDescriptor;
 export function poseCollection(value: unknown): PoseCollection | null;
 export function poseGeometry(value: unknown, options?: ResultOptions): PoseShape[];

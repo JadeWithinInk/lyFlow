@@ -334,7 +334,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           B: sub('内层', [node('b1', 't.locate')]),
           C: sub('闲着', [node('c1', 't.read')]),
         };
-        const source = {
+        const source: GraphDoc = {
           schemaVersion: 1,
           id: 'src',
           nodes: [node('n1', 'sub:A'), node('n2', 't.read', 300)],
