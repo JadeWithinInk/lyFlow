@@ -10,7 +10,7 @@ import {
   rowMetric,
   type Snapshot,
 } from './evaluations.ts';
-import { object, projectValue } from './summary.ts';
+import { asText, object, projectValue } from './summary.ts';
 import { patchArgv } from './argv.ts';
 import { runCli } from './cli.ts';
 import { checkStructure, readGraphDoc } from './graph.ts';
@@ -116,9 +116,9 @@ function parameterRoles(
   for (const row of snapshot.effectiveParams) {
     const op = snapshot.manifest.operators.find((o) => o.id === row['op']);
     const spec = object(op?.params?.find((p) => object(p)['name'] === row['param']));
-    const role = String(spec['tuningRole'] ?? (spec['type'] === 'path' ? 'input' : 'unspecified'));
+    const role = asText(spec['tuningRole'] ?? (spec['type'] === 'path' ? 'input' : 'unspecified'));
     const bound = typeof row['graphParam'] === 'string' ? row['graphParam'] : undefined;
-    out.set(`${row['node']}.${row['param']}`, {
+    out.set(`${asText(row['node'])}.${asText(row['param'])}`, {
       role,
       value: row['value'],
       ...(bound ? { bound } : {}),
@@ -189,7 +189,7 @@ function metricValue(
       quality: state['qualitySummaries'],
       byMetric: new Map(
         ((state['summaries'] as Record<string, unknown>[] | undefined) ?? []).map((s) => [
-          `${s['paramSet']}:${s['metric']}`,
+          `${asText(s['paramSet'])}:${asText(s['metric'])}`,
           s,
         ]),
       ),
@@ -322,7 +322,7 @@ function lockedSpecs(snapshot: Snapshot, index: number): string {
 function comparisonGroup(snapshot: Snapshot, row: Record<string, unknown>): string {
   const side = snapshot.args.holdout ? (row['holdout'] === true ? 'holdout' : 'train') : null;
   const tag = snapshot.args.groupBy
-    ? String(object(row['tags'])[snapshot.args.groupBy] ?? '(none)')
+    ? asText(object(row['tags'])[snapshot.args.groupBy] ?? '(none)')
     : null;
   return side !== null && tag !== null ? `${side}/${tag}` : (side ?? tag ?? 'all');
 }

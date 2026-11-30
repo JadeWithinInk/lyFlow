@@ -6,8 +6,8 @@ import { HttpTransport, LyFlowEditor, useUiStore } from '@lyflow/editor';
 import { installHostBridge } from './bridge';
 import './host.css';
 
-const API = import.meta.env['VITE_LYFLOW_API'] ?? 'http://127.0.0.1:8787';
-const TOKEN = import.meta.env['VITE_LYFLOW_TOKEN'] ?? '';
+const API = (import.meta.env['VITE_LYFLOW_API'] as string | undefined) ?? 'http://127.0.0.1:8787';
+const TOKEN = (import.meta.env['VITE_LYFLOW_TOKEN'] as string | undefined) ?? '';
 
 const transport = new HttpTransport(API, TOKEN || undefined);
 

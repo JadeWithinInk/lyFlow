@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { JsonLine } from './cli.ts';
 import type { Config } from './config.ts';
 import { HttpError } from './http.ts';
+import { asText } from './summary.ts';
 
 export type ToolResult = {
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];
@@ -85,8 +86,8 @@ export function rowProgress(
   return (line) => {
     if (line.value['kind'] !== rowKind) return;
     rows += 1;
-    const sample = String(line.value['sample'] ?? '-');
-    const status = String(line.value['status'] ?? '');
+    const sample = asText(line.value['sample'] ?? '-');
+    const status = asText(line.value['status'] ?? '');
     extra
       .sendNotification({
         method: 'notifications/progress',

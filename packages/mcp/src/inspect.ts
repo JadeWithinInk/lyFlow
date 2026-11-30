@@ -11,7 +11,7 @@ import { paramsArgv } from './argv.ts';
 import { runCli } from './cli.ts';
 import { ArtifactStore, artifactRefSchema } from './artifacts.ts';
 import { digest } from './hash.ts';
-import { object } from './summary.ts';
+import { asText, object } from './summary.ts';
 import { ok, output, readOnly, tool } from './tool.ts';
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {
@@ -142,8 +142,8 @@ export function registerInspectionTools(
           ...row,
           role: spec['tuningRole'] ?? (spec['type'] === 'path' ? 'input' : 'unspecified'),
           editPath: row['graphParam']
-            ? `graphParams.${row['graphParam']}`
-            : `set.${row['node']}.${row['param']}`,
+            ? `graphParams.${asText(row['graphParam'])}`
+            : `set.${asText(row['node'])}.${asText(row['param'])}`,
           unitResolution: spec['unitSource']
             ? { source: spec['unitSource'], resolved: null, requiresRun: true }
             : { fixed: row['unit'] ?? spec['unit'] ?? null },

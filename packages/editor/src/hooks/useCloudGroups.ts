@@ -25,8 +25,13 @@ export function useCloudGroups(
   const [error, setError] = useState('');
   const group = groupOutputs.find((output) => `${output.nodeId}:${output.port}` === pick);
   const cap = Math.min(maxPoints || RESULT_LIMITS.points, RESULT_LIMITS.points);
-  const indexOutputs = related.outputs.filter(
-    (output) => output.nodeId === group?.nodeId && output.type === 'Indices',
+  const groupNodeId = group?.nodeId;
+  const indexOutputs = useMemo(
+    () =>
+      related.outputs.filter(
+        (output) => output.nodeId === groupNodeId && output.type === 'Indices',
+      ),
+    [related.outputs, groupNodeId],
   );
   const key = runId && group ? `${runId}:${pick}:${indicesPick}:${cap}` : '';
   useEffect(() => {
@@ -70,7 +75,10 @@ export function useCloudGroups(
         if (
           !Array.isArray(metadata) ||
           metadata.length > 4096 ||
-          metadata.some((entry) => !entry || !Number.isSafeInteger(entry.count) || entry.count < 0)
+          metadata.some(
+            (entry: { count: number } | null | undefined) =>
+              !entry || !Number.isSafeInteger(entry.count) || entry.count < 0,
+          )
         )
           throw new Error('分组元数据或成员计数非法');
         const total = (metadata as { count: number }[]).reduce(
@@ -102,7 +110,18 @@ export function useCloudGroups(
     return () => {
       cancelled = true;
     };
-  }, [key, cloud, related.outputs, group, runId, maxPoints, capabilities.cloudSampling]);
+  }, [
+    key,
+    cloud,
+    related.outputs,
+    group,
+    runId,
+    maxPoints,
+    capabilities.cloudSampling,
+    cap,
+    indexOutputs,
+    indicesPick,
+  ]);
   const preview = useMemo(() => {
     if (!group || loaded?.key !== key) return null;
     try {

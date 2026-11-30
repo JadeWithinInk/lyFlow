@@ -6,6 +6,7 @@ import type { GraphDoc, GraphNode } from '../types/graph';
 import type { CloudPayload } from '../types/execution';
 import { levelOf, resolveOutput, type SubPath } from './subgraph';
 import { bundleKindOf, type BundleDesc, type OperatorDesc, type Param } from '../types/manifest';
+import { asText } from './format';
 import { effectiveParams, isVisible } from './params';
 
 interface RoiFrame {
@@ -81,17 +82,17 @@ function frameLabel(p: Param, eff: Record<string, unknown>): string {
   const b = p.roiBackdrop;
   if (!b) return '';
   const base = b.label ?? p.group ?? '';
-  const extra = b.labelParam ? String(eff[b.labelParam] ?? '') : '';
+  const extra = b.labelParam ? asText(eff[b.labelParam] ?? '') : '';
   return extra ? (base ? `${base} · ${extra}` : extra) : base;
 }
 
 function backdropFiles(p: Param, eff: Record<string, unknown>): string[] {
   const b = p.roiBackdrop;
   if (!b || !b.dir) return [];
-  const dir = String(eff[b.dir] ?? '');
+  const dir = asText(eff[b.dir] ?? '');
   if (!dir) return [];
   return (b.files ?? [])
-    .map((f) => String(eff[f] ?? ''))
+    .map((f) => asText(eff[f] ?? ''))
     .filter(Boolean)
     .map((f) => joinPath(dir, f));
 }

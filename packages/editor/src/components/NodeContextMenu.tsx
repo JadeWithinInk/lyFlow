@@ -60,7 +60,7 @@ export function NodeContextMenu({
   /** 当前这一层（GraphCanvas 的 view）：选中上下游、整理布局都在这一层里算。 */
   view: GraphDoc;
   operatorsById: ReadonlyMap<string, OperatorDesc>;
-  measured: ReadonlyMap<string, { width: number; height: number }>;
+  measured: { readonly current: ReadonlyMap<string, { width: number; height: number }> };
   onClose: () => void;
   onRunToNode: (nodeId: string) => void;
   onEnterSubgraph: (nodeId: string) => void;
@@ -517,7 +517,7 @@ export function NodeContextMenu({
           const ids = new Set(menuTargets());
           const moves = layoutGraph(view, {
             only: ids,
-            measured,
+            measured: measured.current,
           });
           // 用户触发的整理才过渡（N4），见 lib/motion.ts 的 withLayoutTransition
           withLayoutTransition(() => useGraphStore.getState().applyLayout(moves));

@@ -23,7 +23,9 @@ async function browser(explicit) {
     try {
       await access(p);
       return p;
-    } catch {}
+    } catch {
+      continue;
+    }
   }
   throw new Error(
     'No headless browser found; set LYFLOW_BROWSER to Edge/Chrome/Chromium executable',

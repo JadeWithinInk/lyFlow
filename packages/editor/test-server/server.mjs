@@ -707,7 +707,7 @@ async function route(req, res, url) {
     snapshotMatch &&
     (snapshotMatch[1] === 'snapshots' || snapshotMatch[3] === 'snapshot')
   ) {
-    const [, kind, rawId, resource, rawNode, rawPort] = snapshotMatch;
+    const [, , rawId, resource, rawNode, rawPort] = snapshotMatch;
     const id = decodeURIComponent(rawId);
     const pending = runs.get(id);
     if (pending) {

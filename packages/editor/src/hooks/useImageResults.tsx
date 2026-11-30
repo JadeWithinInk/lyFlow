@@ -75,7 +75,9 @@ export function useImageResults(
   const group = cloudGroups.find((output) => identity(output) === groupPick);
   const groupItems = group?.value?.data?.groups;
   const groupNames = Array.isArray(groupItems)
-    ? groupItems.filter((item): item is { id: string } => item && typeof item.id === 'string')
+    ? (groupItems as ({ id?: unknown } | null | undefined)[]).filter(
+        (item): item is { id: string } => item != null && typeof item.id === 'string',
+      )
     : [];
   const parsed = useMemo(() => {
     try {
@@ -86,7 +88,12 @@ export function useImageResults(
   }, [poseOutput]);
   const parsedTransform = useMemo(() => {
     try {
-      return { value: transformText ? JSON.parse(transformText) : undefined, error: '' };
+      return {
+        value: transformText
+          ? (JSON.parse(transformText) as ResultOptions['transform'])
+          : undefined,
+        error: '',
+      };
     } catch (error) {
       return { value: undefined, error: String(error) };
     }

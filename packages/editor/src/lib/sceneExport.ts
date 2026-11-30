@@ -11,36 +11,47 @@ import type { RoiItem } from '../components/RoiLayer';
 
 const frame: Frame = { id: 'editor-world', unit: 'm', axes: ['X', 'Y'], yDirection: 'up' };
 
+interface SceneUserData {
+  label?: unknown;
+  instanceId?: string;
+  color?: string;
+  frame?: unknown;
+}
+
+const userDataOf = (object: THREE.Object3D) => object.userData as SceneUserData;
+
 function layersOf(root: THREE.Object3D, prefix: string, outputFrame: Frame = frame): Layer[] {
   const result: Layer[] = [];
   root.updateWorldMatrix(true, true);
   root.traverseVisible((object) => {
-    if (object instanceof THREE.Sprite && typeof object.userData.label === 'string') {
+    const data = userDataOf(object);
+    if (object instanceof THREE.Sprite && typeof data.label === 'string') {
       const position = new THREE.Vector3();
       object.getWorldPosition(position);
       result.push({
         id: `${prefix}-${result.length}`,
-        instanceId: object.userData.instanceId,
-        label: object.userData.label,
+        ...(data.instanceId === undefined ? {} : { instanceId: data.instanceId }),
+        label: data.label,
         kind: 'text',
         frame: outputFrame,
         position: [position.x, position.y],
-        text: object.userData.label,
-        color: object.userData.color,
+        text: data.label,
+        ...(data.color === undefined ? {} : { color: data.color }),
       });
       return;
     }
     if (!(object instanceof THREE.Points) && !(object instanceof THREE.Line)) return;
-    const attr = object.geometry.getAttribute('position');
+    const geometry = object.geometry as THREE.BufferGeometry;
+    const attr = geometry.getAttribute('position');
     if (!attr) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     const material = materials[0] as THREE.PointsMaterial | THREE.LineBasicMaterial;
     const points: [number, number][] = [];
     const colors: string[] = [];
-    const rgb = object.geometry.getAttribute('color');
+    const rgb = geometry.getAttribute('color');
     const vertex = new THREE.Vector3();
     const color = new THREE.Color();
-    const index = object.geometry.index;
+    const index = geometry.index;
     const count = index?.count ?? attr.count;
     for (let n = 0; n < count; n += 1) {
       const i = index ? index.getX(n) : n;
@@ -53,9 +64,7 @@ function layersOf(root: THREE.Object3D, prefix: string, outputFrame: Frame = fra
       id: `${prefix}-${result.length}`,
       label: prefix,
       frame: outputFrame,
-      ...(typeof object.userData.instanceId === 'string'
-        ? { instanceId: object.userData.instanceId }
-        : {}),
+      ...(typeof data.instanceId === 'string' ? { instanceId: data.instanceId } : {}),
       color: material.vertexColors ? '#2563eb' : `#${material.color.getHexString()}`,
       opacity: material.opacity,
     };
@@ -110,14 +119,14 @@ function sceneSpecsOf(
     const frames = [
       ...new Set(
         scene.overlays[pane].children
-          .map((object) => object.userData.frame)
+          .map((object) => userDataOf(object).frame)
           .filter((id): id is string => typeof id === 'string'),
       ),
     ];
     if (frames.length > 1) throw new Error('Export requires one explicit scene frame');
     const outputFrame: Frame = frames.length === 1 ? { ...frame, id: frames[0]! } : frame;
     const layers = [
-      ...(scene.points[pane] ? layersOf(scene.points[pane]!, 'cloud', outputFrame) : []),
+      ...(scene.points[pane] ? layersOf(scene.points[pane], 'cloud', outputFrame) : []),
       ...layersOf(scene.overlays[pane], 'algorithm geometry', outputFrame),
       ...layersOf(scene.backdrop, 'backdrop', outputFrame),
       ...layersOf(scene.measure, 'interactive measurement', outputFrame),

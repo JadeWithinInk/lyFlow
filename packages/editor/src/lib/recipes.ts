@@ -46,7 +46,7 @@ export interface RecipeSet {
 }
 
 export const EMPTY_SET: RecipeSet = Object.freeze({
-  recipes: Object.freeze([]) as readonly RecipeEntry[],
+  recipes: Object.freeze([]),
   defaultName: null,
 });
 

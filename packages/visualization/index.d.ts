@@ -58,7 +58,7 @@ export interface GeometryPath {
   points: number[];
   loop: boolean;
 }
-export function geometryPaths(value: Record<string, any>, span: number): GeometryPath[];
+export function geometryPaths(value: object, span: number): GeometryPath[];
 export function sceneBounds(scene: SceneSpec): Bounds;
 export function renderSvg(scene: SceneSpec): string;
 export function renderImageOverlaySvg(scene: SceneSpec, width: number, height: number): string;

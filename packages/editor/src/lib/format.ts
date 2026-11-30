@@ -7,6 +7,11 @@ export function num(v: number | undefined | null): string {
   return String(Number(v.toPrecision(6)));
 }
 
+/** 任意值转成给人看的文字：对象写成 JSON，其余走 String。 */
+export function asText(value: unknown): string {
+  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+}
+
 /** 带符号：正数前面加「+」，差值列用（Δ = A − B）。 */
 export function signed(v: number): string {
   const text = num(v);

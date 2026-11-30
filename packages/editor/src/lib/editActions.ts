@@ -38,10 +38,10 @@ export function copyNodes(ids: ReadonlySet<string>, cut: boolean): number {
   const edges = level.edges.filter((edge) => ids.has(edge.from.node) && ids.has(edge.to.node));
   const subgraphs = subgraphsUsedBy(nodes, doc.subgraphs);
   const clip = {
-    nodes: JSON.parse(JSON.stringify(nodes)),
-    edges: JSON.parse(JSON.stringify(edges)),
+    nodes: JSON.parse(JSON.stringify(nodes)) as typeof nodes,
+    edges: JSON.parse(JSON.stringify(edges)) as typeof edges,
     ...(Object.keys(subgraphs).length > 0
-      ? { subgraphs: JSON.parse(JSON.stringify(subgraphs)) }
+      ? { subgraphs: JSON.parse(JSON.stringify(subgraphs)) as typeof subgraphs }
       : {}),
   };
   ui.setClipboard(clip);

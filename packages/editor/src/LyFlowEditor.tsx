@@ -120,9 +120,9 @@ function qingTheme(theme: Record<string, string> | undefined): React.CSSProperti
   const mapped = Object.fromEntries(
     Object.entries(theme)
       .filter(([key]) => key in roles)
-      .map(([key, value]) => [roles[key], value]),
+      .map(([key, value]): [string, string] => [roles[key]!, value]),
   );
-  return { ...mapped, ...theme } as React.CSSProperties;
+  return { ...mapped, ...theme };
 }
 
 function Workspace({
@@ -145,7 +145,11 @@ function Workspace({
   const flowTabs = useFlowTabsStore((s) => s.tabs);
   const activeFlow = useFlowTabsStore((s) => s.activeId);
   const flowBusy = useFlowTabsStore((s) => s.switching);
-  const layout = usePaneLayout(root, panel, navigation !== null && lockProp !== true);
+  const { rightCol, viewerBox, ...layout } = usePaneLayout(
+    root,
+    panel,
+    navigation !== null && lockProp !== true,
+  );
   const backupReady = useRef(false);
   const backupWarning = useRef(false);
 
@@ -818,7 +822,7 @@ function Workspace({
           className={`app__right qs-panel${panel.open ? ' app__right--panel' : ''}`}
           style={{ width: layout.rightWidth }}
           data-testid="right-pane"
-          ref={layout.rightCol}
+          ref={rightCol}
         >
           {/* 3D 视图在上、参数在下：视觉项目的核心闭环是「改参数 → 看结果」，
               两者离得越近越好（交互清单 P1 #30）。参数面板开着时视图收成一条标题栏
@@ -837,7 +841,7 @@ function Workspace({
           )}
           <div
             className={`app__viewer${layout.viewer.shown || viewerMax ? '' : ' is-collapsed'}`}
-            ref={layout.viewerBox}
+            ref={viewerBox}
             style={
               layout.viewer.fraction !== null && !viewerMax
                 ? { flexBasis: `${layout.viewer.fraction * 100}%` }

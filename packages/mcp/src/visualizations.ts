@@ -10,7 +10,7 @@ import { HttpError, type LyFlowHttp } from './http.ts';
 import { decodeCloud } from './cloud.ts';
 import { fetchImage, toPicture, encodePng } from './image.ts';
 import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.ts';
-import { object } from './summary.ts';
+import { asText, object } from './summary.ts';
 import { digest } from './hash.ts';
 import { image, ok, output, readOnly, tool } from './tool.ts';
 
@@ -147,7 +147,7 @@ function fieldGeometry(value: unknown, spec: LayerInput): Record<string, unknown
     );
   if (spec.kind === 'text')
     return {
-      text: typeof selected === 'object' ? JSON.stringify(selected) : String(selected),
+      text: asText(selected),
       position: spec.position ?? [0, 0],
     };
   if (Array.isArray(selected)) return { points: selected };
@@ -167,7 +167,7 @@ function overlayLayers(value: unknown, base: Record<string, unknown>): Record<st
       kind = item['kind'];
     const common = {
       ...base,
-      id: `${base['id']}-${i}`,
+      id: `${asText(base['id'])}-${i}`,
       kind,
       label: item['label'] ?? item['role'] ?? base['label'],
     };
@@ -321,7 +321,7 @@ class Visualizations {
           else if (kind === 'Point2D')
             layers.push({ ...base, kind: 'points', points: [value['p']], radius: 4 });
           else if (kind === 'Measurement') {
-            const text = `${base.label}: ${displayNumber(value['value'])} ${value['unit'] ?? ''} (${value['ok'] === true ? 'valid' : value['ok'] === false ? 'invalid' : 'validity unknown'}${value['verdict'] === undefined ? '' : `; verdict=${String(value['verdict'])}`})`;
+            const text = `${base.label}: ${displayNumber(value['value'])} ${asText(value['unit'] ?? '')} (${value['ok'] === true ? 'valid' : value['ok'] === false ? 'invalid' : 'validity unknown'}${value['verdict'] === undefined ? '' : `; verdict=${asText(value['verdict'])}`})`;
             if (spec.position)
               layers.push({ ...base, kind: 'text', position: spec.position, text });
             else annotations.push(text);
@@ -625,7 +625,7 @@ export function registerVisualizationTools(
         try {
           if (typeof row['snapshotId'] === 'string') {
             const result = await visuals.scene(row['snapshotId'], a);
-            result.scene.title = `${row['sample']} · set ${row['paramSet']} · ${row['status']}`;
+            result.scene.title = `${asText(row['sample'])} · set ${asText(row['paramSet'])} · ${asText(row['status'])}`;
             if (a.metric) {
               const value = rowMetric(row, a.metric),
                 prior = baseline.get(String(row['sample'])),
@@ -655,7 +655,7 @@ export function registerVisualizationTools(
             if (b && typeof b['snapshotId'] === 'string') {
               const old = await visuals.snapshot(b['snapshotId']);
               if (inputIdentity(old) !== inputIdentity(result.snapshot))
-                throw new Error(`Baseline input mismatch for ${row['sample']}`);
+                throw new Error(`Baseline input mismatch for ${asText(row['sample'])}`);
               entry['baselineSnapshotId'] = b['snapshotId'];
             }
             scenes.push(result.scene);
@@ -680,7 +680,7 @@ export function registerVisualizationTools(
         ) {
           scenes.push({
             schemaVersion: 1,
-            title: `${row['sample']} · set ${row['paramSet']} · ${row['status']}`,
+            title: `${asText(row['sample'])} · set ${asText(row['paramSet'])} · ${asText(row['status'])}`,
             frame: a.frame,
             layers: [],
             annotations: [

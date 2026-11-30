@@ -77,19 +77,17 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
 
   const live = usePeekSource(win.path, win.from, win.field);
-  const frozenRef = useRef<PeekSource | null>(null);
-  useEffect(() => {
-    if (win.locked) return;
-    frozenRef.current = live.status === null ? live : null;
-  }, [win.locked, live]);
+  const [unlockedLive, setUnlockedLive] = useState<PeekSource | null>(null);
+  const [lastGood, setLastGood] = useState<PeekSource | null>(null);
+  if (!win.locked) {
+    const good = live.status === null ? live : null;
+    if (unlockedLive !== good) setUnlockedLive(good);
+    // 正在重算这个节点：接着显示上一帧（角上写「正在计算…」），不把视图卸掉 —— 视角、测量都留着，画面不闪
+    if (good && lastGood !== good) setLastGood(good);
+  }
 
-  const frozen = win.locked ? frozenRef.current : null;
-  // 正在重算这个节点：接着显示上一帧（角上写「正在计算…」），不把视图卸掉 —— 视角、测量都留着，画面不闪
-  const lastGoodRef = useRef<PeekSource | null>(null);
-  useEffect(() => {
-    if (!win.locked && live.status === null) lastGoodRef.current = live;
-  }, [win.locked, live]);
-  const held = frozen ? null : keepLastFrame(live, lastGoodRef.current);
+  const frozen = win.locked ? unlockedLive : null;
+  const held = frozen ? null : keepLastFrame(live, lastGood);
   const src = frozen ?? held ?? live;
   const lockedNoData = win.locked !== null && frozen === null;
 
@@ -374,7 +372,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
               ? '把当前画面存成 PNG'
               : '这个视图没有画面，只有点云与张量图像能导出 PNG'
           }
-          onClick={exportPng}
+          onClick={() => void exportPng()}
         >
           导出 PNG
         </button>

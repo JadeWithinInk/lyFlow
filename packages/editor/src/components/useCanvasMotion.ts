@@ -3,8 +3,16 @@
 // 在那一刻 React 还没重渲，被删节点的 DOM 还在，新节点也还没挂载。
 
 import { animate, animateMini, type AnimationPlaybackControls } from 'motion/react';
-import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 
+import { useLatest } from '../hooks/useLatest';
 import {
   clearEntering,
   GHOST_EXIT,
@@ -88,14 +96,11 @@ export function useCanvasMotion(
   ghostLayer: RefObject<HTMLDivElement | null>,
   enabled: boolean,
 ): CanvasMotion {
-  const store = useRef<ReturnType<typeof createOverrideStore> | null>(null);
-  store.current ??= createOverrideStore();
-  const overrides = store.current;
+  const [overrides] = useState(createOverrideStore);
   const override = useSyncExternalStore(overrides.subscribe, overrides.get, overrides.get);
 
   // 订阅只建一次，开关经 ref 读：prop 变化不该让差分的基线重来
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
+  const enabledRef = useLatest(enabled);
   const layout = useRef<{
     ctrl: AnimationPlaybackControls | null;
     frame: Map<string, Point>;
@@ -241,7 +246,7 @@ export function useCanvasMotion(
       layout.current = null;
       layer?.replaceChildren();
     };
-  }, [wrapper, ghostLayer, overrides, cancelLayout]);
+  }, [wrapper, ghostLayer, overrides, cancelLayout, enabledRef]);
 
   return { override, cancelLayout };
 }

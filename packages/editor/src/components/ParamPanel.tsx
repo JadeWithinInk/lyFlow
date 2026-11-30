@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { asText } from '../lib/format';
 import { graphParamNameProblem } from '../lib/graphParams';
 import { useMotionEnabled, viewportMs } from '../lib/motion';
 import {
@@ -162,7 +163,7 @@ function usePanelDiagnostics(): PanelDiagnostics {
     const nodes = new Map<string, Map<string, RowDiag[]>>();
     const add = (node: string, param: string, d: RowDiag) => {
       let m = nodes.get(node);
-      if (!m) nodes.set(node, (m = new Map()));
+      if (!m) nodes.set(node, (m = new Map<string, RowDiag[]>()));
       const list = m.get(param);
       // 同一参数两边都有同一句话时只留一条（校验的那条在前：它是对着当前的值说的）
       if (list) {
@@ -994,7 +995,7 @@ function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
           <span>{f.label}</span>
           <SpecText
             testId={`pp-spec-${name}-${f.key}`}
-            value={spec[f.key] === undefined ? '' : String(spec[f.key])}
+            value={spec[f.key] === undefined ? '' : asText(spec[f.key])}
             onCommit={(text) => {
               let v: unknown = text.trim() === '' ? undefined : text;
               if (f.numeric && v !== undefined) {
@@ -1005,9 +1006,7 @@ function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
                 }
                 v = n;
               }
-              useGraphStore
-                .getState()
-                .setGraphParamSpec(name, { [f.key]: v } as Partial<ParamSpec>);
+              useGraphStore.getState().setGraphParamSpec(name, { [f.key]: v });
               return true;
             }}
           />

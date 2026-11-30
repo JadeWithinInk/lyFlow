@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useMenuPlacement } from '../hooks/useMenuPlacement';
 import { copyText, readClipboard } from '../lib/clipboard';
+import { asText } from '../lib/format';
 import { stepFor } from '../lib/params';
 import { curveProblem } from '../lib/curve';
 import { dialogs } from '../lib/dialogs';
@@ -156,14 +157,17 @@ function VectorControl({ param, value, disabled, onChange, nodeId, onChangeEach 
                       { integer: false, min: param.min, max: param.max },
                       (cur, apply) => {
                         if (!Array.isArray(cur)) return cur;
+                        const comps = cur as unknown[];
                         // 锁着：按改的那个分量算一次，其余分量跟它一样（与单选时锁着的行为一致）
                         if (locked) {
-                          const c = cur[i];
-                          if (typeof c !== 'number') return cur;
+                          const c = comps[i];
+                          if (typeof c !== 'number') return comps;
                           const v = apply(c);
-                          return cur.map(() => v);
+                          return comps.map(() => v);
                         }
-                        return cur.map((c, j) => (j === i && typeof c === 'number' ? apply(c) : c));
+                        return comps.map((c, j) =>
+                          j === i && typeof c === 'number' ? apply(c) : c,
+                        );
                       },
                     )
                   : undefined
@@ -213,7 +217,7 @@ function EnumControl({ param, value, disabled, onChange }: ControlProps) {
       <select
         className="ctl ctl--select"
         disabled={disabled}
-        value={String(value ?? '')}
+        value={asText(value ?? '')}
         onChange={(e) => {
           // manifest 里 enum 的 value 可能是数字，选择框只会给字符串，
           // 按原始选项的类型还原，否则写回 GraphDoc 的类型会漂移。
@@ -265,19 +269,19 @@ function TextishControl({
   onChange,
   normalize,
 }: ControlProps & { normalize?: (text: string) => string }) {
-  const [text, setText] = useState(String(value ?? ''));
+  const [text, setText] = useState(asText(value ?? ''));
   const editing = useRef(false);
   /** Esc 撤回：接着的 blur 不提交（同 NumberInput —— onBlur 拿到的还是打进去的那个 text） */
   const cancelled = useRef(false);
   useEffect(() => {
-    if (!editing.current) setText(String(value ?? ''));
+    if (!editing.current) setText(asText(value ?? ''));
   }, [value]);
 
   const commit = () => {
     editing.current = false;
     if (cancelled.current) {
       cancelled.current = false;
-      setText(String(value ?? ''));
+      setText(asText(value ?? ''));
       return;
     }
     // 没动过：照旧什么都不做。存着的值带空格、引号（老图、CLI --set）时点进去再点出来不该悄悄改掉它，

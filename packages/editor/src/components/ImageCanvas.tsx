@@ -593,6 +593,7 @@ export function ImageCanvas({
           }
         />
         {xf && img && overlay && (
+          // eslint-disable-next-line react-hooks/refs -- 叠画视图里只有 toImage 读舞台 ref，叠画只在指针事件里调它，渲染期间不读
           <div className="peek-image__overlay">{overlay(overlayView(xf))}</div>
         )}
         {/* 浮在画面角上，不占工具条：预览 ↔ 正式之间切换时画面不该挪动（e2e 量的就是框的屏幕位置） */}
