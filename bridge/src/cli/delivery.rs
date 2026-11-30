@@ -365,6 +365,7 @@ fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
     }
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: 两个参数都是本函数里以 0 结尾的 UTF-16 缓冲，调用期间一直有效。
     if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 1 | 8) } == 0 {
         Err(std::io::Error::last_os_error().to_string())
     } else {

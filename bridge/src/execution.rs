@@ -2,8 +2,6 @@
 //! 抢占不阻塞（ADR-0027）：被抢占的 run 在后台排干，它退出之前来的请求只留最新一个 ——
 //! 同一时刻最多一个 run 在算。最多同时持有两份 run 的索引（在算的 + 上一次完成的），详见 bridge/README.md。
 
-use std::ffi::CStr;
-use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::{AppHandle, Emitter, Runtime};
@@ -13,37 +11,6 @@ use crate::ulid;
 
 /// 事件推流的前端事件名。前端 `onExecutionEvent` 监听的就是它。
 pub const EVENT_NAME: &str = "execution-event";
-
-/// 回调里要用到的东西。裸指针传给 C++，生命期由 `RunHandle` 持有 ——
-/// C ABI 保证 join 返回后不再回调，所以 `RunHandle::drop` 里 join 完才释放它。
-struct EmitCtx<R: Runtime> {
-    app: AppHandle<R>,
-    run_id: String,
-}
-
-/// C++ 工作线程调过来的回调。`catch_unwind` 不是摆设：panic 展开穿过 C++ 栈帧
-/// 是未定义行为，而丢一条事件只会让前端的 seq 检查 warn 一句。
-unsafe extern "C" fn trampoline<R: Runtime>(event_json: *const c_char, user: *mut c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        if event_json.is_null() || user.is_null() {
-            return;
-        }
-        // SAFETY: user 是 RunHandle 持有的 EmitCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
-        let (ctx, text) = unsafe { (&*(user as *const EmitCtx<R>), CStr::from_ptr(event_json)) };
-        let Ok(text) = text.to_str() else {
-            eprintln!("execution event 不是合法 UTF-8，已丢弃");
-            return;
-        };
-        match serde_json::from_str::<serde_json::Value>(text) {
-            Ok(value) => {
-                if let Err(e) = ctx.app.emit(EVENT_NAME, value) {
-                    eprintln!("推送 execution event 失败 (run {}): {e}", ctx.run_id);
-                }
-            }
-            Err(e) => eprintln!("execution event 不是合法 JSON: {e}\n{text}"),
-        }
-    });
-}
 
 /// live preview 的两个旋钮（ADR-0011）。0 表示交给 core 用它的默认值。
 #[derive(Clone, Copy, Default)]
@@ -243,10 +210,6 @@ fn launch<R: Runtime>(
     options: StartOptions<'_>,
     run_id: &str,
 ) -> Result<Run, String> {
-    let ctx = Box::new(EmitCtx {
-        app: app.clone(),
-        run_id: run_id.to_string(),
-    });
     let mut spec = RunSpec::new(graph_json, run_id, base_dir, options.targets);
     spec.isolate = options.isolate;
     spec.force = options.force;
@@ -258,8 +221,18 @@ fn launch<R: Runtime>(
         spec.preview_max_points = p.max_points;
         spec.preview_budget_ms = p.budget_ms;
     }
-    let handle =
-        unsafe { RunHandle::start(core, spec, trampoline::<R>, ctx) }.map_err(|e| e.to_string())?;
+    let (app, id) = (app.clone(), run_id.to_string());
+    let handle = RunHandle::start_with(core, spec, move |text| {
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(value) => {
+                if let Err(e) = app.emit(EVENT_NAME, value) {
+                    eprintln!("推送 execution event 失败 (run {id}): {e}");
+                }
+            }
+            Err(e) => eprintln!("execution event 不是合法 JSON: {e}\n{text}"),
+        }
+    })
+    .map_err(|e| e.to_string())?;
     Ok(Arc::new(handle))
 }
 
@@ -533,21 +506,25 @@ impl Drop for Paused {
 /// magic 不是装饰：没有它，一段 JSON 错误文本会被前端当成坐标画出来。
 pub const CLOUD_MAGIC: u32 = 0x4350_594C; // 'LYPC' 小端
 
-/// f32 切片 → 小端字节。逐个 `to_le_bytes` 在 debug 构建里是一百万次未内联的调用，
+// 二进制载荷（点云、张量、索引、图像）都按本机内存布局整段拷出，约定是小端。
+#[cfg(not(target_endian = "little"))]
+compile_error!("二进制载荷按本机字节序整段写出，桥接层只支持小端平台");
+
+/// 没有填充字节、任意位模式都合法的原生数值类型。
+pub(crate) trait Plain: Copy {}
+impl Plain for f32 {}
+impl Plain for i32 {}
+impl Plain for i64 {}
+
+/// 数值切片 → 小端字节，整段拷贝。逐个 `to_le_bytes` 在 debug 构建里是一百万次未内联的调用，
 /// 3D 视图「事件到渲染」的延迟有一大半花在那上面。
-fn append_f32(out: &mut Vec<u8>, values: &[f32]) {
-    #[cfg(target_endian = "little")]
-    {
-        // 小端机器上 f32 的内存布局就是我们要的字节序，整段拷过去即可
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
+pub(crate) fn append_le<T: Plain>(out: &mut Vec<u8>, values: &[T]) {
+    // SAFETY: Plain 只为没有填充字节的原生数值实现，切片的每个字节都已初始化，长度按 size_of_val 算；
+    // 小端平台上（见上面的 compile_error）内存布局就是要写出的字节序。
+    let bytes = unsafe {
+        std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
+    };
+    out.extend_from_slice(bytes);
 }
 
 pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
@@ -574,14 +551,14 @@ pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
     out.extend_from_slice(&view.point_count().to_le_bytes());
     out.extend_from_slice(&view.total_points().to_le_bytes());
     out.extend_from_slice(&flags.to_le_bytes());
-    append_f32(&mut out, &view.bounds());
-    append_f32(&mut out, view.xyz());
+    append_le(&mut out, &view.bounds());
+    append_le(&mut out, view.xyz());
     if has_intensity {
-        append_f32(&mut out, view.intensity());
+        append_le(&mut out, view.intensity());
     }
     // 法线排在强度之后：前端按 flags 里的位依次算偏移
     if has_normals {
-        append_f32(&mut out, view.normals());
+        append_le(&mut out, view.normals());
     }
     // rgb（v12）放在最后、补齐到 4 字节：老解码器不认第 3 位也不看尾部，照样解得开；
     // 以后再加 float 通道也还落在对齐的偏移上
@@ -595,34 +572,6 @@ pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
 pub const TENSOR_MAGIC: u32 = 0x4E54_594C;
 pub const INDICES_MAGIC: u32 = 0x5849_594C;
 
-fn append_i64(out: &mut Vec<u8>, values: &[i64]) {
-    #[cfg(target_endian = "little")]
-    {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-}
-
-fn append_i32(out: &mut Vec<u8>, values: &[i32]) {
-    #[cfg(target_endian = "little")]
-    {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-        };
-        out.extend_from_slice(bytes);
-    }
-    #[cfg(not(target_endian = "little"))]
-    for v in values {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-}
-
 pub fn encode_tensor(view: &core_ffi::TensorView) -> Vec<u8> {
     let shape = view.shape();
     let data = view.data();
@@ -634,8 +583,8 @@ pub fn encode_tensor(view: &core_ffi::TensorView) -> Vec<u8> {
     out.extend_from_slice(&view.count().to_le_bytes());
     out.extend_from_slice(&view.offset().to_le_bytes());
     out.extend_from_slice(&view.total().to_le_bytes());
-    append_i64(&mut out, shape);
-    append_f32(&mut out, data);
+    append_le(&mut out, shape);
+    append_le(&mut out, data);
     out
 }
 
@@ -648,7 +597,7 @@ pub fn encode_indices(view: &core_ffi::IndicesView) -> Vec<u8> {
     out.extend_from_slice(&view.total().to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&view.source_cloud_id().to_le_bytes());
-    append_i32(&mut out, values);
+    append_le(&mut out, values);
     out
 }
 

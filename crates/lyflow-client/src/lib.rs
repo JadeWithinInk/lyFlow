@@ -21,7 +21,7 @@ pub use profiles::{ProfileInputHandle, ProfileView, RunProfileInput, RunProfileI
 
 // ------------- C ABI 的类型镜像，与 core/include/lyflow/c_api.h 一一对应
 
-pub type EventCb = unsafe extern "C" fn(*const c_char, *mut c_void);
+pub(crate) type EventCb = unsafe extern "C" fn(*const c_char, *mut c_void);
 
 /// 客户端的产品版本。core 的 LYFLOW_ABI_VERSION（core/include/lyflow/c_api.h）与它同属一个 主.次 系列才能加载。
 pub const ABI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,6 +34,71 @@ fn series(version: &str) -> Option<(u64, u64)> {
 /// 同一 主.次 系列的 core 与本客户端兼容；补丁版本不破坏 C ABI。
 pub fn abi_compatible(version: &str) -> bool {
     series(version).is_some() && series(version) == series(ABI_VERSION)
+}
+
+/// C ABI 的数组参数约定「NULL/0 = 没有」：空切片交 null，不交悬空指针。
+fn ptr_or_null<T>(items: &[T]) -> *const T {
+    if items.is_empty() {
+        std::ptr::null()
+    } else {
+        items.as_ptr()
+    }
+}
+
+/// 可选字符串参数的指针：None 交 null。
+fn opt_ptr(text: &Option<CString>) -> *const c_char {
+    text.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
+}
+
+/// 把 core 借出的一段缓冲看成切片；null 或长度 0 都是空切片。
+///
+/// # Safety
+/// `data` 非空且 `len > 0` 时，必须指向 `len` 个连续、已初始化的 `T`，并且在 `'a` 内不被释放或改写。
+unsafe fn borrowed_slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
+    if data.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: 指针非空、长度非零，其余条件由调用方按本函数的约定保证。
+        unsafe { std::slice::from_raw_parts(data, len) }
+    }
+}
+
+/// DLL 里的静态字符串（版本号、源码修订），null 给 None。
+///
+/// # Safety
+/// `raw` 为 null，或指向在 `'a` 内有效的 NUL 结尾字符串。
+unsafe fn static_cstr<'a>(raw: *const c_char) -> Option<&'a CStr> {
+    // SAFETY: 非空时按本函数的约定有效。
+    (!raw.is_null()).then(|| unsafe { CStr::from_ptr(raw) })
+}
+
+/// 一组 C 字符串和指向它们的指针数组（targets、isolate、force、节点 id、库目录）。
+/// 指针借的是 `_owned` 里各 CString 的堆缓冲，所以它活着指针才有效。
+struct CStringArray {
+    _owned: Vec<CString>,
+    ptrs: Vec<*const c_char>,
+}
+
+impl CStringArray {
+    fn new(items: &[String]) -> Result<Self, std::ffi::NulError> {
+        let owned = items
+            .iter()
+            .map(|s| CString::new(s.as_str()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ptrs = owned.iter().map(|c| c.as_ptr()).collect();
+        Ok(CStringArray {
+            _owned: owned,
+            ptrs,
+        })
+    }
+
+    fn as_ptr(&self) -> *const *const c_char {
+        ptr_or_null(&self.ptrs)
+    }
+
+    fn len(&self) -> usize {
+        self.ptrs.len()
+    }
 }
 
 /// 运行时注入一个源节点的输出（v7）。缓冲由调用方持有到 `lyflow_run_start` 返回。
@@ -239,7 +304,6 @@ impl<'a> RawInputs<'a> {
             names.push(owned);
             Ok(ptr)
         };
-        let or_null = |empty: bool, ptr: *const f32| if empty { std::ptr::null() } else { ptr };
         let mut clouds = Vec::with_capacity(inputs.len());
         for i in inputs {
             clouds.push(RunInputRaw {
@@ -248,13 +312,9 @@ impl<'a> RawInputs<'a> {
                 kind: INPUT_POINT_CLOUD,
                 count: (i.xyz.len() / 3) as u32,
                 xyz: i.xyz.as_ptr(),
-                intensity: or_null(i.intensity.is_empty(), i.intensity.as_ptr()),
-                normals: or_null(i.normals.is_empty(), i.normals.as_ptr()),
-                rgb: if i.rgb.is_empty() {
-                    std::ptr::null()
-                } else {
-                    i.rgb.as_ptr()
-                },
+                intensity: ptr_or_null(&i.intensity),
+                normals: ptr_or_null(&i.normals),
+                rgb: ptr_or_null(&i.rgb),
             });
         }
         let mut raw_images = Vec::with_capacity(images.len());
@@ -278,13 +338,9 @@ impl<'a> RawInputs<'a> {
                 port: name(&i.port)?,
                 count: (i.xyz.len() / 3) as u32,
                 xyz: i.xyz.as_ptr(),
-                intensity: or_null(i.intensity.is_empty(), i.intensity.as_ptr()),
-                normals: or_null(i.normals.is_empty(), i.normals.as_ptr()),
-                rgb: if i.rgb.is_empty() {
-                    std::ptr::null()
-                } else {
-                    i.rgb.as_ptr()
-                },
+                intensity: ptr_or_null(&i.intensity),
+                normals: ptr_or_null(&i.normals),
+                rgb: ptr_or_null(&i.rgb),
                 descriptor_json: name(&i.descriptor_json)?,
                 validity: i.validity.as_ptr(),
                 source_indices: i.source_indices.as_ptr(),
@@ -300,43 +356,8 @@ impl<'a> RawInputs<'a> {
         })
     }
 
-    fn profiles_ptr(&self) -> *const RunProfileInputRaw {
-        if self.profiles.is_empty() {
-            std::ptr::null()
-        } else {
-            self.profiles.as_ptr()
-        }
-    }
-    fn profile_count(&self) -> usize {
-        self.profiles.len()
-    }
-
     fn is_empty(&self) -> bool {
         self.clouds.is_empty() && self.images.is_empty() && self.profiles.is_empty()
-    }
-
-    fn clouds_ptr(&self) -> *const RunInputRaw {
-        if self.clouds.is_empty() {
-            std::ptr::null()
-        } else {
-            self.clouds.as_ptr()
-        }
-    }
-
-    fn cloud_count(&self) -> usize {
-        self.clouds.len()
-    }
-
-    fn images_ptr(&self) -> *const RunImageInputRaw {
-        if self.images.is_empty() {
-            std::ptr::null()
-        } else {
-            self.images.as_ptr()
-        }
-    }
-
-    fn image_count(&self) -> usize {
-        self.images.len()
     }
 }
 
@@ -592,9 +613,10 @@ pub struct Core {
     _lib: Library,
 }
 
-// Core 里只有函数指针和 Library。core 侧的每个入口自己加锁（结果仓有 mutex，
-// Run 有 atomic），所以跨线程共享是安全的。
+// SAFETY: Core 里只有函数指针和持有 DLL 的 Library，本身没有可变状态；core 侧的每个入口
+// 自己加锁（结果仓有 mutex，Run 有 atomic），C ABI 允许从任意线程调用。
 unsafe impl Send for Core {}
+// SAFETY: 同上：&Core 只能读函数指针、调用线程安全的导出。
 unsafe impl Sync for Core {}
 
 /// 取一个导出函数。C ABI 的每个导出都是必需的：缺了就是运行库与本客户端不匹配，加载失败。
@@ -619,6 +641,8 @@ fn open_library(path: &Path) -> Result<Library, libloading::Error> {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
+    // SAFETY: 加载 DLL 会运行它的初始化代码；这里加载的是宿主指定的 lyflow core，
+    // 它的 DllMain 只做 C++ 静态初始化，不依赖调用方的状态。
     unsafe {
         WinLibrary::load_with_flags(
             &abs,
@@ -630,6 +654,8 @@ fn open_library(path: &Path) -> Result<Library, libloading::Error> {
 
 #[cfg(not(windows))]
 fn open_library(path: &Path) -> Result<Library, libloading::Error> {
+    // SAFETY: 加载共享库会运行它的初始化代码；这里加载的是宿主指定的 lyflow core，
+    // 它的初始化只做 C++ 静态初始化，不依赖调用方的状态。
     unsafe { Library::new(path) }
 }
 
@@ -639,14 +665,16 @@ impl Core {
         let lib = open_library(path)
             .map_err(|e| CoreError::Load(format!("{} —— {e}", path.display())))?;
 
+        // SAFETY: 两个版本导出在 c_api.h 里都是 `const char* (void)`，与 FnVersion 一致。
         let abi_version: FnVersion = unsafe { symbol(&lib, "lyflow_abi_version_string")? };
+        // SAFETY: 同上。
         let version: FnVersion = unsafe { symbol(&lib, "lyflow_version")? };
         let read_version = |function: FnVersion| -> Result<String, CoreError> {
-            let raw = unsafe { function() };
-            if raw.is_null() {
-                return Ok("<null>".to_owned());
+            // SAFETY: 版本导出无参数、返回静态字符串或 null，`lib` 在这里还活着。
+            match unsafe { static_cstr(function()) } {
+                Some(text) => Ok(text.to_str()?.to_owned()),
+                None => Ok("<null>".to_owned()),
             }
-            Ok(unsafe { CStr::from_ptr(raw) }.to_str()?.to_owned())
         };
         let abi = read_version(abi_version)?;
         let engine = read_version(version)?;
@@ -712,11 +740,14 @@ impl Core {
 
     /// 接管 core 返回的堆字符串：拷一份，再用 core 自己的 free 还回去。
     /// 必须用 lyflow_string_free —— 跨 DLL 边界时分配器不是同一个。
+    ///
+    /// # Safety
+    /// `ptr` 为 null，或是本 core 刚返回、尚未释放、该由 lyflow_string_free 释放的 NUL 结尾字符串。
     unsafe fn take_owned(&self, ptr: *mut c_char) -> Result<String, CoreError> {
         if ptr.is_null() {
             return Err(CoreError::NullReturn);
         }
-        // SAFETY: 调用方保证 ptr 是本 core 刚返回、尚未释放的 NUL 结尾字符串；拷贝后交还给 core 的 free，之后不再使用。
+        // SAFETY: 按本函数的约定 ptr 是有效的 NUL 结尾字符串；先拷贝再交还给 core 的 free，此后不再使用。
         let result = unsafe {
             let result = CStr::from_ptr(ptr).to_str().map(str::to_owned);
             (self.string_free)(ptr);
@@ -726,41 +757,35 @@ impl Core {
     }
 
     pub fn version(&self) -> String {
-        unsafe {
-            CStr::from_ptr((self.version)())
-                .to_string_lossy()
-                .into_owned()
-        }
+        // SAFETY: lyflow_version 无参数，返回 DLL 里的静态字符串；DLL 由 self 持有。
+        unsafe { static_cstr((self.version)()) }
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     pub fn abi_version(&self) -> String {
-        unsafe {
-            CStr::from_ptr((self.abi_version)())
-                .to_string_lossy()
-                .into_owned()
-        }
+        // SAFETY: lyflow_abi_version_string 无参数，返回 DLL 里的静态字符串；DLL 由 self 持有。
+        unsafe { static_cstr((self.abi_version)()) }
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     pub fn source_revision(&self) -> String {
-        let raw = unsafe { (self.source_revision)() };
-        if raw.is_null() {
-            return String::new();
-        }
-        unsafe { CStr::from_ptr(raw) }
-            .to_str()
+        // SAFETY: lyflow_source_revision 无参数，返回 DLL 里的静态字符串或 null；DLL 由 self 持有。
+        unsafe { static_cstr((self.source_revision)()) }
+            .and_then(|c| c.to_str().ok())
             .unwrap_or_default()
             .to_owned()
     }
 
     pub fn manifest_json(&self) -> Result<String, CoreError> {
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned((self.manifest_json)()) }
     }
 
     pub fn manifest_problems(&self) -> Result<Vec<String>, CoreError> {
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         let raw = unsafe { self.take_owned((self.manifest_problems)()) }?;
-        if raw.is_empty() {
-            return Ok(Vec::new());
-        }
         Ok(raw.lines().map(str::to_owned).collect())
     }
 
@@ -768,11 +793,12 @@ impl Core {
     pub fn validate(&self, graph_json: &str, base_dir: &str) -> Result<String, CoreError> {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
+        // SAFETY: 两个参数都是活到调用返回的 NUL 结尾字符串；core 在调用内读完。
         unsafe { self.take_owned((self.validate)(g.as_ptr(), b.as_ptr())) }
     }
 
     /// 同 [`Core::validate`]，另带顶层图参数的取值（`params_json`，与 [`RunSpec::params_json`]
-    /// 同义；None = 全用 default）。编辑器校验的是「default + 当前配方」合成的那一组（K5）。
+    /// 同义；None = 全用 default）。编辑器校验的是「default + 当前配方」合成的那一组。
     pub fn validate_with_params(
         &self,
         graph_json: &str,
@@ -782,8 +808,8 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let pp = p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
-        unsafe { self.take_owned((self.validate_params)(g.as_ptr(), b.as_ptr(), pp)) }
+        // SAFETY: 参数都是活到调用返回的 NUL 结尾字符串，没有取值时给 null；core 在调用内读完。
+        unsafe { self.take_owned((self.validate_params)(g.as_ptr(), b.as_ptr(), opt_ptr(&p))) }
     }
 
     /// 编译一次，报告每节点的 cacheKey 与是否已缓存（ADR-0007）。
@@ -806,42 +832,34 @@ impl Core {
     ) -> Result<String, CoreError> {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
-        let p = params_json.map(CString::new).transpose()?;
-        let pp = p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
-        let owned: Vec<CString> = targets
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        let head = if ptrs.is_empty() {
-            std::ptr::null()
-        } else {
-            ptrs.as_ptr()
-        };
+        let t = CStringArray::new(targets)?;
+        // SAFETY: 字符串与指针数组都活到调用返回，数组为空时给 null/0；core 在调用内读完。
         unsafe {
-            match p {
+            match params_json.map(CString::new).transpose()? {
                 // 不带取值就是老入口的语义，直接调它
-                None => self.take_owned((self.plan)(g.as_ptr(), b.as_ptr(), head, ptrs.len())),
-                Some(_) => self.take_owned((self.plan_params)(
+                None => self.take_owned((self.plan)(g.as_ptr(), b.as_ptr(), t.as_ptr(), t.len())),
+                Some(p) => self.take_owned((self.plan_params)(
                     g.as_ptr(),
                     b.as_ptr(),
-                    head,
-                    ptrs.len(),
-                    pp,
+                    t.as_ptr(),
+                    t.len(),
+                    p.as_ptr(),
                 )),
             }
         }
     }
 
-    /// 每节点每参数的生效值与来源（m6-plan §2）。合并默认值这件事只在 core 做一次 ——
+    /// 每节点每参数的生效值与来源。合并默认值这件事只在 core 做一次 ——
     /// 在这里重算一遍，迟早与执行器真正用的那份漂开。
     pub fn effective_params(&self, graph_json: &str, base_dir: &str) -> Result<String, CoreError> {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
+        // SAFETY: 两个参数都是活到调用返回的 NUL 结尾字符串。
         unsafe { self.take_owned((self.effective_params)(g.as_ptr(), b.as_ptr())) }
     }
 
     pub fn cache_clear(&self) {
+        // SAFETY: 无参数导出；core 自己给结果仓加锁。
         unsafe { (self.cache_clear)() };
     }
 
@@ -858,24 +876,16 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let owned: Vec<CString> = node_ids
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        let head = if ptrs.is_empty() {
-            std::ptr::null()
-        } else {
-            ptrs.as_ptr()
-        };
+        let nodes = CStringArray::new(node_ids)?;
+        // SAFETY: 字符串与指针数组都活到调用返回，空的给 null/0；core 在调用内读完。
         unsafe {
             self.take_owned((self.cache_evict)(
                 g.as_ptr(),
                 b.as_ptr(),
-                head,
-                ptrs.len(),
+                nodes.as_ptr(),
+                nodes.len(),
                 c_int::from(include_downstream),
-                p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+                opt_ptr(&p),
             ))
         }
     }
@@ -899,27 +909,19 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let owned: Vec<CString> = targets
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        let head = if ptrs.is_empty() {
-            std::ptr::null()
-        } else {
-            ptrs.as_ptr()
-        };
+        let t = CStringArray::new(targets)?;
+        // SAFETY: 字符串、指针数组与注入缓冲（RawInputs 借着调用方的数据）都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned((self.plan_inputs)(
                 g.as_ptr(),
                 b.as_ptr(),
-                head,
-                ptrs.len(),
-                p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
+                t.as_ptr(),
+                t.len(),
+                opt_ptr(&p),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
             ))
         }
     }
@@ -950,33 +952,26 @@ impl Core {
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
-        let owned: Vec<CString> = node_ids
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        let head = if ptrs.is_empty() {
-            std::ptr::null()
-        } else {
-            ptrs.as_ptr()
-        };
+        let nodes = CStringArray::new(node_ids)?;
+        // SAFETY: 字符串、指针数组与注入缓冲都活到调用返回；core 在调用内拷走。
         unsafe {
             self.take_owned((self.cache_evict_inputs)(
                 g.as_ptr(),
                 b.as_ptr(),
-                head,
-                ptrs.len(),
+                nodes.as_ptr(),
+                nodes.len(),
                 c_int::from(include_downstream),
-                p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
-                raw.clouds_ptr(),
-                raw.cloud_count(),
-                raw.images_ptr(),
-                raw.image_count(),
+                opt_ptr(&p),
+                ptr_or_null(&raw.clouds),
+                raw.clouds.len(),
+                ptr_or_null(&raw.images),
+                raw.images.len(),
             ))
         }
     }
 
     pub fn cache_stats(&self) -> Result<String, CoreError> {
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned((self.cache_stats)()) }
     }
 
@@ -1004,37 +999,30 @@ impl Core {
     /// 重扫库算子目录（ADR-0010）。返回问题列表，空 = 干净。
     /// 调用方必须先放掉所有 RunHandle：它会重建注册表。
     pub fn set_library_dirs(&self, dirs: &[String]) -> Result<Vec<String>, CoreError> {
-        let owned: Vec<CString> = dirs
-            .iter()
-            .map(|d| CString::new(d.as_str()))
-            .collect::<Result<_, _>>()?;
-        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        let head = if ptrs.is_empty() {
-            std::ptr::null()
-        } else {
-            ptrs.as_ptr()
-        };
-        let raw = unsafe { self.take_owned((self.set_library_dirs)(head, ptrs.len())) }?;
-        if raw.is_empty() {
-            return Ok(Vec::new());
-        }
+        let dirs = CStringArray::new(dirs)?;
+        // SAFETY: 指针数组与它指向的字符串活到调用返回，空的给 null/0；core 在调用内读完。
+        let raw = unsafe { self.take_owned((self.set_library_dirs)(dirs.as_ptr(), dirs.len())) }?;
         Ok(raw.lines().map(str::to_owned).collect())
     }
 
     pub fn library_count(&self) -> usize {
+        // SAFETY: 无参数导出，只读注册表计数。
         unsafe { (self.library_count)() }
     }
 
     pub fn configure_python(&self, config_json: &str) -> Result<String, CoreError> {
         let config = CString::new(config_json)?;
+        // SAFETY: 参数是活到调用返回的 NUL 结尾字符串。
         unsafe { self.take_owned((self.configure_python)(config.as_ptr())) }
     }
 
     pub fn python_status(&self) -> Result<String, CoreError> {
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned((self.python_status)()) }
     }
 
     pub fn refresh_python(&self) -> Result<String, CoreError> {
+        // SAFETY: 无参数导出，返回该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned((self.refresh_python)()) }
     }
 
@@ -1043,6 +1031,7 @@ impl Core {
     pub fn cache_set_dir(&self, dir: &str, build_identity: &str) -> Result<(), String> {
         let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
         let (d, identity) = (cs(dir)?, cs(build_identity)?);
+        // SAFETY: 两个参数都是活到调用返回的 NUL 结尾字符串。
         let message =
             unsafe { self.take_owned((self.cache_set_dir)(d.as_ptr(), identity.as_ptr())) }
                 .map_err(|e| e.to_string())?;
@@ -1057,6 +1046,7 @@ impl Core {
     /// 找不到返回 None。
     pub fn library_definition(&self, op_id: &str) -> Result<Option<String>, CoreError> {
         let id = CString::new(op_id)?;
+        // SAFETY: 参数是活到调用返回的 NUL 结尾字符串。
         let raw = unsafe { self.take_owned((self.library_definition)(id.as_ptr())) }?;
         Ok(if raw.is_empty() { None } else { Some(raw) })
     }
@@ -1072,6 +1062,7 @@ impl Core {
     ) -> Result<(), String> {
         let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
         let (r, n, p, f, fmt) = (cs(run_id)?, cs(node_id)?, cs(port)?, cs(path)?, cs(format)?);
+        // SAFETY: 五个参数都是活到调用返回的 NUL 结尾字符串。
         let message = unsafe {
             self.take_owned((self.output_save)(
                 r.as_ptr(),
@@ -1092,12 +1083,14 @@ impl Core {
     pub fn output_info(&self, run_id: &str, node_id: &str) -> Result<String, CoreError> {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
+        // SAFETY: 两个参数都是活到调用返回的 NUL 结尾字符串。
         unsafe { self.take_owned((self.output_info)(r.as_ptr(), n.as_ptr())) }
     }
 
     /// 图级命名输出（ADR-0017）。返回 `{ 名字: { node, port, type, ... } }` 的 JSON 文本。
     pub fn run_outputs(&self, run_id: &str) -> Result<String, CoreError> {
         let r = CString::new(run_id)?;
+        // SAFETY: 参数是活到调用返回的 NUL 结尾字符串。
         unsafe { self.take_owned((self.run_outputs)(r.as_ptr())) }
     }
 
@@ -1106,10 +1099,12 @@ impl Core {
     /// run 结束之前 core 返回 NULL，这里变成 `Ok(None)` —— 不是错误，只是还没有。
     pub fn run_summary(&self, run_id: &str) -> Result<Option<String>, CoreError> {
         let r = CString::new(run_id)?;
+        // SAFETY: 参数是活到调用返回的 NUL 结尾字符串。
         let raw = unsafe { (self.run_summary)(r.as_ptr()) };
         if raw.is_null() {
             return Ok(None);
         }
+        // SAFETY: raw 非空，是 core 刚返回、该由 lyflow_string_free 释放的字符串。
         unsafe { self.take_owned(raw) }.map(Some)
     }
 
@@ -1117,6 +1112,7 @@ impl Core {
     pub fn import(&self, kind: &str, text: &str, base_dir: &str) -> Result<String, String> {
         let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
         let (k, t, b) = (cs(kind)?, cs(text)?, cs(base_dir)?);
+        // SAFETY: 三个参数都是活到调用返回的 NUL 结尾字符串。
         let raw = unsafe { self.take_owned((self.import)(k.as_ptr(), t.as_ptr(), b.as_ptr())) }
             .map_err(|e| e.to_string())?;
         // 成功是 GraphDoc 对象，失败是诊断数组 —— 与 lyflow_plan 同一套区分办法。
@@ -1133,8 +1129,8 @@ impl Core {
         let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
         let graph = cs(graph_json)?;
         let request = request_json.map(cs).transpose()?;
-        let request_ptr = request.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
-        let raw = unsafe { self.take_owned((self.migrate)(graph.as_ptr(), request_ptr)) }
+        // SAFETY: 图是活到调用返回的 NUL 结尾字符串，请求为 None 时给 null。
+        let raw = unsafe { self.take_owned((self.migrate)(graph.as_ptr(), opt_ptr(&request))) }
             .map_err(|e| e.to_string())?;
         if raw.starts_with('{') {
             Ok(raw)
@@ -1154,18 +1150,9 @@ impl Core {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
-        let mut raw = CloudViewRaw {
-            point_count: 0,
-            total_points: 0,
-            flags: 0,
-            reserved: 0,
-            bounds: [0.0; 6],
-            xyz: std::ptr::null(),
-            intensity: std::ptr::null(),
-            normals: std::ptr::null(),
-            rgb: std::ptr::null(),
-            handle: std::ptr::null_mut(),
-        };
+        // SAFETY: CloudViewRaw 是 #[repr(C)] 的整数、浮点与裸指针，全零就是 c_api.h 约定的空视图。
+        let mut raw: CloudViewRaw = unsafe { std::mem::zeroed() };
+        // SAFETY: 字符串活到调用返回；raw 是本函数里的出参，core 只在返回 0 时填好它。
         let rc = unsafe {
             (self.output_cloud)(r.as_ptr(), n.as_ptr(), p.as_ptr(), max_points, &mut raw)
         };
@@ -1189,15 +1176,9 @@ impl Core {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
-        let mut raw = TensorViewRaw {
-            rank: 0,
-            count: 0,
-            offset: 0,
-            total: 0,
-            shape: std::ptr::null(),
-            data: std::ptr::null(),
-            handle: std::ptr::null_mut(),
-        };
+        // SAFETY: TensorViewRaw 是 #[repr(C)] 的整数与裸指针，全零就是空视图。
+        let mut raw: TensorViewRaw = unsafe { std::mem::zeroed() };
+        // SAFETY: 字符串活到调用返回；raw 是本函数里的出参，core 只在返回 0 时填好它。
         let rc = unsafe {
             (self.output_tensor)(r.as_ptr(), n.as_ptr(), p.as_ptr(), offset, count, &mut raw)
         };
@@ -1221,13 +1202,9 @@ impl Core {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
-        let mut raw = IndicesViewRaw {
-            count: 0,
-            total: 0,
-            source_cloud_id: 0,
-            values: std::ptr::null(),
-            handle: std::ptr::null_mut(),
-        };
+        // SAFETY: IndicesViewRaw 是 #[repr(C)] 的整数与裸指针，全零就是空视图。
+        let mut raw: IndicesViewRaw = unsafe { std::mem::zeroed() };
+        // SAFETY: 字符串活到调用返回；raw 是本函数里的出参，core 只在返回 0 时填好它。
         let rc = unsafe {
             (self.output_indices)(r.as_ptr(), n.as_ptr(), p.as_ptr(), offset, count, &mut raw)
         };
@@ -1254,7 +1231,9 @@ impl Core {
         let r = CString::new(run_id)?;
         let n = CString::new(node_id)?;
         let p = CString::new(port)?;
-        let mut raw = ImageViewRaw::empty();
+        // SAFETY: ImageViewRaw 是 #[repr(C)] 的整数与裸指针，全零就是空视图。
+        let mut raw: ImageViewRaw = unsafe { std::mem::zeroed() };
+        // SAFETY: 字符串活到调用返回；raw 是本函数里的出参，core 只在返回 0 时填好它。
         let rc = unsafe {
             (self.output_image)(
                 r.as_ptr(),
@@ -1273,25 +1252,6 @@ impl Core {
             raw,
             core: Arc::clone(self),
         })
-    }
-}
-
-impl ImageViewRaw {
-    fn empty() -> Self {
-        ImageViewRaw {
-            width: 0,
-            height: 0,
-            channels: 0,
-            depth: 0,
-            level: 0,
-            full_width: 0,
-            full_height: 0,
-            row_offset: 0,
-            row_count: 0,
-            row_bytes: 0,
-            pixels: std::ptr::null(),
-            handle: std::ptr::null_mut(),
-        }
     }
 }
 
@@ -1334,15 +1294,9 @@ impl ImageView {
     }
     /// row_count * row_bytes 字节。
     pub fn pixels(&self) -> &[u8] {
-        if self.raw.pixels.is_null() || self.raw.row_count == 0 {
-            return &[];
-        }
-        unsafe {
-            std::slice::from_raw_parts(
-                self.raw.pixels,
-                self.raw.row_count as usize * self.raw.row_bytes as usize,
-            )
-        }
+        let len = self.raw.row_count as usize * self.raw.row_bytes as usize;
+        // SAFETY: core 交出的像素缓冲至少 row_count × row_bytes 字节，视图持有它直到 Drop 还回去。
+        unsafe { borrowed_slice(self.raw.pixels, len) }
     }
 
     /// 借一段调用方的内存当 ImageView 用，不走 core —— 给宿主测自己的编码路径。
@@ -1390,6 +1344,7 @@ impl ImageView {
 
 impl Drop for ImageView {
     fn drop(&mut self) {
+        // SAFETY: raw 是 lyflow_output_image 填好的视图（或 handle 为 null 的借用视图，core 对它什么都不做），只还一次。
         unsafe { (self.core.image_view_free)(&mut self.raw) };
     }
 }
@@ -1417,41 +1372,45 @@ impl CloudView {
     pub fn has_intensity(&self) -> bool {
         self.raw.flags & CLOUD_HAS_INTENSITY != 0 && !self.raw.intensity.is_null()
     }
-    pub fn xyz(&self) -> &[f32] {
-        if self.raw.xyz.is_null() {
+    /// 视图里一列数据：每点 `width` 个值。flag 没置位的通道给空切片。
+    ///
+    /// # Safety
+    /// `data` 是本视图 raw 里的一列，core 交出的长度为 point_count × width。
+    unsafe fn column<T>(&self, present: bool, data: *const T, width: usize) -> &[T] {
+        if !present {
             return &[];
         }
-        unsafe { std::slice::from_raw_parts(self.raw.xyz, self.raw.point_count as usize * 3) }
+        // SAFETY: 按本函数的约定；视图持有缓冲直到 Drop 还给 core。
+        unsafe { borrowed_slice(data, self.raw.point_count as usize * width) }
+    }
+    pub fn xyz(&self) -> &[f32] {
+        // SAFETY: xyz 是 core 填好的列，每点 3 个 f32。
+        unsafe { self.column(true, self.raw.xyz, 3) }
     }
     pub fn intensity(&self) -> &[f32] {
-        if !self.has_intensity() {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.intensity, self.raw.point_count as usize) }
+        // SAFETY: intensity 在 flag 置位时是每点 1 个 f32 的列。
+        unsafe { self.column(self.has_intensity(), self.raw.intensity, 1) }
     }
     pub fn has_normals(&self) -> bool {
         self.raw.flags & CLOUD_HAS_NORMALS != 0 && !self.raw.normals.is_null()
     }
     pub fn normals(&self) -> &[f32] {
-        if !self.has_normals() {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.normals, self.raw.point_count as usize * 3) }
+        // SAFETY: normals 在 flag 置位时是每点 3 个 f32 的列。
+        unsafe { self.column(self.has_normals(), self.raw.normals, 3) }
     }
     pub fn has_rgb(&self) -> bool {
         self.raw.flags & CLOUD_HAS_RGB != 0 && !self.raw.rgb.is_null()
     }
     /// 3 * point_count 个 0..255（v12）。
     pub fn rgb(&self) -> &[u8] {
-        if !self.has_rgb() {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.rgb, self.raw.point_count as usize * 3) }
+        // SAFETY: rgb 在 flag 置位时是每点 3 个 u8 的列。
+        unsafe { self.column(self.has_rgb(), self.raw.rgb, 3) }
     }
 }
 
 impl Drop for CloudView {
     fn drop(&mut self) {
+        // SAFETY: raw 是 lyflow_output_cloud 填好的视图，只还一次。
         unsafe { (self.core.cloud_view_free)(&mut self.raw) };
     }
 }
@@ -1475,16 +1434,12 @@ impl TensorView {
         self.raw.total
     }
     pub fn shape(&self) -> &[i64] {
-        if self.raw.shape.is_null() || self.raw.rank == 0 {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.shape, self.raw.rank as usize) }
+        // SAFETY: shape 有 rank 个 i64，视图持有它直到 Drop 还给 core。
+        unsafe { borrowed_slice(self.raw.shape, self.raw.rank as usize) }
     }
     pub fn data(&self) -> &[f32] {
-        if self.raw.data.is_null() || self.raw.count == 0 {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.data, self.raw.count as usize) }
+        // SAFETY: data 有 count 个 f32，视图持有它直到 Drop 还给 core。
+        unsafe { borrowed_slice(self.raw.data, self.raw.count as usize) }
     }
 
     /// 借一段调用方的内存当 TensorView 用，不走 core —— 给宿主测自己的编码路径。
@@ -1518,6 +1473,7 @@ impl TensorView {
 
 impl Drop for TensorView {
     fn drop(&mut self) {
+        // SAFETY: raw 是 lyflow_output_tensor 填好的视图（或 handle 为 null 的借用视图，core 对它什么都不做），只还一次。
         unsafe { (self.core.tensor_view_free)(&mut self.raw) };
     }
 }
@@ -1538,27 +1494,50 @@ impl IndicesView {
         self.raw.source_cloud_id
     }
     pub fn values(&self) -> &[i32] {
-        if self.raw.values.is_null() || self.raw.count == 0 {
-            return &[];
-        }
-        unsafe { std::slice::from_raw_parts(self.raw.values, self.raw.count as usize) }
+        // SAFETY: values 有 count 个 i32，视图持有它直到 Drop 还给 core。
+        unsafe { borrowed_slice(self.raw.values, self.raw.count as usize) }
     }
 }
 
 impl Drop for IndicesView {
     fn drop(&mut self) {
+        // SAFETY: raw 是 lyflow_output_indices 填好的视图，只还一次。
         unsafe { (self.core.indices_view_free)(&mut self.raw) };
     }
 }
 
 // --------------------------------------------------------------------- RunHandle
 
+/// 运行事件回调的唯一一份 C 入口。core 在工作线程上调它，几个节点并行时会同时调，
+/// 直到 join 返回为止；每次给一条事件的 JSON 文本。
+///
+/// # Safety
+/// `user` 是 [`RunHandle::start_inner`] 交给 core 的 `Box<F>`，`event_json` 是 core 在本次回调期间有效的
+/// NUL 结尾字符串（或 null）。
+unsafe extern "C" fn event_trampoline<F: Fn(&str) + Send + Sync>(
+    event_json: *const c_char,
+    user: *mut c_void,
+) {
+    if event_json.is_null() || user.is_null() {
+        return;
+    }
+    // SAFETY: user 由 RunHandle 持有，join 返回后才释放，而 core 保证 join 之后不再回调；
+    // F: Sync，所以并发的回调共享同一个 &F 是安全的。
+    let callback = unsafe { &*user.cast::<F>() };
+    // SAFETY: event_json 非空，在本次回调期间有效。
+    let Ok(text) = unsafe { CStr::from_ptr(event_json) }.to_str() else {
+        return;
+    };
+    // panic 展开穿过 C++ 栈帧是未定义行为；丢一条事件只会让订阅方的 seq 检查报一句。
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(text)));
+}
+
 /// 一次运行的句柄。C ABI 契约：start → (cancel)* → join → free，
-/// join 返回后不再回调 —— `user` 指针因此由本结构体持有，Drop 里 join 完才释放。
+/// join 返回后不再回调 —— 回调闭包因此由本结构体持有，Drop 里 join 完才释放。
 pub struct RunHandle {
     handle: *mut RunOpaque,
     core: Arc<Core>,
-    /// 回调的 user 指针。join 之后才允许 drop。
+    /// 回调闭包（`Box<F>` 的裸指针）。join 之后才允许 drop。
     user: *mut c_void,
     /// 用来释放 user 的函数。类型擦除，免得 RunHandle 变成泛型。
     drop_user: unsafe fn(*mut c_void),
@@ -1569,37 +1548,32 @@ pub struct RunHandle {
     _frame: Option<Frame>,
 }
 
-// 跨线程共享的依据：cancel 是 relaxed 原子写；join 在 core 侧自己持一把 mutex，
-// 这一侧的 Mutex<bool> 只是省掉重复进 FFI；free 只在 Drop 里发生。
+// SAFETY: handle 是 core 的不透明 run，C ABI 允许从任意线程 cancel / join / free；
+// user 是 F: Send + Sync 的闭包，最终在 Drop 所在线程释放。
 unsafe impl Send for RunHandle {}
+// SAFETY: 共享 &RunHandle 只能 cancel（core 侧的原子写）与 join（core 侧自己持锁，这一侧另有 Mutex<bool>
+// 省掉重复进 FFI）；free 只在 Drop 里发生。
 unsafe impl Sync for RunHandle {}
 
 impl RunHandle {
-    /// 启动一次运行。`user` 由本函数接管，join 之后才会被释放。
-    ///
-    /// # Safety
-    ///
-    /// - `cb` 会在 core 的工作线程上被调用，几个节点并行时还会同时被调用，直到 join 返回为止：
-    ///   它必须能跨线程安全地执行，而且不能让 panic 展开穿过它（展开穿过 C++ 栈帧是未定义行为，
-    ///   bridge 的回调用 `catch_unwind` 兜着）。
-    /// - `cb` 拿到的 user 指针只能按 `T` 解引用、只读或自带同步；它在 join 返回之后才被释放。
-    pub unsafe fn start<T>(
-        core: Arc<Core>,
-        spec: RunSpec<'_>,
-        cb: EventCb,
-        user: Box<T>,
-    ) -> Result<Self, CoreError> {
-        // SAFETY: cb 与 user 的约束由调用方按本函数的约定保证。
-        unsafe { Self::start_inner(core, spec, cb, user, None) }
+    /// 启动一次运行。`on_event` 在 core 的工作线程上收到每条事件的 JSON 文本，几个节点并行时会同时调用，
+    /// 直到 join 返回为止；它 panic 时那条事件被丢弃，不会穿过 C++ 栈帧。不是合法 UTF-8 的事件被丢弃。
+    pub fn start_with<F>(core: Arc<Core>, spec: RunSpec<'_>, on_event: F) -> Result<Self, CoreError>
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
+        Self::start_inner(core, spec, on_event, None)
     }
 
-    unsafe fn start_inner<T>(
+    fn start_inner<F>(
         core: Arc<Core>,
         spec: RunSpec<'_>,
-        cb: EventCb,
-        user: Box<T>,
+        on_event: F,
         frame: Option<(&Frame, &str)>,
-    ) -> Result<Self, CoreError> {
+    ) -> Result<Self, CoreError>
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
         let frame_call = if let Some((frame, bindings)) = frame {
             if !Arc::ptr_eq(&core, frame.core()) {
                 return Err(CoreError::Operation(
@@ -1613,25 +1587,9 @@ impl RunHandle {
         let graph = CString::new(spec.graph_json)?;
         let rid = CString::new(spec.run_id)?;
         let base = CString::new(spec.base_dir)?;
-        let target_cstrings: Vec<CString> = spec
-            .targets
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let target_ptrs: Vec<*const c_char> = target_cstrings.iter().map(|c| c.as_ptr()).collect();
-        let isolate_cstrings: Vec<CString> = spec
-            .isolate
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let isolate_ptrs: Vec<*const c_char> =
-            isolate_cstrings.iter().map(|c| c.as_ptr()).collect();
-        let force_cstrings: Vec<CString> = spec
-            .force
-            .iter()
-            .map(|t| CString::new(t.as_str()))
-            .collect::<Result<_, _>>()?;
-        let force_ptrs: Vec<*const c_char> = force_cstrings.iter().map(|c| c.as_ptr()).collect();
+        let targets = CStringArray::new(spec.targets)?;
+        let isolate = CStringArray::new(spec.isolate)?;
+        let force = CStringArray::new(spec.force)?;
 
         // node_id / port 的 CString 与点云缓冲都必须活到 run_start 返回：core 在里面拷贝。
         let raw_inputs =
@@ -1641,46 +1599,37 @@ impl RunHandle {
         let options = RunOptionsRaw {
             run_id: rid.as_ptr(),
             base_dir: base.as_ptr(),
-            targets: if target_ptrs.is_empty() {
-                std::ptr::null()
-            } else {
-                target_ptrs.as_ptr()
-            },
-            target_count: target_ptrs.len(),
+            targets: targets.as_ptr(),
+            target_count: targets.len(),
             max_parallel: spec.max_parallel,
             cache_budget_bytes: 0,
             mode: spec.mode,
             preview_max_points: spec.preview_max_points,
             preview_budget_ms: spec.preview_budget_ms,
             no_reuse: i32::from(spec.no_reuse),
-            inputs: raw_inputs.clouds_ptr(),
-            input_count: raw_inputs.cloud_count(),
-            params_json: params_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
-            isolate: if isolate_ptrs.is_empty() {
-                std::ptr::null()
-            } else {
-                isolate_ptrs.as_ptr()
-            },
-            isolate_count: isolate_ptrs.len(),
-            force: if force_ptrs.is_empty() {
-                std::ptr::null()
-            } else {
-                force_ptrs.as_ptr()
-            },
-            force_count: force_ptrs.len(),
-            image_inputs: raw_inputs.images_ptr(),
-            image_input_count: raw_inputs.image_count(),
-            profile_inputs: raw_inputs.profiles_ptr(),
-            profile_input_count: raw_inputs.profile_count(),
+            inputs: ptr_or_null(&raw_inputs.clouds),
+            input_count: raw_inputs.clouds.len(),
+            params_json: opt_ptr(&params_c),
+            isolate: isolate.as_ptr(),
+            isolate_count: isolate.len(),
+            force: force.as_ptr(),
+            force_count: force.len(),
+            image_inputs: ptr_or_null(&raw_inputs.images),
+            image_input_count: raw_inputs.images.len(),
+            profile_inputs: ptr_or_null(&raw_inputs.profiles),
+            profile_input_count: raw_inputs.profiles.len(),
         };
 
-        let user_ptr = Box::into_raw(user) as *mut c_void;
-        unsafe fn drop_user<T>(p: *mut c_void) {
-            // SAFETY: p 来自上面的 Box::into_raw，类型为 T，只在启动失败或 join 之后释放一次。
-            drop(unsafe { Box::from_raw(p as *mut T) });
+        let user_ptr = Box::into_raw(Box::new(on_event)).cast::<c_void>();
+        /// # Safety
+        /// `p` 来自上面的 `Box::into_raw`，类型为 `F`，且之后不再使用。
+        unsafe fn drop_user<F>(p: *mut c_void) {
+            // SAFETY: 按本函数的约定，这是那个 Box 唯一的一次释放。
+            drop(unsafe { Box::from_raw(p.cast::<F>()) });
         }
 
-        // SAFETY: 字符串、选项与输入缓冲都活到调用返回（core 在调用内拷贝）；cb 与 user 的约束由调用方保证。
+        // SAFETY: 字符串、选项与输入缓冲都活到调用返回（core 在调用内拷贝）；
+        // event_trampoline::<F> 与 user_ptr 配对，user_ptr 由返回的 RunHandle 持有到 join 之后。
         let handle = unsafe {
             match &frame_call {
                 Some((call, frame, bindings)) => call(
@@ -1688,22 +1637,27 @@ impl RunHandle {
                     &options,
                     frame.raw(),
                     bindings.as_ptr(),
-                    Some(cb),
+                    Some(event_trampoline::<F>),
                     user_ptr,
                 ),
-                None => (core.run_start)(graph.as_ptr(), &options, Some(cb), user_ptr),
+                None => (core.run_start)(
+                    graph.as_ptr(),
+                    &options,
+                    Some(event_trampoline::<F>),
+                    user_ptr,
+                ),
             }
         };
         if handle.is_null() {
             // SAFETY: core 没有接手 user_ptr，这里是唯一的释放点。
-            unsafe { drop_user::<T>(user_ptr) };
+            unsafe { drop_user::<F>(user_ptr) };
             return Err(CoreError::NullReturn);
         }
         Ok(RunHandle {
             handle,
             core,
             user: user_ptr,
-            drop_user: drop_user::<T>,
+            drop_user: drop_user::<F>,
             joined: std::sync::Mutex::new(false),
             run_id: spec.run_id.to_string(),
             _frame: frame_call.map(|(_, frame, _)| frame.clone()),
@@ -1715,6 +1669,7 @@ impl RunHandle {
     }
 
     pub fn cancel(&self) {
+        // SAFETY: handle 在 Drop（free）之前一直有效；cancel 在 core 侧是原子写，可以与 join 并发。
         unsafe { (self.core.run_cancel)(self.handle) };
     }
 
@@ -1723,6 +1678,7 @@ impl RunHandle {
         if *joined {
             return;
         }
+        // SAFETY: handle 在 Drop 之前一直有效；这把锁保证同一个 run 只 join 一次。
         unsafe { (self.core.run_join)(self.handle) };
         *joined = true;
     }
@@ -1734,9 +1690,9 @@ impl Drop for RunHandle {
         // 全部结果，而工作线程还可能正在往里写。
         self.cancel();
         self.join();
+        // SAFETY: join 已返回，core 保证不再回调，也不再碰 user；handle 与 user 都只在这里释放一次。
         unsafe {
             (self.core.run_free)(self.handle);
-            // 到这里 core 保证不会再回调，user 才可以走。
             (self.drop_user)(self.user);
         }
     }

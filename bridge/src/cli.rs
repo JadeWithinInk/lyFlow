@@ -2,8 +2,6 @@
 //! stdout 是 JSON Lines（`run` 输出 ExecutionEvent 原样），stderr 给人看。
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::CStr;
-use std::ffi::{c_char, c_void};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -446,34 +444,27 @@ pub(crate) fn core() -> Result<Arc<Core>, String> {
 
 // -------------------------------------------------------------------- 运行
 
+/// 一次运行的事件去向：原样写到 sink、解析后交给 hook、收进 events 供跑完后汇总。
 struct RunCtx {
     sink: Option<Sink>,
     events: Mutex<Vec<Value>>,
     hook: Option<EventHook>,
 }
 
-unsafe extern "C" fn on_event(event_json: *const c_char, user: *mut c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        if event_json.is_null() || user.is_null() {
-            return;
-        }
-        // SAFETY: user 是 RunHandle 持有的 RunCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
-        let (ctx, text) = unsafe { (&*(user as *const RunCtx), CStr::from_ptr(event_json)) };
-        let Ok(text) = text.to_str() else {
-            return;
-        };
-        if let Some(sink) = &ctx.sink {
+impl RunCtx {
+    fn on_event(&self, text: &str) {
+        if let Some(sink) = &self.sink {
             line(sink, text);
         }
         if let Ok(value) = serde_json::from_str::<Value>(text) {
-            if let Some(hook) = &ctx.hook {
+            if let Some(hook) = &self.hook {
                 hook(&value);
             }
-            if let Ok(mut v) = ctx.events.lock() {
+            if let Ok(mut v) = self.events.lock() {
                 v.push(value);
             }
         }
-    });
+    }
 }
 
 /// 正在跑的那几次（`eval --jobs` 同时有好几次）。Ctrl+C 的处理器在别的线程上，只能从这里拿句柄。
@@ -548,6 +539,8 @@ mod console {
         if INSTALLED.swap(true, Ordering::SeqCst) {
             return;
         }
+        // SAFETY: on_break 是签名匹配的 extern "system" 函数，进程活多久它就在多久；
+        // 它只取消运行、不做阻塞操作，可以在系统起的控制台线程上执行。
         unsafe {
             SetConsoleCtrlHandler(Some(on_break), 1);
         }
@@ -961,12 +954,13 @@ fn execute_frame(
 ) -> Result<RunResult, String> {
     console::install();
     let run_id = ulid::new();
-    let ctx = Box::new(RunCtx {
+    let ctx = Arc::new(RunCtx {
         sink: req.stream,
         events: Mutex::new(Vec::new()),
         hook: req.on_event,
     });
-    let ptr = &*ctx as *const RunCtx;
+    let sink = Arc::clone(&ctx);
+    let on_event = move |text: &str| sink.on_event(text);
     let mut spec = RunSpec::new(req.graph_json, &run_id, req.base_dir, req.targets);
     spec.max_parallel = req.parallel;
     spec.no_reuse = req.no_cache;
@@ -978,13 +972,9 @@ fn execute_frame(
         spec.preview_max_points = req.preview_points;
     }
     let handle = Arc::new(
-        unsafe {
-            match frame {
-                Some((frame, bindings)) => {
-                    core.run_with_frame(spec, frame, bindings, on_event, ctx)
-                }
-                None => RunHandle::start(Arc::clone(core), spec, on_event, ctx),
-            }
+        match frame {
+            Some((frame, bindings)) => core.run_with_frame(spec, frame, bindings, on_event),
+            None => RunHandle::start_with(Arc::clone(core), spec, on_event),
         }
         .map_err(|e| e.to_string())?,
     );
@@ -1001,8 +991,8 @@ fn execute_frame(
     if let Ok(mut runs) = ACTIVE_RUNS.lock() {
         runs.retain(|r| !Arc::ptr_eq(r, &handle));
     }
-    // join 返回后 core 保证不再回调，这时读收集到的事件才是安全的
-    let events = unsafe { std::mem::take(&mut *(*ptr).events.lock().map_err(|e| e.to_string())?) };
+    // join 返回后 core 不再回调，收集到的事件已经齐了
+    let events = std::mem::take(&mut *ctx.events.lock().map_err(|e| e.to_string())?);
     let status = events
         .iter()
         .rev()

@@ -503,7 +503,7 @@ lyflow-client = { path = "…/LyFlow/crates/lyflow-client" }
 ```
 
 ```rust
-use lyflow_client::{Core, RunSpec};
+use lyflow_client::{Core, RunHandle, RunSpec};
 
 // 路径由宿主给 —— 安装布局里的 bin/，或自己构建的产物
 let core = Core::load_from(Path::new("D:/lyflow-runtime/bin/lyflow_core.dll"))?;
@@ -514,6 +514,10 @@ assert_eq!(core.abi_version(), lyflow_client::ABI_VERSION);
 // 顶层图参数：RunSpec 的 params_json: Option<&str>，或链式的 with_params_json
 let spec = RunSpec::new(&graph_json, &run_id, &base_dir, &[])
     .with_params_json(r#"{"gapOffset": 0.12}"#);
+
+// 回调在 core 的工作线程上收到每条事件的 JSON 文本，可能并发；它 panic 时只丢那一条事件
+let run = RunHandle::start_with(Arc::new(core), spec, |event_json| println!("{event_json}"))?;
+run.join();
 ```
 
 `ABI_VERSION` 与 C++ 侧的 `lyflow::kClientAbiVersion` 是同一个产品版本字符串。轮廓 / 点云的运行时注入、

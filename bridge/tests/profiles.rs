@@ -1,9 +1,6 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunProfileInput, RunSpec};
 use lyflow_lib::profile_wire::encode_profile;
 use serde_json::{Value, json};
-use std::ffi::{c_char, c_void};
-
-unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
 
 #[test]
 fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_losing_slots() {
@@ -25,7 +22,7 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
     let inputs = [input];
     let mut spec = RunSpec::new(&graph, "rust-profiles", "", &[]);
     spec.profile_inputs = &inputs;
-    let run = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let run = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     run.join();
     let view = core.output_profile(run.run_id(), "q", "out", 0, 0).unwrap();
     assert_eq!(view.point_count(), 3);
@@ -112,8 +109,7 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
     let boundary_inputs = [boundary.clone()];
     let mut boundary_spec = RunSpec::new(&graph, "rust-profile-envelope-boundary", "", &[]);
     boundary_spec.profile_inputs = &boundary_inputs;
-    let boundary_run =
-        unsafe { RunHandle::start(core.clone(), boundary_spec, event, Box::new(())) }.unwrap();
+    let boundary_run = RunHandle::start_with(core.clone(), boundary_spec, |_| {}).unwrap();
     boundary_run.join();
     let boundary_view = core
         .output_profile(boundary_run.run_id(), "q", "out", 0, 0)
@@ -329,7 +325,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
     let inputs = [input];
     let mut spec = RunSpec::new(&graph, "decode-profile", "", &[]);
     spec.profile_inputs = &inputs;
-    let run = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let run = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     run.join();
     let view = core.output_profile(run.run_id(), "q", "out", 0, 0).unwrap();
     assert_eq!(view.flags(), 7);
@@ -672,7 +668,7 @@ fn native_profile_source_clean_fit_and_typed_metrology_roundtrip_through_lypr() 
     let input = [raw.clone()];
     let mut spec = RunSpec::new(&seed_graph, "lypr-seed", "", &[]);
     spec.profile_inputs = &input;
-    let seed = unsafe { RunHandle::start(core.clone(), spec, event, Box::new(())) }.unwrap();
+    let seed = RunHandle::start_with(core.clone(), spec, |_| {}).unwrap();
     seed.join();
     let view = core
         .output_profile(seed.run_id(), "source", "profile", 0, 0)
