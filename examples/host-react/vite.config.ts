@@ -53,6 +53,8 @@ export default defineConfig({
     // 宿主与包共用同一份实例：peerDependency 的另一半保障
     dedupe: SINGLETONS,
   },
+  // 同 app：编辑器用到的深层入口提前预构建，免得运行中重新预构建时出现两份 React
+  optimizeDeps: { include: ['zustand/react/shallow'] },
   server: {
     port: 5174,
     strictPort: true,
