@@ -83,7 +83,7 @@ dev 模式还要检查 Vite 端口（`LYFLOW_VITE_PORT`，默认取 `bridge/taur
 不检查的话，新起的 app 绑不上已被占的 CDP 端口，脚本会连到占着端口的那个实例，多半是上次被中断的验收留下的 lyflow-app。
 新的 Vite 起来后，那个页面会整页重载。报错里的进程如果是自己留下的，结束它再跑。
 
-**同一台机器上并行跑（每个 worktree 一份）**：dev 模式和打包模式都可以并行，只要端口各不相同。
+**同一台机器上并行跑**：端口各不相同即可。dev 模式每个 worktree 跑一个（各自的 `target/`）；打包模式不起 Vite，exe 拷进各自的临时目录，同一个 worktree 里也可以起多个。
 
 ```powershell
 # worktree A
@@ -97,7 +97,7 @@ $env:LYFLOW_HTTP_PORT = 8789; $env:LYFLOW_HOST_PORT = 5184; $env:LYFLOW_HTTP_CDP
 ```
 
 `LYFLOW_VITE_PORT` 与 `tauri.conf.json` 的 devUrl 不同时，harness 写一份只覆盖 `devUrl` 与 Vite 启动命令（`--port`）的临时配置，经 `tauri dev --config` 传入，仓库里的配置不动；端口被占时 Vite（`strictPort`）直接退出，不会静默换端口。
-两个 worktree 各有自己的 `target/` 与 `build/native-sdk`，互不影响；同一个 worktree 里同时起两次 `pnpm e2e` 会争用同一个 `target/` 的构建锁与 SDK，不建议。
+两个 worktree 各有自己的 `target/` 与 `build/native-sdk`，互不影响；同一个 worktree 里同时起两次 dev 模式的 `pnpm e2e` 会争用同一个 `target/`（构建锁、正在运行的 exe），不要这样做。
 `e2e:http` 同样每次新建 app data 目录给桩服务器起的 CLI 用，并在起进程之前检查三个端口。
 
 调试脚本本身时，另开一个窗口跑
