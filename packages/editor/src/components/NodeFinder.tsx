@@ -13,6 +13,7 @@ import { useExecutionStore, useJudgedNodes } from '../store/execution';
 import { useGraphStore } from '../store/graph';
 import { useManifestStore } from '../store/manifest';
 import { useUiStore } from '../store/ui';
+import { usePointerHover } from '../hooks/usePointerHover';
 
 const MAX_ROWS = 50;
 const POPUP_WIDTH = 460;
@@ -35,6 +36,7 @@ export function NodeFinder() {
 
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
+  const hoverRow = usePointerHover(open, setCursor);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -170,7 +172,7 @@ export function NodeFinder() {
                   data-id={entry.id}
                   data-testid="node-finder-row"
                   className={`search-popup__row${i === active ? ' is-active' : ''}`}
-                  onMouseEnter={() => setCursor(i)}
+                  onMouseMove={hoverRow(i)}
                   onClick={() => pick(i)}
                 >
                   <span className="search-popup__label">{entry.title}</span>
