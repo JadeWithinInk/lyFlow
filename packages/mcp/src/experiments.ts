@@ -13,7 +13,7 @@ import {
 import { object, projectValue } from './summary.ts';
 import { patchArgv } from './argv.ts';
 import { runCli } from './cli.ts';
-import { readGraphDoc } from './graph.ts';
+import { checkStructure, readGraphDoc } from './graph.ts';
 import { digest } from './hash.ts';
 import { ok, output, readOnly, tool, writes } from './tool.ts';
 import { artifactRefSchema } from './artifacts.ts';
@@ -744,6 +744,7 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       if (!a.samples && !a.samplesPath) throw new Error('调参需要带工件标签的样本集');
       const raw = readGraphDoc(a.graphPath),
         baseline: Record<string, unknown> = {};
+      checkStructure(raw, a.graphPath);
       for (const key of Object.keys(a.space)) {
         const dot = key.lastIndexOf('.');
         baseline[key] =
