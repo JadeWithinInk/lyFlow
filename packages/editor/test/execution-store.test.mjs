@@ -100,7 +100,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     useExecutionStore.getState().beginRun('B', ['n2'], true);
     apply(ev('B', 'run_started', { plan: ['n2'], targets: ['n2'], nodes: [] }));
     apply(ev('B', 'node_state', { nodeId: 'n2', state: 'running' }));
-    apply(ev('B', 'run_finished', { status: 'cancelled', attached: [] }));
+    apply(ev('B', 'run_finished', { status: 'cancelled', attached: [], attachedStale: [] }));
     assert.deepEqual(
       [useExecutionStore.getState().resultRunId, stateOf('n2')],
       ['B', 'running'],

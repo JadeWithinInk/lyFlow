@@ -211,8 +211,8 @@ MCP 只在外面套了 `runId` / `runStatus` / `diagnostics`。
   节点的完整诊断列表仍在事件流里，summary 每个节点只给一个 `code`。
 - 图级输出是点云时不带 `value`，**这里永远不返回点云本身**。
 - `detail:"full"` 默认保留原返回；`detail:"compact"` 裁复杂数组并保存完整 artifact。assessment 单列定位/量测有效性和产品 OK/NG；core 执行成功不能替代产品合格。
-- 接的是老 core（ABI < v9）时没有 summary，返回退回 M5 那套形状：`nodes` 是数组、
-  没有 `decisions` / `contractViolations`、`status` 等于 `runStatus`。
+- 超时、被取消，或宿主在交给 core 之前就拒绝了这次运行时没有 summary，返回退回事件流的形状：
+  `nodes` 是数组、没有 `decisions` / `contractViolations`，`status` 是 `cancelled`、`timeout` 或等于 `runStatus`。
 - `set` 的语义与 CLI `--set` 完全一样：键是 `<节点>.<参数>`，在发给后端之前改 doc。
   与 `--set` 的差别只有一处：值是已经解析好的 JSON 值，不用再写成字符串。
 
