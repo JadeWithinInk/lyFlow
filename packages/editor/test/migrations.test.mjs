@@ -341,6 +341,24 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       ],
       'HTTP路径、动词和正文',
     );
+    const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
+    globalThis.fetch = reply(404, { error: '没有这个路由' });
+    assert.deepEqual(
+      await http.getRuntimeCapabilities(),
+      { schemaVersion: 1 },
+      '可选路由 404：没有运行时能力',
+    );
+    for (const [status, message] of [
+      [401, '鉴权失败'],
+      [500, '后端内部错误'],
+    ]) {
+      globalThis.fetch = reply(status, { error: message });
+      await assert.rejects(http.getRuntimeCapabilities(), { message }, `${status} 原样报错`);
+    }
+    globalThis.fetch = async () => {
+      throw new TypeError('fetch failed');
+    };
+    await assert.rejects(http.getRuntimeCapabilities(), TypeError, '网络错误原样报错');
     calls.length = 0;
     globalThis.window = {
       __TAURI_INTERNALS__: {
