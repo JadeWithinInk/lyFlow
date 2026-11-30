@@ -57,7 +57,6 @@ import { setTransport, type Transport } from './transport';
 import { setDialogs, type EditorDialogs } from './lib/dialogs';
 import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
-import { isMigration, type MigrationAction } from './types/execution';
 import type { GraphDoc } from './types/graph';
 import { errorMessage } from './lib/errors';
 
@@ -164,9 +163,10 @@ function Workspace({
   useWorkspaceSync();
   useWorkspaceBackup({ manifestStatus, activeFlow, flowBusy, fitView, fitMs });
 
-  // -- 打开文件的公共尾巴：迁移写回、缺坐标就布局、记最近文件 -----------------
+  // -- 打开文件的公共尾巴：缺坐标就布局、记最近文件 ------------------------------
+  // 旧图原样打开（AGENTS.md「分层与旧图处理」）：需要迁移的节点由实时校验标红，用户手动修改
   const afterOpen = useCallback(
-    async (doc: GraphDoc, path: string, migrations: MigrationAction[]) => {
+    async (doc: GraphDoc, path: string) => {
       const graph = useGraphStore.getState();
       const ui = useUiStore.getState();
       graph.loadDoc(doc, path);
@@ -174,25 +174,14 @@ function Workspace({
       ui.setPath([]);
 
       // 脚本生成的图必须能打开（graph-doc.md 的承诺）。只排缺坐标的，永远不覆盖用户摆好的位置（E8）。
-      // 不记撤销、不算改动（2026-10-04 拍板）；排在迁移前面：迁移那一条撤销回去也是排好的样子
+      // 不记撤销、不算改动（2026-10-04 拍板）
       const loaded = useGraphStore.getState().doc;
-      const bare = loaded.nodes.length > 0 && loaded.nodes.every((n) => n.ui?.position == null);
       if (needsInitialLayout(loaded)) {
         useGraphStore.getState().layoutLoaded(initialLayout(loaded));
         setTimeout(() => void fitView({ duration: fitMs, maxZoom: 1, padding: 0.22 }), 50);
       }
-      // 一条撤销记录、置 dirty：用户可以撤销掉这次迁移再决定（ADR-0008）。一个坐标都没有的图迁移时加了节点：同一步里整张重排
-      const migrated =
-        migrations.length > 0
-          ? useGraphStore
-              .getState()
-              .applyMigrations(migrations, bare ? (d) => layoutGraph(d) : undefined)
-          : 0;
       await rememberFile(path);
-      // 迁移的那句并进来：以前两条分开弹，「已迁移」紧接着就被「已打开」顶掉
-      ui.showToast(
-        `已打开 ${doc.nodes.length} 个节点${migrated > 0 ? `，迁移了 ${migrated} 个（保存后生效）` : ''}`,
-      );
+      ui.showToast(`已打开 ${doc.nodes.length} 个节点`);
     },
     [fitView, fitMs],
   );
@@ -216,7 +205,7 @@ function Workspace({
         const change = prepareNewTab({ reuseEmpty: true });
         if (!change) return;
         try {
-          await afterOpen(source.loaded.doc, path, source.loaded.migrations.filter(isMigration));
+          await afterOpen(source.loaded.doc, path);
           await loadRecipesFor(path);
           if (source.restored) {
             useGraphStore.getState().markUnsaved();

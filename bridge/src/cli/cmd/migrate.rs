@@ -88,7 +88,11 @@ pub(crate) fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         Ok(d) => d,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };
-    if diags.iter().any(|d| d["severity"] == "error") {
+    // 迁移诊断是 error，但它说的是旧节点要手动改，不算这次离线迁移失败（c_api.h 的约定）
+    if diags
+        .iter()
+        .any(|d| d["severity"] == "error" && d["kind"] != "migration")
+    {
         json_line(
             out,
             &json!({"diagnostics":diags,"migrations":[],"written":null}),
@@ -100,15 +104,9 @@ pub(crate) fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         .filter(|d| d["kind"] == "migration")
         .collect();
 
+    // 只写图级契约升级的结果；旧节点原样保留，由用户按 notes 手动修改
     let mut written = Value::Null;
-    if parsed.has("write") && (graph_migrated || !migrations.is_empty()) {
-        // 与前端 applyMigrations 同一套语义：params 是完整对象而不是补丁（ADR-0008），
-        // edits 里的连线改动一并写回（ADR-0025）
-        for m in &migrations {
-            if !loaded.doc.apply_migration(m) {
-                return fail(err, "迁移动作与当前图不匹配，未写入文件", EXIT_FAILED);
-            }
-        }
+    if parsed.has("write") && graph_migrated {
         let mut text = match serde_json::to_string_pretty(&loaded.doc) {
             Ok(t) => t,
             Err(e) => return fail(err, &e.to_string(), EXIT_FAILED),
@@ -131,7 +129,7 @@ pub(crate) fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     if graph_migrated {
         line(err, "已执行图级迁移请求");
     }
-    line(err, &format!("{} 个节点需要迁移", migrations.len()));
+    line(err, &format!("{} 个节点需要手动修改", migrations.len()));
     for m in &migrations {
         for note in m["notes"].as_array().into_iter().flatten() {
             if let Some(note) = note.as_str() {

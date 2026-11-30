@@ -13,7 +13,6 @@ import {
   revealShift,
   type Placement,
 } from '../src/lib/placement.ts';
-import type { MigrationAction } from '../src/types/execution.ts';
 import type { GraphDoc } from '../src/types/graph.ts';
 
 const chain = (withPositions: boolean): GraphDoc => ({
@@ -34,7 +33,7 @@ const chain = (withPositions: boolean): GraphDoc => ({
   edges: [{ id: 'e', from: { node: 'a', port: 'cloud' }, to: { node: 'b', port: 'cloud' } }],
 });
 
-test('文档布局生命周期：缺坐标判定、初始落点、手动撤销与迁移重排', async () => {
+test('文档布局生命周期：缺坐标判定、初始落点与手动撤销', async () => {
   const docCases: [string, GraphDoc, boolean][] = [
     ['缺坐标', chain(false), true],
     ['坐标齐全', chain(true), false],
@@ -86,56 +85,6 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
     assert.ok(partial[0]!.position.x >= 300 + 300, JSON.stringify(partial));
     assert.deepEqual(initialLayout(chain(false)), moves, '一个坐标都没有：整张排');
     assert.deepEqual(initialLayout(chain(true)), [], '坐标都有：不排');
-
-    // 一个坐标都没有的图、迁移时又加了节点：同一步里整张重排（不然加出来的按 near 摆，压在刚排好的那一列上）；撤销回到打开时排好的样子
-    // 五个上游汇进一个节点：迁移按 near 加在它左下方的节点正好压在上游那一列上
-    const fan: GraphDoc = {
-      schemaVersion: 1,
-      id: 'f',
-      nodes: [
-        ...[1, 2, 3, 4, 5].map((k) => ({ id: `p${k}`, op: 'gen.synthetic' })),
-        { id: 'b', op: 'filter.voxel_grid' },
-      ],
-      edges: [1, 2, 3, 4, 5].map((k) => ({
-        id: `e${k}`,
-        from: { node: `p${k}`, port: 'cloud' },
-        to: { node: 'b', port: 'cloud' },
-      })),
-    };
-    g().loadDoc(fan, 'm.lyflow.json');
-    g().layoutLoaded(initialLayout(g().doc));
-    const laid = structuredClone(g().doc.nodes.map((n) => n.ui!.position));
-    const action: MigrationAction = {
-      kind: 'migration',
-      phase: 'validate',
-      nodeId: 'b',
-      severity: 'warning',
-      code: 'migrated',
-      message: '',
-      op: 'filter.voxel_grid',
-      opVersion: '2.0.0',
-      params: {},
-      edits: {
-        removeEdges: [],
-        addNodes: [{ id: 'x', op: 'gen.synthetic', params: {}, near: 'b' }],
-        addEdges: [],
-      },
-    };
-    g().applyMigrations([action], (d) => layoutGraph(d));
-    const boxes = g().doc.nodes.map((n) => ({ id: n.id, ...n.ui!.position! }));
-    const overlap = boxes.some((p, i) =>
-      boxes.some((q, j) => i < j && Math.abs(p.x - q.x) < 220 && Math.abs(p.y - q.y) < 90),
-    );
-    assert.deepEqual(
-      [boxes.length, overlap, g().past.length],
-      [7, false, 1],
-      JSON.stringify(boxes),
-    );
-    g().undo();
-    assert.deepEqual(
-      g().doc.nodes.map((n) => n.ui!.position),
-      laid,
-    );
   } finally {
     useGraphStore.setState(before[0], true);
     useRecipeStore.setState(before[1], true);

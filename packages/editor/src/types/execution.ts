@@ -1,7 +1,7 @@
 // ExecutionEvent 的类型由 schema/execution-event.schema.json 生成（packages/contract）。
 // 这里放 C ABI 其余接口（校验、计划、缓存、取输出）的返回类型和二进制载荷的解码。
 
-import type { Diagnostic, OutputValue, PortRef } from '@lyflow/contract';
+import type { Diagnostic, OutputValue } from '@lyflow/contract';
 import { profileDescriptor as sharedProfileDescriptor } from '@lyflow/visualization';
 
 export type {
@@ -37,36 +37,8 @@ export interface GraphDiagnostic extends Diagnostic {
   nodeId: string;
   severity: 'error' | 'warning';
   kind: 'diagnostic' | 'migration';
-}
-
-/** 迁移动作（ADR-0008）：C++ 只说「该改成什么」，写回 doc 是 applyMigrations 的事。
- *  params 是**完整**的参数对象而不是补丁 —— 改名参数没法用补丁表达。 */
-export interface MigrationAction extends GraphDiagnostic {
-  kind: 'migration';
-  op: string;
-  opVersion: string;
-  params: Record<string, unknown>;
+  /** kind 为 migration 时：逐版本要手动做的修改和需要确认的行为差异。 */
   notes?: string[];
-  /** 端口增删时的连线改写（ADR-0025）。节点 id 已由 core 分配好，照做即可。 */
-  edits?: MigrationEdits;
-}
-
-export interface MigrationEdits {
-  removeEdges: { id?: string; from: PortRef; to: PortRef }[];
-  addNodes: {
-    id: string;
-    op: string;
-    opVersion?: string;
-    params: Record<string, unknown>;
-    title?: string;
-    /** 插进来的节点摆在它旁边。 */
-    near?: string;
-  }[];
-  addEdges: { id?: string; from: PortRef; to: PortRef }[];
-}
-
-export function isMigration(d: GraphDiagnostic): d is MigrationAction {
-  return d.kind === 'migration';
 }
 
 /** `plan_graph` 的每节点结果。缓存判定的唯一权威在 C++（ADR-0007）。 */

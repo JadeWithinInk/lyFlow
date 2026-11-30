@@ -589,7 +589,18 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
             {validation.map((d, i) => (
               <li key={i} data-severity={d.severity} data-param={d.paramPath ?? undefined}>
                 <code className="insp__errcode">{d.code}</code>
-                <span>{d.message}</span>
+                {d.notes && d.notes.length > 0 ? (
+                  <div className="insp__errbody">
+                    <span>{d.message}</span>
+                    <ul className="insp__notes" data-testid="inspector-migration-notes">
+                      {d.notes.map((note, k) => (
+                        <li key={k}>{note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <span>{d.message}</span>
+                )}
               </li>
             ))}
           </ul>

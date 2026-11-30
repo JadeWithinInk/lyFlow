@@ -40,7 +40,7 @@ PCL、Eigen 等依赖需先按[环境准备](getting-started.md)配置。这个�
 | `gap.CirclePair.v3`       | 实际选中的双侧圆、对应观测轮廓、内点及候选质量。                                                                         |
 | `gap.Location.v3`         | 定位后的轮廓与四角色区域作为一个原子值选择，避免不同回退路径混配。                                                       |
 
-组合字段的 schema 版本与算子版本分别管理。端口或数据契约改变的节点升主版本：上一主版本的图由 `lyflow migrate` 删除已退役端口的连线（如各类 `provenance`、`mergedProvenance`、`leftProvenance`）后原样升级；更早的裸点云主版本仍要求图级升级。
+组合字段的 schema 版本与算子版本分别管理。端口或数据契约改变的节点升主版本：上一主版本的图仍连到已退役端口（如各类 `provenance`、`mergedProvenance`、`leftProvenance`）时，校验报错并提示删除这些连线，需手动修改后才能运行；更早的裸点云主版本须重新导入 StandardGap 配置或重新搭图。
 
 几何上下文 `profile.Geometry.v3` 只记录坐标帧、分析平面和手性，用于判断几何与轮廓是否处于同一空间；不携带内容指纹或来源集合。组合值不再保存 profile/binding/geometry 哈希，读取方不重算、不比对已产出的结果。
 

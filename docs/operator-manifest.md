@@ -370,44 +370,29 @@ manifest 顶层可能多一段 `importers`（[ADR-0017](adr/0017-graph-outputs-i
 | 变更 | 版本 | 老图 |
 |---|---|---|
 | 加可选参数、改文案、改默认值 | patch / minor | 直接打开，必要时提示默认值变更 |
-| 改参数含义、删参数、改端口类型 | major | 打开时警告，走迁移表 |
-| 重命名算子 | 保留 `aliases: ["old.id"]` | 自动重定向 |
+| 改参数含义、删参数、改端口类型 | major | 报错，按迁移说明手动修改 |
+| 重命名算子 | 保留 `aliases: ["old.id"]` | 报错，说明新 ID |
 
-迁移表放在 C++ 侧，前端只负责把结果写回文档
-（[ADR-0008](adr/0008-migration-as-diagnostic.md)）：
-
-```cpp
-op.version = "2.0.0";
-op.migrations = { Migration{1, &migrateFromV1} };   // json(const json&)
-```
-
-`Registry::validate()` 要求链条覆盖 `1..currentMajor-1` 且无断档，缺一环启动就报。
-校验阶段套用迁移后产出一条 `kind: "migration"` 的诊断
-（`{ nodeId, op, opVersion, params, notes[] }`，severity 是 warning），
-执行器**在内存里**用迁移后的值继续跑 —— 老图当场就能运行，不必先存一次盘。
-前端把这批动作交给 `applyMigrations`：一条撤销记录、置 dirty、toast 提示。
-
-迁移逻辑不能在前端，否则脚本生成的图和 headless 执行走不到迁移；
-写回不能在 C++，因为它不拥有文档（ADR-0002）。
-
-端口增删时连线也要跟着改：迁移步骤另给一个拓扑函数（[ADR-0025](adr/0025-topology-migration.md)），
-拿该节点的全部入边，还一份「删哪些入边、插哪些节点、加哪些边」：
+旧图按当前契约校验，core、编辑器与 `lyflow migrate` 都不改写旧节点。
+算子改主版本时，在迁移表里登记逐版本的手动修改说明，删掉或改名的参数、端口另登记静态提示
+（`removedParamHints` / `removedInputHints`）：
 
 ```cpp
 op.version = "2.0.0";
-op.migrations = { Migration{1, nullptr, &migrateTopologyFromV1} };  // 只动连线时 apply 可以空着
+op.removedParamHints = { {"count", "已改名为 keepCount，取值与含义不变"} };
+op.migrations = { Migration{1, {"落不到具体参数或端口上的变化与行为差异"}} };  // 可选
 ```
 
-core 在内存里照做，迁移诊断多一个 `edits`（`removeEdges` / `addNodes` / `addEdges`，id 都已分配好），
-编辑器的 `applyMigrations` 与 `lyflow migrate --write` 照着写回。凑不成等价接法的就删边，
-notes 写明哪几项从此不再记录。
+节点的 `opVersion` 主版本落后，或用了别名旧 ID 时，校验产出一条 `kind: "migration"` 的诊断
+（`{ nodeId, op, opVersion, notes[] }`，severity 是 error）：`op`/`opVersion` 是当前的算子与版本，
+`notes` 汇总要手动做的修改和需要确认的行为差异。诊断不带迁移后的参数或连线。
+原图里仍用着旧参数、旧端口的地方另报 `unknown_param` / `unknown_port`，消息里写明改成什么。
+带这些 error 的图不能运行。
 
-没打 `opVersion` 的节点按 v1 的写法去试迁移，只有真改动了才出迁移诊断 ——
-所以迁移函数（参数的与拓扑的）都必须对新写法幂等。
+编辑器把迁移诊断与其他校验诊断一样挂到节点上：画布标红，检查器的「校验」栏列出 notes，由用户手动修改。
+`lyflow migrate` 只执行图级 `contractUpgrade` 规则，节点的迁移诊断只作报告，不改写节点。
 
-现成的例子：`filter.random_sample` 1.0.0 → 2.0.0，`count`/`ratio` 改名成
-`keepCount`/`keepRatio`；`gap.result_bundle` 1.x → 2.0.0，七个散端口的边收进新插的
-`gap.make_scan_pair` / `gap.make_roi_set`（凑不齐就删边）。
+现成的例子：`filter.random_sample` 1.0.0 → 2.0.0，`count`/`ratio` 改名成 `keepCount`/`keepRatio`。
 
 ## 热重载
 

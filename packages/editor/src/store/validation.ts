@@ -16,7 +16,7 @@ import type { GraphDoc } from '../types/graph';
 const DEBOUNCE_MS = 200;
 
 interface ValidationState {
-  /** 事件里的 nodeId 是**路径**（子图内部是 `outer/inner`），键原样。只收 error / warning，不收迁移。 */
+  /** 事件里的 nodeId 是**路径**（子图内部是 `outer/inner`），键原样。迁移诊断（kind=migration，error）一样收。 */
   byNode: ReadonlyMap<string, GraphDiagnostic[]>;
   /** 不属于任何节点的那些（nodeId 为空）：图参数的取值不合它自己的规格（param-recipe P1.2，
    *  paramPath 是图参数名）、图级结构问题。Inspector 的图参数简表按 paramPath 挂到对应那一行。 */
@@ -38,7 +38,6 @@ export const useValidationStore = create<ValidationState>((set) => ({
     const byNode = new Map<string, GraphDiagnostic[]>();
     const graphLevel: GraphDiagnostic[] = [];
     for (const d of diags) {
-      if (d.kind === 'migration') continue;
       if (!d.nodeId) {
         graphLevel.push(d);
         continue;
