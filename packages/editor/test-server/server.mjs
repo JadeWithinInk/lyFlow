@@ -366,6 +366,7 @@ function rejectNotReady(body, verdict) {
     attachedInfo: new Map(),
   };
   finished.attached = attachUnplanned(state);
+  finished.attachedStale = [];
   runs.set(runId, state);
   hub.broadcast(started);
   hub.broadcast(finished);
