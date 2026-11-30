@@ -1,12 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { paramsArgv, patchArgv, recipesArgv } from './argv.js';
-import { DEFAULT_CLI_TIMEOUT_MS, runCli, stderrTail } from './cli.js';
-import type { Config } from './config.js';
-import { graphInput, RECIPE_FIELD } from './inputs.js';
-import { recipeItems, type RecipeRow } from './recipe.js';
-import { bad, CLI_MISSING, ok, output, readOnly, tool, writes } from './tool.js';
+import { paramsArgv, patchArgv, recipesArgv } from './argv.ts';
+import { DEFAULT_CLI_TIMEOUT_MS, runCli, stderrTail } from './cli.ts';
+import type { Config } from './config.ts';
+import { graphInput, RECIPE_FIELD } from './inputs.ts';
+import { recipeItems, type RecipeRow } from './recipe.ts';
+import { bad, CLI_MISSING, ok, output, readOnly, tool, writes } from './tool.ts';
 
 export function registerGraphTools(server: McpServer, config: Config): void {
   server.registerTool(

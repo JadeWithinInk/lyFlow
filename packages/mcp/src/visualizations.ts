@@ -5,14 +5,14 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { sceneBounds, type SceneSpec, type Layer } from '@lyflow/visualization';
 import { renderPng, renderGridPng } from '@lyflow/visualization/node';
-import type { Config } from './config.js';
-import { HttpError, type LyFlowHttp } from './http.js';
-import { decodeCloud } from './cloud.js';
-import { fetchImage, toPicture, encodePng } from './image.js';
-import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.js';
-import { object } from './summary.js';
-import { digest } from './hash.js';
-import { image, ok, output, readOnly, tool } from './tool.js';
+import type { Config } from './config.ts';
+import { HttpError, type LyFlowHttp } from './http.ts';
+import { decodeCloud } from './cloud.ts';
+import { fetchImage, toPicture, encodePng } from './image.ts';
+import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.ts';
+import { object } from './summary.ts';
+import { digest } from './hash.ts';
+import { image, ok, output, readOnly, tool } from './tool.ts';
 
 export const captureSchema = z
   .object({
@@ -193,11 +193,9 @@ function overlayLayers(value: unknown, base: Record<string, unknown>): Record<st
 }
 class Visualizations {
   readonly root: string;
-  constructor(
-    readonly config: Config,
-    readonly http: LyFlowHttp,
-    readonly evaluations: EvaluationStore,
-  ) {
+  readonly http: LyFlowHttp;
+  constructor(config: Config, http: LyFlowHttp) {
+    this.http = http;
     this.root = path.join(config.workDir, 'visualizations');
   }
   async snapshot(id: string): Promise<RunSnapshot> {
@@ -405,7 +403,7 @@ export function registerVisualizationTools(
   http: LyFlowHttp,
   evaluations: EvaluationStore,
 ) {
-  const visuals = new Visualizations(config, http, evaluations);
+  const visuals = new Visualizations(config, http);
   server.registerTool(
     'view_outputs',
     {

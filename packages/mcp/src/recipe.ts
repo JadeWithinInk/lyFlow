@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { recipesArgv } from './argv.js';
-import { DEFAULT_CLI_TIMEOUT_MS, runCli } from './cli.js';
-import type { Config } from './config.js';
-import type { ResolvedGraph } from './graph.js';
-import { bad, CLI_MISSING, workRun, type ToolResult } from './tool.js';
+import { recipesArgv } from './argv.ts';
+import { DEFAULT_CLI_TIMEOUT_MS, runCli } from './cli.ts';
+import type { Config } from './config.ts';
+import type { ResolvedGraph } from './graph.ts';
+import { bad, CLI_MISSING, workRun, type ToolResult } from './tool.ts';
 
 /** `lyflow recipes --json` 的一行配方（bridge/src/recipe.rs 的 recipe_json）。 */
 export interface RecipeRow {

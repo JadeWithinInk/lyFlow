@@ -1,4 +1,4 @@
-import type { CaptureOptions } from './types.js';
+import type { CaptureOptions } from './types.ts';
 interface SampleSelector {
   samplesPath?: string | undefined;
   samplesGlob?: string | undefined;

@@ -4,15 +4,15 @@ import crypto from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import type { Config } from './config.js';
-import type { LyFlowHttp } from './http.js';
-import { resolveGraph } from './graph.js';
-import { paramsArgv } from './argv.js';
-import { runCli } from './cli.js';
-import { ArtifactStore, artifactRefSchema } from './artifacts.js';
-import { digest } from './hash.js';
-import { object } from './summary.js';
-import { ok, output, readOnly, tool } from './tool.js';
+import type { Config } from './config.ts';
+import type { LyFlowHttp } from './http.ts';
+import { resolveGraph } from './graph.ts';
+import { paramsArgv } from './argv.ts';
+import { runCli } from './cli.ts';
+import { ArtifactStore, artifactRefSchema } from './artifacts.ts';
+import { digest } from './hash.ts';
+import { object } from './summary.ts';
+import { ok, output, readOnly, tool } from './tool.ts';
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {
   const remote = await http.manifest();
@@ -129,7 +129,7 @@ export function registerInspectionTools(
       if (result.code !== 0)
         throw new Error(`lyflow params 退出码 ${result.code}: ${result.stderr}`);
       const local = await runCli(config, ['manifest'], { signal: extra.signal });
-      const manifest = local.lines[0]?.value as unknown as import('./types.js').ManifestBundle;
+      const manifest = local.lines[0]?.value as unknown as import('./types.ts').ManifestBundle;
       if (local.code !== 0 || !Array.isArray(manifest?.operators))
         throw new Error('CLI manifest 不可读');
       const definitions = object(graph.doc['params']);

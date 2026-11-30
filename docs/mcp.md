@@ -409,7 +409,8 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有直接同名 MCP 字段；e
 pnpm --filter @lyflow/mcp test
 ```
 
-`node:test`。不需要后端的那些（输入 schema、`set` 应用到 doc、eval/perturb 的 argv 映射、
+`node:test` 直接跑 `test/*.test.ts`（Node ≥ 24 自带类型剥离，不先编译）；源码里的相对 import 写 `.ts`，
+`build` 时由 `tsc` 改写成 `.js`。不需要后端的那些（输入 schema、`set` 应用到 doc、eval/perturb 的 argv 映射、
 点云统计、JSON Lines 解析容错）总是跑；集成冒烟自己起 test-server 与 MCP 子进程，跑
 `list_operators → get_operator → validate_graph → run_graph → get_node_outputs → summarize_output`，
 另一条走配方：`list_recipes → run_graph recipe`（点数与 `lyflow run --recipe --outputs` 相同）→ 失配的配方被拦 → 内联图带 recipe →

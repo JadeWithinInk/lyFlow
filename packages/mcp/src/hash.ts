@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-import { object } from './summary.js';
+import { object } from './summary.ts';
 
 export function digest(value: unknown): string {
   const canonical = (v: unknown): unknown =>

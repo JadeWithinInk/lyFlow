@@ -1,10 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { ArtifactStore } from './artifacts.js';
-import { LyFlowHttp } from './http.js';
-import { firstSentence, matches, nearest } from './text.js';
-import { bad, ok, output, readOnly, tool } from './tool.js';
+import { ArtifactStore } from './artifacts.ts';
+import { LyFlowHttp } from './http.ts';
+import { firstSentence, matches, nearest } from './text.ts';
+import { bad, ok, output, readOnly, tool } from './tool.ts';
 
 export function registerCatalogTools(
   server: McpServer,

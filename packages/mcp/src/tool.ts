@@ -6,9 +6,9 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
-import type { JsonLine } from './cli.js';
-import type { Config } from './config.js';
-import { HttpError } from './http.js';
+import type { JsonLine } from './cli.ts';
+import type { Config } from './config.ts';
+import { HttpError } from './http.ts';
 
 export type ToolResult = {
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];

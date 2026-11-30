@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { findRepoRoot } from '../src/repo.js';
-import { encodePng, toPicture } from '../src/image.js';
+import { findRepoRoot } from '../src/repo.ts';
+import { encodePng, toPicture } from '../src/image.ts';
 
 const ROOT = findRepoRoot();
 const CLI =
@@ -19,27 +19,12 @@ const CLI =
   (ROOT ? path.join(ROOT, 'bridge', 'target', 'debug', 'lyflow.exe') : '');
 const TEST_SERVER = ROOT ? path.join(ROOT, 'packages', 'editor', 'test-server', 'server.mjs') : '';
 
-function entryPoint(): string | null {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const pkg = path.resolve(here, '..', '..');
-  // build-test 是这次 `pnpm test` 刚编出来的，排在前面：dist 可能是很久以前 build 的，
-  // 优先用它会让冒烟测的是旧代码、源码改动全被盖住
-  for (const candidate of [
-    path.join(pkg, 'build-test', 'src', 'index.js'),
-    path.join(pkg, 'dist', 'index.js'),
-  ]) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-const ENTRY = entryPoint();
+const ENTRY = fileURLToPath(new URL('../src/index.ts', import.meta.url));
 
 function skipReason(): string | false {
   if (!ROOT) return '找不到仓库根，跳过集成冒烟';
   if (!fs.existsSync(CLI)) return `没有 ${CLI}（先 cargo build --bin lyflow），跳过集成冒烟`;
   if (!fs.existsSync(TEST_SERVER)) return `没有 ${TEST_SERVER}，跳过集成冒烟`;
-  if (!ENTRY) return '还没构建出 dist/index.js 或 build-test/src/index.js，跳过集成冒烟';
   return false;
 }
 
@@ -445,7 +430,7 @@ test(
 
       const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [ENTRY as string],
+        args: [ENTRY],
         env: {
           ...(process.env as Record<string, string>),
           LYFLOW_HTTP_BASE: `http://127.0.0.1:${port}`,
@@ -831,7 +816,7 @@ test(
       await waitFor(`http://127.0.0.1:${port}/lyflow/manifest`, 90000);
       const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [ENTRY as string],
+        args: [ENTRY],
         env: {
           ...(process.env as Record<string, string>),
           LYFLOW_HTTP_BASE: `http://127.0.0.1:${port}`,

@@ -2,10 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import pkg from '../package.json' with { type: 'json' };
 
-import type { Config } from './config.js';
-import { LyFlowHttp } from './http.js';
-import { registerResources } from './resources.js';
-import { registerTools } from './tools.js';
+import type { Config } from './config.ts';
+import { LyFlowHttp } from './http.ts';
+import { registerResources } from './resources.ts';
+import { registerTools } from './tools.ts';
 
 const INSTRUCTIONS =
   'LyFlow 算子图平台。先 get_environment 核对 HTTP/CLI 身份，inspect_graph 查看生效参数与绑定，' +

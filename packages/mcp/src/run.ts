@@ -1,4 +1,4 @@
-import type { Diagnostic, ExecutionEvent, OutputValue, RunOutputs } from './types.js';
+import type { Diagnostic, ExecutionEvent, OutputValue, RunOutputs } from './types.ts';
 
 /** core 产出的 run summary（ADR-0022）。这一份不是 MCP 算出来的 ——
  *  它整个来自 run_finished 事件，与 `lyflow_run_summary(runId)` 是同一个对象。

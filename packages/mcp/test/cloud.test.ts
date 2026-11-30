@@ -11,7 +11,7 @@ import {
   decodeIndices,
   decodeTensor,
   summarizeCloud,
-} from '../src/cloud.js';
+} from '../src/cloud.ts';
 import {
   IMAGE_MAGIC,
   decodeImage,
@@ -19,8 +19,8 @@ import {
   fetchImage,
   levelToFit,
   toPicture,
-} from '../src/image.js';
-import { drawOverlays } from '../src/overlay.js';
+} from '../src/image.ts';
+import { drawOverlays } from '../src/overlay.ts';
 
 function encode(
   xyz: number[],
@@ -277,9 +277,9 @@ test('view_output_image 按段取齐（fetchImage）：每段 4 行的 10 行图
 
 test('可视化快照身份、字段引用与指标不猜值', async () => {
   const { inputIdentity, pointer, captureSchema, displayNumber } = await import(
-    '../src/visualizations.js'
+    '../src/visualizations.ts'
   );
-  const { rowMetric } = await import('../src/evaluations.js');
+  const { rowMetric } = await import('../src/evaluations.ts');
   const snapshot = {
     schemaVersion: 1,
     snapshotId: 'a',

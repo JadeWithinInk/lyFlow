@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { GraphDoc } from './types.js';
+import type { GraphDoc } from './types.ts';
 
 /** core 校验会把缺失的 schemaVersion / id / nodes / edges 当成默认值放过，必填字段在送出前查。 */
 export function checkStructure(doc: GraphDoc, where: string): void {

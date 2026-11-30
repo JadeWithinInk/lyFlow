@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
-import type { Config } from './config.js';
-import { evalArgv, paramsArgv, patchArgv, samplesArgv, type EvalInput } from './argv.js';
-import { runCli, type JsonLine } from './cli.js';
-import { readGraphDoc } from './graph.js';
-import { digest, hashFile } from './hash.js';
-import { object, projectValue } from './summary.js';
-import { ArtifactStore, type ArtifactRef } from './artifacts.js';
-import type { GraphDoc, ManifestBundle } from './types.js';
+import type { Config } from './config.ts';
+import { evalArgv, paramsArgv, patchArgv, samplesArgv, type EvalInput } from './argv.ts';
+import { runCli, type JsonLine } from './cli.ts';
+import { readGraphDoc } from './graph.ts';
+import { digest, hashFile } from './hash.ts';
+import { object, projectValue } from './summary.ts';
+import { ArtifactStore, type ArtifactRef } from './artifacts.ts';
+import type { GraphDoc, ManifestBundle } from './types.ts';
 
 export interface SplitSpec {
   groupTag: string;
@@ -290,10 +290,11 @@ export function rowFailed(r: Record<string, unknown>): boolean {
 export class EvaluationStore {
   readonly root: string;
   readonly active = new Map<string, AbortController>();
-  constructor(
-    readonly config: Config,
-    readonly artifacts: ArtifactStore,
-  ) {
+  readonly config: Config;
+  readonly artifacts: ArtifactStore;
+  constructor(config: Config, artifacts: ArtifactStore) {
+    this.config = config;
+    this.artifacts = artifacts;
     this.root = path.resolve(config.workDir, 'evaluations');
   }
   dir(id: string): string {

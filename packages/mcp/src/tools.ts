@@ -1,16 +1,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { ArtifactStore } from './artifacts.js';
-import { registerBatchTools } from './batch-tools.js';
-import { registerCatalogTools } from './catalog-tools.js';
-import type { Config } from './config.js';
-import { EvaluationStore } from './evaluations.js';
-import { registerExperimentTools } from './experiments.js';
-import { registerGraphTools } from './graph-tools.js';
-import { LyFlowHttp } from './http.js';
-import { registerInspectionTools } from './inspect.js';
-import { registerRunTools } from './run-tools.js';
-import { registerVisualizationTools } from './visualizations.js';
+import { ArtifactStore } from './artifacts.ts';
+import { registerBatchTools } from './batch-tools.ts';
+import { registerCatalogTools } from './catalog-tools.ts';
+import type { Config } from './config.ts';
+import { EvaluationStore } from './evaluations.ts';
+import { registerExperimentTools } from './experiments.ts';
+import { registerGraphTools } from './graph-tools.ts';
+import { LyFlowHttp } from './http.ts';
+import { registerInspectionTools } from './inspect.ts';
+import { registerRunTools } from './run-tools.ts';
+import { registerVisualizationTools } from './visualizations.ts';
 
 export function registerTools(server: McpServer, config: Config, http: LyFlowHttp): void {
   const artifacts = new ArtifactStore(config.workDir);

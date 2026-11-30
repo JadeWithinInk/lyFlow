@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
-import type { Config } from './config.js';
+import type { Config } from './config.ts';
 
 export const DEFAULT_CLI_TIMEOUT_MS = 600000;
 

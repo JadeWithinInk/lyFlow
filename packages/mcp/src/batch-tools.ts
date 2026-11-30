@@ -4,18 +4,18 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { listMetricsArgv, perturbArgv } from './argv.js';
-import { runCli, stderrTail } from './cli.js';
-import type { Config } from './config.js';
-import { EvaluationStore } from './evaluations.js';
-import { sampleSchema, splitSchema } from './experiments.js';
+import { listMetricsArgv, perturbArgv } from './argv.ts';
+import { runCli, stderrTail } from './cli.ts';
+import type { Config } from './config.ts';
+import { EvaluationStore } from './evaluations.ts';
+import { sampleSchema, splitSchema } from './experiments.ts';
 import {
   cliSamples,
   failuresLimitField,
   graphInput,
   MAX_FAILURES,
   RECIPE_FIELD,
-} from './inputs.js';
+} from './inputs.ts';
 import {
   bad,
   CLI_MISSING,
@@ -26,8 +26,8 @@ import {
   tool,
   workRun,
   writes,
-} from './tool.js';
-import { captureSchema } from './visualizations.js';
+} from './tool.ts';
+import { captureSchema } from './visualizations.ts';
 
 function limited<T>(items: T[], limit: number): { shown: T[]; truncated: boolean } {
   const n = Math.max(0, limit);

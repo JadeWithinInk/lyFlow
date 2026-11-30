@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { applySet, checkStructure, envelopeGraphPath, resolveGraph } from '../src/graph.js';
-import type { GraphDoc } from '../src/types.js';
+import { applySet, checkStructure, envelopeGraphPath, resolveGraph } from '../src/graph.ts';
+import type { GraphDoc } from '../src/types.ts';
 
 function doc(): GraphDoc {
   return {

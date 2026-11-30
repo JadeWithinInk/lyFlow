@@ -8,7 +8,7 @@ import {
   patchArgv,
   perturbArgv,
   recipesArgv,
-} from '../src/argv.js';
+} from '../src/argv.ts';
 
 interface MappingRow {
   name: string;

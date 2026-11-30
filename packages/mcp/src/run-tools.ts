@@ -1,20 +1,20 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { ArtifactStore, artifactRefSchema } from './artifacts.js';
-import { decodeCloud, decodeIndices, decodeTensor, summarizeCloud } from './cloud.js';
-import type { Config } from './config.js';
-import { resolveGraph } from './graph.js';
-import { HttpError, LyFlowHttp } from './http.js';
-import { encodePng, fetchImage, levelToFit, toPicture } from './image.js';
-import { graphInput, RECIPE_FIELD } from './inputs.js';
-import { drawOverlays } from './overlay.js';
-import { recipeItems, recipeParams, type RecipeRow } from './recipe.js';
-import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.js';
-import { assessment, projectValue, type Projection } from './summary.js';
-import { bad, image, ok, output, readOnly, tool, writes } from './tool.js';
-import type { OutputInfo } from './types.js';
-import { captureSchema, visualizationCapability } from './visualizations.js';
+import { ArtifactStore, artifactRefSchema } from './artifacts.ts';
+import { decodeCloud, decodeIndices, decodeTensor, summarizeCloud } from './cloud.ts';
+import type { Config } from './config.ts';
+import { resolveGraph } from './graph.ts';
+import { HttpError, LyFlowHttp } from './http.ts';
+import { encodePng, fetchImage, levelToFit, toPicture } from './image.ts';
+import { graphInput, RECIPE_FIELD } from './inputs.ts';
+import { drawOverlays } from './overlay.ts';
+import { recipeItems, recipeParams, type RecipeRow } from './recipe.ts';
+import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.ts';
+import { assessment, projectValue, type Projection } from './summary.ts';
+import { bad, image, ok, output, readOnly, tool, writes } from './tool.ts';
+import type { OutputInfo } from './types.ts';
+import { captureSchema, visualizationCapability } from './visualizations.ts';
 
 const DEFAULT_RUN_TIMEOUT_MS = 300000;
 const DEFAULT_MAX_POINTS = 200000;

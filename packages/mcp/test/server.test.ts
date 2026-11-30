@@ -8,9 +8,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import pkg from '../package.json' with { type: 'json' };
-import { ArtifactStore } from '../src/artifacts.js';
-import { loadConfig } from '../src/config.js';
-import { createServer } from '../src/server.js';
+import { ArtifactStore } from '../src/artifacts.ts';
+import { loadConfig } from '../src/config.ts';
+import { createServer } from '../src/server.ts';
 
 const TOOLS = [
   'get_environment',

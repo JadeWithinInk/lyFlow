@@ -5,8 +5,8 @@ import readline from 'node:readline';
 
 import { z } from 'zod';
 
-import { hashFile } from './hash.js';
-import { projectValue, type Projection } from './summary.js';
+import { hashFile } from './hash.ts';
+import { projectValue, type Projection } from './summary.ts';
 
 export interface ArtifactRef {
   artifactId: string;

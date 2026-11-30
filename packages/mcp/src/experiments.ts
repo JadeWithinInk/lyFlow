@@ -9,14 +9,14 @@ import {
   fileIdentity,
   rowMetric,
   type Snapshot,
-} from './evaluations.js';
-import { object, projectValue } from './summary.js';
-import { patchArgv } from './argv.js';
-import { runCli } from './cli.js';
-import { readGraphDoc } from './graph.js';
-import { digest } from './hash.js';
-import { ok, output, readOnly, tool, writes } from './tool.js';
-import { artifactRefSchema } from './artifacts.js';
+} from './evaluations.ts';
+import { object, projectValue } from './summary.ts';
+import { patchArgv } from './argv.ts';
+import { runCli } from './cli.ts';
+import { readGraphDoc } from './graph.ts';
+import { digest } from './hash.ts';
+import { ok, output, readOnly, tool, writes } from './tool.ts';
+import { artifactRefSchema } from './artifacts.ts';
 
 const decisionTruth = z.object({ output: z.string().min(1), ok: z.boolean() }).passthrough();
 const measurementTruth = z
