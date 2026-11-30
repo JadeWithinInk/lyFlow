@@ -1,7 +1,8 @@
 // 验收脚手架：起 app、连 CDP、记断言、收尾。见 ./README.md。
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,13 +123,93 @@ function unparkUntitledBackup() {
   }
 }
 
+function portAnswers(port) {
+  return Promise.all(
+    ["127.0.0.1", "::1"].map(
+      (host) =>
+        new Promise((resolve) => {
+          const socket = net.connect({ host, port });
+          socket.once("connect", () => {
+            socket.destroy();
+            resolve(true);
+          });
+          socket.once("error", () => resolve(false));
+        }),
+    ),
+  ).then((hits) => hits.some(Boolean));
+}
+
+/** 监听这个端口的进程与它的父进程（WebView2 的端口挂在 msedgewebview2.exe 上，父进程才是哪个 app）。 */
+function portOwner(port) {
+  if (process.platform !== "win32") return "";
+  try {
+    const pids = new Set(
+      execFileSync("netstat", ["-ano"], { encoding: "utf8" })
+        .split(/\r?\n/)
+        .filter((line) => /LISTENING/.test(line) && new RegExp(`:${port}\\s`).test(line))
+        .map((line) => line.trim().split(/\s+/).at(-1)),
+    );
+    if (pids.size === 0) return "";
+    const script =
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
+      [...pids]
+        .map(
+          (id) =>
+            `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(id)}'; ` +
+            `$q = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)"; ` +
+            '"$($p.ProcessId)`t$($p.ExecutablePath)`t$($q.ProcessId)`t$($q.ExecutablePath)"',
+        )
+        .join("; ");
+    return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" })
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => {
+        const [pid, exe, parent, parentExe] = line.split("\t");
+        return `PID ${pid} ${exe}，父进程 PID ${parent} ${parentExe}`;
+      })
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/** 新起的 app 绑不上已被占的 CDP 端口，脚本会连到占着端口的那个实例上（多半是上次中断留下的 app，
+ *  页面在新的 Vite 起来后整页重载），表现为运行等不到结束。Vite 端口被占时 tauri dev 会直接退出。
+ *  两种情况都在起 app 之前报出来。 */
+async function assertPortsFree(ports) {
+  for (const { port, what } of ports) {
+    if (!(await portAnswers(port))) continue;
+    const owner = portOwner(port);
+    throw new Error(
+      `${what}端口 ${port} 已被占用${owner ? `：\n  ${owner.split("\n").join("\n  ")}` : ""}\n` +
+        "多半是上次中断的验收留下的 lyflow-app / Vite，或另一个 worktree 正在跑 e2e。" +
+        "是自己留下的就结束它；CDP 端口可用 LYFLOW_CDP_PORT 换一个；有意连已开着的实例用 LYFLOW_E2E_ATTACH=1。",
+    );
+  }
+}
+
+function devUrlPort() {
+  const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "bridge", "tauri.conf.json"), "utf8"));
+  return Number(new URL(conf.build.devUrl).port);
+}
+
 /** 启动 app 并连上它的 WebView2。三种模式（默认 `tauri dev` / `packagedExe` /
  * `LYFLOW_E2E_ATTACH`）与那条 WebView2 注入口的用法见 ./README.md。 */
 export async function launchApp({ verbose = false, packagedExe = null } = {}) {
   const attach = process.env.LYFLOW_E2E_ATTACH === "1";
   let child = null;
   let killing = false;
-  if (!attach) parkUntitledBackup();
+  // 每次一个新的 WebView2 数据目录：编辑器把没存盘的工作区备份在 IndexedDB 里，被强杀的上一次运行留下的那份
+  // 会让下一次一开 app 就弹「恢复工作区？」，F5 被模态框挡住，运行一直不开始。也不碰开发者自己的那份备份
+  let webviewData = null;
+  if (!attach) {
+    await assertPortsFree([
+      { port: CDP_PORT, what: "CDP " },
+      ...(packagedExe ? [] : [{ port: devUrlPort(), what: "Vite（tauri.conf.json 的 devUrl）" }]),
+    ]);
+    parkUntitledBackup();
+    webviewData = fs.mkdtempSync(path.join(os.tmpdir(), "lyflow-e2e-webview2-"));
+  }
 
   if (packagedExe && !attach) {
     console.log(`启动已打包的 ${packagedExe}（CDP 端口 ${CDP_PORT}）`);
@@ -136,6 +217,7 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
       cwd: path.dirname(packagedExe),
       env: {
         ...process.env,
+        WEBVIEW2_USER_DATA_FOLDER: webviewData,
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --remote-allow-origins=*`,
         // 测试算子（test.param_showcase）只在这个变量为 1 时注册进 core
         LYFLOW_TEST_OPS: "1",
@@ -151,9 +233,14 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
       shell: true,
       env: {
         ...process.env,
+        WEBVIEW2_USER_DATA_FOLDER: webviewData,
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --remote-allow-origins=*`,
         // 测试算子（test.param_showcase）只在这个变量为 1 时注册进 core
         LYFLOW_TEST_OPS: "1",
+        // 调试构建只在设了它时开热重载（bridge/src/core_ffi.rs 的 watch_source），m3 的热重载分组验的就是这一套
+        LYFLOW_WATCH_DLL:
+          process.env.LYFLOW_WATCH_DLL ??
+          path.join(process.env.LYFLOW_NATIVE_SDK ?? path.join(ROOT, "build", "native-sdk"), "bin", "lyflow_core.dll"),
       },
       stdio: verbose ? "inherit" : ["ignore", "pipe", "pipe"],
     });
@@ -225,6 +312,13 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
         await sleep(1500);
       }
       if (!attach) unparkUntitledBackup();
+      if (webviewData) {
+        try {
+          fs.rmSync(webviewData, { recursive: true, force: true });
+        } catch {
+          console.log(`（没能删掉 ${webviewData}，手动清理即可）`);
+        }
+      }
     },
   };
 }

@@ -18,6 +18,7 @@
 | `./scripts/check.ps1 -Steps cli` | 构建不带 Tauri 的 CLI，核对随包 manifest，再用它跑各 solution 的场景测试 `solutions/*/tests/test_*.py`（只用 Python 标准库，CLI 路径取 `LYFLOW_CLI`）。例如 gap 的 StandardGap 导入：默认积木图与 `--fine` 细粒度图都能通过 validate，datum 框拖错后执行前就报 `bad_param`。 |
 | `pnpm --filter @lyflow/editor test`、`pnpm --filter @lyflow/visualization test` | 图操作、撤销、标签、运行状态与事件订阅、图像和点云显示、HTTP 传输的路径与错误传递（可选路由只把 404 当作不支持）。编辑器测试是 TS，由 Node 直接运行，不先编译；共用夹具读取和假传输在 `packages/editor/test/helpers.ts`。React 18/19 与测试代码的类型检查见编辑器的 `typecheck`。 |
 | `pnpm --filter @lyflow/mcp test` | MCP 工具、资源、HTTP/CLI 的真实运行结果与调参流程；每个工具的 annotations 与 outputSchema，结构化结果经 SDK 两端校验。直接运行 TS 源码，不先编译。指定本地 CLI 时，集成冒烟的依赖缺失会直接报错。 |
+| `pnpm e2e` | 起 `tauri dev` 跑同一套交互验收。每次运行使用新的 WebView2 数据目录；CDP 端口或 Vite 端口被占时，起 app 前就报错，并列出占用的进程。并行跑和热重载前提见[交互验收](../scripts/e2e/README.md)。 |
 | `pnpm e2e:packaged --only noderun:suiteSmart` | 从构建产物暂存独立目录，启动 Tauri/WebView2，执行点云图并验证单节点运行和缓存。桌面及 CLI 须已构建，分组选择见[交互验收](../scripts/e2e/README.md)。 |
 | `pnpm e2e:packaged --only params_p4` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和不同宽度的窗口布局。 |
 | `pnpm e2e:http` | 浏览器中的外部 React 宿主、HTTP 传输、结果取数。 |
