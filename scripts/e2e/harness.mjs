@@ -223,6 +223,7 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
     appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-e2e-appdata-'));
     process.env.LYFLOW_APP_DATA_DIR = appData;
     UNTITLED_BACKUP = path.join(appData, 'untitled.lyflow.json~');
+    console.log(`app data 目录：${appData}`);
   }
 
   if (packagedExe && !attach) {
