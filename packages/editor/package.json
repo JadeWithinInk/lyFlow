@@ -9,10 +9,16 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
+    "./singletons": {
+      "types": "./singletons.d.ts",
+      "default": "./singletons.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
-    "src"
+    "src",
+    "singletons.js",
+    "singletons.d.ts"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.react19.json && tsc --noEmit -p test",
@@ -37,19 +43,19 @@
     "zustand": "^5.0.2"
   },
   "devDependencies": {
-    "@tauri-apps/api": "^2",
-    "@types/node": "^24.19.4",
-    "@types/react": "^18.3.12",
+    "@tauri-apps/api": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
     "@types/react-19": "npm:@types/react@^19.1.0",
-    "@types/react-dom": "^18.3.1",
+    "@types/react-dom": "catalog:",
     "@types/react-dom-19": "npm:@types/react-dom@^19.1.0",
-    "@types/three": "^0.169.0",
-    "@xyflow/react": "^12.11.6",
-    "qing-steel": "https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "three": "^0.169.0",
-    "typescript": "^5.7.2",
-    "zustand": "^5.0.2"
+    "@types/three": "catalog:",
+    "@xyflow/react": "catalog:",
+    "qing-steel": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "three": "catalog:",
+    "typescript": "catalog:",
+    "zustand": "catalog:"
   }
 }

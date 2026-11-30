@@ -52,8 +52,28 @@ $sample = Join-Path $root 'examples/host-react'
 foreach ($relative in @('src', 'index.html', 'tsconfig.json', 'vite.config.ts', 'package.json')) {
     Copy-Item -LiteralPath (Join-Path $sample $relative) -Destination $hostDir -Recurse
 }
+# 示例的 tsconfig 继承仓库根的 tsconfig.base.json，仓库外没有那个路径：把它一并带走并改成同目录引用。
+Copy-Item -LiteralPath (Join-Path $root 'tsconfig.base.json') -Destination $hostDir
+$tsconfigPath = Join-Path $hostDir 'tsconfig.json'
+(Get-Content $tsconfigPath -Raw).Replace('../../tsconfig.base.json', './tsconfig.base.json') | Set-Content -LiteralPath $tsconfigPath -Encoding utf8NoBOM -NoNewline
 $manifestPath = Join-Path $hostDir 'package.json'
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+# 示例用 catalog: 引用 workspace 的版本表；仓库外的 npm 不认它，换成 pnpm-workspace.yaml 里的实际版本。
+$catalog = @{}
+$inCatalog = $false
+foreach ($line in Get-Content (Join-Path $root 'pnpm-workspace.yaml')) {
+    if ($line -match '^catalog:\s*$') { $inCatalog = $true; continue }
+    if ($inCatalog -and $line -match '^\S') { break }
+    if ($inCatalog -and $line -match "^\s+'?([^':]+)'?:\s*(\S+)\s*$") { $catalog[$Matches[1]] = $Matches[2] }
+}
+foreach ($section in 'dependencies', 'devDependencies') {
+    foreach ($name in @($manifest[$section].Keys)) {
+        if ($manifest[$section][$name] -ceq 'catalog:') {
+            if (-not $catalog.ContainsKey($name)) { throw "pnpm-workspace.yaml 的 catalog 里没有 $name" }
+            $manifest[$section][$name] = $catalog[$name]
+        }
+    }
+}
 $manifest.dependencies['@lyflow/editor'] = 'file:' + (Join-Path $assets "lyflow-editor-v$version.tgz").Replace('\', '/')
 $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
 $names = @('LYFLOW_PACKAGED_HOST','LYFLOW_CLI','LYFLOW_HTTP_PORT','LYFLOW_HTTP_TOKEN','VITE_LYFLOW_API','VITE_LYFLOW_TOKEN','LYFLOW_E2E_HEADLESS')

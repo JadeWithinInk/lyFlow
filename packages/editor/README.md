@@ -48,8 +48,13 @@ peerDependencies —— **必须与宿主共用同一份实例**，否则包里�
 Vite 宿主把它们写进 `resolve.dedupe`：
 
 ```ts
-resolve: { dedupe: ["react", "react-dom", "@xyflow/react", "three", "zustand", "qing-steel"] }
+import { SINGLETONS } from "@lyflow/editor/singletons";
+
+resolve: { dedupe: SINGLETONS }
 ```
+
+`SINGLETONS` 取自编辑器自己的 peerDependencies（不含只做 IPC 封装的 `@tauri-apps/api`），
+列表只在编辑器的 `package.json` 里维护一份。
 
 `examples/host-react/` 是一份可以照抄的最小宿主，它的 `vite.config.ts` 里还带一个
 构建期插件：打包结果里任何一个 peer 出现两份就直接让构建失败。

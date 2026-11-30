@@ -4,13 +4,13 @@
 /** 轮询 CDP 的 /json/list，直到出现一个页面 target。 */
 export async function waitForTarget(port, { timeoutMs = 90_000, match } = {}) {
   const deadline = Date.now() + timeoutMs;
-  let lastError = "还没开始";
+  let lastError = '还没开始';
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets = await res.json();
       const page = targets.find(
-        (t) => t.type === "page" && t.webSocketDebuggerUrl && (!match || match(t)),
+        (t) => t.type === 'page' && t.webSocketDebuggerUrl && (!match || match(t)),
       );
       if (page) return page;
       lastError = `有 ${targets.length} 个 target，但没有匹配的页面`;
@@ -45,9 +45,9 @@ export class Cdp {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       this.#ws = ws;
-      ws.addEventListener("open", () => resolve());
-      ws.addEventListener("error", (e) => reject(new Error(`CDP 连接失败: ${e.message ?? e}`)));
-      ws.addEventListener("message", (event) => {
+      ws.addEventListener('open', () => resolve());
+      ws.addEventListener('error', (e) => reject(new Error(`CDP 连接失败: ${e.message ?? e}`)));
+      ws.addEventListener('message', (event) => {
         const msg = JSON.parse(event.data);
         if (msg.id !== undefined) {
           const slot = this.#pending.get(msg.id);
@@ -79,7 +79,7 @@ export class Cdp {
   /** 在页面里跑一段表达式，拿回 JSON 化的结果。`awaitPromise` 默认开着 ——
    * 忘了开拿到的是 `{}`（Promise 的 JSON 形态），断言会以极费解的方式失败。 */
   async eval(expression, { awaitPromise = true } = {}) {
-    const result = await this.send("Runtime.evaluate", {
+    const result = await this.send('Runtime.evaluate', {
       expression: `(async () => { ${expression} })()`,
       awaitPromise,
       returnByValue: true,

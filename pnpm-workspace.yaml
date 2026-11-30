@@ -7,3 +7,22 @@ packages:
 # pnpm 默认阻止所有安装脚本，这里只放行这一个。
 allowBuilds:
   esbuild: true
+
+# 多个包共用的依赖版本只在这里写一次，package.json 里用 catalog: 引用。
+# 编辑器的 peerDependencies 是兼容范围，不在此列。
+catalog:
+  '@tauri-apps/api': ^2
+  '@types/node': ^24.19.4
+  '@types/react': ^18.3.12
+  '@types/react-dom': ^18.3.1
+  '@types/three': ^0.169.0
+  '@vitejs/plugin-react': ^4.3.4
+  '@xyflow/react': ^12.11.6
+  prettier: 3.6.2
+  qing-steel: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
+  react: ^18.3.1
+  react-dom: ^18.3.1
+  three: ^0.169.0
+  typescript: ^5.7.2
+  vite: ^6.0.3
+  zustand: ^5.0.2

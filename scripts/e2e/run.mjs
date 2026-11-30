@@ -69,7 +69,9 @@ function parseOnly(argv) {
     .map((s) => s.trim())
     .filter(Boolean);
   if (items.length === 0)
-    throw new Error('--only 后面要跟要跑的模块或分组，例如 --only measure-build:suiteImagePreviewScale');
+    throw new Error(
+      '--only 后面要跟要跑的模块或分组，例如 --only measure-build:suiteImagePreviewScale',
+    );
   const known = Object.entries(MODULES).flatMap(([mod, suites]) =>
     suites.map((s) => `${mod}:${s.name}`),
   );
@@ -517,7 +519,11 @@ async function suitePackagedCore(cdp, report, staged) {
   report.ok('core 清单包含平台转接算子 util.reroute', hasReroute);
   report.ok('CLI 也随包', staged.cli != null && fs.existsSync(staged.cli), String(staged.cli));
   const ort = ['onnxruntime.dll', 'onnxruntime_providers_shared.dll'];
-  report.eq('安装目录包含 ONNX Runtime', ort.filter((n) => fs.existsSync(path.join(staged.dir, n))), ort);
+  report.eq(
+    '安装目录包含 ONNX Runtime',
+    ort.filter((n) => fs.existsSync(path.join(staged.dir, n))),
+    ort,
+  );
   const want = sdkRuntime.packs.map((pack) => pack.name);
   report.ok(
     `打包的 core 带着这次构建要的包（${want.join('、')}）`,

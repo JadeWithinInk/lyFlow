@@ -6,8 +6,8 @@
   "packageManager": "pnpm@12.4.2",
   "description": "通用 Vision Flow：节点图编排点云/图像算子，图在前端编辑，计算在 C++ 执行",
   "scripts": {
-    "format": "prettier --write \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
-    "format:check": "prettier --check \"{app,packages,examples}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
+    "format": "prettier --write \"{app,packages,examples,scripts}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
+    "format:check": "prettier --check \"{app,packages,examples,scripts}/**/*.{js,cjs,mjs,ts,tsx,jsx,css,html,json}\" package.json pnpm-workspace.yaml eslint.config.mjs tsconfig.base.json .github .prettierrc.json",
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
@@ -30,8 +30,8 @@
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
-    "prettier": "3.6.2",
-    "typescript": "^5.7.2",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
     "typescript-eslint": "8.72.2"
   }
 }

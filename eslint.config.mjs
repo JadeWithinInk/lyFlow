@@ -30,7 +30,7 @@ export default defineConfig(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['packages/visualization/*.d.ts'],
+          allowDefaultProject: ['packages/visualization/*.d.ts', 'packages/editor/*.d.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },

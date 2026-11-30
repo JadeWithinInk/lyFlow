@@ -17,7 +17,8 @@ const MODEL_ASSETS = [MODEL_GRAPH, 'p6-viewer-cuboid.stl', 'p3-marker-scene.png'
 function stageModelViewer(ws) {
   const dir = path.join(ws, 'result-viewer');
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of MODEL_ASSETS) fs.copyFileSync(path.join(ROOT, 'examples', name), path.join(dir, name));
+  for (const name of MODEL_ASSETS)
+    fs.copyFileSync(path.join(ROOT, 'examples', name), path.join(dir, name));
   return dir;
 }
 
@@ -162,7 +163,9 @@ async function suiteNativeResults(cdp, report, ws) {
 }
 
 async function suiteImageEpoch(cdp, report, ws) {
-  report.section('结果查看：二维叠图、法线映射，元信息与像素延迟到达时结果、编码与 PNG 同属一次运行');
+  report.section(
+    '结果查看：二维叠图、法线映射，元信息与像素延迟到达时结果、编码与 PNG 同属一次运行',
+  );
 
   await fixture(cdp, 'image');
   await cdp.waitFor("document.querySelector('[aria-label=叠加工件]')?.options.length===2");
@@ -278,9 +281,7 @@ async function suiteCrossFrameProjection(cdp, report) {
 
   await fixture(cdp, 'image3d');
   await cdp.waitFor("document.querySelector('[aria-label=叠加工件]')?.options.length===2");
-  if (
-    !(await cdp.eval("return document.querySelector('[data-testid=image-result-tools]').open;"))
-  )
+  if (!(await cdp.eval("return document.querySelector('[data-testid=image-result-tools]').open;")))
     await clickSelector(cdp, '[data-testid=image-result-tools] summary');
   await change(cdp, '[aria-label=叠加工件]', 'fixture:poses');
   await cdp.waitFor("document.querySelector('[aria-label=投影相机]')?.options.length===2");
@@ -308,9 +309,7 @@ async function suiteCrossFrameProjection(cdp, report) {
   );
   await change(cdp, '[data-testid=viewer-camera]', 'image');
   await cdp.waitFor("document.querySelector('[aria-label=投影点云组]')?.options.length===2");
-  if (
-    !(await cdp.eval("return document.querySelector('[data-testid=image-result-tools]').open;"))
-  )
+  if (!(await cdp.eval("return document.querySelector('[data-testid=image-result-tools]').open;")))
     await clickSelector(cdp, '[data-testid=image-result-tools] summary');
   await change(cdp, '[aria-label=图像坐标系]', 'camera');
   await change(cdp, '[aria-label=投影相机]', 'fixture:camera');

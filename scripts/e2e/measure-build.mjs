@@ -121,7 +121,6 @@ async function canvasRect(cdp) {
   `);
 }
 
-
 const nodeByOp = (doc, op) => doc.nodes.filter((n) => n.op === op);
 
 /** 数一下这一组里有没有人手动连过线：connect / reconnectEdge / insertOnEdge 三条路都记。 */
@@ -480,10 +479,13 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   // 拖到一半按 Esc：放弃这一段，框回到原处、不记撤销。预览最大化着做 —— Esc 归框，不拿去还原预览（也不退子图、不取消运行）
   {
     await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(true); return true;`);
-    await cdp.waitFor(`document.querySelector('.app__body')?.getAttribute('data-viewer-max') === '1'`, {
-      timeoutMs: 5000,
-      what: '预览最大化',
-    });
+    await cdp.waitFor(
+      `document.querySelector('.app__body')?.getAttribute('data-viewer-max') === '1'`,
+      {
+        timeoutMs: 5000,
+        what: '预览最大化',
+      },
+    );
     await steadyRoiMap(cdp);
     const g0 = await roiGeometry(cdp);
     const c = g0.boxes.template1DatumRoi.center;

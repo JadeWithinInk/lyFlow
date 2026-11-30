@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@lyflow/contract": "workspace:*",
-    "@types/node": "^24.19.4",
-    "typescript": "^5.7.2"
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
   }
 }
