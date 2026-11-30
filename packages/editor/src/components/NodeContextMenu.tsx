@@ -36,6 +36,7 @@ import { useUiStore } from '../store/ui';
 import { transport } from '../transport';
 import { LIBRARY_OP_PREFIX, subgraphIdOf, type GraphDoc } from '../types/graph';
 import type { OperatorDesc } from '../types/manifest';
+import { errorMessage } from '../lib/errors';
 
 export interface ContextMenuState {
   nodeId: string;
@@ -367,9 +368,7 @@ export function NodeContextMenu({
                 .getState()
                 .showToast(`清掉 ${r.removed} 条缓存（${r.nodes.length} 个节点）`),
             )
-            .catch((e: unknown) =>
-              useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn'),
-            );
+            .catch((e: unknown) => useUiStore.getState().showToast(errorMessage(e), 'warn'));
           onClose();
         }}
       >
@@ -457,9 +456,7 @@ export function NodeContextMenu({
                 ui.setSelection([nodeId], []);
                 ui.showToast('已展开为子图，双击进入编辑；库文件不受影响');
               })
-              .catch((e: unknown) =>
-                useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn'),
-              );
+              .catch((e: unknown) => useUiStore.getState().showToast(errorMessage(e), 'warn'));
           }}
         >
           展开为内联子图

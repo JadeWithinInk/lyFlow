@@ -33,6 +33,7 @@ import type {
   RuntimeCapabilities,
   RunBindings,
 } from './types';
+import { planOrEmpty } from './plan';
 
 /** WebSocket 上除 ExecutionEvent 以外的两种控制帧。见 docs/http-transport.md。 */
 const MANIFEST_UPDATED = 'manifest_updated';
@@ -174,10 +175,7 @@ export class HttpTransport implements Transport {
       targets: targets ?? null,
       params: params ?? null,
     });
-    // 与 Tauri 一致：校验没过时后端返回诊断数组，靠 cacheKey 区分（ADR-0007）
-    const items = out as { cacheKey?: unknown }[];
-    if (items.some((n) => typeof n.cacheKey !== 'string')) return [];
-    return out as PlanNode[];
+    return planOrEmpty(out);
   }
 
   async runGraph(doc: GraphDoc, graphPath: string | null, options?: RunOptions): Promise<string> {

@@ -6,6 +6,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { subgraphIdOf, type GraphDoc, type GraphNode } from '../types/graph';
 import type { AnyTypes, GraphContext } from './typecheck';
 import { ANY, findPort, inferAnyTypes } from './typecheck';
+import { clamp } from './math';
 
 /** 节点上只放 op id 和 UI 状态。算子描述由节点组件按 op 现查 —— 热重载的前提。 */
 export interface OperatorNodeData extends Record<string, unknown> {
@@ -235,7 +236,7 @@ export function distanceToSegment(
   const lengthSq = dx * dx + dy * dy;
   if (lengthSq === 0) return Math.hypot(point.x - a.x, point.y - a.y);
   let t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSq;
-  t = Math.max(0, Math.min(1, t));
+  t = clamp(t, 0, 1);
   return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 }
 

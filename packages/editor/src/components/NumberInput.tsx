@@ -3,6 +3,8 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
+import { useDraftText } from '../hooks/useDraftText';
+import { clamp } from '../lib/math';
 import { applyNumEdit, numEditNote, parseNumEdit, type NumEdit } from '../lib/numExpr';
 import { beginPreview, endPreview, schedulePreview } from '../lib/preview';
 import { rootOf } from '../lib/root';
@@ -78,22 +80,13 @@ export function NumberInput({
   nodeId,
   onCommit,
 }: NumberInputProps) {
-  const [text, setText] = useState(String(value));
+  const draft = useDraftText(String(value));
+  const { text, setText } = draft;
   const multiEdit = useContext(MultiEditContext);
   /** 回车时打的字看不懂：框标红、焦点留着改，不提交也不恢复。 */
   const [invalid, setInvalid] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const editing = useRef(false);
-  /** Esc 按下了：接着的那次 blur 撤回、不提交。setText 赶不上 —— blur 在同一个事件里同步触发，
-   *  onBlur 拿到的还是这一帧的 text（打进去的那个），以前 Esc 就把它提交了。 */
-  const cancelled = useRef(false);
   const drag = useRef<DragState | null>(null);
-
-  // 外部值变了（撤销、切换节点）且用户没在编辑时才同步，
-  // 否则会在用户打字的中途把输入框内容抢走。
-  useEffect(() => {
-    if (!editing.current) setText(String(value));
-  }, [value]);
 
   useEffect(() => () => finishDrag(drag.current, nodeId), [nodeId]);
 
@@ -104,23 +97,13 @@ export function NumberInput({
     return integer ? Math.max(1, Math.round(u)) : u;
   };
 
-  const clamp = (v: number) => {
-    let n = v;
-    if (min !== undefined) n = Math.max(n, min);
-    if (max !== undefined) n = Math.min(n, max);
-    return n;
-  };
+  const limit = (v: number) => clamp(v, min ?? -Infinity, max ?? Infinity);
 
   const who = label ?? dragName ?? '这个数';
 
   const commit = () => {
-    editing.current = false;
     setInvalid(false);
-    if (cancelled.current) {
-      cancelled.current = false;
-      setText(String(value));
-      return;
-    }
+    if (!draft.finish()) return;
     const edit = parseNumEdit(text);
     if (edit.kind === 'empty') {
       setText(String(value));
@@ -180,7 +163,7 @@ export function NumberInput({
       d.lastX = e.clientX;
       d.acc = value;
       d.step = stepAt(value);
-      editing.current = false; // 拖动压过打字，接下来由它接管显示
+      draft.setEditing(false); // 拖动压过打字，接下来由它接管显示
       d.host?.classList.add('lyflow-param-dragging');
       setDragging(true);
       useGraphStore.getState().begin();
@@ -188,10 +171,10 @@ export function NumberInput({
     }
     // 按实际的一格量化：以前 Alt 细调之后又按原步长吸回去，细调等于没调
     const unit = unitOf(d.step, e.shiftKey, e.altKey);
-    d.acc = clamp(d.acc + ((e.clientX - d.lastX) / DRAG_PX_PER_STEP) * unit);
+    d.acc = limit(d.acc + ((e.clientX - d.lastX) / DRAG_PX_PER_STEP) * unit);
     d.lastX = e.clientX;
-    let next = clamp(quantize(d.acc, unit));
-    if (integer) next = clamp(Math.round(next));
+    let next = limit(quantize(d.acc, unit));
+    if (integer) next = limit(Math.round(next));
     setText(String(next));
     if (next !== value) {
       onCommit(next);
@@ -231,16 +214,15 @@ export function NumberInput({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
-      onFocus={() => (editing.current = true)}
+      onFocus={() => draft.setEditing(true)}
       // 聚焦的数字框上滚滚轮：浏览器会一格一格改它的值（点过一下框、再滚面板，参数就悄悄变了）。
       // 先失焦（照常提交打了的字），这一下滚轮就去滚面板
       onWheel={(e) => {
         if (document.activeElement === e.currentTarget) e.currentTarget.blur();
       }}
       onChange={(e) => {
-        editing.current = true;
         setInvalid(false);
-        setText(e.target.value);
+        draft.edit(e.target.value);
       }}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -264,8 +246,7 @@ export function NumberInput({
           }
           e.currentTarget.blur();
         } else if (e.key === 'Escape') {
-          cancelled.current = true;
-          e.currentTarget.blur();
+          draft.cancel(e.currentTarget);
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           // 按这个参数的步长走一格（Shift ×10、Alt ×0.1，与拖动一样），只改框里的字，回车或失焦才提交。
           // 浏览器自己的步进在没声明 step 的浮点框上是 ±1：体素边长 0.01 按一下成了 1.01
@@ -278,11 +259,10 @@ export function NumberInput({
                 ? applyNumEdit(typed, value, { integer: false }).value
                 : value;
           const delta = (e.key === 'ArrowUp' ? 1 : -1) * unitOf(stepAt(base), e.shiftKey, e.altKey);
-          const next = clamp(
+          const next = limit(
             integer ? Math.round(base + delta) : Number.parseFloat((base + delta).toPrecision(12)),
           );
-          editing.current = true;
-          setText(String(next));
+          draft.edit(String(next));
         }
       }}
     />
@@ -318,7 +298,7 @@ export function Slider({
       min={min}
       max={max}
       step={step ?? (max - min) / 200}
-      value={Math.min(Math.max(value, min), max)}
+      value={clamp(value, min, max)}
       onPointerDown={() => {
         useGraphStore.getState().begin();
         if (nodeId) beginPreview(nodeId);

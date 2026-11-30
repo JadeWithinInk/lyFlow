@@ -17,6 +17,7 @@ import { readStoredNumber, writeStoredNumber } from '../lib/prefs';
 import { rootOf } from '../lib/root';
 import { useDragFraction } from './useDragFraction';
 import { useLatest } from './useLatest';
+import { clamp } from '../lib/math';
 
 const kMinCanvasWidth = 320;
 /** 工作区内边距、四处间距与分栏把手共占的宽。 */
@@ -51,9 +52,7 @@ function useDragSplit(
   persistKey?: string,
   side: 'left' | 'right' = 'right',
 ) {
-  const [width, setWidth] = useState(() =>
-    Math.max(min, Math.min(max, storedWidth(persistKey, initial))),
-  );
+  const [width, setWidth] = useState(() => clamp(storedWidth(persistKey, initial), min, max));
   const dragging = useRef<{ x: number; width: number } | null>(null);
   const latest = useLatest(width);
 
@@ -61,10 +60,10 @@ function useDragSplit(
     const move = (e: PointerEvent) => {
       if (!dragging.current) return;
       const rect = container.current?.getBoundingClientRect();
-      const limit = rect ? Math.max(min, Math.min(max, rect.width - reserve())) : max;
+      const limit = rect ? clamp(rect.width - reserve(), min, max) : max;
       const delta = (e.clientX - dragging.current.x) * (side === 'left' ? 1 : -1);
       const next = dragging.current.width + delta;
-      setWidth(Math.max(min, Math.min(limit, next)));
+      setWidth(clamp(next, min, limit));
     };
     const up = () => {
       if (dragging.current && persistKey) writeStoredNumber(persistKey, Math.round(latest.current));

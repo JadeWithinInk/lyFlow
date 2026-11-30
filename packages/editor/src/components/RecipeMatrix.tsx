@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useDismiss } from '../hooks/useDismiss';
 import { graphParamSpecOf } from '../lib/graphParams';
 import { valueEquals } from '../lib/params';
 import { BASE_LABEL, formatValue, KIND_LABEL } from '../lib/recipes';
@@ -409,14 +410,11 @@ function CellEditor({
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // 点外面晚一拍再收：先让框里的输入失焦提交
+  const closeLater = useCallback(() => setTimeout(onClose, 0), [onClose]);
+  useDismiss(true, box, closeLater, { escape: false });
   useEffect(() => {
-    const away = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setTimeout(onClose, 0);
-    };
-    window.addEventListener('pointerdown', away, true);
-    const first = box.current?.querySelector<HTMLElement>('input, select, textarea');
-    first?.focus();
-    return () => window.removeEventListener('pointerdown', away, true);
+    box.current?.querySelector<HTMLElement>('input, select, textarea')?.focus();
   }, [onClose]);
   // 就地编辑不画滑块（格子太窄）：限位不在控件上夹，越界的值照样写进去、单元格标红，由失配报告说原因
   let param = spec;

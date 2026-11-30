@@ -21,6 +21,7 @@ import { useUiStore } from '../store/ui';
 import type { PlanNode } from '../types/execution';
 import type { GraphDoc, GraphEdge, GraphLevel } from '../types/graph';
 import type { OperatorDesc } from '../types/manifest';
+import { errorMessage } from './errors';
 
 /** 按钮的 `data-run-state`（U6，V5 起 disabled 只剩「本节点有校验错误」一种）。 */
 type NodeRunState = 'idle' | 'running' | 'done' | 'error' | 'disabled';
@@ -395,7 +396,7 @@ async function launch(request: {
   try {
     await startRun(graph.doc, graph.filePath, request);
   } catch (e) {
-    useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+    useUiStore.getState().showToast(errorMessage(e), 'warn');
   }
 }
 
@@ -419,7 +420,7 @@ export async function toggleNodeRun(localId: string, force = false): Promise<voi
     try {
       await cancelCurrentRun();
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
     return;
   }

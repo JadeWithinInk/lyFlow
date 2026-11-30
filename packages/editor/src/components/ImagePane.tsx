@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { effectiveParams } from '../lib/params';
 import { xyOf } from '../lib/outputs';
-import { imageRoiParams } from '../lib/roiFrames';
+import { imageRoiParams, ROI_COLORS } from '../lib/roiFrames';
 import { levelOf, resolveOutput } from '../lib/subgraph';
 import { transport } from '../transport';
 import { useGraphStore } from '../store/graph';
@@ -20,9 +20,9 @@ import { ImageCanvas, type Depth, type ImageOverlayView } from './ImageCanvas';
 import { ViewerStatus } from './ViewerStatus';
 import { useImageResults } from '../hooks/useImageResults';
 import { bindImageResults, imageEpochReady } from '../lib/imageFetch';
+import { errorMessage } from '../lib/errors';
+import { clamp } from '../lib/math';
 
-/** 与点云拖框同一组颜色（Viewer3D 的 ROI_COLORS）。 */
-const ROI_COLORS = ['#34d399', '#f472b6', '#60a5fa', '#fbbf24', '#a78bfa', '#f87171'];
 const CORNERS = ['nw', 'ne', 'sw', 'se'] as const;
 type Mode = 'move' | (typeof CORNERS)[number];
 
@@ -195,7 +195,7 @@ export function ImagePane({
       } catch (e) {
         if (cancelled) return;
         setMeta((prev) => (prev && sameSource(prev.key) ? prev : null));
-        setMetaError(e instanceof Error ? e.message : String(e));
+        setMetaError(errorMessage(e));
       }
     })();
     return () => {
@@ -432,8 +432,8 @@ function RoiOverlay({
       else y1 += dy;
     }
     // 落到整像素、夹在图内（框的右下角可以等于宽高：右下角不含）
-    const cx = (v: number) => Math.round(Math.min(Math.max(v, 0), view.fullWidth));
-    const cy = (v: number) => Math.round(Math.min(Math.max(v, 0), view.fullHeight));
+    const cx = (v: number) => Math.round(clamp(v, 0, view.fullWidth));
+    const cy = (v: number) => Math.round(clamp(v, 0, view.fullHeight));
     const next = [
       cx(Math.min(x0, x1)),
       cy(Math.min(y0, y1)),

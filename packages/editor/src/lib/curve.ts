@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // curve 参数的值（docs/operator-manifest.md「transform 与 curve 的值」）：
 //   { "points": [[x, y], …], "interp": "linear" | "smooth" }
 // x 在 [0, 1] 内严格递增、至少两个点；y 是有限数，声明了 min/max 时也要落在里面；interp 缺省 linear。
@@ -162,7 +163,7 @@ export function insertAt(
   curve: CurveValue,
   x: number,
 ): { points: CurvePoint[]; index: number } | null {
-  const cx = Math.min(Math.max(x, 0), 1);
+  const cx = clamp(x, 0, 1);
   if (curve.points.some((p) => Math.abs(p[0] - cx) < MIN_GAP)) return null;
   const points = curve.points.map((p) => [p[0], p[1]] as CurvePoint);
   let index = points.findIndex((p) => p[0] > cx);

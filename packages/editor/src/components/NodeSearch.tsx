@@ -34,6 +34,7 @@ import { useManifestStore, useSnippets } from '../store/manifest';
 import { useUiStore } from '../store/ui';
 import { SUBGRAPH_OP_PREFIX } from '../types/graph';
 import type { OperatorDesc, SnippetDesc } from '../types/manifest';
+import { clamp } from '../lib/math';
 
 /** 列表里的一行：算子（含这张图的子图），或片段。 */
 type Row =
@@ -373,8 +374,8 @@ export function NodeSearch() {
 
   // 贴着光标放，但不能溢出窗口
   // 两头都夹：选中一个节点按 Tab 时弹层摆在新节点要落的地方，那个节点在视野外的话坐标是负的
-  const left = Math.max(12, Math.min(popup.screen.x, window.innerWidth - POPUP_WIDTH - 12));
-  const top = Math.max(12, Math.min(popup.screen.y, window.innerHeight - POPUP_HEIGHT - 12));
+  const left = clamp(popup.screen.x, 12, window.innerWidth - POPUP_WIDTH - 12);
+  const top = clamp(popup.screen.y, 12, window.innerHeight - POPUP_HEIGHT - 12);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {

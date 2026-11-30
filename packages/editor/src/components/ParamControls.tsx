@@ -4,8 +4,12 @@
 import { asText } from '@lyflow/visualization';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useDismiss } from '../hooks/useDismiss';
+import { useDraftText } from '../hooks/useDraftText';
 import { useMenuPlacement } from '../hooks/useMenuPlacement';
 import { copyText, readClipboard } from '../lib/clipboard';
+import { errorMessage } from '../lib/errors';
+import { clamp } from '../lib/math';
 import { stepFor } from '../lib/params';
 import { curveProblem } from '../lib/curve';
 import { dialogs } from '../lib/dialogs';
@@ -269,21 +273,10 @@ function TextishControl({
   onChange,
   normalize,
 }: ControlProps & { normalize?: (text: string) => string }) {
-  const [text, setText] = useState(asText(value ?? ''));
-  const editing = useRef(false);
-  /** Esc 撤回：接着的 blur 不提交（同 NumberInput —— onBlur 拿到的还是打进去的那个 text） */
-  const cancelled = useRef(false);
-  useEffect(() => {
-    if (!editing.current) setText(asText(value ?? ''));
-  }, [value]);
+  const { text, setText, setEditing, edit, cancel, finish } = useDraftText(asText(value ?? ''));
 
   const commit = () => {
-    editing.current = false;
-    if (cancelled.current) {
-      cancelled.current = false;
-      setText(asText(value ?? ''));
-      return;
-    }
+    if (!finish()) return;
     // 没动过：照旧什么都不做。存着的值带空格、引号（老图、CLI --set）时点进去再点出来不该悄悄改掉它，
     // 多选里更不该把第一个节点的值写给大家
     if (text === value) return;
@@ -296,11 +289,9 @@ function TextishControl({
   const shared = {
     disabled,
     value: text,
-    onFocus: () => (editing.current = true),
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      editing.current = true;
-      setText(e.target.value);
-    },
+    onFocus: () => setEditing(true),
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      edit(e.target.value),
     onBlur: commit,
   };
 
@@ -315,10 +306,7 @@ function TextishControl({
       {...shared}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') {
-          cancelled.current = true;
-          e.currentTarget.blur();
-        }
+        if (e.key === 'Escape') cancel(e.currentTarget);
       }}
     />
   );
@@ -360,7 +348,7 @@ function PathControl({ param, value, disabled, onChange }: ControlProps) {
         picked.toLowerCase().startsWith(graphDir.toLowerCase());
       onChange(keepRelative ? picked.slice(graphDir.length).replace(/\\/g, '/') : picked);
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
   };
 
@@ -386,7 +374,7 @@ function toHex(v: unknown): string {
   if (!Array.isArray(v)) return '#000000';
   const [r = 0, g = 0, b = 0] = v as number[];
   const c = (x: number) =>
-    Math.round(Math.min(Math.max(x, 0), 1) * 255)
+    Math.round(clamp(x, 0, 1) * 255)
       .toString(16)
       .padStart(2, '0');
   return `#${c(r)}${c(g)}${c(b)}`;
@@ -490,10 +478,7 @@ function arrayLengths(param: Param): number[] {
 }
 
 function clampToParam(param: Param, v: number): number {
-  let n = v;
-  if (param.min !== undefined) n = Math.max(n, param.min);
-  if (param.max !== undefined) n = Math.min(n, param.max);
-  return n;
+  return clamp(v, param.min ?? -Infinity, param.max ?? Infinity);
 }
 
 /** 粘贴的形状校验。对不上就退回一条人话，绝不往 GraphDoc 里塞坏值。 */
@@ -577,22 +562,7 @@ function ParamMenu({
   const ref = useRef<HTMLDivElement>(null);
   const placement = useMenuPlacement(ref, { x, y });
 
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation(); // Esc 先关菜单，不要顺带触发全局快捷键
-      onClose();
-    };
-    document.addEventListener('mousedown', onDown, true);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown, true);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [onClose]);
+  useDismiss(true, ref, onClose);
 
   const copy = (text: string, what: string) => {
     onClose();

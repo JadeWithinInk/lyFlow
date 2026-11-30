@@ -18,6 +18,7 @@ import { useUiStore } from './ui';
 import { useGraphStore } from './graph';
 import { schedulePlan } from './cache';
 import { scheduleValidate } from './validation';
+import { errorMessage } from '../lib/errors';
 
 interface PythonState {
   settings: PythonSettings | null;
@@ -36,7 +37,6 @@ interface PythonState {
 
 let owner: HeldTransport | null = null;
 let generation = 0;
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function applyRefresh(result: PythonRefresh): void {
   useManifestStore.getState().replaceBundle(result.manifest, 0);
@@ -86,7 +86,7 @@ export const usePythonStore = create<PythonState>((set, get) => ({
       set({ settings, ...(!get().dirty ? { draft: structuredClone(settings.config) } : {}) });
     } catch (error) {
       if (request === generation && held.current()) {
-        set({ settings: unsupportedPythonSettings(), error: messageOf(error) });
+        set({ settings: unsupportedPythonSettings(), error: errorMessage(error) });
       }
     } finally {
       if (request === generation) set({ loading: false });
@@ -149,7 +149,7 @@ async function changeRuntime(action: 'save' | 'refresh'): Promise<boolean> {
     return true;
   } catch (error) {
     if (request === generation && held.current())
-      usePythonStore.setState({ error: messageOf(error) });
+      usePythonStore.setState({ error: errorMessage(error) });
     return false;
   } finally {
     if (request === generation) usePythonStore.setState({ busy: false });

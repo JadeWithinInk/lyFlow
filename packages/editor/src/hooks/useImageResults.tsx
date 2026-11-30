@@ -16,6 +16,8 @@ import { useResultBindings } from './useResultBindings';
 import { useRuntimeCapabilities } from './useRuntimeCapabilities';
 import { exportCanvasPng } from '../lib/exportPng';
 import type { ImageOverlayView } from '../components/ImageCanvas';
+import { errorMessage } from '../lib/errors';
+import { clamp } from '../lib/math';
 
 export function useImageResults(
   runId: string | null,
@@ -232,7 +234,7 @@ export function useImageResults(
             });
         }
       } catch (error) {
-        if (!cancelled) setLoadError(String(error));
+        if (!cancelled) setLoadError(errorMessage(error));
       }
     })();
     return () => {
@@ -418,9 +420,7 @@ export function useImageResults(
               max="8"
               step="1"
               value={lineWidth}
-              onChange={(event) =>
-                setLineWidth(Math.max(1, Math.min(8, Number(event.target.value) || 1)))
-              }
+              onChange={(event) => setLineWidth(clamp(Number(event.target.value) || 1, 1, 8))}
             />
           </label>
           <select

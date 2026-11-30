@@ -11,6 +11,7 @@ import type {
   PortType,
   SnippetDesc,
 } from '../types/manifest';
+import { errorMessage } from '../lib/errors';
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -81,7 +82,7 @@ export const useManifestStore = create<ManifestState>((set, get) => ({
       ]);
       set({ status: 'ready', bundle, coreInfo, ...index(bundle) });
     } catch (e) {
-      set({ status: 'error', error: e instanceof Error ? e.message : String(e) });
+      set({ status: 'error', error: errorMessage(e) });
       return;
     }
     await get().loadUserSnippets();
@@ -93,7 +94,7 @@ export const useManifestStore = create<ManifestState>((set, get) => ({
       const scan = await transport.listSnippets();
       set({ userSnippets: scan.snippets, snippetProblems: scan.problems });
     } catch (e) {
-      set({ userSnippets: [], snippetProblems: [e instanceof Error ? e.message : String(e)] });
+      set({ userSnippets: [], snippetProblems: [errorMessage(e)] });
     }
   },
 

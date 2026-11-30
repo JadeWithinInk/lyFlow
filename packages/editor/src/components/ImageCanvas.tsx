@@ -11,6 +11,8 @@ import { num } from '../lib/format';
 import { RAMPS, type RampName } from '../lib/ramps';
 import { fetchImageLevel, imageEpochReady } from '../lib/imageFetch';
 import { transport } from '../transport';
+import { errorMessage } from '../lib/errors';
+import { clamp } from '../lib/math';
 
 import '../styles.peek.tensor.css';
 import '../styles.peek.image.css';
@@ -128,9 +130,7 @@ function draw(
   const px = out.data;
   const span = hi - lo;
   const norm =
-    Number.isFinite(span) && span > 0
-      ? (v: number) => Math.max(0, Math.min(1, (v - lo) / span))
-      : () => 0.5;
+    Number.isFinite(span) && span > 0 ? (v: number) => clamp((v - lo) / span, 0, 1) : () => 0.5;
   const shade = RAMPS[ramp];
   const color = new THREE.Color();
   const { pixels, channels } = img;
@@ -164,9 +164,9 @@ function draw(
       continue;
     }
     shade(norm(v), color);
-    px[o] = Math.round(Math.max(0, Math.min(1, color.r)) * 255);
-    px[o + 1] = Math.round(Math.max(0, Math.min(1, color.g)) * 255);
-    px[o + 2] = Math.round(Math.max(0, Math.min(1, color.b)) * 255);
+    px[o] = Math.round(clamp(color.r, 0, 1) * 255);
+    px[o + 1] = Math.round(clamp(color.g, 0, 1) * 255);
+    px[o + 2] = Math.round(clamp(color.b, 0, 1) * 255);
   }
   ctx.putImageData(out, 0, 0);
 }
@@ -277,8 +277,7 @@ export function ImageCanvas({
   let minLevel = 0;
   while (levelSize(logicalW, minLevel) * levelSize(logicalH, minLevel) > MAX_LEVEL_PIXELS)
     minLevel += 1;
-  const wanted =
-    levelChoice === 'auto' ? autoLevel : Math.max(minLevel, Math.min(maxLevel, levelChoice));
+  const wanted = levelChoice === 'auto' ? autoLevel : clamp(levelChoice, minLevel, maxLevel);
   /** 这张图自己要取的那一级。 */
   const level = Math.max(0, wanted - log2Of(pixelScale));
   /** 「适配」此刻落在哪一块上（下拉框里写这个，与别的选项同一种写法）。 */
@@ -313,7 +312,7 @@ export function ImageCanvas({
       } catch (e) {
         if (cancelled) return;
         setLoaded(null);
-        setError(errorText ?? (e instanceof Error ? e.message : String(e)));
+        setError(errorText ?? errorMessage(e));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -334,7 +333,7 @@ export function ImageCanvas({
   const picks = useMemo(() => {
     if (channels >= 3 && channelChoice === 'rgb') return [0, 1, 2];
     const c = typeof channelChoice === 'number' ? channelChoice : 0;
-    return [Math.min(Math.max(0, c), Math.max(0, channels - 1))];
+    return [clamp(c, 0, Math.max(0, channels - 1))];
   }, [channels, channelChoice]);
 
   const extent = useMemo(() => (img ? extentOf(img, picks) : null), [img, picks]);
@@ -409,7 +408,7 @@ export function ImageCanvas({
     const my = e.clientY - r.top;
     const k = e.deltaY < 0 ? 1.25 : 0.8;
     // 原图一个像素最多放到 64 屏幕像素；缩小几乎不设下限（上万像素宽的图适配时就在 0.1 以下）
-    const scale = Math.max(1e-3, Math.min(64, xf.scale * k));
+    const scale = clamp(xf.scale * k, 1e-3, 64);
     const f = scale / xf.scale;
     setXf({ scale, tx: mx - (mx - xf.tx) * f, ty: my - (my - xf.ty) * f });
   };

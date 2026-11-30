@@ -4,6 +4,8 @@
 
 import type { RampName } from './ramps';
 import type { ShadingMode } from './cloudScene';
+import { readStoredJson, writeStoredJson } from './prefs';
+import { clamp } from './math';
 
 export interface ViewerPrefs {
   shading: ShadingMode;
@@ -35,19 +37,15 @@ const SHADINGS: Record<ShadingMode, true> = {
 const RAMP_NAMES: Record<RampName, true> = { viridis: true, gray: true, jet: true };
 
 export function clampPointSize(v: number): number {
-  return Math.min(POINT_SIZE_MAX, Math.max(POINT_SIZE_MIN, v));
+  return clamp(v, POINT_SIZE_MIN, POINT_SIZE_MAX);
 }
 
 /** 读回存着的那一份：逐项校验，坏的那一项回到默认，别的照用（改过版本、手改过存储都不至于整份作废）。 */
-export function parseViewerPrefs(raw: string | null): ViewerPrefs {
-  let v: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-      v = parsed as Record<string, unknown>;
-  } catch {
-    // 不是 JSON：整份当没有
-  }
+export function parseViewerPrefs(stored: unknown): ViewerPrefs {
+  const v: Record<string, unknown> =
+    stored && typeof stored === 'object' && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {};
   const d = DEFAULT_VIEWER_PREFS;
   return {
     shading:
@@ -70,19 +68,11 @@ export function parseViewerPrefs(raw: string | null): ViewerPrefs {
 }
 
 export function loadViewerPrefs(): ViewerPrefs {
-  try {
-    return parseViewerPrefs(globalThis.localStorage?.getItem(VIEWER_PREFS_KEY) ?? null);
-  } catch {
-    return DEFAULT_VIEWER_PREFS;
-  }
+  return parseViewerPrefs(readStoredJson(VIEWER_PREFS_KEY));
 }
 
 export function saveViewerPrefs(p: ViewerPrefs): void {
-  try {
-    globalThis.localStorage?.setItem(VIEWER_PREFS_KEY, JSON.stringify(p));
-  } catch {
-    // 记不住就记不住，这一次照样生效
-  }
+  writeStoredJson(VIEWER_PREFS_KEY, p);
 }
 
 /** 范围框里显示几位小数：至少 3 位，跨度小就多给 —— 点云以米为单位，亚毫米的高度范围按固定 3 位两端都是同一个数，
@@ -90,7 +80,7 @@ export function saveViewerPrefs(p: ViewerPrefs): void {
 export function rangeDigits(lo: number, hi: number): number {
   const span = hi - lo;
   if (!(span > 0) || !Number.isFinite(span)) return 3;
-  return Math.min(12, Math.max(3, 3 - Math.floor(Math.log10(span))));
+  return clamp(3 - Math.floor(Math.log10(span)), 3, 12);
 }
 
 export function roundTo(v: number, digits: number): number {
