@@ -629,7 +629,11 @@ async function suiteDirtyAfterUndo(cdp, report, ws) {
     g.markSaved(${lit(file)}, g.doc);
     return true;
   `);
-  const marker = () => cdp.eval(`return !!document.querySelector('.toolbar__dirty');`);
+  // ● 在当前工作流的标签上（图与配方合并的 dirty）
+  const marker = () =>
+    cdp.eval(
+      `return !!document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] [data-testid="flow-tab-dirty"]');`,
+    );
   const clean = [(await snap(cdp)).dirty, await marker()];
   await cdp.eval(
     `window.__lyflow.stores.graph.getState().setParam('n_gen', 'seed', 99); return true;`,
@@ -642,7 +646,7 @@ async function suiteDirtyAfterUndo(cdp, report, ws) {
   );
   await undoByKey(cdp);
   report.eq(
-    'Ctrl+Z 回到保存点：dirty 复原、标题栏的 ● 消失',
+    'Ctrl+Z 回到保存点：dirty 复原、工作流标签上的 ● 消失',
     [(await snap(cdp)).dirty, await marker()],
     [false, false],
   );

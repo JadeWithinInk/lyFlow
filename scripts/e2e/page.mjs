@@ -341,6 +341,32 @@ export async function canvasBox(cdp) {
   `);
 }
 
+/** 页面侧表达式：主题 token 在编辑器根下解析出的计算颜色，prop 是拿它当哪种颜色（color / backgroundColor）。
+ *  颜色断言对它比，换主题不用改用例。 */
+export const tokenColor = (token, prop = 'color') => `(() => {
+  const probe = document.createElement('span');
+  probe.style.${prop} = 'var(${token})';
+  (document.querySelector('.app') ?? document.body).appendChild(probe);
+  const color = getComputedStyle(probe).${prop};
+  probe.remove();
+  return color;
+})()`;
+
+/** 最大化之后右栏是否占满工作区：工作区里除左侧导航栏外没有别的栏占着宽度，右栏的右缘贴着工作区内边距。
+ *  导航栏在最大化时照常显示（点它就退出最大化），所以不拿右栏去比整个窗口的宽。 */
+export async function rightPaneFill(cdp) {
+  return cdp.eval(`
+    const body = document.querySelector('.app__body');
+    const pane = document.querySelector('[data-testid="right-pane"]');
+    const b = body.getBoundingClientRect();
+    const r = pane.getBoundingClientRect();
+    const others = [...body.children]
+      .filter((c) => c !== pane && c.dataset.testid !== 'navigation-rail' && c.getBoundingClientRect().width > 1)
+      .map((c) => c.dataset.testid ?? c.className);
+    return { others, rightGap: Math.round(b.right - parseFloat(getComputedStyle(body).paddingRight) - r.right), w: Math.round(r.width) };
+  `);
+}
+
 /** 按**屏幕**坐标摆节点。画布的缩放平移会累积，直接用画布坐标摆位很容易把节点
  *  推到状态栏底下 —— 拖拽类断言必须先把几何定死。 */
 export async function placeAtScreen(cdp, placement) {

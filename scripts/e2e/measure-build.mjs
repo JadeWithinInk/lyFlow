@@ -81,6 +81,17 @@ function makeScene(ws) {
   return { root, point, templates };
 }
 
+/** 测点目录里那对 PCD 的声明（read_scan 要求显式给出）：传感器布局 XZ、米制、右手；
+ *  量测帧必须与传感器帧不同。 */
+export const SCAN_DECL = {
+  layout: 'sensor',
+  unit: 'm',
+  fileFrame: 'gap.sensor-files',
+  sensorFrame: 'gap.sensor',
+  measurementFrame: 'gap.measurement',
+  handedness: 'right',
+};
+
 /** 模板坐标系里的四个角色框（毫米），与夹具的 StandardGap 配置一致；槽 1 的那四个参数（每个槽各有
  *  自己的四框）。按这个顺序拖：先把两个小的缝框挪到中间，大框落位时就不会盖住还没拖的占位框。 */
 const ROLE_BOXES = {
@@ -358,11 +369,13 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   const hint = await cdp.eval(`return window.__lyflow.snapshot().autoHint;`);
   report.eq('没有留下歧义（没有端口要人挑）', hint, null);
 
-  // 4. 改基础组参数：测点目录、模板目录、两个判定的名义值
+  // 4. 改基础组参数：测点目录与文件声明、模板目录、两个判定的名义值
   await cdp.eval(`
-    const g = window.__lyflow.stores.graph.getState();
-    g.setParam(${lit(read)}, 'dir', ${lit(scene.point)});
-    window.__lyflow.stores.graph.getState().setParam(${lit(locate)}, 'templateDir', ${lit(scene.templates)});
+    const g = window.__lyflow.stores.graph;
+    for (const [k, v] of Object.entries({ dir: ${lit(scene.point)}, ...${lit(SCAN_DECL)} })) {
+      g.getState().setParam(${lit(read)}, k, v);
+    }
+    g.getState().setParam(${lit(locate)}, 'templateDir', ${lit(scene.templates)});
     return true;
   `);
   const judges = nodeByOp(doc, 'metrology.compare_tolerance');
@@ -399,16 +412,25 @@ async function suiteBuildFromBlank(cdp, report, ws) {
     String(ready),
   );
   let g = await roiGeometry(cdp);
+  // 角色名就是 manifest 里这个框参数的 label
+  const roleLabels = await cdp.eval(`
+    const op = window.__lyflow.stores.manifest.getState().operatorsById.get('gap.locate_template');
+    return Object.fromEntries(${lit(Object.keys(ROLE_BOXES))}.map((k) => [k, op.params.find((p) => p.name === k)?.label ?? null]));
+  `);
   report.ok(
-    '四个框各一种颜色、标着角色名',
+    '四个框颜色两两不同、各自标着自己的角色名',
     g !== null &&
+      Object.keys(g.boxes).length === 4 &&
       new Set(Object.values(g.boxes).map((b) => b.color)).size === 4 &&
-      ['Datum', 'Target', 'Seam Left', 'Seam Right'].every((r) =>
-        Object.values(g.boxes).some((b) => b.label.startsWith(r)),
+      new Set(Object.values(roleLabels)).size === 4 &&
+      Object.entries(roleLabels).every(
+        ([k, label]) => !!label && g.boxes[k]?.label.startsWith(label),
       ),
-    JSON.stringify(
-      g && Object.fromEntries(Object.entries(g.boxes).map(([k, b]) => [k, [b.label, b.color]])),
-    ),
+    JSON.stringify({
+      roleLabels,
+      boxes:
+        g && Object.fromEntries(Object.entries(g.boxes).map(([k, b]) => [k, [b.label, b.color]])),
+    }),
   );
   report.ok('没填过的框标成未设置', g !== null && Object.values(g.boxes).every((b) => b.unset));
 
@@ -536,12 +558,20 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   // 6. 跑
   const run = await runAndWait(cdp, () => pressF5(cdp), 180_000);
   doc = await docOf(cdp);
-  const flushNode = nodeByOp(doc, 'gap.flush')[0]?.id;
-  const gapNode = nodeByOp(doc, 'gap.gap')[0]?.id;
+  // 段差、间隙两个读数口按片段声明的对外输出找：输出 value 的那几个片段节点是什么算子，图里就找那个算子
+  const readouts = await cdp.eval(`
+    const s = window.__lyflow.stores.manifest.getState().bundle.snippets.find((x) => x.id === 'gap.measure_skeleton');
+    return s.ports.outputs.filter((o) => o.port === 'value')
+      .map((o) => ({ key: o.node, op: s.nodes.find((n) => n.id === o.node)?.op ?? null }));
+  `);
+  const readoutNodes = Object.fromEntries(
+    readouts.map((r) => [r.key, nodeByOp(doc, r.op).map((n) => n.id)]),
+  );
   const values = await cdp.eval(`
     const e = window.__lyflow.stores.execution.getState();
     const read = (id) => (e.nodes.get(id)?.stats?.outputs ?? []).find((o) => o.port === 'value')?.value ?? null;
-    return { flush: read(${lit(flushNode)}), gap: read(${lit(gapNode)}) };
+    const ids = ${lit(readoutNodes)};
+    return Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v.length === 1 ? read(v[0]) : null]));
   `);
   const failed = Object.entries(run.nodes)
     .filter(([, n]) => n.state === 'error')
@@ -549,9 +579,11 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   report.eq('整张图跑通', run.status, 'ok');
   if (failed.length) report.fail('失败的节点', failed.join(' | '));
   report.ok(
-    '跑出了 flush 与 gap 的有限读数',
-    Number.isFinite(values.flush?.value) && Number.isFinite(values.gap?.value),
-    JSON.stringify(values),
+    '骨架的两个读数口（段差、间隙）都跑出了有限读数',
+    readouts.length === 2 &&
+      Object.values(values).length === 2 &&
+      Object.values(values).every((v) => Number.isFinite(v?.value)),
+    JSON.stringify({ readouts, readoutNodes, values }),
   );
 
   // 跑过之后再拖框：松手补一次正式运行（开着自动运行；拼图时框没画齐、节点没跑过的那几次不跑）
@@ -651,13 +683,24 @@ async function suiteBuildFromBlank(cdp, report, ws) {
     fs.writeFileSync(target, Buffer.from(shot.data, 'base64'));
     console.log(`  （最终画布截图写到了 ${target}）`);
   }
-  built = { read, locate, flushNode, gapNode };
+  built = { read, locate };
 }
 
-/** Edge Peek 在 ScanPair 边上列出三个字段，点进 merged 显示点云。 */
+/** Edge Peek 在 ScanPair 边上按 Bundle 声明列出字段，点进 merged 显示轮廓。 */
 async function suiteBundlePeek(cdp, report) {
   if (!built) return;
-  report.section('Edge Peek 看 ScanPair 边 —— 三个字段，点进 merged 是点云');
+  report.section('Edge Peek 看 ScanPair 边 —— 字段与 Bundle 声明一致，点进 merged 是轮廓');
+
+  // read_scan.scan 的声明类型与它那个 Bundle 的字段表
+  const decl = await cdp.eval(`
+    const m = window.__lyflow.stores.manifest.getState();
+    const type = m.operatorsById.get('gap.read_scan').outputs.find((o) => o.name === 'scan')?.type ?? null;
+    const kind = /^Bundle<(.+)>$/.exec(type ?? '')?.[1] ?? null;
+    const b = (m.bundle?.bundles ?? []).find((x) => x.kind === kind);
+    return { type, fields: (b?.fields ?? []).map((f) => ({ name: f.name, type: f.type })) };
+  `);
+  const mergedType = decl.fields.find((f) => f.name === 'merged')?.type ?? null;
+  mustOk(mergedType !== null, 'ScanPair 的 Bundle 声明里有 merged 字段', JSON.stringify(decl));
 
   await select(cdp, built.read);
   await setCamera(cdp, '3d');
@@ -694,7 +737,7 @@ async function suiteBundlePeek(cdp, report) {
     )
     .catch(() => null);
   mustOk(win !== null, '开出了一个 Peek 窗');
-  report.eq('端口类型是 Bundle<gap.ScanPair.v3>', win.type, 'Bundle<gap.ScanPair.v3>');
+  report.eq('端口类型就是 read_scan.scan 声明的 Bundle 类型', win.type, decl.type);
   report.eq('默认视图是字段表', win.view, 'fields');
   const fields = await cdp
     .waitFor(
@@ -707,13 +750,16 @@ async function suiteBundlePeek(cdp, report) {
     )
     .catch(() => null);
   report.eq(
-    '列出三个字段',
+    '按声明的顺序列出全部字段',
     (fields ?? []).map((f) => f.name),
-    ['primary', 'secondary', 'merged'],
+    decl.fields.map((f) => f.name),
   );
   report.ok(
-    '三个字段都是点云、都有点',
-    (fields ?? []).every((f) => f.type === 'PointCloud' && f.count > 0),
+    '每个字段的类型与声明一致，轮廓字段都有点',
+    (fields ?? []).length === decl.fields.length &&
+      (fields ?? []).every(
+        (f, i) => f.type === decl.fields[i].type && (f.type !== 'Profile' || f.count > 0),
+      ),
     JSON.stringify(fields),
   );
 
@@ -731,8 +777,8 @@ async function suiteBundlePeek(cdp, report) {
     )
     .catch(() => null);
   report.ok(
-    '点进 merged 显示点云',
-    cloud?.view === 'cloud3d' && cloud?.type === 'PointCloud',
+    '点进 merged 用 3D 视图画出它声明的类型',
+    cloud?.view === 'cloud3d' && cloud?.field === 'merged' && cloud?.type === mergedType,
     JSON.stringify(cloud),
   );
   const merged = (fields ?? []).find((f) => f.name === 'merged')?.count;
@@ -773,15 +819,18 @@ async function suiteDragWrongSide(cdp, report) {
   const bad = await waitValidated(cdp, built.locate, true, 3000);
   const ms = Date.now() - released;
   report.eq('松手后 locate_template 标红', bad?.invalid, '1');
-  report.ok(
-    '节点上显示诊断：datum 与 target 落在缝的同一侧',
-    /同一侧/.test(bad?.text ?? ''),
-    JSON.stringify(bad),
+  // 拖之前校验是干净的，这一下只平移了 datum：新冒出来的、指到 template1DatumRoi 的 bad_param 就是「落错侧」那一条。
+  // 措辞归 core，这里只验它被原样贴到了节点上和控件下面
+  const diag = (bad?.diags ?? []).find(
+    (d) => d.paramPath === 'template1DatumRoi' && d.code === 'bad_param',
   );
+  report.ok('诊断指到 template1DatumRoi', diag !== undefined, JSON.stringify(bad?.diags));
   report.ok(
-    '诊断指到 template1DatumRoi',
-    (bad?.diags ?? []).some((d) => d.paramPath === 'template1DatumRoi' && d.code === 'bad_param'),
-    JSON.stringify(bad?.diags),
+    '节点上贴的就是这条诊断，并标明参数 template1DatumRoi',
+    !!diag?.message &&
+      bad?.text === diag.message &&
+      (bad?.params ?? '').split(',').includes('template1DatumRoi'),
+    JSON.stringify(bad),
   );
   report.ok('从松手到标红 < 3 s', bad?.invalid === '1' && ms < 3000, `${ms} ms`);
   const inspector = await cdp.eval(`
@@ -792,8 +841,8 @@ async function suiteDragWrongSide(cdp, report) {
   `);
   report.eq('Inspector 里 template1DatumRoi 那一行标红', inspector.error, '1');
   report.ok(
-    '错误消息贴在控件下面',
-    /同一侧/.test(inspector.message ?? ''),
+    '同一条诊断贴在控件下面',
+    !!diag?.message && inspector.message === diag.message,
     JSON.stringify(inspector),
   );
   report.ok('Inspector 顶部列出校验诊断', inspector.list);
@@ -933,15 +982,15 @@ async function suiteAutoConnect(cdp, report) {
 /** 算子面板：Tauri 不接管拖放（真窗口里拖得进画布的前提）；右缘分栏可拖宽并记住。
  *  分栏的上下限、松手记宽与右侧分栏是同一个 useDragSplit，参数面板那一组已经验过，这里不重复。 */
 /** align_template 的四个框在模板坐标系里，模板是输入端口不是文件 ——
- *  底图取自 tplLeft / tplRight 上游那一次运行的结果。没跑过要说清楚，跑过就画出来。 */
+ *  底图取自 templates 输入（TemplatePair）的 left / right 字段在上游那一次运行的结果。没跑过要说清楚，跑过就画出来。 */
 async function suiteAlignTemplateBackdrop(cdp, report, ws) {
-  report.section('align_template 拖框：底图取自输入端口 tplLeft / tplRight 的上游结果');
+  report.section('align_template 拖框：底图取自输入端口 templates 的 left / right 字段的上游结果');
   const scene = makeScene(ws);
   await newDoc(cdp);
   const ids = await buildGraph(
     cdp,
     [
-      { key: 'cloud', op: 'gen.synthetic', params: { pointCount: 2000, seed: 7 } },
+      { key: 'read', op: 'gap.read_scan', params: { dir: scene.point, ...SCAN_DECL } },
       {
         key: 'tpl',
         op: 'gap.load_template',
@@ -950,9 +999,8 @@ async function suiteAlignTemplateBackdrop(cdp, report, ws) {
       { key: 'align', op: 'gap.align_template' },
     ],
     [
-      { from: ['cloud', 'cloud'], to: ['align', 'cloud'] },
-      { from: ['tpl', 'left'], to: ['align', 'tplLeft'] },
-      { from: ['tpl', 'right'], to: ['align', 'tplRight'] },
+      { from: ['read', 'scan'], to: ['align', 'scan'] },
+      { from: ['tpl', 'templates'], to: ['align', 'templates'] },
     ],
   );
   // 进拖框：与参数面板 ROI 行的「拖框」同一组动作（选中、点云场景、2D 相机）
@@ -1027,7 +1075,7 @@ async function suitePalette(cdp, report) {
     `);
   const d0 = await dom();
   if (!d0.handle) return report.fail('面板右缘有分栏把手', JSON.stringify(d0));
-  await dragMouse(cdp, d0.handle, { x: d0.left + d0.side + 120, y: d0.handle.y }, { steps: 10 });
+  await dragMouse(cdp, d0.handle, { x: d0.handle.x + 120, y: d0.handle.y }, { steps: 10 });
   const d1 = await dom();
   report.ok(
     '真鼠标拖分栏：面板宽了约 120 px 并记进 localStorage',
@@ -1035,7 +1083,7 @@ async function suitePalette(cdp, report) {
     `${d0.side} → ${JSON.stringify(d1)}`,
   );
   // 还原：后面的分组按 280 的面板算坐标
-  await dragMouse(cdp, d1.handle, { x: d0.left + d0.side, y: d1.handle.y }, { steps: 10 });
+  await dragMouse(cdp, d1.handle, { x: d0.handle.x, y: d1.handle.y }, { steps: 10 });
   await cdp.eval(`localStorage.removeItem(${lit(KEY)}); return true;`);
 
   // 从面板拖到一条连线上：插到它中间，加节点与插入一条撤销。以前松在线上照样按类型自动连线 —— 新节点接到上游、

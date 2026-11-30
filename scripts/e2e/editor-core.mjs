@@ -28,6 +28,7 @@ import {
   canvasBox,
   normalizeZoom,
   placeAtScreen,
+  rightPaneFill,
   viewportScale,
   pressShiftF5,
   replan,
@@ -4227,14 +4228,22 @@ async function suiteMeasure(cdp, report) {
              nodes: window.__lyflow.stores.graph.getState().doc.nodes.length,
              max: !!document.querySelector('.app__body.is-viewer-max') };
   `);
-  // 上一步刚拖过：等阻尼停下、转心读数稳定了再当基准
-  let beforeMax = await layoutNow();
-  for (let i = 0; i < 20; i += 1) {
-    await sleep(150);
-    const again = await layoutNow();
-    if (again.target === beforeMax.target) break;
-    beforeMax = again;
-  }
+  // 上一步刚拖过：等阻尼停下再当基准。按渲染帧数等，不按时间 —— 窗口被挡住时帧会被节流，隔一段时间读两次相同不代表停了
+  await settle(
+    cdp,
+    `(async () => {
+    const c = document.querySelector('[data-testid="viewer3d-canvas"] canvas');
+    const t0 = c?.dataset.target;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (c?.dataset.target !== t0) return false;
+    }
+    return t0 !== undefined;
+  })()`,
+    '转心连续 20 帧不动（阻尼停下）',
+    15_000,
+  );
+  const beforeMax = await layoutNow();
   await clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-maximize"]'));
   await cdp.waitFor(`!!document.querySelector('.app__body.is-viewer-max')`, {
     timeoutMs: 3000,
@@ -4246,6 +4255,7 @@ async function suiteMeasure(cdp, report) {
   await settle(cdp, bufferFits, '最大化后 WebGL 缓冲跟着变大');
   await nextFrames(cdp);
   const maxed = await layoutNow();
+  const fill = await rightPaneFill(cdp);
   await pressKey(cdp, 'Delete', 46);
   // 反向断言：按 Delete 之后等一会儿，确认节点没被删
   await sleep(150);
@@ -4261,7 +4271,9 @@ async function suiteMeasure(cdp, report) {
   const restored = await layoutNow();
   report.ok(
     '预览最大化（真点按钮）：占满工作区、WebGL 跟着变大、2D 转心与测量点不动、Delete 不删看不见的节点；真按 Esc 还原到原来的宽度',
-    Math.abs(maxed.view.w - beforeMax.body.w) <= 8 &&
+    fill.others.length === 0 &&
+      Math.abs(fill.rightGap) <= 1 &&
+      Math.abs(maxed.view.w - maxed.right.w) <= 2 &&
       maxed.canvas.w <= 1 &&
       maxed.buf > beforeMax.buf * 1.5 &&
       maxed.target === beforeMax.target &&
@@ -4271,7 +4283,7 @@ async function suiteMeasure(cdp, report) {
       Math.abs(restored.right.w - beforeMax.right.w) <= 2 &&
       Math.abs(restored.canvas.w - beforeMax.canvas.w) <= 2 &&
       restored.buf === beforeMax.buf,
-    JSON.stringify({ beforeMax, maxed, keptNodes, measuredMax, restored }),
+    JSON.stringify({ beforeMax, maxed, fill, keptNodes, measuredMax, restored }),
   );
   // 焦点在画布的节点上（真点一下）按 Shift+Space：最大化，选中不丢（React Flow 会把 Shift+空格当成多选里的取消选中）；Esc 还原
   await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`));
