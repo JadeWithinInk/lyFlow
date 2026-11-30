@@ -34,7 +34,7 @@ test('applySet：按 <节点>.<参数> 改 doc、别的参数留着；节点 id 
     },
     {
       name: '节点 id 里带点时按最后一个点切',
-      doc: { nodes: [{ id: 'a.b', op: 'x', params: {} }] },
+      doc: { schemaVersion: 1, id: 'g', nodes: [{ id: 'a.b', op: 'x', params: {} }], edges: [] },
       set: { 'a.b.leaf': 3 },
       want: [{ leaf: 3 }],
     },
