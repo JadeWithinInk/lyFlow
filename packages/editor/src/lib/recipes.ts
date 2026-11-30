@@ -10,6 +10,7 @@ import { valueEquals } from './params';
 import { summarize as summarizeTransform } from './transform';
 import type { GraphDoc, GraphParam } from '../types/graph';
 import type { EnumOption } from '../types/manifest';
+import { clamp } from './math';
 
 const RECIPE_EXT = '.lyflow-recipe.json';
 /** 目录下可选的索引：{ default?: 名字, order?: [名字…] }。 */
@@ -324,7 +325,7 @@ export function formatValue(
     case 'color':
       if (Array.isArray(v) && v.every(finite)) {
         const hex = v.slice(0, 3).map((x) =>
-          Math.round(Math.max(0, Math.min(1, x)) * 255)
+          Math.round(clamp(x, 0, 1) * 255)
             .toString(16)
             .padStart(2, '0'),
         );

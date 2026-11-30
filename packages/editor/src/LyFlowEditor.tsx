@@ -58,7 +58,7 @@ import {
   readBackup,
   rememberFile,
 } from './lib/files';
-import { initialLayout, layoutGraph, needsInitialLayout } from './lib/layout';
+import { initialLayout, layoutGraph, NODE_FALLBACK_SIZE, needsInitialLayout } from './lib/layout';
 import {
   MotionEnabledContext,
   useMotionEnabled,
@@ -89,6 +89,7 @@ import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
 import { isMigration, type MigrationAction } from './types/execution';
 import type { GraphDoc } from './types/graph';
+import { errorMessage } from './lib/errors';
 
 import './styles.css';
 import './styles.editor.css';
@@ -260,7 +261,7 @@ function Workspace({
       if (!ui.autoRun || exec.runStatus === 'idle' || exec.preview || g.doc.nodes.length === 0)
         return;
       void startRun(g.doc, g.filePath, { auto: true }).catch((e: unknown) => {
-        ui.showToast(e instanceof Error ? e.message : String(e), 'warn');
+        ui.showToast(errorMessage(e), 'warn');
       });
     });
     // 配方跟着图走（P3.1）：换了一张图（打开、新建）就读它旁边的 <图名>.recipes/；同一张图只是换了路径
@@ -449,7 +450,7 @@ function Workspace({
           throw error;
         }
       } catch (e) {
-        ui.showToast(e instanceof Error ? e.message : String(e), 'warn');
+        ui.showToast(errorMessage(e), 'warn');
       }
     },
     [afterOpen],
@@ -489,7 +490,7 @@ function Workspace({
       const path = await withFlowOperation(() => pickOpenPath());
       if (path) await openPath(path);
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
   }, [openPath]);
 
@@ -506,9 +507,7 @@ function Workspace({
       change.commit();
     } catch (error) {
       change.cancel();
-      useUiStore
-        .getState()
-        .showToast(error instanceof Error ? error.message : String(error), 'warn');
+      useUiStore.getState().showToast(errorMessage(error), 'warn');
     }
   }, []);
 
@@ -535,7 +534,7 @@ function Workspace({
       const full = targets?.map((t) => fullId(path, t));
       await startRun(graph.doc, graph.filePath, { targets: full, exactTargets });
     } catch (e) {
-      ui.showToast(e instanceof Error ? e.message : String(e), 'warn');
+      ui.showToast(errorMessage(e), 'warn');
     }
   }, []);
 
@@ -543,7 +542,7 @@ function Workspace({
     try {
       await cancelCurrentRun();
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
     }
   }, []);
 
@@ -580,7 +579,7 @@ function Workspace({
           return;
         }
         void restartRun(graph.doc, graph.filePath).catch((e: unknown) => {
-          useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+          useUiStore.getState().showToast(errorMessage(e), 'warn');
         });
       },
       onCancel: () => void doCancel(),
@@ -619,8 +618,8 @@ function Workspace({
         }) => ({
           x: n.position.x,
           y: n.position.y,
-          w: n.measured?.width ?? 220,
-          h: n.measured?.height ?? 90,
+          w: n.measured?.width ?? NODE_FALLBACK_SIZE.width,
+          h: n.measured?.height ?? NODE_FALLBACK_SIZE.height,
         });
         const nodes = getNodes();
         const anchor = nodes.find((n) => n.id === nodeId);

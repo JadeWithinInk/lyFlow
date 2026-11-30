@@ -8,6 +8,7 @@ import type { ViewerContent } from '../lib/viewRule';
 import { loadViewerPrefs, saveViewerPrefs, type ViewerPrefs } from '../lib/viewPrefs';
 import type { ParamClipboard } from '../lib/paramClipboard';
 import type { GraphDoc, GraphNode, PortRef } from '../types/graph';
+import { readStoredJson, writeStoredJson } from '../lib/prefs';
 
 interface SearchPopup {
   /** 屏幕坐标，用来定位弹层 */
@@ -217,14 +218,9 @@ const RECENT_OPS_KEY = 'lyflow.recentOperators';
 const RECENT_OPS_MAX = 8;
 
 function loadRecentOps(): string[] {
-  try {
-    const raw = globalThis.localStorage?.getItem(RECENT_OPS_KEY);
-    const v: unknown = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(v)) return [];
-    return v.filter((s): s is string => typeof s === 'string').slice(0, RECENT_OPS_MAX);
-  } catch {
-    return [];
-  }
+  const v = readStoredJson(RECENT_OPS_KEY);
+  if (!Array.isArray(v)) return [];
+  return v.filter((s): s is string => typeof s === 'string').slice(0, RECENT_OPS_MAX);
 }
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -370,11 +366,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     if (cur[0] === opId) return;
     const next = [opId, ...cur.filter((id) => id !== opId)].slice(0, RECENT_OPS_MAX);
     set({ recentOps: next });
-    try {
-      globalThis.localStorage?.setItem(RECENT_OPS_KEY, JSON.stringify(next));
-    } catch {
-      // 存不进（隐私模式、配额满）：这一次会话里照样有，下次打开没了而已
-    }
+    writeStoredJson(RECENT_OPS_KEY, next);
   },
   toggleParamPanel(open) {
     const cur = get().paramPanel;

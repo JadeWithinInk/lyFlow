@@ -1,3 +1,4 @@
+import { errorMessage } from './errors';
 // 数字框里打的字：数、算式（0.01*2、(3+4)/2）、相对改法（*2、/2、+=5、-=0.5、*=1.5）。纯函数，NumberInput 用它。
 // 以前是 type=number + parseFloat：打不了算式，「1.5abc」被当成 1.5，越界悄悄夹住、看不懂悄悄恢复，都没有一句话。
 //
@@ -104,7 +105,7 @@ export function parseNumEdit(text: string): NumEdit {
     }
     return { kind: 'abs', value: evaluate(s), expr: !PLAIN.test(s) };
   } catch (e) {
-    return { kind: 'error', msg: e instanceof Error ? e.message : String(e) };
+    return { kind: 'error', msg: errorMessage(e) };
   }
 }
 

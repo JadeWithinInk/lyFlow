@@ -24,6 +24,7 @@ import { holdTransport, transport } from '../transport';
 import type { GraphDoc, GraphParam } from '../types/graph';
 import { rebaseHistoryRecipes, useGraphStore } from './graph';
 import { applyRecipeSet, recipeSet, resetRecipes, selectRecipe, useRecipeStore } from './recipe';
+import { errorMessage } from '../lib/errors';
 
 let loadTicket = 0;
 let loading: Promise<void> = Promise.resolve();
@@ -133,7 +134,7 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
         problems: [
           {
             file: baseNameOf(dir ?? path),
-            message: e instanceof Error ? e.message : String(e),
+            message: errorMessage(e),
           },
         ],
       });
@@ -169,9 +170,7 @@ export function followGraphPath(graphPath: string | null): void {
       if (owns() && useRecipeStore.getState().status === 'loading')
         useRecipeStore.setState({
           status: 'error',
-          problems: [
-            { file: baseNameOf(graphPath), message: e instanceof Error ? e.message : String(e) },
-          ],
+          problems: [{ file: baseNameOf(graphPath), message: errorMessage(e) }],
         });
       return;
     }

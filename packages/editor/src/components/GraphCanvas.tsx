@@ -34,6 +34,7 @@ import {
 import { peekSourceOf } from '../lib/peekSource';
 import { defaultViewFor } from '../lib/viewRule';
 import { augmentOperators, levelOf, nodeIndex, pathIsValid } from '../lib/subgraph';
+import { NODE_FALLBACK_SIZE } from '../lib/layout';
 import {
   canConnectReplacing,
   compatibleSources,
@@ -68,6 +69,7 @@ import { PaneContextMenu, type PaneMenuState } from './PaneContextMenu';
 import { OperatorNode } from './OperatorNode';
 import { SelectionToolbar } from './SelectionToolbar';
 import { useCanvasMotion } from './useCanvasMotion';
+import { errorMessage } from '../lib/errors';
 
 import '@xyflow/react/dist/style.css';
 
@@ -134,7 +136,7 @@ function rectOf(
   measured: ReadonlyMap<string, { width: number; height: number }>,
 ) {
   const p = nodeIndex(doc.nodes).get(id)?.ui?.position ?? { x: 0, y: 0 };
-  const size = measured.get(id) ?? { width: 220, height: 90 };
+  const size = measured.get(id) ?? NODE_FALLBACK_SIZE;
   return { x: p.x, y: p.y, w: size.width, h: size.height };
 }
 
@@ -365,7 +367,7 @@ function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: (
       useUiStore.getState().showToast(`已保存到库：lib.${id}（库里现在有 ${status.count} 个算子）`);
       onClose();
     } catch (e) {
-      useUiStore.getState().showToast(e instanceof Error ? e.message : String(e), 'warn');
+      useUiStore.getState().showToast(errorMessage(e), 'warn');
       setBusy(false);
     }
   };

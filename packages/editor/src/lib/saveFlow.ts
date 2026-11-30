@@ -8,6 +8,7 @@ import { useGraphStore } from '../store/graph';
 import { commitRecipeSave, prepareRecipeSave } from '../store/recipeFiles';
 import { useUiStore } from '../store/ui';
 import { findFlowByPath, useFlowTabsStore } from '../store/flowTabs';
+import { errorMessage } from './errors';
 
 /** 存成了返回 true。forcePicker = 另存为。 */
 export async function saveCurrent(forcePicker: boolean): Promise<boolean> {
@@ -43,7 +44,7 @@ export async function saveCurrent(forcePicker: boolean): Promise<boolean> {
     ui.showToast('已保存');
     return true;
   } catch (e) {
-    ui.showToast(e instanceof Error ? e.message : String(e), 'warn');
+    ui.showToast(errorMessage(e), 'warn');
     return false;
   }
 }

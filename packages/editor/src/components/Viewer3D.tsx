@@ -34,6 +34,7 @@ import {
   roiFramesOf,
   resolveBackdropInputs,
   roiBackdropPoints,
+  ROI_COLORS,
   type RoiBackdropSource,
 } from '../lib/roiFrames';
 import { fetchCloudPayload } from '../lib/profileFetch';
@@ -75,14 +76,12 @@ import { useLatest } from '../hooks/useLatest';
 import { measureAttrs, useMeasure } from '../hooks/useMeasure';
 import { useViewerSource, type ViewerSource } from '../hooks/useViewerSource';
 import { useCloudGroups } from '../hooks/useCloudGroups';
+import { errorMessage } from '../lib/errors';
 import '../styles.viewer.css';
 import type { ViewPreset } from '../lib/viewFit';
 import { ViewPresetButtons, useViewPresetEvents } from './ViewPresetButtons';
 
 // ------------------------------------------------------------ 2D 拖框（L15）
-
-/** 四个角色框各一种颜色；多于四个时轮着用。 */
-const ROI_COLORS = ['#34d399', '#f472b6', '#60a5fa', '#fbbf24', '#a78bfa', '#f87171'];
 
 const NO_BACKDROP = { key: '', bounds: null, count: 0, error: null };
 
@@ -662,7 +661,7 @@ export function Viewer3D({
           key: backdropKey,
           bounds: null,
           count: 0,
-          error: e instanceof Error ? e.message : String(e),
+          error: errorMessage(e),
         });
       }
     })();

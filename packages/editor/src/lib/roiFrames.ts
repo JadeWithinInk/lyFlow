@@ -34,6 +34,9 @@ function joinPath(dir: string, file: string): string {
   return /[\\/]$/.test(dir) ? dir + file : `${dir}/${file}`;
 }
 
+/** 四个角色框各一种颜色；多于四个时轮着用。 */
+export const ROI_COLORS = ['#34d399', '#f472b6', '#60a5fa', '#fbbf24', '#a78bfa', '#f87171'];
+
 /** 点云上的框（米 / 毫米，画在 2D 剖面里）。像素框另走 imageRoiParams —— 两种坐标系不混。 */
 function isRoi(p: Param): boolean {
   return p.semantic === 'roi' && p.type === 'vec4f' && p.unit !== 'px';

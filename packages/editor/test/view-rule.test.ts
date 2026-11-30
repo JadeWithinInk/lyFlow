@@ -229,6 +229,7 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   const {
     DEFAULT_VIEWER_PREFS: d,
     parseViewerPrefs,
+    loadViewerPrefs,
     rangeFor,
     withRangeAuto,
     withRangeEnd,
@@ -237,38 +238,17 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     VIEWER_PREFS_KEY,
   } = await import('../src/lib/viewPrefs.ts');
   const good: ViewerPrefs = { shading: 'height', ramp: 'jet', pointSize: 2.4, maxPoints: 500_000 };
-  const cases: [string, string | null, ViewerPrefs][] = [
+  const cases: [string, unknown, ViewerPrefs][] = [
     ['没存过', null, d],
-    ['不是 JSON', '{oops', d],
-    ['是数组', '[1,2]', d],
-    ['全对', JSON.stringify(good), good],
-    [
-      '未知的着色名',
-      JSON.stringify({ ...good, shading: 'rainbow' }),
-      { ...good, shading: d.shading },
-    ],
-    [
-      '原型链上的名字不算',
-      JSON.stringify({ ...good, ramp: 'toString' }),
-      { ...good, ramp: d.ramp },
-    ],
-    [
-      '点大小越界：夹到 0.5–6',
-      JSON.stringify({ ...good, pointSize: 40 }),
-      { ...good, pointSize: 6 },
-    ],
-    [
-      '点大小不是数',
-      JSON.stringify({ ...good, pointSize: 'big' }),
-      { ...good, pointSize: d.pointSize },
-    ],
-    [
-      '显示点数不在可选项里',
-      JSON.stringify({ ...good, maxPoints: 123 }),
-      { ...good, maxPoints: d.maxPoints },
-    ],
+    ['是数组', [1, 2], d],
+    ['全对', good, good],
+    ['未知的着色名', { ...good, shading: 'rainbow' }, { ...good, shading: d.shading }],
+    ['原型链上的名字不算', { ...good, ramp: 'toString' }, { ...good, ramp: d.ramp }],
+    ['点大小越界：夹到 0.5–6', { ...good, pointSize: 40 }, { ...good, pointSize: 6 }],
+    ['点大小不是数', { ...good, pointSize: 'big' }, { ...good, pointSize: d.pointSize }],
+    ['显示点数不在可选项里', { ...good, maxPoints: 123 }, { ...good, maxPoints: d.maxPoints }],
   ];
-  for (const [name, raw, want] of cases) assert.deepEqual(parseViewerPrefs(raw), want, name);
+  for (const [name, stored, want] of cases) assert.deepEqual(parseViewerPrefs(stored), want, name);
 
   const autoI: [number, number] = [0, 255];
   const autoH: [number, number] = [-1, 3];
@@ -329,6 +309,8 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     assert.deepEqual(useUiStore.getState().viewerPrefs, stored);
     useUiStore.getState().setViewerPrefs({ pointSize: 2 });
     assert.deepEqual(JSON.parse(mem.get(VIEWER_PREFS_KEY)!), { ...stored, pointSize: 2 });
+    mem.set(VIEWER_PREFS_KEY, '{oops');
+    assert.deepEqual(loadViewerPrefs(), d, '存着的不是 JSON：整份当没有');
   } finally {
     restoreUi();
     if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);

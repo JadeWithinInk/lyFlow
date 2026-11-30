@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react';
 
 import { readStoredNumber, removeStored, writeStoredNumber } from '../lib/prefs';
 import { rootOf } from '../lib/root';
+import { clamp } from '../lib/math';
 
 interface DragFractionOptions {
   /** 比例相对它的高度算：那一整列（右栏、整个编辑器）。 */
@@ -51,7 +52,7 @@ export function useDragFraction({
       const move = (ev: PointerEvent) => {
         const dy = ev.clientY - startY;
         const px = edge === 'top' ? startPx + dy : startPx - dy;
-        latest = Math.max(minPx, Math.min(total - restMinPx, px)) / total;
+        latest = clamp(px, minPx, total - restMinPx) / total;
         setFraction(latest);
       };
       const up = () => {

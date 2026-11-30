@@ -8,6 +8,7 @@ import {
 } from '@lyflow/visualization';
 import { exportCanvasPng } from '../lib/exportPng';
 import type { OutputValue } from '../types/execution';
+import { clamp } from '../lib/math';
 
 export function ResultScene({ value }: { value: OutputValue }) {
   const [selectedId, setSelectedId] = useState('');
@@ -59,9 +60,7 @@ export function ResultScene({ value }: { value: OutputValue }) {
       onKeyDown={(event) => {
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
           event.preventDefault();
-          setZoom((value) =>
-            Math.max(0.25, Math.min(4, value * (event.key === 'ArrowUp' ? 1.25 : 0.8))),
-          );
+          setZoom((value) => clamp(value * (event.key === 'ArrowUp' ? 1.25 : 0.8), 0.25, 4));
         }
       }}
     >

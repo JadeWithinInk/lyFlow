@@ -38,6 +38,24 @@ export function writeStoredBool(key: string, value: boolean): void {
   }
 }
 
+/** 存成 JSON 的偏好。没存过、读不到、不是合法 JSON 都是 null，形状由调用方逐项校验。 */
+export function readStoredJson(key: string): unknown {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredJson(key: string, value: unknown): void {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(value));
+  } catch {
+    // 记不住就记不住，这一次照样生效
+  }
+}
+
 export function removeStored(key: string): void {
   try {
     globalThis.localStorage?.removeItem(key);

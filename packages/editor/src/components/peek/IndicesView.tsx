@@ -4,6 +4,7 @@ import { PEEK_FROZEN } from '../../store/peek';
 import { transport } from '../../transport';
 import { decodeIndices } from '../../types/execution';
 import type { PeekViewProps } from './types';
+import { errorMessage } from '../../lib/errors';
 
 const PAGE = 10_000;
 const ROW_H = 18;
@@ -64,7 +65,7 @@ export function IndicesView({ win, src }: PeekViewProps) {
         });
       } catch (e) {
         if (cancelled) return;
-        setError(lockedRun ? FROZEN : e instanceof Error ? e.message : String(e));
+        setError(lockedRun ? FROZEN : errorMessage(e));
       } finally {
         setLoading(false);
       }
@@ -110,7 +111,7 @@ export function IndicesView({ win, src }: PeekViewProps) {
             },
       );
     } catch (e) {
-      setError(lockedRun ? FROZEN : e instanceof Error ? e.message : String(e));
+      setError(lockedRun ? FROZEN : errorMessage(e));
     } finally {
       setLoading(false);
     }

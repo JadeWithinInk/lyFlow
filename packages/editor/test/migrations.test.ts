@@ -394,6 +394,20 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       ],
       'Tauri命令与config参数',
     );
+    host.window = {
+      __TAURI_INTERNALS__: {
+        invoke: (command: string) =>
+          // Tauri 的 command 返回 Err 时 reject 的就是字符串
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          Promise.reject(command === 'get_python_settings' ? '后端拒绝' : new TypeError('坏了')),
+      },
+    };
+    await assert.rejects(
+      tauri.getPythonSettings(),
+      (e: unknown) => e instanceof Error && e.message === '后端拒绝',
+      'command 的字符串 reject 包成 Error',
+    );
+    await assert.rejects(tauri.refreshPythonNodes(), TypeError, '本来就是 Error 的原样抛出');
   } finally {
     globalThis.fetch = originalFetch;
     if (originalWindow === undefined) delete host.window;

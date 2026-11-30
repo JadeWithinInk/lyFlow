@@ -24,6 +24,7 @@ import { useRunHistoryStore } from './runHistory';
 import { useUiStore } from './ui';
 import { invalidateValidationRequests, scheduleValidate, useValidationStore } from './validation';
 import type { GraphDoc } from '../types/graph';
+import { errorMessage } from '../lib/errors';
 
 type Data<T> = Pick<
   T,
@@ -491,7 +492,7 @@ export async function closeTab(id: string): Promise<boolean> {
     stash();
     if (snapshots.has(previous) && useFlowTabsStore.getState().activeId !== previous)
       restore(previous);
-    useUiStore.getState().showToast(error instanceof Error ? error.message : String(error), 'warn');
+    useUiStore.getState().showToast(errorMessage(error), 'warn');
     return false;
   } finally {
     release();

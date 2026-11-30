@@ -4,6 +4,7 @@ import { transport } from '../transport';
 import { decodeCloud, decodeIndices, type CloudPayload } from '../types/execution';
 import { useResultBindings } from './useResultBindings';
 import { useRuntimeCapabilities } from './useRuntimeCapabilities';
+import { errorMessage } from '../lib/errors';
 
 export function useCloudGroups(
   runId: string | null,
@@ -104,7 +105,7 @@ export function useCloudGroups(
         if (!match) throw new Error('没有来源与范围一致的完整分组索引');
         if (!cancelled) setLoaded({ key, cloud: source, indices: match });
       } catch (error) {
-        if (!cancelled) setError(String(error));
+        if (!cancelled) setError(errorMessage(error));
       }
     })();
     return () => {

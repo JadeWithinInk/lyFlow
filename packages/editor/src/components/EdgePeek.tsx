@@ -24,6 +24,7 @@ import { ImageView } from './peek/ImageView';
 import { IndicesView } from './peek/IndicesView';
 import { TensorView } from './peek/TensorView';
 import { ValueView } from './peek/ValueView';
+import { errorMessage } from '../lib/errors';
 
 const PEEK_Z_BASE = 30;
 
@@ -184,9 +185,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
     void navigator.clipboard
       .writeText(JSON.stringify(value, null, 2))
       .then(() => ui.showToast('已复制'))
-      .catch((err: unknown) =>
-        ui.showToast(`复制失败：${err instanceof Error ? err.message : String(err)}`, 'warn'),
-      );
+      .catch((err: unknown) => ui.showToast(`复制失败：${errorMessage(err)}`, 'warn'));
   }, [src.stat]);
 
   const gotoSource = useCallback(() => {

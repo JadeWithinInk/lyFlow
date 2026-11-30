@@ -8,10 +8,10 @@ import type { GraphDoc } from '../types/graph';
 import type { SnippetDesc } from '../types/manifest';
 import { augmentOperators, levelOf } from './subgraph';
 import { insertPortsFor, type GraphContext } from './typecheck';
+import { NODE_FALLBACK_SIZE } from './layout';
 
-/** 节点没量到尺寸时按这么大算（与 lib/layout.ts 的兜底一致）。 */
-const NODE_W = 220;
-const NODE_H = 90;
+/** 节点没量到尺寸时按这么大算。 */
+const { width: NODE_W, height: NODE_H } = NODE_FALLBACK_SIZE;
 
 /** 当前这一层（子图里就是那一层）与它的类型上下文。 */
 function currentLevel(): { view: GraphDoc; ctx: GraphContext } {

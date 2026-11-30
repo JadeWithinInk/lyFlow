@@ -301,7 +301,7 @@ export function createScene(host: HTMLDivElement): Scene {
 
 // ------------------------------------------------------------ 测量标记
 
-/** 两个标记点的颜色：1 绿 2 粉，与 ROI 框的前两种同色（Viewer3D 的 ROI_COLORS）。 */
+/** 两个标记点的颜色：1 绿 2 粉，与 ROI 框的前两种同色（lib/roiFrames 的 ROI_COLORS）。 */
 const MEASURE_COLORS = [0x34d399, 0xf472b6];
 
 /** 重画测量标记：点固定像素大小、不被点云遮挡（depthTest 关、renderOrder 压在底图之上）。 */

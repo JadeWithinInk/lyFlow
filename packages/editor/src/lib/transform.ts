@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // transform 参数的值（docs/operator-manifest.md「transform 与 curve 的值」）：16 个数的 4×4 **行主序**矩阵，
 // 与 core 的 Transform 数据类型同一个布局 —— 平移在 m[3]、m[7]、m[11]，最后一行是 0 0 0 1。
 // 控件显示成「平移 xyz + 旋转 xyz（度）」，旋转是内旋 X→Y→Z，即 R = Rz·Ry·Rx，与 transform.make 同一约定。
@@ -95,7 +96,7 @@ export function isRigid(m: readonly number[], tol = 1e-6): boolean {
 /** compose 的逆。万向锁（ry = ±90°）时 rx 与 rz 只差一个和，按惯例把 rx 取 0。 */
 export function decompose(m: readonly number[]): TR {
   const t: [number, number, number] = [clean(m[3]!), clean(m[7]!), clean(m[11]!)];
-  const m20 = Math.max(-1, Math.min(1, m[8]!));
+  const m20 = clamp(m[8]!, -1, 1);
   const ry = Math.asin(-m20);
   let rx: number;
   let rz: number;
