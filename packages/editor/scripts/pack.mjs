@@ -73,10 +73,14 @@ try {
     }
     if (rewritten === 0) throw new Error(`No reference to ${name} found in the editor sources`);
   }
+  for (const name of ['singletons.js', 'singletons.d.ts'])
+    await cp(join(root, name), join(stage, name));
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   delete pkg.dependencies[shared];
   delete pkg.dependencies[contract];
   delete pkg.scripts;
+  // 开发依赖用 catalog: 引用 workspace 的版本表，发布包里没有它，也不需要这些依赖。
+  delete pkg.devDependencies;
   await writeFile(join(stage, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
   const args = ['pack', stage, '--pack-destination', destination, '--silent'];
   let executable = 'npm';

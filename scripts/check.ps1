@@ -14,82 +14,69 @@ function Want($name) { return $picked.Count -eq 0 -or $picked -contains $name }
 
 function Step($name) { Write-Host "`n=== $name ===" -ForegroundColor Cyan }
 
+function Test-Schema([string]$Instance, [string]$Schema, [string]$Failure, [string[]]$Options = @()) {
+  python "$PSScriptRoot/validate_schema.py" ([IO.Path]::Combine($root, $Instance)) ([IO.Path]::Combine($root, $Schema)) @Options
+  if ($LASTEXITCODE -ne 0) { throw $Failure }
+}
+
 if (Want "manifest") {
   $sdk = if ($env:LYFLOW_NATIVE_SDK) { $env:LYFLOW_NATIVE_SDK } else { Join-Path $root "build/native-sdk" }
-  python "$PSScriptRoot/validate_schema.py" "$sdk/operator-manifest.json" "$root/schema/operator-manifest.schema.json"
-  if ($LASTEXITCODE) { throw "SDK manifest 不符合公共 schema" }
+  Test-Schema "$sdk/operator-manifest.json" "schema/operator-manifest.schema.json" "SDK manifest 不符合公共 schema"
 }
 
 if (Want "schema") {
-  Step "execution-event vs schema"
-  # 事件流没有「真实产物文件」可校验，所以校验的是手写样例（理由见 schema/README.md）。
-  python "$PSScriptRoot/validate_schema.py" `
-      (Join-Path $root "schema/examples/execution-event.example.json") `
-      (Join-Path $root "schema/execution-event.schema.json") --each
-  if ($LASTEXITCODE -ne 0) { throw "执行事件样例不符合 schema" }
+  # 每行一次校验：File 按 Schema 校验，Options 里的 --each 逐条校验数组、--expect-fail 要求被拒绝。
+  # Step 行只是分组标题。事件流没有「真实产物文件」可校验，所以校验的是手写样例（理由见 schema/README.md）。
+  $checks = [System.Collections.Generic.List[hashtable]]::new()
+  function Add-Check([string]$File, [string]$Schema, [string]$Failure, [string[]]$Options = @()) {
+    $checks.Add(@{ File = $File; Schema = $Schema; Failure = $Failure; Options = $Options })
+  }
+  function Add-Group([string]$Title) { $checks.Add(@{ Step = $Title }) }
 
-  Step "graph-doc vs schema"
-  python "$PSScriptRoot/validate_schema.py" `
-      (Join-Path $root "schema/examples/graph.example.lyflow.json") `
-      (Join-Path $root "schema/graph-doc.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "图样例不符合 schema" }
+  Add-Group "execution-event vs schema"
+  Add-Check "schema/examples/execution-event.example.json" "schema/execution-event.schema.json" "执行事件样例不符合 schema" @("--each")
+
+  Add-Group "graph-doc vs schema"
+  Add-Check "schema/examples/graph.example.lyflow.json" "schema/graph-doc.schema.json" "图样例不符合 schema"
   # 图参数的完整规格（param-recipe P1.1）：规格字段复用 manifest 的 paramSpec（跨文件 $ref），
   # 老格式 { type?, default, binds, doc? } 同一份样例里也有一条；负例是拼错的字段名，必须被拒。
-  python "$PSScriptRoot/validate_schema.py" `
-      (Join-Path $root "schema/examples/graph-params.example.lyflow.json") `
-      (Join-Path $root "schema/graph-doc.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "图参数样例不符合 schema" }
-  python "$PSScriptRoot/validate_schema.py" `
-      (Join-Path $root "schema/examples/graph-params.invalid.lyflow.json") `
-      (Join-Path $root "schema/graph-doc.schema.json") --expect-fail
-  if ($LASTEXITCODE -ne 0) { throw "图参数负例居然通过了 schema" }
+  Add-Check "schema/examples/graph-params.example.lyflow.json" "schema/graph-doc.schema.json" "图参数样例不符合 schema"
+  Add-Check "schema/examples/graph-params.invalid.lyflow.json" "schema/graph-doc.schema.json" "图参数负例居然通过了 schema" @("--expect-fail")
   # 参数面板的全类型示例图（param-recipe P2.10）：transform / curve 的值、子图、完整规格的图参数都在里面
-  python "$PSScriptRoot/validate_schema.py" `
-      (Join-Path $root "examples/param-showcase.lyflow.json") `
-      (Join-Path $root "schema/graph-doc.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "examples/param-showcase.lyflow.json 不符合 schema" }
+  Add-Check "examples/param-showcase.lyflow.json" "schema/graph-doc.schema.json" "examples/param-showcase.lyflow.json 不符合 schema"
 
-  Step "配方文件 vs schema"
+  Add-Group "配方文件 vs schema"
   # 配方的共享夹具（param-recipe P3，schema/fixtures/recipes/）：每个配方文件按 expected.json 的 schemaValid
   # 该过的过、该拒的拒（缺 graph 的那份 schema 不认，编辑器照样读、报失配 ④）；index.json 与夹具图也各查一遍。
   # 规则只在 Rust（bridge/src/recipe.rs）：摘要、失配条目、建议与文案对着 expected.json 逐字断言，在下面 cargo test 那一步。
-  $fixtures = Join-Path $root "schema/fixtures/recipes"
-  $expected = Get-Content (Join-Path $fixtures "expected.json") -Raw | ConvertFrom-Json
+  $fixtures = "schema/fixtures/recipes"
+  $expected = Get-Content (Join-Path $root "$fixtures/expected.json") -Raw | ConvertFrom-Json
   foreach ($prop in $expected.recipes.PSObject.Properties) {
-    $file = Join-Path $fixtures "graph.recipes/$($prop.Name)"
-    if ($prop.Value.schemaValid) {
-      python "$PSScriptRoot/validate_schema.py" $file (Join-Path $root "schema/recipe.schema.json")
-    } else {
-      python "$PSScriptRoot/validate_schema.py" $file (Join-Path $root "schema/recipe.schema.json") --expect-fail
-    }
-    if ($LASTEXITCODE -ne 0) { throw "配方夹具 $($prop.Name) 与 schema 的预期不符" }
+    Add-Check "$fixtures/graph.recipes/$($prop.Name)" "schema/recipe.schema.json" "配方夹具 $($prop.Name) 与 schema 的预期不符" $(if ($prop.Value.schemaValid) { @() } else { @("--expect-fail") })
   }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $fixtures "graph.recipes/index.json") (Join-Path $root "schema/recipe-index.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "配方夹具 index.json 不符合 schema" }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $fixtures "graph.lyflow.json") (Join-Path $root "schema/graph-doc.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "配方夹具的图不符合 graph-doc schema" }
+  Add-Check "$fixtures/graph.recipes/index.json" "schema/recipe-index.schema.json" "配方夹具 index.json 不符合 schema"
+  Add-Check "$fixtures/graph.lyflow.json" "schema/graph-doc.schema.json" "配方夹具的图不符合 graph-doc schema"
 
-  Step "片段文件 vs schema"
+  Add-Group "片段文件 vs schema"
   # 包随附的片段（m8-plan L14）。算子与端口对不对由 core 的启动自检查（manifest --check），
   # 这里只查文件形状 —— 没编进本次构建的包，它的片段也照样要合格。
   foreach ($snippet in Get-ChildItem -Path (Join-Path $root "solutions/*/snippets/*.lyflow-snippet.json")) {
-    python "$PSScriptRoot/validate_schema.py" $snippet.FullName (Join-Path $root "schema/snippet.schema.json")
-    if ($LASTEXITCODE -ne 0) { throw "片段 $($snippet.Name) 不符合 schema" }
+    Add-Check $snippet.FullName "schema/snippet.schema.json" "片段 $($snippet.Name) 不符合 schema"
   }
 
-  Step "glue 图与像素叠画 vs schema"
+  Add-Group "glue 图与像素叠画 vs schema"
   foreach ($graph in Get-ChildItem (Join-Path $root "solutions/glue/graphs/*.lyflow.json")) {
-    python "$PSScriptRoot/validate_schema.py" $graph.FullName (Join-Path $root "schema/graph-doc.schema.json")
-    if ($LASTEXITCODE -ne 0) { throw "glue 图 $($graph.Name) 不符合 schema" }
+    Add-Check $graph.FullName "schema/graph-doc.schema.json" "glue 图 $($graph.Name) 不符合 schema"
   }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/overlay2d.example.json") (Join-Path $root "schema/overlay2d.schema.json")
-  if ($LASTEXITCODE -ne 0) { throw "像素叠画样例不符合 schema" }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/overlay2d.invalid.json") (Join-Path $root "schema/overlay2d.schema.json") --expect-fail
-  if ($LASTEXITCODE -ne 0) { throw "像素叠画负例没有被拒绝" }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/eval-samples.example.json") (Join-Path $root "schema/eval-sample.schema.json") --each
-  if ($LASTEXITCODE -ne 0) { throw "标注样本不符合 schema" }
-  python "$PSScriptRoot/validate_schema.py" (Join-Path $root "schema/examples/eval-sample.invalid.json") (Join-Path $root "schema/eval-sample.schema.json") --expect-fail
-  if ($LASTEXITCODE -ne 0) { throw "标注样本负例没有被拒绝" }
+  Add-Check "schema/examples/overlay2d.example.json" "schema/overlay2d.schema.json" "像素叠画样例不符合 schema"
+  Add-Check "schema/examples/overlay2d.invalid.json" "schema/overlay2d.schema.json" "像素叠画负例没有被拒绝" @("--expect-fail")
+  Add-Check "schema/examples/eval-samples.example.json" "schema/eval-sample.schema.json" "标注样本不符合 schema" @("--each")
+  Add-Check "schema/examples/eval-sample.invalid.json" "schema/eval-sample.schema.json" "标注样本负例没有被拒绝" @("--expect-fail")
+
+  foreach ($check in $checks) {
+    if ($check.Step) { Step $check.Step; continue }
+    Test-Schema $check.File $check.Schema $check.Failure $check.Options
+  }
 
   Step "契约类型 vs schema"
   Push-Location $root

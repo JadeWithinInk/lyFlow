@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { SINGLETONS } from '@lyflow/editor/singletons';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -29,7 +30,7 @@ export default defineConfig({
   // 宿主与 @lyflow/editor 必须共用同一个 React/React Flow/three 实例，
   // 否则 hooks 与 context 会在两份副本之间对不上（A2-3）。
   resolve: {
-    dedupe: ['react', 'react-dom', '@xyflow/react', 'three', 'zustand', 'qing-steel'],
+    dedupe: SINGLETONS,
   },
   // 编辑器源码里的深层入口写进预构建：依赖缓存只按 lockfile 与配置判断是否失效，运行中才发现的入口会触发重新预构建，
   // 页面重载前新旧两份 React 同时在场
