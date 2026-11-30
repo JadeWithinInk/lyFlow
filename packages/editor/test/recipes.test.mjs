@@ -369,6 +369,21 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
     selectRecipe('A');
     assert.equal(await currentRecipeBlocker(g().doc), null, '落地的是后发的那份');
     assert.equal(pending.length, 2, '已经落地的报告直接用，不再问后端');
+
+    g().setRecipeValue('B', 'planeTol', 0.03);
+    selectRecipe('B');
+    const judging = currentRecipeBlocker(g().doc);
+    assert.deepEqual(
+      pending[2].req.recipes.map((e) => e.name),
+      ['B'],
+    );
+    selectRecipe('A');
+    answer(2, blocked);
+    assert.equal(
+      await judging,
+      null,
+      '等 B 的报告时切到了 A：按 A（已落地、无失配）判定，与随后交给 core 的取值出自同一个配方',
+    );
   } finally {
     setTransport({ kind: 'static' });
   }

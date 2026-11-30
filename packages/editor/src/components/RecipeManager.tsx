@@ -10,6 +10,7 @@ import { useGraphStore } from '../store/graph';
 import {
   selectRecipe,
   useRecipeReportError,
+  useRecipeReportFresh,
   useRecipeReports,
   useRecipeStore,
 } from '../store/recipe';
@@ -42,6 +43,7 @@ export function RecipeManager() {
   }, [exists, current, set]);
   const entry = set.recipes.find((r) => r.name === picked) ?? null;
   const report = entry ? reports.get(entry.name) : undefined;
+  const fixable = useRecipeReportFresh(doc, entry);
 
   const choose = async (p: Promise<string | null>) => {
     const name = await p;
@@ -241,7 +243,12 @@ export function RecipeManager() {
             ) : (
               <ul className="mg-report" data-testid="mg-report">
                 {report.items.map((m, i) => (
-                  <MismatchRow key={`${m.kind}:${m.param ?? ''}:${i}`} recipe={entry.name} m={m} />
+                  <MismatchRow
+                    key={`${m.kind}:${m.param ?? ''}:${i}`}
+                    recipe={entry.name}
+                    m={m}
+                    fixable={fixable}
+                  />
                 ))}
               </ul>
             )}
@@ -256,6 +263,7 @@ export function RecipeManager() {
                   type="button"
                   className="qs-btn sm tonal lf-btn lf-btn--primary"
                   data-testid="mg-fix-all"
+                  disabled={!fixable}
                   onClick={() => useGraphStore.getState().fixRecipe(entry.name, report.items)}
                 >
                   全部按建议修复
@@ -269,7 +277,7 @@ export function RecipeManager() {
   );
 }
 
-function MismatchRow({ recipe, m }: { recipe: string; m: Mismatch }) {
+function MismatchRow({ recipe, m, fixable }: { recipe: string; m: Mismatch; fixable: boolean }) {
   return (
     <li className="mg-mm" data-testid="mg-mismatch" data-kind={m.kind} data-param={m.param ?? ''}>
       <span className={`mg-kind mg-kind--${m.kind}`}>{KIND_LABEL[m.kind]}</span>
@@ -281,6 +289,7 @@ function MismatchRow({ recipe, m }: { recipe: string; m: Mismatch }) {
         type="button"
         className="qs-btn sm tonal lf-btn mg-mm__fix"
         data-testid="mg-fix"
+        disabled={!fixable}
         onClick={() => useGraphStore.getState().fixRecipe(recipe, [m])}
       >
         {m.fixLabel}

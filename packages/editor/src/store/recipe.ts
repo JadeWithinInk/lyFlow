@@ -180,11 +180,14 @@ const useReportStore = create<ReportState>(() => ({
   error: null,
 }));
 
-function landed(doc: GraphDoc, entry: RecipeEntry): RecipeReport | undefined {
-  const s = useReportStore.getState();
+function landedIn(s: ReportState, doc: GraphDoc, entry: RecipeEntry): RecipeReport | undefined {
   if (s.docId !== doc.id || s.params !== doc.params) return undefined;
   const hit = s.byId.get(entry.id);
   return hit?.entry === entry ? hit.report : undefined;
+}
+
+function landed(doc: GraphDoc, entry: RecipeEntry): RecipeReport | undefined {
+  return landedIn(useReportStore.getState(), doc, entry);
 }
 
 // 同一时刻只有一个请求在路上。路上时又来了新的要求，回包就作废（过期的不落地），接着算最新的那份：
@@ -227,13 +230,23 @@ export function requestRecipeReports(doc: GraphDoc, set: RecipeSet): void {
 }
 
 /** 当前配方的 ①–③ 失配（P3.7：有它们的配方不能运行），拼成一句给运行入口报错。没选配方（基础）返回 null，
- *  不用等；否则拿已经落地的那份报告，没有就当场问一次后端。 */
+ *  不用等；否则拿已经落地的那份报告，没有就当场问一次后端。等报告时换了或改了配方，就按新的当前配方再判一次：
+ *  判定与随后交给 core 的取值（`runParamsOf`）必须出自同一个配方。 */
 export function currentRecipeBlocker(doc: GraphDoc): Promise<string | null> | null {
-  const s = useRecipeStore.getState();
-  const entry = findRecipe(s.set, s.current);
-  if (!entry) return null;
+  const initial = useRecipeStore.getState();
+  if (!findRecipe(initial.set, initial.current)) return null;
   return (async () => {
-    const report = landed(doc, entry) ?? (await recipeReports(doc, [entry]))[0]!;
+    let s = initial;
+    let entry = findRecipe(s.set, s.current);
+    let report: RecipeReport | undefined;
+    for (;;) {
+      if (!entry) return null;
+      report = landed(doc, entry) ?? (await recipeReports(doc, [entry]))[0]!;
+      const now = useRecipeStore.getState();
+      if (now.set === s.set && now.current === s.current && now.overrides === s.overrides) break;
+      s = now;
+      entry = findRecipe(s.set, s.current);
+    }
     if (report.blocking === 0) return null;
     const first = report.items.filter((m) => m.kind !== 'spec').slice(0, 3);
     const detail = first.map((m) => `${m.param}（${KIND_LABEL[m.kind]}：${m.message}）`).join('；');
@@ -256,6 +269,11 @@ export function useRecipeReports(doc: GraphDoc): ReadonlyMap<string, RecipeRepor
     }
     return out;
   }, [set, byId]);
+}
+
+/** 这个配方的报告是不是对着它现在的值与当前图参数算的。修复按钮只认这样的报告：过期报告里的建议会盖掉之后的改动。 */
+export function useRecipeReportFresh(doc: GraphDoc, entry: RecipeEntry | null): boolean {
+  return useReportStore((s) => entry !== null && landedIn(s, doc, entry) !== undefined);
 }
 
 /** 最近一次算失配报告失败的原因（没失败是 null）。 */
