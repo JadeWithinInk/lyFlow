@@ -164,8 +164,16 @@ export function followGraphPath(graphPath: string | null): void {
     let dir: string;
     try {
       dir = await recipeDirOf(graphPath);
-    } catch {
-      return; // 问不到目录：存盘时再算
+    } catch (e) {
+      // 问不到目录：配方照样能建，存盘时再算。不能停在 loading —— 它会一直挡住切换、打开、新建工作流
+      if (owns() && useRecipeStore.getState().status === 'loading')
+        useRecipeStore.setState({
+          status: 'error',
+          problems: [
+            { file: baseNameOf(graphPath), message: e instanceof Error ? e.message : String(e) },
+          ],
+        });
+      return;
     }
     const now = useRecipeStore.getState();
     if (!owns() || now.dir === dir || now.saved.recipes.length > 0) return;

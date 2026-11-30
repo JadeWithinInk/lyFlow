@@ -27,6 +27,7 @@ import {
 } from '../src/components/recipeActions.ts';
 import {
   exportRecipeTo,
+  followGraphPath,
   importRecipeFrom,
   invalidateRecipeLoad,
 } from '../src/store/recipeFiles.ts';
@@ -699,5 +700,30 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       setDialogs(undefined);
       setTransport({ kind: 'static' });
     }
+  }
+});
+
+test('新图第一次存盘时问不到配方目录：不停在 loading（否则一直挡住切换工作流），配方照样能建', async () => {
+  setup();
+  const path = 'C:/flows/new.lyflow.json';
+  setTransport({
+    kind: 'tauri',
+    recipeRules: async (req) => {
+      if (req.op === 'dir') throw new Error('后端断开');
+      return fakeRules()(req);
+    },
+  });
+  try {
+    resetRecipes(null, 'none');
+    useGraphStore.setState({ filePath: path });
+    followGraphPath(path);
+    assert.equal(r().status, 'loading');
+    await tick();
+    assert.equal(r().status, 'error');
+    assert.deepEqual(r().problems, [{ file: 'new.lyflow.json', message: '后端断开' }]);
+    g().createRecipe('A');
+    assert.equal(r().set.recipes.length, 1, '配方照样能建，目录等存盘时再算');
+  } finally {
+    setTransport({ kind: 'static' });
   }
 });
