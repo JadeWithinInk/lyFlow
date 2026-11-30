@@ -192,7 +192,7 @@ fn cancelling_a_queued_request_drops_it_and_reports_it_cancelled() {
     // a 被抢占后在 draining 里，不在 active 里：要等的是全部收场（review 修正：修前等的条件一开始就成立）
     eventually("a 排干", || manager.is_idle());
     assert_eq!(s.launched(), ["a"], "取消掉的排队请求不该再开跑");
-    // 没有人顶替它：界面上留着的就是 a 的结果，a 进 finished 而不是被放掉（review 第二轮）
+    // 没有人顶替它：界面上留着的就是 a 的结果，a 进 finished 而不是被放掉
     assert_eq!(finished_id(&manager).as_deref(), Some("a"));
 
     // 维护窗口里排着队的那个同样能取消：补发 cancelled，窗口结束时什么都不开跑
@@ -547,7 +547,7 @@ fn output_cloud_binary_header_is_correct() {
     assert!(voxel.total_points() < view.total_points());
 }
 
-/// M3 尾巴 c：法线进了点云载荷，3D 视图的「法线着色」才有东西可画。
+/// 法线进了点云载荷，3D 视图的「法线着色」才有东西可画。
 #[test]
 fn cloud_payload_carries_normals_when_the_op_produces_them() {
     let doc = serde_json::json!({
@@ -580,12 +580,14 @@ fn cloud_payload_carries_normals_when_the_op_produces_them() {
     assert_eq!(first, view.normals()[0]);
 }
 
-/// v12：rgb 进了视图与载荷。放在最后、补齐到 4 字节 —— 老解码器不看第 3 位也不看尾部。
+/// rgb 进了视图与载荷。放在最后、补齐到 4 字节 —— 老解码器不看第 3 位也不看尾部。
 #[test]
 fn cloud_payload_carries_rgb_last_and_padded() {
-    let dir = std::env::temp_dir().join(format!("lyflow-rgb-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let pcd = dir.join("rgb.pcd");
+    let dir = tempfile::Builder::new()
+        .prefix("lyflow-rgb-")
+        .tempdir()
+        .unwrap();
+    let pcd = dir.path().join("rgb.pcd");
     // 三个点：红、绿、蓝（打包成 0x00RRGGBB 的 uint32）
     std::fs::write(
         &pcd,
@@ -627,7 +629,6 @@ DATA ascii
     // 头 40 + xyz 36 + rgb 9 补齐到 12；这片云没有强度与法线
     assert_eq!(bytes.len(), 40 + 36 + 12, "rgb 块没放在最后或没补齐");
     assert_eq!(&bytes[76..85], view.rgb());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn u32_at(bytes: &[u8], off: usize) -> u32 {
@@ -823,7 +824,7 @@ fn encode_image_frame_matches_the_documented_layout() {
     let empty = unsafe { core_ffi::ImageView::borrowed(core, 3, 2, 3, 1, 0, (3, 2), 9, &[]) };
     assert_eq!(encode_image(&empty).len(), 48, "空切片只有帧头");
 
-    // 注入图像：像素比 宽×高×通道×位深 短就不交指针（修前 core 会越界读，review 修正 PR #1）
+    // 注入图像：像素比 宽×高×通道×位深 短就不交指针（否则 core 会越界读）
     let input = |len: usize| core_ffi::RunImageInput {
         node_id: "n".into(),
         port: "image".into(),
@@ -889,10 +890,11 @@ fn cancel_stops_a_heavy_run_and_joins_within_a_second() {
 
 #[test]
 fn chinese_path_save_then_load_roundtrip() {
-    let dir = std::env::temp_dir().join("lyflow 桥接 中文测试");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let base = dir.to_string_lossy().into_owned();
+    let dir = tempfile::Builder::new()
+        .prefix("lyflow 桥接 中文测试-")
+        .tempdir()
+        .unwrap();
+    let base = dir.path().to_string_lossy().into_owned();
 
     let save = serde_json::json!({
         "schemaVersion": 1, "id": "t",
@@ -905,7 +907,7 @@ fn chinese_path_save_then_load_roundtrip() {
     });
     let f = run(save, &base);
     assert_eq!(f.run_status(), "ok", "存盘失败: {:#?}", f.events);
-    assert!(dir.join("输出 点云.pcd").exists());
+    assert!(dir.path().join("输出 点云.pcd").exists());
 
     let load = serde_json::json!({
         "schemaVersion": 1, "id": "t",
@@ -917,11 +919,9 @@ fn chinese_path_save_then_load_roundtrip() {
     let view = f.core.output_cloud(&f.run_id, "r", "cloud", 0).unwrap();
     assert_eq!(view.total_points(), 3000);
     assert!(view.has_intensity(), "强度通道在 PCD 往返中丢了");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 单节点运行（docs/node-run-plan.md R1–R3）走的是 C ABI v11 的 isolate 字段：
+/// 单节点运行（docs/node-run-plan.md）走的是 C ABI 的 isolate 字段：
 /// 上游命中缓存、自己强制重算、下游不进计划。
 #[test]
 fn isolate_reruns_only_that_node_over_the_abi() {
@@ -941,7 +941,7 @@ fn isolate_reruns_only_that_node_over_the_abi() {
     let full = run(doc.clone(), "");
     assert_eq!(full.run_status(), "ok", "{:#?}", full.events);
 
-    // 修订一 V1：isolate 不再隐含强制重算，要 v 真跑一遍得另给 force
+    // isolate 不隐含强制重算，要 v 真跑一遍得另给 force
     let isolate = vec!["v".to_string()];
     let f = run_spec(doc, "", &isolate, &isolate, 0, |_| {});
     assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
@@ -977,7 +977,7 @@ fn isolate_reruns_only_that_node_over_the_abi() {
     );
     assert_eq!(f.final_state("p"), "", "下游一条事件都不该有");
 
-    // R7：下游 p 不执行，但它上一次的结果挂进了这次运行，按新 runId 取得到
+    // 下游 p 不执行，但它上一次的结果挂进了这次运行，按新 runId 取得到
     let finished = f.kind("run_finished")[0].clone();
     assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
     let view = f
@@ -989,8 +989,8 @@ fn isolate_reruns_only_that_node_over_the_abi() {
 
 /// isolate 在开跑前就被拒的两种情形，都是一个节点都不动。纯平台构建里 ABI 的 isolate
 /// 字段只有这一条在走，所以这个用例应当在公共 SDK 上执行。
-/// R2：上游没有当前 cacheKey 的结果 —— 整次失败，诊断指向缺结果的上游。
-/// R5：预览与 isolate 不组合，core 报参数错误。
+/// 上游没有当前 cacheKey 的结果 —— 整次失败，诊断指向缺结果的上游。
+/// 预览与 isolate 不组合，core 报参数错误。
 #[test]
 fn isolate_is_refused_before_running_anything() {
     if !run_with_cloud_fixture("isolate_is_refused_before_running_anything") {
@@ -1040,7 +1040,7 @@ fn isolate_is_refused_before_running_anything() {
     );
 }
 
-/// 修订一 V2：「运行到此」（只给 targets）也把计划外、仍有当前结果的下游挂进来。
+/// 「运行到此」（只给 targets）也把计划外、仍有当前结果的下游挂进来。
 #[test]
 fn run_to_node_attaches_unplanned_downstream() {
     let doc = serde_json::json!({
@@ -1080,7 +1080,7 @@ fn run_to_node_attaches_unplanned_downstream() {
     drop(handle);
 }
 
-/// param-recipe P1.5：运行走 C ABI 的 params_json（编辑器合成的「default + 配方覆盖」）。
+/// 运行走 C ABI 的 params_json（编辑器合成的「default + 配方覆盖」）。
 /// 与 default 不同的值真的进了 compute；越过图参数自己硬限位的值整次失败、一个节点都不跑。
 #[test]
 fn graph_param_values_reach_the_core_through_params_json() {
@@ -1130,7 +1130,7 @@ fn graph_param_values_reach_the_core_through_params_json() {
     );
 }
 
-/// 重扫库目录不能放掉上一次跑完的 run（param-recipe-p2-acceptance「P2 之外发现的问题」）。
+/// 重扫库目录不能放掉上一次跑完的 run。
 /// 存库之后 400 ms，库目录 watcher 会再扫一遍；那时刚跑完的 run 已经进了 finished 槽，
 /// 以前这里 drop_all → lyflow_run_free → 索引没了、数据还在：界面显示「完成」，按这个 runId
 /// 取点云却是「core 没有该结果」，下一次运行又全部命中缓存。
@@ -1154,15 +1154,16 @@ fn library_rescan_keeps_the_finished_run_readable() {
 
     // 空目录：注册表不增不减。往进程级注册表里真加一个库算子会让并行跑着的
     // 别的测试手里的 OperatorDesc* 失效 —— 要验的是 RunManager 这一侧，与库里有什么无关
-    let dir = std::env::temp_dir().join(format!("lyflow-lib-rescan-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("lyflow-lib-rescan-")
+        .tempdir()
+        .unwrap();
     // 与 rescan_library_paused 同一个窗口；这里没有 Tauri 主线程，就地扫
     let mut paused = manager.pause(PauseMode::KeepResults);
     paused.drain();
-    crate::commands::rescan_library_dirs(vec![dir.to_string_lossy().into_owned()])
+    crate::commands::rescan_library_dirs(vec![dir.path().to_string_lossy().into_owned()])
         .expect("重扫失败");
     drop(paused);
-    let _ = std::fs::remove_dir_all(&dir);
 
     let view = core
         .output_cloud(&first, "v", "cloud", 0)

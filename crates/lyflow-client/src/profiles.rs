@@ -21,6 +21,9 @@ struct WireDescriptor {
     source_count: serde_json::Value,
 }
 
+/// LYPR 帧头里 metadataBytes 的上限：JSON envelope 最多 16384 字节（docs/profile-host-protocol.md）。
+pub const LYPR_METADATA_MAX_BYTES: usize = 16384;
+
 #[repr(C)]
 pub struct ProfileInputOpaque {
     _private: [u8; 0],
@@ -325,8 +328,13 @@ impl Core {
             ));
         }
         let metadata_size = word(6) as usize;
-        if metadata_size == 0 || metadata_size > 16384 || metadata_size > bytes.len() - 32 {
-            return Err(invalid("invalid metadata length (maximum 16384 bytes)"));
+        if metadata_size == 0
+            || metadata_size > LYPR_METADATA_MAX_BYTES
+            || metadata_size > bytes.len() - 32
+        {
+            return Err(invalid(&format!(
+                "invalid metadata length (maximum {LYPR_METADATA_MAX_BYTES} bytes)"
+            )));
         }
         let metadata_end = 32 + metadata_size;
         let aligned = |value: usize| value.checked_add(3).map(|v| v & !3);

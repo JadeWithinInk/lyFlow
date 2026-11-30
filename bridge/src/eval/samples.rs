@@ -54,7 +54,7 @@ pub(crate) fn parse_samples(text: &str, origin: &str) -> Result<Vec<Sample>, Str
         };
         if obj.contains_key("scene") {
             return Err(format!(
-                "{at} 带 scene 字段：本版本不支持 scene 注入，样本只能用 set 覆盖参数（m5-plan §8.1）"
+                "{at} 带 scene 字段：本版本不支持 scene 注入，样本只能用 set 覆盖参数"
             ));
         }
         let Some(id) = obj.get("id").and_then(Value::as_str) else {
@@ -125,7 +125,7 @@ pub(crate) fn wildcard_match(pattern: &str, name: &str) -> bool {
     glob_match(pattern, name, /*case_sensitive=*/ false)
 }
 
-/// 节点 id 通配。**大小写敏感**（m6-plan §10 第 6 条）：节点 id 是图里写死的标识符，
+/// 节点 id 通配。**大小写敏感**：节点 id 是图里写死的标识符，
 /// `N_FB_*` 与 `n_fb_*` 是两个不同的选择，让它们互相匹配只会让
 /// `--remove-node` 悄悄多删一批。文件名那份刻意保持不敏感，两者分开。
 pub(crate) fn wildcard_match_cs(pattern: &str, name: &str) -> bool {

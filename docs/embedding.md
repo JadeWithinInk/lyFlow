@@ -426,23 +426,24 @@ Rust 侧据此找到宿主持有的采集会话，组装源节点的注入输出
 
 ```rust
 use std::collections::BTreeMap;
-use lyflow_lib::host::{self, Cloud, SceneProvider};
+use lyflow_lib::host::{self, Cloud, SceneInputs, SceneProvider};
 
 impl SceneProvider for MyScenes {
-    fn inputs(&self, scene_id: &str, graph: &lyflow_lib::GraphDoc, manifest: &serde_json::Value)
-        -> Result<Vec<lyflow_lib::core_ffi::RunInput>, String>
+    fn scene_inputs(&self, scene_id: &str, graph: &lyflow_lib::GraphDoc, manifest: &serde_json::Value)
+        -> Result<SceneInputs, String>
     {
         let frame = self.sessions.lock().unwrap()
             .get(scene_id).cloned()
             .ok_or("点云会话已失效，请重新读取一次")?;
         let mut by_port = BTreeMap::new();
         by_port.insert("cloud".to_string(), Cloud { xyz: frame.xyz, intensity: frame.intensity });
-        host::inputs_for_source_op(graph, manifest, "io.load_pcd", &by_port)
+        let clouds = host::inputs_for_source_op(graph, manifest, "io.load_pcd", &by_port)?;
+        Ok(SceneInputs { clouds, ..SceneInputs::default() })
     }
 }
 ```
 
-注入原生 Profile 的宿主实现 `scene_inputs`，一次返回同一帧的注入数据。这里 `session_profile` 取得宿主已保存的 `RunProfileInput`，包含描述符、有效性及原始索引。
+注入原生 Profile 的宿主同样实现 `scene_inputs`，一次返回同一帧的注入数据。这里 `session_profile` 取得宿主已保存的 `RunProfileInput`，包含描述符、有效性及原始索引。
 
 ```rust
 use lyflow_lib::host::{self, SceneInputs, SceneProvider};

@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::cli::{
     EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, RunGroup,
-    RunRequest, Sink, component_count, core, defaults_by_op, diagnostics_of, execute, has_errors,
+    RunRequest, Sink, component_count, defaults_by_op, diagnostics_of, execute, has_errors,
     json_line, line, load_graph, parse_axis,
 };
 use crate::core_ffi::Core;
@@ -159,7 +159,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         }
     };
 
-    let core = match core() {
+    let core = match crate::core_ffi::core() {
         Ok(c) => c,
         Err(e) => {
             line(err, &e);
@@ -278,7 +278,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         samples: &samples,
         parallel,
         no_cache: parsed.has("no-cache"),
-        // 默认关（m6-plan §10 第 5 条）：gap 图一维 bundle 就 6 KB，51 帧 × 8 组
+        // 默认关：gap 图一维 bundle 就 6 KB，51 帧 × 8 组
         // 参数 2.5 MB —— 一个「每行都带上」的默认值会把 eval 的输出撑成不可读。
         // `--no-summary` 留着当 no-op：老脚本照样跑得过。
         summary: parsed.has("summary"),
@@ -370,28 +370,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         Ok(c) => rows
             .iter()
             .fold(c, |worst, r| worst.max(row_exit(&r.status))),
-        Err(EngineError::Failed(e)) => {
-            line(err, &e);
-            return EXIT_FAILED;
-        }
-        Err(EngineError::Usage(message, available)) => {
-            line(err, &message);
-            if available.is_empty() {
-                line(err, "这张图跑完一次后没有任何标量路径可取");
-            } else {
-                line(err, "这张图上可用的标量路径：");
-                for p in available.iter().take(MAX_LISTED_PATHS) {
-                    line(err, &format!("  {p}"));
-                }
-                if available.len() > MAX_LISTED_PATHS {
-                    line(
-                        err,
-                        &format!("  …还有 {} 条", available.len() - MAX_LISTED_PATHS),
-                    );
-                }
-            }
-            return EXIT_USAGE;
-        }
+        Err(e) => return report_engine_error(e, err),
     };
 
     if rows.len() < param_sets.len() * samples.len()
@@ -528,3 +507,31 @@ fn resume_rows(
 
 #[cfg(test)]
 mod tests;
+
+/// Engine 的两种失败：内部错误按执行失败退出；指标（或锚点）路径取不到就列出这张图上可用的路径、按用法错误退出。
+pub(crate) fn report_engine_error(e: EngineError, err: &Sink) -> i32 {
+    match e {
+        EngineError::Failed(e) => {
+            line(err, &e);
+            EXIT_FAILED
+        }
+        EngineError::Usage(message, available) => {
+            line(err, &message);
+            if available.is_empty() {
+                line(err, "这张图跑完一次后没有任何标量路径可取");
+            } else {
+                line(err, "这张图上可用的标量路径：");
+                for p in available.iter().take(MAX_LISTED_PATHS) {
+                    line(err, &format!("  {p}"));
+                }
+                if available.len() > MAX_LISTED_PATHS {
+                    line(
+                        err,
+                        &format!("  …还有 {} 条", available.len() - MAX_LISTED_PATHS),
+                    );
+                }
+            }
+            EXIT_USAGE
+        }
+    }
+}

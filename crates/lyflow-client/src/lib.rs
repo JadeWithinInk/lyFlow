@@ -17,7 +17,9 @@ use libloading::Library;
 mod frames;
 mod profiles;
 pub use frames::{Frame, Session};
-pub use profiles::{ProfileInputHandle, ProfileView, RunProfileInput, RunProfileInputRaw};
+pub use profiles::{
+    LYPR_METADATA_MAX_BYTES, ProfileInputHandle, ProfileView, RunProfileInput, RunProfileInputRaw,
+};
 
 // ------------- C ABI 的类型镜像，与 core/include/lyflow/c_api.h 一一对应
 
@@ -110,7 +112,7 @@ impl CStringArray {
     }
 }
 
-/// 运行时注入一个源节点的输出（v7）。缓冲由调用方持有到 `lyflow_run_start` 返回。
+/// 运行时注入一个源节点的输出。缓冲由调用方持有到 `lyflow_run_start` 返回。
 #[repr(C)]
 pub struct RunInputRaw {
     pub node_id: *const c_char,
@@ -125,7 +127,7 @@ pub struct RunInputRaw {
 
 pub const INPUT_POINT_CLOUD: i32 = 0;
 
-/// 运行时注入一张图像（v15）。另开结构体：`RunInputRaw` 是数组元素，改大小就破坏 ABI。
+/// 运行时注入一张图像。另开结构体：`RunInputRaw` 是数组元素，改大小就破坏 ABI。
 #[repr(C)]
 pub struct RunImageInputRaw {
     pub node_id: *const c_char,
@@ -153,15 +155,15 @@ pub struct RunOptionsRaw {
     pub no_reuse: i32,
     pub inputs: *const RunInputRaw,
     pub input_count: usize,
-    /// v10：顶层图参数的取值，JSON 对象；NULL = 全用 default。
+    /// 顶层图参数的取值，JSON 对象；NULL = 全用 default。
     pub params_json: *const c_char,
-    /// v11：只运行这些节点（docs/node-run-plan.md R1）；NULL/0 = 普通运行。
+    /// 只运行这些节点（docs/node-run-plan.md）；NULL/0 = 普通运行。
     pub isolate: *const *const c_char,
     pub isolate_count: usize,
-    /// v11：强制重算这些节点（修订一 V1）；NULL/0 = 没有。
+    /// 强制重算这些节点；NULL/0 = 没有。
     pub force: *const *const c_char,
     pub force_count: usize,
-    /// v15：运行时注入的图像；NULL/0 = 没有。
+    /// 运行时注入的图像；NULL/0 = 没有。
     pub image_inputs: *const RunImageInputRaw,
     pub image_input_count: usize,
     pub profile_inputs: *const RunProfileInputRaw,
@@ -179,7 +181,7 @@ pub struct CloudViewRaw {
     pub xyz: *const f32,
     pub intensity: *const f32,
     pub normals: *const f32,
-    /// 3 * point_count 个 0..255，或 null（v12，加在 handle 之前）。
+    /// 3 * point_count 个 0..255，或 null（加在 handle 之前）。
     pub rgb: *const u8,
     pub handle: *mut c_void,
 }
@@ -200,7 +202,7 @@ pub struct TensorViewRaw {
     pub handle: *mut c_void,
 }
 
-/// v15：图像的一级、一段行（docs/image-plan.md §5.1）。
+/// 图像的一级、一段行（docs/image-plan.md §5.1）。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ImageViewRaw {
@@ -228,7 +230,7 @@ pub struct IndicesViewRaw {
     pub handle: *mut c_void,
 }
 
-/// 一次运行注入的一片点云（v7）。Rust 侧持有缓冲，转成 RunInputRaw 交给 core。
+/// 一次运行注入的一片点云。Rust 侧持有缓冲，转成 RunInputRaw 交给 core。
 #[derive(Clone, Debug)]
 pub struct RunInput {
     pub node_id: String,
@@ -240,7 +242,7 @@ pub struct RunInput {
     pub rgb: Vec<u8>,
 }
 
-/// 一次运行注入的一张图像（v15）。像素行主序、通道交错、RGB 顺序、行紧排；
+/// 一次运行注入的一张图像。像素行主序、通道交错、RGB 顺序、行紧排；
 /// `depth` 是每通道字节数（1 = u8，2 = u16，4 = f32）。
 #[derive(Clone, Debug)]
 pub struct RunImageInput {
@@ -370,7 +372,7 @@ impl<'a> RawInputs<'a> {
     }
 }
 
-/// 一次运行的全部选项（C ABI v7）。写成位置参数就没人读得懂了。
+/// 一次运行的全部选项。写成位置参数就没人读得懂了。
 #[derive(Clone)]
 pub struct RunSpec<'a> {
     pub graph_json: &'a str,
@@ -387,16 +389,16 @@ pub struct RunSpec<'a> {
     pub no_reuse: bool,
     /// 运行时注入的源数据（ADR-0017）。
     pub inputs: &'a [RunInput],
-    /// 运行时注入的图像（v15）。
+    /// 运行时注入的图像。
     pub image_inputs: &'a [RunImageInput],
     pub profile_inputs: &'a [RunProfileInput],
-    /// 顶层图参数的取值（v10），JSON 对象 `{ 名字: 值 }`。None = 全用图里的 default。
+    /// 顶层图参数的取值，JSON 对象 `{ 名字: 值 }`。None = 全用图里的 default。
     pub params_json: Option<&'a str>,
-    /// 只运行这些节点（v11，docs/node-run-plan.md R1–R2）。空 = 普通运行。给了它 core 就忽略
+    /// 只运行这些节点（docs/node-run-plan.md）。空 = 普通运行。给了它 core 就忽略
     /// `targets`、改用同一组 id；上游只许命中缓存，缺结果时整次运行以 upstream_not_ready 失败。
     /// 它们自己照常查缓存，要真跑一遍另给 `force`。
     pub isolate: &'a [String],
-    /// 强制重算这些节点（v11，修订一 V1）：跳过缓存、真跑、结果覆盖写回。可与 targets / isolate / preview 组合。
+    /// 强制重算这些节点：跳过缓存、真跑、结果覆盖写回。可与 targets / isolate / preview 组合。
     pub force: &'a [String],
 }
 
@@ -426,7 +428,7 @@ impl<'a> RunSpec<'a> {
         }
     }
 
-    /// 给顶层图参数传值：宿主从此传值，而不是改图 JSON（m7-plan J8）。
+    /// 给顶层图参数传值：宿主从此传值，而不是改图 JSON。
     pub fn with_params_json(mut self, json: &'a str) -> Self {
         self.params_json = Some(json);
         self
@@ -900,7 +902,7 @@ impl Core {
         unsafe { (self.cache_clear)() };
     }
 
-    /// 按「图 + 节点」清缓存（v12）。返回 `{ removed, skippedPinned, nodes }` 的 JSON 文本；
+    /// 按「图 + 节点」清缓存。返回 `{ removed, skippedPinned, nodes }` 的 JSON 文本；
     /// 图校验不过时是诊断数组（'[' 开头），与 `plan` 同一套区分办法。节点 id 语义同 targets。
     pub fn cache_evict(
         &self,
@@ -1068,7 +1070,7 @@ impl Core {
         }
     }
 
-    /// 库算子 `lib.<id>` 的定义（v13）：库文件原样去掉 `id`，形状同图文档里的 `subgraphs.<id>`。
+    /// 库算子 `lib.<id>` 的定义：库文件原样去掉 `id`，形状同图文档里的 `subgraphs.<id>`。
     /// 找不到返回 None。
     pub fn library_definition(&self, op_id: &str) -> Result<Option<String>, CoreError> {
         let id = CString::new(op_id)?;
@@ -1414,7 +1416,7 @@ impl CloudView {
     pub fn has_rgb(&self) -> bool {
         self.raw.flags & CLOUD_HAS_RGB != 0 && !self.raw.rgb.is_null()
     }
-    /// 3 * point_count 个 0..255（v12）。
+    /// 3 * point_count 个 0..255。
     pub fn rgb(&self) -> &[u8] {
         // SAFETY: rgb 在 flag 置位时是每点 3 个 u8 的列。
         unsafe { self.column(self.has_rgb(), self.raw.rgb, 3) }
@@ -1716,23 +1718,12 @@ mod load_contract_tests {
     use super::*;
     use std::process::Command;
 
-    struct Fixtures(std::path::PathBuf);
-    impl Drop for Fixtures {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn rejects_incompatible_versions_before_binding_business_symbols() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let fixtures = Fixtures(
-            std::env::temp_dir().join(format!("lyflow-abi-{}-{unique}", std::process::id())),
-        );
-        std::fs::create_dir_all(&fixtures.0).unwrap();
+        let fixtures = tempfile::Builder::new()
+            .prefix("lyflow-abi-")
+            .tempdir()
+            .unwrap();
         let (base, patch) = ABI_VERSION.rsplit_once('.').unwrap();
         let next_patch = format!("{base}.{}", patch.parse::<u64>().unwrap() + 1);
         let (major, minor) = base.split_once('.').unwrap();
@@ -1760,9 +1751,9 @@ mod load_contract_tests {
                 source = source.replace("#[no_mangle] pub extern \"C\" fn lyflow_version()", "#[link(name = \"winmm\")] extern \"system\" { fn timeGetTime() -> u32; }\n#[no_mangle] pub extern \"C\" fn lyflow_version()");
                 source = source.replace("{ b\"", "{ let _ = unsafe { timeGetTime() }; b\"");
             }
-            let input = fixtures.0.join(format!("{name}.rs"));
+            let input = fixtures.path().join(format!("{name}.rs"));
             let library = fixtures
-                .0
+                .path()
                 .join(format!("{name}.{}", std::env::consts::DLL_EXTENSION));
             std::fs::write(&input, source).unwrap();
             let mut compiler =

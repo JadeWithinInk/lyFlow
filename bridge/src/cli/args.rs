@@ -25,7 +25,7 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
   lyflow cache    info|clear --cache-dir <dir> [--stale]
         info：各个指纹目录的文件数与字节数，current 标出当前 core 的那一个；clear 删掉（--stale 只删旧指纹的）
   lyflow import   <file> --kind <kind> [--fine] [-o <out.lyflow.json>] [--base-dir <dir>]
-        --fine：产出细粒度图（每一步一个节点）而不是默认的积木图（m8-plan L12），
+        --fine：产出细粒度图（每一步一个节点）而不是默认的积木图，
         等价于 --kind <kind>:fine；导入器没注册那种 kind 时报错。
   lyflow validate <graph> [--base-dir <dir>] [--set ...] [--recipe <配方文件>] [--param ...]
   lyflow plan     <graph> [--to <nodeId>]... [--base-dir <dir>] [--set ...] [--recipe ...] [--param ...]

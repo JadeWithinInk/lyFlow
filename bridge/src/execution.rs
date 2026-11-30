@@ -1,4 +1,4 @@
-//! 运行的生命周期管理。D3：同一时刻一个活跃 run，新 run 抢占旧 run。
+//! 运行的生命周期管理：同一时刻一个活跃 run，新 run 抢占旧 run。
 //! 抢占不阻塞（ADR-0027）：被抢占的 run 在后台排干，它退出之前来的请求只留最新一个 ——
 //! 同一时刻最多一个 run 在算。最多同时持有两份 run 的索引（在算的 + 上一次完成的），详见 bridge/README.md。
 
@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::core_ffi::{self, Core, RunHandle, RunSpec};
+use crate::profile_wire::append_le;
 use crate::ulid;
 
 /// 事件推流的前端事件名。前端 `onExecutionEvent` 监听的就是它。
@@ -24,13 +25,13 @@ pub struct PreviewOptions {
 pub struct StartOptions<'a> {
     /// Run to node 的目标。空 = 全图。
     pub targets: &'a [String],
-    /// 只运行这些节点（docs/node-run-plan.md R1–R2）。非空时 core 忽略 targets、改用同一组 id。
+    /// 只运行这些节点（docs/node-run-plan.md）。非空时 core 忽略 targets、改用同一组 id。
     pub isolate: &'a [String],
-    /// 强制重算这些节点（修订一 V1）：跳过缓存真跑一遍。
+    /// 强制重算这些节点：跳过缓存真跑一遍。
     pub force: &'a [String],
     /// Some = live preview（ADR-0011）。与 isolate 同时给是参数错误，由 core 判（R5）。
     pub preview: Option<PreviewOptions>,
-    /// 顶层图参数的取值（C ABI 的 `params_json`，param-recipe K3）。None = 全用 default。
+    /// 顶层图参数的取值（C ABI 的 `params_json`）。None = 全用 default。
     pub params_json: Option<&'a str>,
     /// 宿主注入的源数据（ADR-0017，`run_graph` 的 `sceneId`）。空 = 不注入。
     pub inputs: &'a [core_ffi::RunInput],
@@ -187,7 +188,7 @@ fn settle(inner: &Arc<Mutex<State>>, st: &mut State, run: &Run) -> Option<(Notif
     st.draining = None;
     let Some(Pending { launch, notify, .. }) = st.pending.take() else {
         // 排队的那个已经被取消、没有人顶替它：界面上留着的正是这一次的结果（前端的 resultRunId 还指着它，
-        // 节点表也是它的），放掉的话那些「完成」的节点就取不到输出了（review 第二轮）
+        // 节点表也是它的），放掉的话那些「完成」的节点就取不到输出了
         st.finished = Some(Arc::clone(run));
         return None;
     };
@@ -506,27 +507,6 @@ impl Drop for Paused {
 /// magic 不是装饰：没有它，一段 JSON 错误文本会被前端当成坐标画出来。
 pub const CLOUD_MAGIC: u32 = 0x4350_594C; // 'LYPC' 小端
 
-// 二进制载荷（点云、张量、索引、图像）都按本机内存布局整段拷出，约定是小端。
-#[cfg(not(target_endian = "little"))]
-compile_error!("二进制载荷按本机字节序整段写出，桥接层只支持小端平台");
-
-/// 没有填充字节、任意位模式都合法的原生数值类型。
-pub(crate) trait Plain: Copy {}
-impl Plain for f32 {}
-impl Plain for i32 {}
-impl Plain for i64 {}
-
-/// 数值切片 → 小端字节，整段拷贝。逐个 `to_le_bytes` 在 debug 构建里是一百万次未内联的调用，
-/// 3D 视图「事件到渲染」的延迟有一大半花在那上面。
-pub(crate) fn append_le<T: Plain>(out: &mut Vec<u8>, values: &[T]) {
-    // SAFETY: Plain 只为没有填充字节的原生数值实现，切片的每个字节都已初始化，长度按 size_of_val 算；
-    // 小端平台上（见上面的 compile_error）内存布局就是要写出的字节序。
-    let bytes = unsafe {
-        std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-    };
-    out.extend_from_slice(bytes);
-}
-
 pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
     let n = view.point_count() as usize;
     let has_intensity = view.has_intensity();
@@ -560,7 +540,7 @@ pub fn encode_cloud(view: &core_ffi::CloudView) -> Vec<u8> {
     if has_normals {
         append_le(&mut out, view.normals());
     }
-    // rgb（v12）放在最后、补齐到 4 字节：老解码器不认第 3 位也不看尾部，照样解得开；
+    // rgb 放在最后、补齐到 4 字节：老解码器不认第 3 位也不看尾部，照样解得开；
     // 以后再加 float 通道也还落在对齐的偏移上
     if has_rgb {
         out.extend_from_slice(view.rgb());
@@ -601,7 +581,7 @@ pub fn encode_indices(view: &core_ffi::IndicesView) -> Vec<u8> {
     out
 }
 
-/// 图像载荷（ABI v15，docs/http-transport.md「图像」）。`.lyim` 文件（`lyflow dump`）是同一布局。
+/// 图像载荷（docs/http-transport.md「图像」）。`.lyim` 文件（`lyflow dump`）是同一布局。
 pub const IMAGE_MAGIC: u32 = 0x4D49_594C; // 'LYIM' 小端
 /// 帧头 12 个 u32。48 是 4 的倍数：u16 / f32 像素在前端能零拷贝开类型化数组。
 pub const IMAGE_HEADER_BYTES: usize = 48;

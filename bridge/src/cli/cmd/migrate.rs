@@ -40,7 +40,7 @@ pub(crate) fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     } else {
         None
     };
-    let core = match core() {
+    let core = match core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };

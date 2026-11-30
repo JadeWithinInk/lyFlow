@@ -2,6 +2,7 @@
 
 ## 2.0.6
 
+- Rust 宿主（`lyflow-app` 的 `host` feature）实现 `SceneProvider` 时直接实现 `scene_inputs`，返回 `SceneInputs { clouds, profiles }`；只注入点云的旧方法 `inputs` 已移除，原来实现 `inputs` 的宿主把返回值包进 `SceneInputs { clouds, ..SceneInputs::default() }`。
 - `lyflow` 各子命令只接受自己用得到的选项。给了别的子命令的选项（例如 `lyflow validate g.json --samples s.jsonl`）现在报“lyflow validate 不支持选项 --samples”并以退出码 4 结束，不再静默忽略。
 - Rust 宿主（`lyflow-client`）启动运行改用 `RunHandle::start_with(core, spec, |event_json| …)` 和 `Core::run_with_frame(spec, frame, bindings, |event_json| …)`：传一个闭包接收每条事件的 JSON 文本，不再需要 `unsafe` 和 `extern "C"` 回调。原来带裸函数指针和 `user` 指针的 `unsafe RunHandle::start` / `run_with_frame` 已移除。
 - `lyflow-client` 的 `self_check`、`cache_set_dir`、`output_save`、`import`、`migrate` 改为返回 `CoreError`，与其余接口一致。core 给出的失败原因在 `CoreError::Rejected`，导入或迁移的诊断数组在 `CoreError::Diagnostics`，错误文本不变；宿主原来按 `String` 处理的地方改用 `e.to_string()` 或匹配这两个变体。

@@ -70,15 +70,15 @@ impl RunGroup {
 pub(super) mod console {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE,
+        SetConsoleCtrlHandler,
+    };
+    use windows_sys::core::BOOL;
+
     pub static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-    type Handler = unsafe extern "system" fn(u32) -> i32;
-
-    unsafe extern "system" {
-        fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
-    }
-
-    unsafe extern "system" fn on_break(_kind: u32) -> i32 {
+    unsafe extern "system" fn on_break(_kind: u32) -> BOOL {
         let delivery_cancelled = super::delivery::cancel_active();
         if let Ok(runs) = super::ACTIVE_RUNS.lock()
             && !runs.is_empty()
@@ -90,7 +90,7 @@ pub(super) mod console {
             // 取消是协作式的，主线程还要把 run_finished 发完。
             return 1;
         }
-        i32::from(delivery_cancelled)
+        BOOL::from(delivery_cancelled)
     }
 
     pub fn install() {
@@ -104,59 +104,20 @@ pub(super) mod console {
         }
     }
 
-    #[repr(C)]
-    struct Coord {
-        x: i16,
-        y: i16,
-    }
-
-    #[repr(C)]
-    struct SmallRect {
-        left: i16,
-        top: i16,
-        right: i16,
-        bottom: i16,
-    }
-
-    #[repr(C)]
-    struct ScreenBufferInfo {
-        size: Coord,
-        cursor: Coord,
-        attributes: u16,
-        window: SmallRect,
-        max_window: Coord,
-    }
-
-    unsafe extern "system" {
-        fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
-        fn GetConsoleScreenBufferInfo(
-            console: *mut std::ffi::c_void,
-            info: *mut ScreenBufferInfo,
-        ) -> i32;
-    }
-
     /// stderr 所在控制台窗口有多宽（列数）。不是控制台时 None。
     pub fn stderr_width() -> Option<usize> {
-        const STD_ERROR_HANDLE: u32 = -12i32 as u32;
-        let mut info = ScreenBufferInfo {
-            size: Coord { x: 0, y: 0 },
-            cursor: Coord { x: 0, y: 0 },
-            attributes: 0,
-            window: SmallRect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            max_window: Coord { x: 0, y: 0 },
-        };
-        // SAFETY: GetStdHandle 不会失败到 UB；info 是本函数里的栈上对象，调用期间一直有效
+        // SAFETY: CONSOLE_SCREEN_BUFFER_INFO 是只含整数的 #[repr(C)] 结构，全零是合法值。
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: GetStdHandle 失败时返回无效句柄，GetConsoleScreenBufferInfo 对它返回 0 而不是 UB；
+        // info 是本函数里的栈上对象，调用期间一直有效。
         let ok = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &mut info) };
-        let cols = i32::from(info.window.right) - i32::from(info.window.left) + 1;
+        let cols = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
         (ok != 0 && cols > 0).then_some(cols as usize)
     }
 }
 
+/// 原生 SDK 和 CLI 只发布 Windows x64 版本，其他平台没有发布产物，所以这里不装 Ctrl+C 处理器：
+/// 按系统默认直接结束进程，不走协作式取消。
 #[cfg(not(windows))]
 pub(super) mod console {
     pub fn install() {}
@@ -330,7 +291,7 @@ pub(crate) struct RunRequest<'a> {
     /// 顶层图参数的取值，经 C ABI 的 `params_json` 交给 core（宿主的那条路）。
     /// CLI 自己的 `--param` 走 load_graph 改 default，两条路给出同一个结果。
     pub params_json: Option<&'a str>,
-    /// 运行时注入的点云（`--input`），经 C ABI 的 run inputs 交给 core（ADR-0017 / m8-plan L18）。
+    /// 运行时注入的点云（`--input`），经 C ABI 的 run inputs 交给 core（ADR-0017）。
     pub inputs: &'a [RunInput],
     /// 这次运行归哪一批（`eval --jobs`）：那一批取消时它也取消。
     pub group: Option<&'a RunGroup>,

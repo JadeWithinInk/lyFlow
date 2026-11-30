@@ -14,7 +14,7 @@ pub(crate) fn cmd_python(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         return EXIT_USAGE;
     }
     let result = (|| -> Result<Value, String> {
-        let core = core()?;
+        let core = core_ffi::core()?;
         let config = if action == "configure" {
             let file = parsed
                 .one("config")

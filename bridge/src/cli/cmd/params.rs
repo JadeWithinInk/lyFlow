@@ -14,7 +14,7 @@ fn pad(s: &str, width: usize) -> String {
     format!("{s}{}", " ".repeat(width - n))
 }
 
-/// `lyflow params <graph>` —— 每节点每参数的生效值与来源（m6-plan §2 / H6）。
+/// `lyflow params <graph>` —— 每节点每参数的生效值与来源。
 ///
 /// 稀疏存储是对的（GraphDoc 只存改过的键），但「这组 `--set` 之后到底跑的是什么值」
 /// 要有一条命令能问，否则每次都得拿 manifest 的默认值去和图 join 一遍。
@@ -40,7 +40,7 @@ pub(crate) fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             EXIT_USAGE,
         );
     }
-    let core = match core() {
+    let core = match core_ffi::core() {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };

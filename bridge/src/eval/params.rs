@@ -5,7 +5,7 @@ pub(crate) struct ParamSet {
     pub display: Map<String, Value>,
     pub writes: Vec<(String, String, Value)>,
     /// 写顶层图参数的那些（`--params` 里不含「.」的键，与 `--param` 同一条区分规则）：
-    /// 落成图参数的 default，叠在 `--recipe` 之上、`--param` 之下（param-recipe P4.1）。
+    /// 落成图参数的 default，叠在 `--recipe` 之上、`--param` 之下。
     pub graph: Vec<(String, Value)>,
 }
 
