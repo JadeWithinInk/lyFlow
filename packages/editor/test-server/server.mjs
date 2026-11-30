@@ -36,9 +36,7 @@ const PORT = Number(args.port ?? process.env.LYFLOW_HTTP_PORT ?? 8787);
 const TOKEN = args.token ?? process.env.LYFLOW_HTTP_TOKEN ?? '';
 const ROOT = path.resolve(args.root ?? process.env.LYFLOW_HTTP_ROOT ?? process.cwd());
 const CLI = path.resolve(
-  args.cli ??
-    process.env.LYFLOW_CLI ??
-    path.join(process.cwd(), 'target', 'debug', 'lyflow.exe'),
+  args.cli ?? process.env.LYFLOW_CLI ?? path.join(process.cwd(), 'target', 'debug', 'lyflow.exe'),
 );
 const snapshots = snapshotStore(
   path.resolve(
