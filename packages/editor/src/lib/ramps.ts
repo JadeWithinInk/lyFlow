@@ -18,8 +18,13 @@ const VIRIDIS: [number, number, number][] = [
   [0.993, 0.906, 0.144],
 ];
 
+/** 色带的输入归到 0..1。NaN（缺测的轮廓槽、浮点图里的空像素）落在低端，不让下标变成 NaN。 */
+function unit(t: number): number {
+  return Number.isNaN(t) ? 0 : clamp(t, 0, 1);
+}
+
 function viridisRamp(t: number, out: THREE.Color) {
-  const x = clamp(t, 0, 1) * (VIRIDIS.length - 1);
+  const x = unit(t) * (VIRIDIS.length - 1);
   const i = Math.min(VIRIDIS.length - 2, Math.floor(x));
   const f = x - i;
   const a = VIRIDIS[i]!;
@@ -29,13 +34,13 @@ function viridisRamp(t: number, out: THREE.Color) {
 
 /** 灰度。打印和做对比图时比彩色可靠。 */
 function grayRamp(t: number, out: THREE.Color) {
-  const v = 0.12 + 0.85 * clamp(t, 0, 1);
+  const v = 0.12 + 0.85 * unit(t);
   out.setRGB(v, v, v);
 }
 
 /** 蓝→青→黄→红。饱和度高，找异常点最快。 */
 function jetRamp(t: number, out: THREE.Color) {
-  const x = clamp(t, 0, 1);
+  const x = unit(t);
   if (x < 0.5) out.setRGB(0.15 + 0.1 * x, 0.4 + 1.2 * x, 1.0 - 0.6 * x);
   else out.setRGB(0.35 + 1.3 * (x - 0.5), 1.0 - 1.2 * (x - 0.5), 0.4 - 0.7 * (x - 0.5));
 }

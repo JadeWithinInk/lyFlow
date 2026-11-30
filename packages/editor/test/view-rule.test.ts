@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { BufferGeometry, Line, LineBasicMaterial } from 'three';
+import { Color, type BufferGeometry, type Line, type LineBasicMaterial } from 'three';
 
 import {
   formatOutputValue,
@@ -14,6 +14,7 @@ import {
 } from '../src/lib/outputs.ts';
 import { compareContentFor, viewerContentFor, type ViewerContent } from '../src/lib/viewRule.ts';
 import { poseLines } from '../src/lib/resultShapes.ts';
+import { RAMPS, type RampName } from '../src/lib/ramps.ts';
 import type { ViewPreset } from '../src/lib/viewFit.ts';
 import type { ManualRanges, ViewerPrefs } from '../src/lib/viewPrefs.ts';
 import type { GraphDoc } from '../src/types/graph.ts';
@@ -537,4 +538,14 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
     ],
     ['ng', 'margin', null],
   );
+});
+
+test('色带：NaN（缺测的轮廓槽、空像素）画成低端颜色，不抛错', () => {
+  for (const name of Object.keys(RAMPS) as RampName[]) {
+    const low = new Color();
+    const nan = new Color();
+    RAMPS[name](0, low);
+    RAMPS[name](Number.NaN, nan);
+    assert.deepEqual(nan.toArray(), low.toArray(), name);
+  }
 });
