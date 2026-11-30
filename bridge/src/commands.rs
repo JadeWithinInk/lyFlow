@@ -12,8 +12,8 @@ use tauri::{Manager, Runtime};
 
 use crate::core_ffi;
 use crate::execution::{
-    encode_cloud, encode_image, encode_indices, encode_tensor, PauseMode, PreviewOptions,
-    RunManager, StartOptions,
+    PauseMode, PreviewOptions, RunManager, StartOptions, encode_cloud, encode_image,
+    encode_indices, encode_tensor,
 };
 use crate::graph::GraphDoc;
 use crate::host::{self, HostConfig};
@@ -53,10 +53,10 @@ fn manifest_value() -> Result<Arc<serde_json::Value>, String> {
         let revision = MANIFEST_REVISION.load(Ordering::Acquire);
         if let Some((cached, cached_revision, value)) =
             MANIFEST.read().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && *cached == generation
+            && *cached_revision == revision
         {
-            if *cached == generation && *cached_revision == revision {
-                return Ok(Arc::clone(value));
-            }
+            return Ok(Arc::clone(value));
         }
         let raw = core_ffi::manifest_json()?;
         // 在边界上解析一次，等于顺手验证了 C++ 那个手写 JSON writer 的输出。
@@ -209,7 +209,6 @@ pub fn get_core_info() -> Result<CoreInfo, String> {
         operator_count: m["operators"].as_array().map_or(0, Vec::len),
         type_count: m["types"].as_array().map_or(0, Vec::len),
         generation: core_ffi::generation(),
-        #[allow(clippy::redundant_closure_for_method_calls)]
         hot_reload: core_ffi::watch_source().is_some(),
     })
 }
@@ -226,12 +225,10 @@ pub async fn get_runtime_capabilities() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-pub async fn get_run_bindings(
-    #[allow(non_snake_case)] runId: String,
-) -> Result<serde_json::Value, String> {
+pub async fn get_run_bindings(run_id: String) -> Result<serde_json::Value, String> {
     off_main(move || {
         let core = core_ffi::core()?;
-        let raw = core.run_bindings(&runId).map_err(|e| e.to_string())?;
+        let raw = core.run_bindings(&run_id).map_err(|e| e.to_string())?;
         serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行结果绑定不是合法 JSON: {e}"))
     })
     .await
@@ -332,11 +329,11 @@ fn resolve_opt(cfg: &HostConfig, path: Option<String>) -> Result<Option<PathBuf>
 pub async fn validate_graph<R: Runtime>(
     app: tauri::AppHandle<R>,
     doc: GraphDoc,
-    #[allow(non_snake_case)] graphPath: Option<String>,
+    graph_path: Option<String>,
     params: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<serde_json::Value, String> {
     off_main(move || {
-        let graph_path = resolve_opt(&host::config(&app), graphPath)?;
+        let graph_path = resolve_opt(&host::config(&app), graph_path)?;
         validate_graph_at(&doc, graph_path.as_deref(), params.as_ref())
     })
     .await
@@ -362,28 +359,31 @@ fn validate_graph_at(
 /// `isolate` 非空是单节点运行（docs/node-run-plan.md R1–R2）：上游只取缓存。
 /// `force` 里的节点跳过缓存强制重算（修订一 V1），可与 targets / isolate / preview 组合。
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri 命令的参数就是前端 invoke 的字段"
+)]
 pub fn run_graph<R: Runtime>(
     app: tauri::AppHandle<R>,
     runs: tauri::State<'_, RunManager>,
     doc: GraphDoc,
-    #[allow(non_snake_case)] graphPath: Option<String>,
+    graph_path: Option<String>,
     targets: Option<Vec<String>>,
     isolate: Option<Vec<String>>,
     force: Option<Vec<String>>,
     mode: Option<String>,
-    #[allow(non_snake_case)] previewMaxPoints: Option<u32>,
-    #[allow(non_snake_case)] previewBudgetMs: Option<u32>,
+    preview_max_points: Option<u32>,
+    preview_budget_ms: Option<u32>,
     params: Option<serde_json::Map<String, serde_json::Value>>,
-    #[allow(non_snake_case)] sceneId: Option<String>,
+    scene_id: Option<String>,
 ) -> Result<String, String> {
     // 结构校验挡在前面：C++ 也会查一遍，但那要等到事件流里才看得见，
     // 而一个悬空的边根本不该走到执行器。
     doc.validate_structure().map_err(|e| e.to_string())?;
     let cfg = host::config(&app);
-    let graph_path = resolve_opt(&cfg, graphPath)?;
+    let graph_path = resolve_opt(&cfg, graph_path)?;
 
-    let inputs = match sceneId {
+    let inputs = match scene_id {
         Some(id) => {
             let provider = cfg
                 .scenes
@@ -398,8 +398,8 @@ pub fn run_graph<R: Runtime>(
     let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
     let preview = if mode.as_deref() == Some("preview") {
         Some(PreviewOptions {
-            max_points: previewMaxPoints.unwrap_or(0),
-            budget_ms: previewBudgetMs.unwrap_or(0),
+            max_points: preview_max_points.unwrap_or(0),
+            budget_ms: preview_budget_ms.unwrap_or(0),
         })
     } else {
         None
@@ -426,8 +426,8 @@ pub fn run_graph<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn cancel_run(runs: tauri::State<'_, RunManager>, #[allow(non_snake_case)] runId: String) {
-    runs.cancel(&runId);
+pub fn cancel_run(runs: tauri::State<'_, RunManager>, run_id: String) {
+    runs.cancel(&run_id);
 }
 
 /// 编译一次但不执行，报告每节点的 cacheKey 与是否已缓存（ADR-0007）。
@@ -436,12 +436,12 @@ pub fn cancel_run(runs: tauri::State<'_, RunManager>, #[allow(non_snake_case)] r
 pub async fn plan_graph<R: Runtime>(
     app: tauri::AppHandle<R>,
     doc: GraphDoc,
-    #[allow(non_snake_case)] graphPath: Option<String>,
+    graph_path: Option<String>,
     targets: Option<Vec<String>>,
     params: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<serde_json::Value, String> {
     off_main(move || {
-        let graph_path = resolve_opt(&host::config(&app), graphPath)?;
+        let graph_path = resolve_opt(&host::config(&app), graph_path)?;
         plan_graph_at(
             &doc,
             graph_path.as_deref(),
@@ -488,17 +488,17 @@ pub async fn clear_cache() -> Result<(), String> {
 pub async fn evict_cache<R: Runtime>(
     app: tauri::AppHandle<R>,
     doc: GraphDoc,
-    #[allow(non_snake_case)] graphPath: Option<String>,
-    #[allow(non_snake_case)] nodeIds: Vec<String>,
+    graph_path: Option<String>,
+    node_ids: Vec<String>,
     downstream: Option<bool>,
     params: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<serde_json::Value, String> {
     off_main(move || {
-        let graph_path = resolve_opt(&host::config(&app), graphPath)?;
+        let graph_path = resolve_opt(&host::config(&app), graph_path)?;
         evict_cache_at(
             &doc,
             graph_path.as_deref(),
-            &nodeIds,
+            &node_ids,
             downstream.unwrap_or(false),
             params.as_ref(),
         )
@@ -550,14 +550,11 @@ pub async fn cache_stats() -> Result<serde_json::Value, String> {
 
 /// 某节点全部输出的 { port, type, elementCount, byteSize }。
 #[tauri::command]
-pub async fn get_output_info(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
-) -> Result<serde_json::Value, String> {
+pub async fn get_output_info(run_id: String, node_id: String) -> Result<serde_json::Value, String> {
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core
-            .output_info(&runId, &nodeId)
+            .output_info(&run_id, &node_id)
             .map_err(|e| e.to_string())?;
         serde_json::from_str(&raw).map_err(|e| format!("core 返回的输出信息不是合法 JSON: {e}"))
     })
@@ -566,12 +563,10 @@ pub async fn get_output_info(
 
 /// 图级命名输出（ADR-0017）。`{ 名字: { node, port, type, elementCount, byteSize, value? } }`。
 #[tauri::command]
-pub async fn get_run_outputs(
-    #[allow(non_snake_case)] runId: String,
-) -> Result<serde_json::Value, String> {
+pub async fn get_run_outputs(run_id: String) -> Result<serde_json::Value, String> {
     off_main(move || {
         let core = core_ffi::core()?;
-        let raw = core.run_outputs(&runId).map_err(|e| e.to_string())?;
+        let raw = core.run_outputs(&run_id).map_err(|e| e.to_string())?;
         serde_json::from_str(&raw).map_err(|e| format!("core 返回的图输出不是合法 JSON: {e}"))
     })
     .await
@@ -582,12 +577,12 @@ pub async fn get_run_outputs(
 pub async fn import_graph(
     kind: String,
     text: String,
-    #[allow(non_snake_case)] baseDir: Option<String>,
+    base_dir: Option<String>,
 ) -> Result<GraphDoc, String> {
     off_main(move || {
         let core = core_ffi::core()?;
         let raw = core
-            .import(&kind, &text, baseDir.as_deref().unwrap_or(""))
+            .import(&kind, &text, base_dir.as_deref().unwrap_or(""))
             .map_err(|diags| format!("导入失败: {diags}"))?;
         serde_json::from_str(&raw).map_err(|e| format!("导入器产出的不是合法 GraphDoc: {e}"))
     })
@@ -597,15 +592,15 @@ pub async fn import_graph(
 /// 点云走二进制，绝不 JSON（ADR-0006）。布局见 `execution::encode_cloud`。
 #[tauri::command]
 pub async fn get_output_cloud(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
+    run_id: String,
+    node_id: String,
     port: String,
-    #[allow(non_snake_case)] maxPoints: Option<u32>,
+    max_points: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
     off_main(move || {
         let core = core_ffi::core()?;
         let view = core
-            .output_cloud(&runId, &nodeId, &port, maxPoints.unwrap_or(2_000_000))
+            .output_cloud(&run_id, &node_id, &port, max_points.unwrap_or(2_000_000))
             .map_err(|e| e.to_string())?;
         Ok(tauri::ipc::Response::new(encode_cloud(&view)))
     })
@@ -614,14 +609,14 @@ pub async fn get_output_cloud(
 
 #[tauri::command]
 pub async fn get_output_profile(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
+    run_id: String,
+    node_id: String,
     port: String,
 ) -> Result<tauri::ipc::Response, String> {
     off_main(move || {
         let core = core_ffi::core()?;
         let view = core
-            .output_profile(&runId, &nodeId, &port, 0, 0)
+            .output_profile(&run_id, &node_id, &port, 0, 0)
             .map_err(|e| e.to_string())?;
         Ok(tauri::ipc::Response::new(
             crate::profile_wire::encode_profile(&view)?,
@@ -637,11 +632,11 @@ pub async fn get_output_profile(
 pub async fn load_cloud_file<R: Runtime>(
     app: tauri::AppHandle<R>,
     path: String,
-    #[allow(non_snake_case)] graphPath: Option<String>,
-    #[allow(non_snake_case)] maxPoints: Option<u32>,
+    graph_path: Option<String>,
+    max_points: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
     off_main(move || {
-        let graph_path = resolve_opt(&host::config(&app), graphPath)?;
+        let graph_path = resolve_opt(&host::config(&app), graph_path)?;
         let raw = PathBuf::from(&path);
         let file = if raw.is_absolute() {
             raw
@@ -653,7 +648,7 @@ pub async fn load_cloud_file<R: Runtime>(
             Path::new(&base).join(raw)
         };
         let core = core_ffi::core()?;
-        let view = crate::cli::read_cloud_file(&core, &file, maxPoints.unwrap_or(500_000))?;
+        let view = crate::cli::read_cloud_file(&core, &file, max_points.unwrap_or(500_000))?;
         Ok(tauri::ipc::Response::new(encode_cloud(&view)))
     })
     .await
@@ -739,8 +734,8 @@ fn clamp_slice(count: Option<u32>) -> u32 {
 
 #[tauri::command]
 pub async fn get_output_tensor(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
+    run_id: String,
+    node_id: String,
     port: String,
     offset: Option<u64>,
     count: Option<u32>,
@@ -749,8 +744,8 @@ pub async fn get_output_tensor(
         let core = core_ffi::core()?;
         let view = core
             .output_tensor(
-                &runId,
-                &nodeId,
+                &run_id,
+                &node_id,
                 &port,
                 offset.unwrap_or(0),
                 clamp_slice(count),
@@ -763,8 +758,8 @@ pub async fn get_output_tensor(
 
 #[tauri::command]
 pub async fn get_output_indices(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
+    run_id: String,
+    node_id: String,
     port: String,
     offset: Option<u64>,
     count: Option<u32>,
@@ -773,8 +768,8 @@ pub async fn get_output_indices(
         let core = core_ffi::core()?;
         let view = core
             .output_indices(
-                &runId,
-                &nodeId,
+                &run_id,
+                &node_id,
                 &port,
                 offset.unwrap_or(0),
                 clamp_slice(count),
@@ -792,8 +787,8 @@ const IMAGE_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 /// 帧头里的 row_count 是实际给的，前端据此接着要下一段（docs/http-transport.md「图像」）。
 #[tauri::command]
 pub async fn get_output_image(
-    #[allow(non_snake_case)] runId: String,
-    #[allow(non_snake_case)] nodeId: String,
+    run_id: String,
+    node_id: String,
     port: String,
     level: Option<u32>,
     row: Option<u32>,
@@ -801,8 +796,8 @@ pub async fn get_output_image(
 ) -> Result<tauri::ipc::Response, String> {
     off_main(move || {
         Ok(tauri::ipc::Response::new(output_image_payload(
-            &runId,
-            &nodeId,
+            &run_id,
+            &node_id,
             &port,
             level.unwrap_or(0),
             row.unwrap_or(0),
@@ -935,12 +930,12 @@ pub fn get_library_settings<R: Runtime>(
 pub async fn set_library_dirs<R: Runtime>(
     app: tauri::AppHandle<R>,
     runs: tauri::State<'_, RunManager>,
-    #[allow(non_snake_case)] extraDirs: Vec<String>,
+    extra_dirs: Vec<String>,
 ) -> Result<LibraryRefresh, String> {
     if host::config(&app).library_dirs.is_some() {
         return Err("库目录由宿主配置（HostConfig.library_dirs），在这里改不了".into());
     }
-    library_settings::write_extra(&app_data_dir(&app)?, &extraDirs)?;
+    library_settings::write_extra(&app_data_dir(&app)?, &extra_dirs)?;
     let runs = runs.inner().clone();
     off_main(move || rescan_library_paused(&app, &runs)).await
 }
@@ -1065,12 +1060,10 @@ pub async fn get_library_status<R: Runtime>(
 /// 库算子 `lib.<id>` 的定义（C ABI v13）：库文件原样去掉 `id`，形状同图文档里的 `subgraphs.<id>`。
 /// 编辑器「展开为内联子图」直接写进 doc（docs/library-inline-plan.md）。找不到返回 null。
 #[tauri::command]
-pub async fn get_library_definition(
-    #[allow(non_snake_case)] opId: String,
-) -> Result<Option<serde_json::Value>, String> {
+pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::Value>, String> {
     off_main(move || {
         let core = core_ffi::core()?;
-        let raw = core.library_definition(&opId).map_err(|e| e.to_string())?;
+        let raw = core.library_definition(&op_id).map_err(|e| e.to_string())?;
         raw.map(|text| serde_json::from_str(&text).map_err(|e| format!("库定义不是合法 JSON: {e}")))
             .transpose()
     })
@@ -1109,7 +1102,7 @@ pub async fn save_as_library<R: Runtime>(
     app: tauri::AppHandle<R>,
     runs: tauri::State<'_, RunManager>,
     doc: GraphDoc,
-    #[allow(non_snake_case)] subgraphId: String,
+    subgraph_id: String,
     meta: LibraryMeta,
 ) -> Result<LibraryStatus, String> {
     if meta.id.trim().is_empty() {
@@ -1124,18 +1117,18 @@ pub async fn save_as_library<R: Runtime>(
     }
     let def = doc
         .subgraphs
-        .get(&subgraphId)
-        .ok_or_else(|| format!("doc 里没有子图 {subgraphId}"))?
+        .get(&subgraph_id)
+        .ok_or_else(|| format!("doc 里没有子图 {subgraph_id}"))?
         .clone();
     // 库文件是自包含的：里面再引用别的子图就没人解得开了
     if let Some(nodes) = def.get("nodes").and_then(|n| n.as_array()) {
         for n in nodes {
-            if let Some(op) = n.get("op").and_then(|o| o.as_str()) {
-                if op.starts_with("sub:") {
-                    return Err(format!(
-                        "子图里还嵌着 {op}，库文件必须自包含 —— 先把内层也保存到库，或者解散它"
-                    ));
-                }
+            if let Some(op) = n.get("op").and_then(|o| o.as_str())
+                && op.starts_with("sub:")
+            {
+                return Err(format!(
+                    "子图里还嵌着 {op}，库文件必须自包含 —— 先把内层也保存到库，或者解散它"
+                ));
             }
         }
     }
@@ -1721,7 +1714,7 @@ mod tests {
         assert_eq!(d["code"], "bad_param", "{bad}");
         assert_eq!(d["paramPath"], "count");
         assert!(
-            d.get("nodeId").map_or(true, |n| n == "" || n.is_null()),
+            d.get("nodeId").is_none_or(|n| n == "" || n.is_null()),
             "{d}"
         );
         // 空对象 = 全用 default，与不给一样
@@ -1897,9 +1890,11 @@ mod tests {
         assert!(!a.exists() && b.exists());
         // 目标已存在：拒绝
         write_recipe_file(s(&a), "{}".into()).unwrap();
-        assert!(rename_recipe_file(s(&a), s(&b))
-            .unwrap_err()
-            .contains("已经存在"));
+        assert!(
+            rename_recipe_file(s(&a), s(&b))
+                .unwrap_err()
+                .contains("已经存在")
+        );
         // 只差大小写的改名放行
         let upper = dir.join("车型b.lyflow-recipe.json");
         rename_recipe_file(s(&b), s(&upper)).expect("大小写改名失败");
@@ -1928,11 +1923,13 @@ mod tests {
         );
         // 删与改名只在配方目录里
         assert!(delete_recipe_file(s(&root.join("x.lyflow-recipe.json"))).is_err());
-        assert!(rename_recipe_file(
-            s(&dir.join("a.lyflow-recipe.json")),
-            s(&root.join("b.lyflow-recipe.json"))
-        )
-        .is_err());
+        assert!(
+            rename_recipe_file(
+                s(&dir.join("a.lyflow-recipe.json")),
+                s(&root.join("b.lyflow-recipe.json"))
+            )
+            .is_err()
+        );
         assert!(list_recipe_dir(s(&root)).is_err());
         // 内容不是 JSON 对象
         assert!(write_recipe_file(s(&dir.join("a.lyflow-recipe.json")), "[1,2]".into()).is_err());

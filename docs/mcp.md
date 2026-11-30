@@ -55,7 +55,7 @@ pnpm --filter @lyflow/mcp check:local --cli C:/runtime/lyflow.exe --root C:/work
 
 ```bash
 node packages/editor/test-server/server.mjs --port 8787 \
-     --root <工作区根> --cli bridge/target/debug/lyflow.exe
+     --root <工作区根> --cli target/debug/lyflow.exe
 ```
 
 `--root` 是工作区根：`baseDir` 这类相对路径都从它开始解析，逃出去的路径服务端会拒。
@@ -91,7 +91,7 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
       "args": ["C:/Users/11601/project/LyFlow/packages/mcp/dist/index.js"],
       "env": {
         "LYFLOW_HTTP_BASE": "http://127.0.0.1:8787",
-        "LYFLOW_CLI": "C:/Users/11601/project/LyFlow/bridge/target/debug/lyflow.exe",
+        "LYFLOW_CLI": "C:/Users/11601/project/LyFlow/target/debug/lyflow.exe",
         "LYFLOW_PACKS": "gap"
       }
     }
@@ -414,7 +414,7 @@ pnpm --filter @lyflow/mcp test
 点云统计、JSON Lines 解析容错）总是跑；集成冒烟自己起 test-server 与 MCP 子进程，跑
 `list_operators → get_operator → validate_graph → run_graph → get_node_outputs → summarize_output`，
 另一条走配方：`list_recipes → run_graph recipe`（点数与 `lyflow run --recipe --outputs` 相同）→ 失配的配方被拦 → 内联图带 recipe →
-`get_params recipe`。glue 构建还覆盖环境核对、绑定入口、规格锁定、预算耗尽/续跑、输入漂移拒绝、验证与留出评估、基线比较、失败叠画、候选图/配方导出与后台取消。没有 `bridge/target/debug/lyflow.exe` 时集成测试 skip 并打出原因；显式 LYFLOW_PACKS=solution-glue 时缺 glue 算子视为失败。`pnpm check` 里带着这一步。
+`get_params recipe`。glue 构建还覆盖环境核对、绑定入口、规格锁定、预算耗尽/续跑、输入漂移拒绝、验证与留出评估、基线比较、失败叠画、候选图/配方导出与后台取消。没有 `target/debug/lyflow.exe` 时集成测试 skip 并打出原因；显式 LYFLOW_PACKS=solution-glue 时缺 glue 算子视为失败。`pnpm check` 里带着这一步。
 
 ## 原生可视化
 

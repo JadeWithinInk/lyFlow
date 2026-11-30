@@ -11,10 +11,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::{fail, json_line, line, Parsed, Sink, EXIT_INVALID, EXIT_OK, EXIT_USAGE};
+use crate::cli::{EXIT_INVALID, EXIT_OK, EXIT_USAGE, Parsed, Sink, fail, json_line, line};
 use crate::graph::GraphDoc;
 
 pub const RECIPE_SCHEMA_VERSION: u64 = 1;
@@ -54,11 +54,7 @@ fn canonical_number(x: f64) -> String {
             format!("{d0}.{rest}e{sign}{}", e.abs())
         }
     };
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
+    if x < 0.0 { format!("-{body}") } else { body }
 }
 
 /// 对象里「数组下标」那样的键（0 .. 2^32-2 的规范十进制）排在其它键前面。
@@ -638,15 +634,15 @@ pub fn report_of(doc: &GraphDoc, recipe: &RecipeFile) -> Report {
 fn clamp_num(x: f64, min: Option<f64>, max: Option<f64>, integer: bool) -> f64 {
     let lo = if integer { min.map(f64::ceil) } else { min };
     let hi = if integer { max.map(f64::floor) } else { max };
-    if let Some(lo) = lo {
-        if x < lo {
-            return lo;
-        }
+    if let Some(lo) = lo
+        && x < lo
+    {
+        return lo;
     }
-    if let Some(hi) = hi {
-        if x > hi {
-            return hi;
-        }
+    if let Some(hi) = hi
+        && x > hi
+    {
+        return hi;
     }
     x
 }
@@ -659,15 +655,15 @@ fn range_problem(xs: &[f64], min: Option<f64>, max: Option<f64>) -> Option<Strin
         } else {
             String::new()
         };
-        if let Some(lo) = min {
-            if *x < lo {
-                return Some(format!("{at}不能小于 {}", lo));
-            }
+        if let Some(lo) = min
+            && *x < lo
+        {
+            return Some(format!("{at}不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if *x > hi {
-                return Some(format!("{at}不能大于 {}", hi));
-            }
+        if let Some(hi) = max
+            && *x > hi
+        {
+            return Some(format!("{at}不能大于 {}", hi));
         }
     }
     None
@@ -715,10 +711,11 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
             return Some(format!("不认识的字段 '{k}'（只有 points 与 interp）"));
         }
     }
-    if let Some(interp) = o.get("interp") {
-        if interp != "linear" && interp != "smooth" {
-            return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
-        }
+    if let Some(interp) = o.get("interp")
+        && interp != "linear"
+        && interp != "smooth"
+    {
+        return Some("interp 只能是 \"linear\" 或 \"smooth\"".to_string());
     }
     let Some(points) = o
         .get("points")
@@ -744,15 +741,15 @@ fn curve_problem(value: &Value, min: Option<f64>, max: Option<f64>) -> Option<St
         if i > 0 && x <= prev {
             return Some(format!("{at}的 x 必须大于前一个点（{}）", prev));
         }
-        if let Some(lo) = min {
-            if y < lo {
-                return Some(format!("{at}的 y 不能小于 {}", lo));
-            }
+        if let Some(lo) = min
+            && y < lo
+        {
+            return Some(format!("{at}的 y 不能小于 {}", lo));
         }
-        if let Some(hi) = max {
-            if y > hi {
-                return Some(format!("{at}的 y 不能大于 {}", hi));
-            }
+        if let Some(hi) = max
+            && y > hi
+        {
+            return Some(format!("{at}的 y 不能大于 {}", hi));
         }
         prev = x;
     }
@@ -851,11 +848,10 @@ fn check_value(gp: &Value, v: &Value) -> Option<Check> {
                         .collect(),
                 )
             };
-            if let Some(a) = v.as_array() {
-                if let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len())) {
-                    return range_problem(&xs, min, max)
-                        .and_then(|p| range_check(p, clamp_all(&xs)));
-                }
+            if let Some(a) = v.as_array()
+                && let Some(xs) = all_numbers(a).filter(|xs| ok_len(xs.len()))
+            {
+                return range_problem(&xs, min, max).and_then(|p| range_check(p, clamp_all(&xs)));
             }
             let keep = if color { 4 } else { n };
             let conv: Option<Vec<f64>> = if v.is_number() && ty != "transform" {
@@ -1121,7 +1117,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("{path} 不是合法的 GraphDoc: {e}"),
                 EXIT_INVALID,
-            )
+            );
         }
     };
     let dir = recipe_dir_of(&std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path)));
@@ -1139,7 +1135,7 @@ pub(crate) fn cmd_recipes(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                         err,
                         &format!("bad_recipe: 读不出配方文件 {f}：{e}"),
                         EXIT_USAGE,
-                    )
+                    );
                 }
             }
         }
@@ -1769,9 +1765,11 @@ mod tests {
         assert_eq!(r.notes.len(), 3, "{:?}", r.notes);
         assert!(parse_recipe_text("[]", "x").unwrap_err().contains("对象"));
         assert!(parse_recipe_text("{", "x").unwrap_err().contains("JSON"));
-        assert!(parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
-            .unwrap_err()
-            .contains("新"));
+        assert!(
+            parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
+                .unwrap_err()
+                .contains("新")
+        );
     }
 
     #[test]

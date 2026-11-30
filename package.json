@@ -14,7 +14,7 @@
     "app:dev": "pnpm --filter lyflow-app dev",
     "sdk:restore": "pwsh -NoProfile -File scripts/restore-native-sdk.ps1 -Destination build/native-sdk",
     "typecheck": "pnpm --filter @lyflow/editor typecheck && pnpm --filter lyflow-app typecheck",
-    "cli:build": "cargo build --release --manifest-path bridge/Cargo.toml --bin lyflow --no-default-features",
+    "cli:build": "cargo build --release -p lyflow-app --bin lyflow --no-default-features",
     "package": "pwsh -NoProfile -File scripts/package-windows.ps1",
     "check": "pwsh -NoProfile -File scripts/check.ps1",
     "e2e": "node scripts/e2e/run.mjs",

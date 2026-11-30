@@ -32,10 +32,8 @@ function Get-ReleaseVersion {
         $actual = (Get-Content -LiteralPath (Join-Path $Root $relative) -Raw | ConvertFrom-Json).version
         if ($actual -ne $version) { throw "Version mismatch in ${relative}: expected $version, got $actual" }
     }
-    foreach ($relative in @('bridge/Cargo.toml', 'crates/lyflow-client/Cargo.toml')) {
-        $source = Get-Content -LiteralPath (Join-Path $Root $relative) -Raw
-        if ($source -notmatch '(?m)^version\s*=\s*"([^"\r\n]+)"' -or $Matches[1] -ne $version) { throw "Version mismatch in $relative" }
-    }
+    $source = Get-Content -LiteralPath (Join-Path $Root 'Cargo.toml') -Raw
+    if ($source -notmatch '(?m)^\[workspace\.package\]\r?\nversion\s*=\s*"([^"\r\n]+)"' -or $Matches[1] -ne $version) { throw 'Version mismatch in Cargo.toml' }
     return $version
 }
 

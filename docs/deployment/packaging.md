@@ -40,7 +40,7 @@ python -m pip install -r scripts/requirements.txt
 
 1. 在[引擎仓](https://github.com/liangyuR/lyflow-engine)构建并验证三个原包。新引擎 E 获准分发后，先在公共仓创建独立的 `engine-assets-vE` Release，将三个原始文件以审核通过的名称上传到草稿。该 tag 可指向公共仓当前的默认分支提交。检查草稿后以正式、非预发布、`--latest=false` 的方式公开。公开引擎资产不触发工具发包或 NuGet 推送。
 2. 为 E 添加 `packaging/engine-releases/vE.json`。三个 URL 填写上一步已公开的永久资产地址。已有 2.0.3 保留原来的 `v2.0.3` 地址。新锁和 `lyflowEngineVersion` 可以在同一工具 PR 中提交。常态 CI 用提交内的锁匿名下载 SDK，核验公开 Release 的正式状态、资产名称与 URL，再验证 SDK 摘要和引擎身份。已复核的锁合入默认分支后，即可发布工具。
-3. 更新工具版本 T 与 CHANGELOG，手动运行 [Windows release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，从公开地址下载三个原包、核对摘要，在 Windows 上组装完整 SDK 与编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上三个引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
+3. 更新工具版本 T（根 `package.json`、各前端包的 `package.json`、`bridge/tauri.conf.json` 与根 `Cargo.toml` 的 `[workspace.package]`）与 CHANGELOG，手动运行 [Windows release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，从公开地址下载三个原包、核对摘要，在 Windows 上组装完整 SDK 与编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上三个引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
 4. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验公开状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/liangyuR?tab=packages) 发布 E 的原包。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。
 
 本地仅验证已发布的 NuGet 原包可执行下列命令，将 `v2.0.6` 换成需要验证的工具 Release tag。

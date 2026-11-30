@@ -12,14 +12,11 @@ mod wire;
 const MAX_INDEX: u64 = 8 * 1024 * 1024;
 const DEFAULT_BYTES: u64 = 1024 * 1024 * 1024;
 
-fn active() -> &'static Mutex<Vec<Weak<AtomicBool>>> {
-    static ACTIVE: OnceLock<Mutex<Vec<Weak<AtomicBool>>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(Vec::new()))
-}
+static ACTIVE: Mutex<Vec<Weak<AtomicBool>>> = Mutex::new(Vec::new());
 
 pub(super) fn cancel_active() -> bool {
     let mut any = false;
-    if let Ok(mut flags) = active().lock() {
+    if let Ok(mut flags) = ACTIVE.lock() {
         flags.retain(|weak| {
             if let Some(flag) = weak.upgrade() {
                 flag.store(true, Ordering::SeqCst);
@@ -41,7 +38,7 @@ impl Cancellation {
     fn new() -> Self {
         console::install();
         let flag = Arc::new(AtomicBool::new(false));
-        active()
+        ACTIVE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(Arc::downgrade(&flag));
@@ -363,7 +360,7 @@ fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
 fn replace_index(source: &Path, target: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn MoveFileExW(source: *const u16, target: *const u16, flags: u32) -> i32;
     }
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -888,9 +885,11 @@ mod tests {
             {"nodeId":"source.pair","port":"first"}
         ]);
         let entries = entries.as_array().unwrap();
-        assert!(source_address(entries, "source.pair.first")
-            .unwrap_err()
-            .contains("ambiguous"));
+        assert!(
+            source_address(entries, "source.pair.first")
+                .unwrap_err()
+                .contains("ambiguous")
+        );
         assert_eq!(
             source_address(entries, "source:pair.first").unwrap(),
             ("source", "pair.first")
@@ -903,9 +902,11 @@ mod tests {
             source_address(&entries[..2], "source.pair.first").unwrap(),
             ("source", "pair.first")
         );
-        assert!(source_address(entries, "missing.port")
-            .unwrap_err()
-            .contains("absent"));
+        assert!(
+            source_address(entries, "missing.port")
+                .unwrap_err()
+                .contains("absent")
+        );
     }
     #[test]
     fn recording_index_contract_preserves_last_checkpoint_selection_integrity_and_containment() {

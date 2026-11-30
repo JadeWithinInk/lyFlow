@@ -1,12 +1,12 @@
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::cli::{
-    core, json_line, line, load_graph, parse_axis, Loaded, Parsed, Sink, EXIT_CANCELLED,
-    EXIT_FAILED, EXIT_INVALID, EXIT_USAGE,
+    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_USAGE, Loaded, Parsed, Sink, core, json_line,
+    line, load_graph, parse_axis,
 };
 use crate::eval::{
-    collect_samples, csv_text, parse_metric, Engine, EngineError, Grouping, MetricPath, ParamSet,
-    Row, Sample,
+    Engine, EngineError, Grouping, MetricPath, ParamSet, Row, Sample, collect_samples, csv_text,
+    parse_metric,
 };
 use crate::graph::{Edge, GraphDoc, Node, PortRef};
 
@@ -127,7 +127,7 @@ pub(crate) fn parse_point_from(text: &str) -> Result<Vec<Anchor>, String> {
             other => {
                 return Err(format!(
                     "--region 的 pointFrom 只认 x / y / z，收到 {other}"
-                ))
+                ));
             }
         };
         let Some(item) = item.as_object() else {

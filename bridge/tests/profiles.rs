@@ -1,6 +1,6 @@
 use lyflow_lib::core_ffi::{self, RunHandle, RunProfileInput, RunSpec};
 use lyflow_lib::profile_wire::encode_profile;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::ffi::{c_char, c_void};
 
 unsafe extern "C" fn event(_: *const c_char, _: *mut c_void) {}
@@ -54,11 +54,12 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
             .unwrap(),
     )
     .unwrap();
-    assert!(plan
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|n| n["nodeId"] == "q" && n["cached"] == true));
+    assert!(
+        plan.as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["nodeId"] == "q" && n["cached"] == true)
+    );
     let effective: Value = serde_json::from_str(
         &core
             .effective_params_with_profiles(&graph, "", None, &[], &[], &inputs)
@@ -253,11 +254,13 @@ fn cli_requires_offline_migration_for_contract_upgrade_requests() {
         }
         let migrated = lyflow(&["migrate", &graph_arg, "--write"]);
         assert!(!migrated.status.success(), "migrate accepted {request}");
-        assert!(stdout(&migrated)["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["severity"] == "error"));
+        assert!(
+            stdout(&migrated)["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == "error")
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
@@ -446,7 +449,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
     cases.push(invalid_utf8);
     let mut zero_padding = replace_metadata(&(text.clone() + " "));
     let metadata_end = 32 + text.len() + 1;
-    if metadata_end % 4 != 0 {
+    if !metadata_end.is_multiple_of(4) {
         zero_padding[metadata_end] = 1;
         cases.push(zero_padding);
     }
@@ -487,9 +490,10 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
             "invalid case {index} was accepted"
         );
     }
-    assert!(core
-        .profile_input_from_lypr(&bytes, "p", "out", bytes.len() - 1)
-        .is_err());
+    assert!(
+        core.profile_input_from_lypr(&bytes, "p", "out", bytes.len() - 1)
+            .is_err()
+    );
 }
 
 #[test]

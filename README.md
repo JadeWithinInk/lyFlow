@@ -38,7 +38,7 @@ Windows x64 开发环境需要 PowerShell 7、MSVC C++ 工具集与 Windows SDK�
 pnpm install --frozen-lockfile
 pnpm sdk:restore
 pnpm cli:build
-& ./bridge/target/release/lyflow.exe run build/native-sdk/examples/p2-expression.lyflow.json --summary
+& ./target/release/lyflow.exe run build/native-sdk/examples/p2-expression.lyflow.json --summary
 pnpm dev
 ```
 
@@ -58,8 +58,8 @@ CLI 与桌面共用图校验和执行逻辑，CLI 不依赖 Tauri。构建后可
 
 ```powershell
 pnpm cli:build
-& .\bridge\target\release\lyflow.exe info
-& .\bridge\target\release\lyflow.exe run .\my-flow.lyflow.json --summary
+& .\target\release\lyflow.exe info
+& .\target\release\lyflow.exe run .\my-flow.lyflow.json --summary
 ```
 
 `my-flow.lyflow.json` 是用编辑器保存的图。stdout 输出 JSON Lines，stderr 输出诊断；完整选项见 [CLI 指南](docs/cli.md)。

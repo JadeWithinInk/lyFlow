@@ -95,10 +95,12 @@ impl Capture {
         let mut options = parsed.clone();
         options.values.insert(
             "snapshot-dir".into(),
-            vec![Path::new(root)
-                .join(format!("pending-{}", crate::ulid::new()))
-                .to_string_lossy()
-                .into_owned()],
+            vec![
+                Path::new(root)
+                    .join(format!("pending-{}", crate::ulid::new()))
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
         );
         Self::prepare(&options, core, loaded)
     }
@@ -219,10 +221,10 @@ impl Capture {
         let mut used = 0u64;
         let mut node_ids: Vec<String> = loaded.doc.nodes.iter().map(|n| n.id.clone()).collect();
         for event in &result.events {
-            if let Some(id) = event["nodeId"].as_str() {
-                if !node_ids.iter().any(|n| n == id) {
-                    node_ids.push(id.to_string());
-                }
+            if let Some(id) = event["nodeId"].as_str()
+                && !node_ids.iter().any(|n| n == id)
+            {
+                node_ids.push(id.to_string());
             }
         }
         for node_id in &node_ids {
@@ -337,9 +339,11 @@ impl Capture {
             .into_iter()
             .map(|mut before| {
                 let after = identity(Path::new(before["path"].as_str().unwrap()));
-                before["unchangedDuringRun"] = json!(after
-                    .as_ref()
-                    .is_ok_and(|a| a["sha256"] == before["sha256"]));
+                before["unchangedDuringRun"] = json!(
+                    after
+                        .as_ref()
+                        .is_ok_and(|a| a["sha256"] == before["sha256"])
+                );
                 before
             })
             .collect();
@@ -385,7 +389,10 @@ impl Capture {
         let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         if total.saturating_add(bytes.len() as u64) > self.max_total_bytes {
             std::fs::remove_dir_all(&self.dir).map_err(|e| e.to_string())?;
-            return Err(format!("snapshot store quota exceeded ({} bytes); published snapshots and pending captures are counted; stop captures before manually inspecting/removing abandoned pending-* directories, or increase --snapshot-max-total-bytes",self.max_total_bytes));
+            return Err(format!(
+                "snapshot store quota exceeded ({} bytes); published snapshots and pending captures are counted; stop captures before manually inspecting/removing abandoned pending-* directories, or increase --snapshot-max-total-bytes",
+                self.max_total_bytes
+            ));
         }
         let tmp = self.dir.join("snapshot.json.tmp");
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;

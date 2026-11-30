@@ -15,8 +15,7 @@ import { encodePng, toPicture } from '../src/image.ts';
 
 const ROOT = findRepoRoot();
 const CLI =
-  process.env['LYFLOW_CLI'] ||
-  (ROOT ? path.join(ROOT, 'bridge', 'target', 'debug', 'lyflow.exe') : '');
+  process.env['LYFLOW_CLI'] || (ROOT ? path.join(ROOT, 'target', 'debug', 'lyflow.exe') : '');
 const TEST_SERVER = ROOT ? path.join(ROOT, 'packages', 'editor', 'test-server', 'server.mjs') : '';
 
 const ENTRY = fileURLToPath(new URL('../src/index.ts', import.meta.url));

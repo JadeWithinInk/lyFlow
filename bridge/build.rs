@@ -23,7 +23,7 @@ fn main() {
     #[cfg(feature = "desktop")]
     stage_runtime(
         &bin,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bundle-core"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core"),
         true,
     )
     .expect("暂存桌面运行库失败");
@@ -81,10 +81,12 @@ fn sync_python(source: &Path, destination: &Path) -> io::Result<()> {
 fn sync_file(source: &Path, destination: &Path) -> io::Result<()> {
     let from = fs::metadata(source)?;
     let modified = from.modified()?;
-    if let Ok(to) = fs::metadata(destination) {
-        if to.is_file() && to.len() == from.len() && to.modified()? == modified {
-            return Ok(());
-        }
+    if let Ok(to) = fs::metadata(destination)
+        && to.is_file()
+        && to.len() == from.len()
+        && to.modified()? == modified
+    {
+        return Ok(());
     }
     fs::copy(source, destination)?;
     fs::File::options()

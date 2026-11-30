@@ -61,7 +61,7 @@ impl RunProfileInput {
             return Ok(());
         }
         let n = self.xyz.len() / 3;
-        if self.xyz.len() % 3 != 0
+        if !self.xyz.len().is_multiple_of(3)
             || n > u32::MAX as usize
             || self.validity.len() != n
             || self.source_indices.len() != n
@@ -262,7 +262,8 @@ impl ProfileView {
         if data.is_null() || self.raw.point_count == 0 {
             &[]
         } else {
-            std::slice::from_raw_parts(data, self.raw.point_count as usize * width)
+            // SAFETY: data 是本视图持有的 core 缓冲区中的一列，长度为 point_count × width，视图存活期间不会被释放。
+            unsafe { std::slice::from_raw_parts(data, self.raw.point_count as usize * width) }
         }
     }
 }
@@ -478,7 +479,7 @@ impl Core {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "参数与 C ABI 导出逐一对应")]
     pub fn plan_with_profiles(
         &self,
         graph_json: &str,
@@ -516,7 +517,7 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "参数与 C ABI 导出逐一对应")]
     pub fn cache_evict_with_profiles(
         &self,
         graph_json: &str,

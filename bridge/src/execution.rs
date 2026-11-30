@@ -3,7 +3,7 @@
 //! 同一时刻最多一个 run 在算。最多同时持有两份 run 的索引（在算的 + 上一次完成的），详见 bridge/README.md。
 
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::{AppHandle, Emitter, Runtime};
@@ -28,8 +28,9 @@ unsafe extern "C" fn trampoline<R: Runtime>(event_json: *const c_char, user: *mu
         if event_json.is_null() || user.is_null() {
             return;
         }
-        let ctx = &*(user as *const EmitCtx<R>);
-        let Ok(text) = CStr::from_ptr(event_json).to_str() else {
+        // SAFETY: user 是 RunHandle 持有的 EmitCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
+        let (ctx, text) = unsafe { (&*(user as *const EmitCtx<R>), CStr::from_ptr(event_json)) };
+        let Ok(text) = text.to_str() else {
             eprintln!("execution event 不是合法 UTF-8，已丢弃");
             return;
         };
@@ -457,8 +458,7 @@ impl RunManager {
     }
 
     /// 当前是否还有活跃的运行。
-    // 这个类型唯一的只读窗口。目前没有调用方，但删掉再加回来只会让人重新想一遍锁的边界。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn active_run_id(&self) -> Option<String> {
         lock(&self.inner)
             .active

@@ -1,0 +1,29 @@
+[workspace]
+members = ["bridge", "crates/lyflow-client"]
+resolver = "3"
+
+[workspace.package]
+version = "2.0.6"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+lyflow-client = { path = "crates/lyflow-client" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+
+# 只用 #[expect]：抑制失效时编译器会报出来，理由写在 reason 里。
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+# 依赖只留行号（回溯仍能定位），PDB 和链接时间都更小；workspace 成员自己保留完整调试信息。
+[profile.dev.package."*"]
+debug = "line-tables-only"

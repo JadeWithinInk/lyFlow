@@ -1,4 +1,4 @@
-use lyflow_lib::core_ffi::{core, generation, reload_from, RunInput};
+use lyflow_lib::core_ffi::{RunInput, core, generation, reload_from};
 use std::sync::Arc;
 
 #[test]

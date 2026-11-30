@@ -3,13 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::CStr;
+use std::ffi::{c_char, c_void};
 use std::io::Write;
-use std::os::raw::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::core_ffi::{self, Core, RunHandle, RunInput, RunProfileInput, RunSpec};
 use crate::eval;
@@ -457,8 +457,9 @@ unsafe extern "C" fn on_event(event_json: *const c_char, user: *mut c_void) {
         if event_json.is_null() || user.is_null() {
             return;
         }
-        let ctx = &*(user as *const RunCtx);
-        let Ok(text) = CStr::from_ptr(event_json).to_str() else {
+        // SAFETY: user 是 RunHandle 持有的 RunCtx，join 之前一直活着；event_json 是 core 在回调期间有效的 NUL 结尾字符串。
+        let (ctx, text) = unsafe { (&*(user as *const RunCtx), CStr::from_ptr(event_json)) };
+        let Ok(text) = text.to_str() else {
             return;
         };
         if let Some(sink) = &ctx.sink {
@@ -476,10 +477,7 @@ unsafe extern "C" fn on_event(event_json: *const c_char, user: *mut c_void) {
 }
 
 /// 正在跑的那几次（`eval --jobs` 同时有好几次）。Ctrl+C 的处理器在别的线程上，只能从这里拿句柄。
-fn active_runs() -> &'static Mutex<Vec<Arc<RunHandle>>> {
-    static ACTIVE: OnceLock<Mutex<Vec<Arc<RunHandle>>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(Vec::new()))
-}
+static ACTIVE_RUNS: Mutex<Vec<Arc<RunHandle>>> = Mutex::new(Vec::new());
 
 /// 一起收场的一批运行（`eval --jobs` 的那几个线程）。`cancel()` 取消已经在跑的，之后才登记上的
 /// 一登记就取消 —— Ctrl+C 的那一刻正好在两次运行之间的线程，起的下一次也逃不掉。
@@ -527,21 +525,21 @@ mod console {
 
     type Handler = unsafe extern "system" fn(u32) -> i32;
 
-    extern "system" {
+    unsafe extern "system" {
         fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
     }
 
     unsafe extern "system" fn on_break(_kind: u32) -> i32 {
         let delivery_cancelled = super::delivery::cancel_active();
-        if let Ok(runs) = super::active_runs().lock() {
-            if !runs.is_empty() {
-                for run in runs.iter() {
-                    run.cancel();
-                }
-                // 返回 1 = 我们处理了，别让默认处理器直接杀进程；
-                // 取消是协作式的，主线程还要把 run_finished 发完。
-                return 1;
+        if let Ok(runs) = super::ACTIVE_RUNS.lock()
+            && !runs.is_empty()
+        {
+            for run in runs.iter() {
+                run.cancel();
             }
+            // 返回 1 = 我们处理了，别让默认处理器直接杀进程；
+            // 取消是协作式的，主线程还要把 run_finished 发完。
+            return 1;
         }
         i32::from(delivery_cancelled)
     }
@@ -578,7 +576,7 @@ mod console {
         max_window: Coord,
     }
 
-    extern "system" {
+    unsafe extern "system" {
         fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
         fn GetConsoleScreenBufferInfo(
             console: *mut std::ffi::c_void,
@@ -990,7 +988,7 @@ fn execute_frame(
         }
         .map_err(|e| e.to_string())?,
     );
-    if let Ok(mut runs) = active_runs().lock() {
+    if let Ok(mut runs) = ACTIVE_RUNS.lock() {
         runs.push(Arc::clone(&handle));
     }
     if let Some(group) = req.group {
@@ -1000,7 +998,7 @@ fn execute_frame(
     if let Some(group) = req.group {
         group.leave(&handle);
     }
-    if let Ok(mut runs) = active_runs().lock() {
+    if let Ok(mut runs) = ACTIVE_RUNS.lock() {
         runs.retain(|r| !Arc::ptr_eq(r, &handle));
     }
     // join 返回后 core 保证不再回调，这时读收集到的事件才是安全的
@@ -1156,7 +1154,7 @@ fn cmd_plan(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("core 返回的计划不是合法 JSON: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
     json_line(out, &Value::Array(items.clone()));
@@ -1206,14 +1204,14 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         return EXIT_USAGE;
     };
     let only = parsed.one("only").map(str::to_string);
-    if let Some(o) = &only {
-        if !PARAM_SOURCES.contains(&o.as_str()) {
-            return fail(
-                err,
-                &format!("--only 只认 {}，收到 {o}", PARAM_SOURCES.join(" / ")),
-                EXIT_USAGE,
-            );
-        }
+    if let Some(o) = &only
+        && !PARAM_SOURCES.contains(&o.as_str())
+    {
+        return fail(
+            err,
+            &format!("--only 只认 {}，收到 {o}", PARAM_SOURCES.join(" / ")),
+            EXIT_USAGE,
+        );
     }
     let core = match core() {
         Ok(c) => c,
@@ -1305,7 +1303,7 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("core 返回的参数视图不是合法 JSON: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
 
@@ -1327,10 +1325,10 @@ fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         let op = node["op"].as_str().unwrap_or_default().to_string();
         for p in node["params"].as_array().cloned().unwrap_or_default() {
             let source = p["source"].as_str().unwrap_or_default();
-            if let Some(o) = &only {
-                if source != o {
-                    continue;
-                }
+            if let Some(o) = &only
+                && source != o
+            {
+                continue;
             }
             let mut row = serde_json::Map::new();
             row.insert("node".into(), json!(node_id));
@@ -1448,7 +1446,7 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                     err,
                     &format!("--request {file} 必须是 JSON 对象"),
                     EXIT_USAGE,
-                )
+                );
             }
         }
     } else if loaded.doc.contract_upgrade.is_some() {
@@ -1482,7 +1480,7 @@ fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                     err,
                     &format!("core 迁移后的图不是合法的 GraphDoc: {e}"),
                     EXIT_FAILED,
-                )
+                );
             }
         };
         if let Err(e) = doc.validate_structure() {
@@ -1727,7 +1725,7 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("--events 只认 all|errors|none，收到 {other}"),
                 EXIT_USAGE,
-            )
+            );
         }
     };
     let targets: Vec<String> = parsed.many("to").to_vec();
@@ -1736,15 +1734,15 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let hook = (progress.is_some() || filtered.is_some()).then(|| {
         let progress = progress.clone();
         Arc::new(move |e: &Value| {
-            if let Some(p) = &progress {
-                if let Ok(mut p) = p.lock() {
-                    p.event(e);
-                }
+            if let Some(p) = &progress
+                && let Ok(mut p) = p.lock()
+            {
+                p.event(e);
             }
-            if let Some(out) = &filtered {
-                if is_error_event(e) {
-                    json_line(out, e);
-                }
+            if let Some(out) = &filtered
+                && is_error_event(e)
+            {
+                json_line(out, e);
             }
         }) as EventHook
     });
@@ -1767,10 +1765,10 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         },
         &inputs.profiles,
     );
-    if let Some(p) = &progress {
-        if let Ok(mut p) = p.lock() {
-            p.line.clear();
-        }
+    if let Some(p) = &progress
+        && let Ok(mut p) = p.lock()
+    {
+        p.line.clear();
     }
     let result = match result {
         Ok(r) => r,
@@ -1904,7 +1902,7 @@ fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 err,
                 &format!("导入器产出的不是合法 GraphDoc: {e}"),
                 EXIT_FAILED,
-            )
+            );
         }
     };
     if let Err(e) = doc.validate_structure() {
@@ -1918,10 +1916,10 @@ fn cmd_import(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     match parsed.one("output") {
         Some(target) => {
             let dest = PathBuf::from(target);
-            if let Some(dir) = dest.parent() {
-                if !dir.as_os_str().is_empty() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
+            if let Some(dir) = dest.parent()
+                && !dir.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(dir);
             }
             if let Err(e) = std::fs::write(&dest, pretty + "\n") {
                 return fail(err, &format!("写 {target} 失败: {e}"), EXIT_FAILED);
@@ -2014,19 +2012,19 @@ fn cmd_dump(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         .unwrap_or_default()
         .to_string();
     // 端口写错：说这个节点有哪些输出（以前只有 core 那句「结果仓里没有 g.nope」）
-    if let Some(ports) = result.output_ports(node_id) {
-        if !ports.iter().any(|p| p == port) {
-            let have = if ports.is_empty() {
-                "没有输出".to_string()
-            } else {
-                format!("它的输出：{}", ports.join("、"))
-            };
-            return fail(
-                err,
-                &format!("节点 {node_id} 没有输出端口 {port}（{have}）"),
-                EXIT_USAGE,
-            );
-        }
+    if let Some(ports) = result.output_ports(node_id)
+        && !ports.iter().any(|p| p == port)
+    {
+        let have = if ports.is_empty() {
+            "没有输出".to_string()
+        } else {
+            format!("它的输出：{}", ports.join("、"))
+        };
+        return fail(
+            err,
+            &format!("节点 {node_id} 没有输出端口 {port}（{have}）"),
+            EXIT_USAGE,
+        );
     }
     let saved = if format == "profile" {
         core.output_profile(&run_id, node_id, port, 0, 0)

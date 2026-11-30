@@ -8,7 +8,7 @@ import test from 'node:test';
 import { snapshotStore } from './snapshots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const cli = process.env.LYFLOW_CLI ?? path.resolve(here, '../../../bridge/target/debug/lyflow.exe');
+const cli = process.env.LYFLOW_CLI ?? path.resolve(here, '../../../target/debug/lyflow.exe');
 const fixture = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-snapshot-test-'));
 const doc = (file) => ({
   schemaVersion: 1,

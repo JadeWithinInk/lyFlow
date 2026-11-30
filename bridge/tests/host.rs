@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use lyflow_lib::core_ffi::{self, RunProfileInput};
 use lyflow_lib::graph::GraphDoc;
 use lyflow_lib::host::{self, Cloud, HostConfig, SceneInputs, SceneProvider};
-use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 use tauri::Listener;
+use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder, mock_context, noop_assets};
 
 // ------------------------------------------------------------------ 脚手架
 

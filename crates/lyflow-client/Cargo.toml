@@ -1,10 +1,10 @@
 [package]
 name = "lyflow-client"
-version = "2.0.6"
-edition = "2021"
-rust-version = "1.77"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "LyFlow C ABI 的 Rust 客户端：加载 core DLL、跑图、取结果。`lyflow/client.hpp` 的对应物"
-publish = false
+publish.workspace = true
 
 [lib]
 name = "lyflow_client"
@@ -16,7 +16,10 @@ name = "lyflow_client"
 test-util = []
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 libloading = "0.8.9"
-thiserror = "2"
-serde_json = { version = "1", features = ["preserve_order"] }
+thiserror.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
