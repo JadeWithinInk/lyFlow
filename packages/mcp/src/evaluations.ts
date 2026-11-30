@@ -10,7 +10,7 @@ import { readGraphDoc } from './graph.ts';
 import { digest, hashFile } from './hash.ts';
 import { object, projectValue } from './summary.ts';
 import { ArtifactStore, type ArtifactRef } from './artifacts.ts';
-import type { GraphDoc, ManifestBundle } from './types.ts';
+import type { GraphDoc, OperatorManifestBundle } from './types.ts';
 
 export interface SplitSpec {
   groupTag: string;
@@ -44,7 +44,7 @@ export interface Snapshot {
   splitAssignment: Record<string, string>;
   partition: string;
   build: Record<string, unknown>;
-  manifest: ManifestBundle;
+  manifest: OperatorManifestBundle;
   manifestHash: string;
   dependencies: FileIdentity[];
   effectiveParams: Record<string, unknown>[];
@@ -203,7 +203,7 @@ export function freezeSplits(
   return assignment;
 }
 /** Same arity precedence as CLI component_count: graph, manifest default, local subgraph. */
-function axisComponents(graph: GraphDoc, manifest: ManifestBundle, target: string): number {
+function axisComponents(graph: GraphDoc, manifest: OperatorManifestBundle, target: string): number {
   const dot = target.lastIndexOf('.'),
     nodeId = target.slice(0, dot),
     param = target.slice(dot + 1);
@@ -226,7 +226,7 @@ function axisComponents(graph: GraphDoc, manifest: ManifestBundle, target: strin
 export function expandAxes(
   axes: string[] | undefined,
   graph: GraphDoc,
-  manifest: ManifestBundle,
+  manifest: OperatorManifestBundle,
 ): Record<string, unknown>[] {
   let groups: Record<string, unknown>[] = [{}];
   for (const axis of axes ?? []) {
@@ -356,7 +356,9 @@ export class EvaluationStore {
     const info = (await cli(this.config, ['info'], signal)).find((v) => v['kind'] === 'core_info');
     if (!info || !info['buildIdentity']) throw new Error('CLI 缺构建身份，请使用带 info 的版本');
     const build = { ...info, cliExecutable: cliIdentity(this.config.cli) };
-    const manifest = (await cli(this.config, ['manifest'], signal))[0] as unknown as ManifestBundle;
+    const manifest = (
+      await cli(this.config, ['manifest'], signal)
+    )[0] as unknown as OperatorManifestBundle;
     if (!Array.isArray(manifest?.operators)) throw new Error('CLI manifest 不合法');
     const effective = await cli(this.config, paramsArgv({ graphPath, baseDir }), signal);
     const samples = input.samples

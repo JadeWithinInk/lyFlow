@@ -2,11 +2,14 @@ import type {
   CoreInfo,
   Diagnostic,
   ExecutionEvent,
-  ManifestBundle,
+  OperatorManifestBundle,
   OutputInfo,
   RunEnvelope,
   RunOutputs,
 } from './types.ts';
+
+/** 事件通道上宿主自己发的帧（http-transport.md「事件」），不是执行事件。 */
+type HostFrame = { kind: 'manifest_updated' } | { kind: 'core_reload_failed' };
 
 export class HttpError extends Error {
   readonly status: number;
@@ -45,7 +48,7 @@ export class LyFlowHttp {
   readonly base: string;
   readonly token: string | undefined;
 
-  #manifest: ManifestBundle | null = null;
+  #manifest: OperatorManifestBundle | null = null;
   #generation: number | null = null;
 
   constructor(base: string, token?: string) {
@@ -108,7 +111,7 @@ export class LyFlowHttp {
     return this.getJson<CoreInfo>('/lyflow/core-info');
   }
 
-  async manifest(): Promise<ManifestBundle> {
+  async manifest(): Promise<OperatorManifestBundle> {
     let generation: number | null = null;
     try {
       const info = await this.coreInfo();
@@ -119,7 +122,7 @@ export class LyFlowHttp {
     if (this.#manifest && (generation === null || generation === this.#generation)) {
       return this.#manifest;
     }
-    const bundle = await this.getJson<ManifestBundle>('/lyflow/manifest');
+    const bundle = await this.getJson<OperatorManifestBundle>('/lyflow/manifest');
     this.#manifest = bundle;
     this.#generation = generation;
     return bundle;
@@ -244,9 +247,9 @@ export class LyFlowHttp {
 
     const onMessage = (e: MessageEvent) => {
       if (typeof e.data !== 'string') return;
-      let frame: ExecutionEvent;
+      let frame: ExecutionEvent | HostFrame;
       try {
-        frame = JSON.parse(e.data) as ExecutionEvent;
+        frame = JSON.parse(e.data) as ExecutionEvent | HostFrame;
       } catch {
         return;
       }

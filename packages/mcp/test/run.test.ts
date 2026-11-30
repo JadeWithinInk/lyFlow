@@ -19,7 +19,7 @@ import {
 import { assessCandidate, compareEvaluations, generateCandidates } from '../src/experiments.ts';
 import { loadConfig } from '../src/config.ts';
 import { digest } from '../src/hash.ts';
-import type { ManifestBundle } from '../src/types.ts';
+import type { GraphDoc, OperatorManifestBundle } from '../src/types.ts';
 
 test('复杂记录分页保留全量分布，artifact 在原文件改变后仍可读取', async () => {
   const value = {
@@ -192,25 +192,37 @@ test('候选排名和比较保留质量门槛、完整统计分组与逐样本�
   assert.equal(candidates.length, 7);
   assert.deepEqual(candidates[0], {});
   assert.throws(() => generateCandidates({ a: [1, 2], b: [3, 4, 5] }, {}, 'grid', 5), /超过/);
-  const axisManifest: ManifestBundle = {
+  const axisManifest: OperatorManifestBundle = {
     schemaVersion: 1,
     types: [],
     operators: [
       {
         id: 'filter.voxel_grid',
+        version: '1.0.0',
         label: 'voxel',
         category: 'filter',
-        params: [{ name: 'leafSize', default: [0.02, 0.02, 0.02] }],
+        inputs: [],
+        outputs: [],
+        params: [{ name: 'leafSize', type: 'vec3f', default: [0.02, 0.02, 0.02] }],
       },
     ],
   };
-  const axisGraph = {
+  const axisGraph: GraphDoc = {
+    schemaVersion: 1,
+    id: 'axes',
+    edges: [],
     nodes: [
       { id: 'v', op: 'filter.voxel_grid' },
       { id: 's', op: 'gen.synthetic' },
       { id: 'local', op: 'sub:pair' },
     ],
-    subgraphs: { pair: { params: [{ name: 'size', default: [1, 1] }] } },
+    subgraphs: {
+      pair: {
+        nodes: [],
+        edges: [],
+        params: [{ name: 'size', type: 'vec2f', default: [1, 1], binds: [] }],
+      },
+    },
   };
   const axes = expandAxes(['v.leafSize=0.01:0.05:5'], axisGraph, axisManifest);
   assert.equal(axes.length, 5);
@@ -221,7 +233,12 @@ test('候选排名和比较保留质量门槛、完整统计分组与逐样本�
   assert.deepEqual(
     expandAxes(
       ['v.leafSize=2:9:1'],
-      { nodes: [{ id: 'v', op: 'filter.voxel_grid', params: { leafSize: [1, 1] } }] },
+      {
+        schemaVersion: 1,
+        id: 'axes',
+        nodes: [{ id: 'v', op: 'filter.voxel_grid', params: { leafSize: [1, 1] } }],
+        edges: [],
+      },
       axisManifest,
     ),
     [{ 'v.leafSize': [2, 2] }],
@@ -517,9 +534,18 @@ test('候选排名和比较保留质量门槛、完整统计分组与逐样本�
 });
 
 const events: ExecutionEvent[] = [
-  { kind: 'run_started', runId: 'r1', seq: 0, nodeCount: 2 },
-  { kind: 'node_state', runId: 'r1', seq: 1, nodeId: 'gen', state: 'running' },
   {
+    schemaVersion: 1,
+    kind: 'run_started',
+    runId: 'r1',
+    seq: 0,
+    nodeCount: 2,
+    isolate: [],
+    force: [],
+  },
+  { schemaVersion: 1, kind: 'node_state', runId: 'r1', seq: 1, nodeId: 'gen', state: 'running' },
+  {
+    schemaVersion: 1,
     kind: 'node_state',
     runId: 'r1',
     seq: 2,
@@ -529,6 +555,7 @@ const events: ExecutionEvent[] = [
     stats: { elementCount: 24000, outputsAvailable: true },
   },
   {
+    schemaVersion: 1,
     kind: 'node_state',
     runId: 'r1',
     seq: 3,
@@ -537,6 +564,7 @@ const events: ExecutionEvent[] = [
     stats: { outputsAvailable: false, reason: 'not_demanded' },
   },
   {
+    schemaVersion: 1,
     kind: 'node_state',
     runId: 'r1',
     seq: 4,
@@ -544,7 +572,7 @@ const events: ExecutionEvent[] = [
     state: 'error',
     errors: [{ phase: 'execute', code: 'not_enough_points', message: '点太少' }],
   },
-  { kind: 'run_finished', runId: 'r1', seq: 5, status: 'error', durationMs: 40 },
+  { schemaVersion: 1, kind: 'run_finished', runId: 'r1', seq: 5, status: 'error', durationMs: 40 },
 ];
 
 test('run 摘要每个节点只留最后一次状态', () => {
@@ -615,6 +643,7 @@ test('core 的 run summary 原样透出，不从 node_state 重建', () => {
   const withSummary: ExecutionEvent[] = [
     ...events.slice(0, -1),
     {
+      schemaVersion: 1,
       kind: 'run_finished',
       runId: 'r1',
       seq: 5,

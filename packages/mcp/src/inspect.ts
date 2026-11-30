@@ -130,7 +130,8 @@ export function registerInspectionTools(
       if (result.code !== 0)
         throw new Error(`lyflow params 退出码 ${result.code}: ${result.stderr}`);
       const local = await runCli(config, ['manifest'], { signal: extra.signal });
-      const manifest = local.lines[0]?.value as unknown as import('./types.ts').ManifestBundle;
+      const manifest = local.lines[0]
+        ?.value as unknown as import('./types.ts').OperatorManifestBundle;
       if (local.code !== 0 || !Array.isArray(manifest?.operators))
         throw new Error('CLI manifest 不可读');
       const definitions = object(graph.doc['params']);
