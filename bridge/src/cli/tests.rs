@@ -1,5 +1,6 @@
 //! cli.rs 的单元与集成测试（从 cli.rs 里搬出来：那一个文件原来四千多行，一半是测试）。
 
+use super::run::read_cloud_file;
 use super::test_support::*;
 use super::*;
 
@@ -545,6 +546,12 @@ fn wrong_usage_is_rejected_with_its_exit_code_and_message() {
             vec!["run", "x.json", "--nope"],
             EXIT_USAGE,
             "不认识的选项 --nope",
+        ),
+        // 别的子命令认、这个子命令不认的选项不再被静默忽略
+        (
+            vec!["validate", "x.json", "--samples", "s.jsonl"],
+            EXIT_USAGE,
+            "lyflow validate 不支持选项 --samples",
         ),
         (
             vec![
@@ -2447,4 +2454,50 @@ fn import_defaults_to_blocks_and_fine_flag_gives_the_fine_graph() {
         "校验没过就不该起跑：{}",
         run.out
     );
+}
+
+/// 帮助文本里每个子命令那一段写到的选项，它的选项表都要认；表里的每个子命令都要能分发。
+#[test]
+fn every_documented_option_is_accepted_by_its_command() {
+    use super::args::{COMMANDS, usage_of};
+    for spec in COMMANDS {
+        let section = usage_of(spec.name).unwrap_or_default();
+        for option in section
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter_map(|w| w.strip_prefix("--"))
+            .filter(|w| !w.is_empty())
+        {
+            let probe = if spec.flags.contains(&option) || option == "help" {
+                vec![format!("--{option}")]
+            } else {
+                vec![format!("--{option}"), "v".to_string()]
+            };
+            let parsed = super::args::parse_args(spec, &probe);
+            assert!(
+                parsed.is_ok(),
+                "lyflow {} 的帮助写了 --{option}，选项表却不认：{:?}",
+                spec.name,
+                parsed.err()
+            );
+        }
+        let r = cli(&[spec.name, "--help"]);
+        assert_eq!(r.code, EXIT_OK, "lyflow {} --help", spec.name);
+    }
+    // eval 与 sweep 共用快照采集（Capture::prepare_eval），两边都要认 --snapshot-root 与采集选项
+    for name in ["eval", "sweep"] {
+        let spec = COMMANDS.iter().find(|s| s.name == name).unwrap();
+        for option in [
+            "snapshot-root",
+            "capture-policy",
+            "capture-max-bytes",
+            "capture-output",
+            "snapshot-max-total-bytes",
+        ] {
+            let probe = vec![format!("--{option}"), "v".to_string()];
+            assert!(
+                super::args::parse_args(spec, &probe).is_ok(),
+                "lyflow {name} 不认 --{option}"
+            );
+        }
+    }
 }

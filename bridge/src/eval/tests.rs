@@ -1,5 +1,11 @@
 //! eval.rs 的单元测试（从 eval.rs 里搬出来）。
 
+use super::engine::ordered_parallel;
+use super::report::{display_width, human_seconds};
+use super::samples::{
+    DirSpec, SortBy, glob_files, parse_dir_timestamp, parse_samples, samples_from_dir,
+    samples_from_files, wildcard_match,
+};
 use super::*;
 
 fn metric(spec: &str) -> MetricPath {
