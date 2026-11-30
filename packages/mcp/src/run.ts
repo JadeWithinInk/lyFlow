@@ -43,7 +43,8 @@ interface CoreRunSummary {
   contractViolations: unknown[];
 }
 
-/** 从事件流里把 core 那份 summary 取出来。老 core（ABI < v9）没有它，返回 null。 */
+/** 从事件流里把 core 那份 summary 取出来。没有时返回 null：没等到 run_finished（超时或被取消），
+ *  或运行在交给 core 之前就被宿主拒绝（如单节点运行的 upstream_not_ready），run_finished 由宿主发出、不带 summary。 */
 export function coreSummary(events: ExecutionEvent[]): CoreRunSummary | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i]?.kind !== 'run_finished') continue;

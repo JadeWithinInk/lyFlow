@@ -610,7 +610,7 @@ test('图级输出只留名字、端口与值，不留字节', () => {
 });
 
 test('core 的 run summary 原样透出，不从 node_state 重建', () => {
-  assert.equal(coreSummary(events), null, '老 core 没有 summary 字段');
+  assert.equal(coreSummary(events), null, '宿主发出的 run_finished 不带 summary');
 
   const withSummary: ExecutionEvent[] = [
     ...events.slice(0, -1),

@@ -742,7 +742,7 @@ async function route(req, res, url) {
   }
 
   // ADR-0022：与 run_finished 事件里那个 summary 是同一个对象。
-  // 还没有（run 没结束，或者接的是老 core）就是 404 —— 不能压成 {}。
+  // 没有就是 404 —— 不能压成 {}。
   m = /^\/lyflow\/runs\/([^/]+)\/summary$/.exec(p);
   if (req.method === 'GET' && m) {
     const id = decodeURIComponent(m[1]);
@@ -750,7 +750,7 @@ async function route(req, res, url) {
     if (state) await state.done;
     const summary = state ? summaryOf(state) : snapshots.read(id).manifest.summary;
     if (!summary) {
-      return send(res, 404, { error: '这次运行没有 run summary（core 的 ABI < v9？）' });
+      return send(res, 404, { error: '这次运行没有 run summary' });
     }
     return send(res, 200, summary);
   }

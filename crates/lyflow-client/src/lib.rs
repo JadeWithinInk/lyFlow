@@ -13,7 +13,7 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
 use std::sync::Arc;
 
-use libloading::{Library, Symbol};
+use libloading::Library;
 
 mod frames;
 mod profiles;
@@ -435,8 +435,7 @@ pub enum CoreError {
     Operation(String),
 }
 
-/// 函数表的签名。写成 alias 是因为取符号的宏需要一个具名类型
-/// （`Symbol<_>` 推不出来，`into_raw()` 断了推导链）。
+/// 函数表的签名，与 `c_api.h` 的导出一一对应。
 type FnVersion = unsafe extern "C" fn() -> *const c_char;
 type FnJson = unsafe extern "C" fn() -> *mut c_char;
 type FnPythonConfigure = unsafe extern "C" fn(*const c_char) -> *mut c_char;
@@ -514,7 +513,6 @@ type FnCacheEvict = unsafe extern "C" fn(
     c_int,
     *const c_char,
 ) -> *mut c_char;
-/// 1.1.3：`lyflow_plan_inputs`。
 type FnPlanInputs = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
@@ -526,7 +524,6 @@ type FnPlanInputs = unsafe extern "C" fn(
     *const RunImageInputRaw,
     usize,
 ) -> *mut c_char;
-/// 1.1.3：`lyflow_cache_evict_inputs`。
 type FnCacheEvictInputs = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
@@ -586,14 +583,12 @@ pub struct Core {
     library_count: FnLibraryCount,
     library_definition: FnLibraryDefinition,
     cache_set_dir: FnCacheSetDir,
-    // 1.1.3 起才有：同系列的老运行库缺这两个符号也照样加载（补丁版可直接替换运行库），
-    // 用到时才报 MissingSymbol。
-    plan_inputs: Option<FnPlanInputs>,
-    cache_evict_inputs: Option<FnCacheEvictInputs>,
-    configure_python: Option<FnPythonConfigure>,
-    python_status: Option<FnJson>,
-    refresh_python: Option<FnJson>,
-    migrate: Option<FnMigrate>,
+    plan_inputs: FnPlanInputs,
+    cache_evict_inputs: FnCacheEvictInputs,
+    configure_python: FnPythonConfigure,
+    python_status: FnJson,
+    refresh_python: FnJson,
+    migrate: FnMigrate,
     frames: frames::Functions,
     profiles: profiles::Functions,
     #[allow(dead_code)]
@@ -605,20 +600,14 @@ pub struct Core {
 unsafe impl Send for Core {}
 unsafe impl Sync for Core {}
 
-macro_rules! sym {
-    ($lib:expr, $name:literal, $ty:ty) => {{
-        let s: Symbol<$ty> = unsafe { $lib.get(concat!($name, "\0").as_bytes()) }
-            .map_err(|_| CoreError::MissingSymbol($name))?;
-        unsafe { *s.into_raw() }
-    }};
-}
-
-/// 同系列较新的补丁版才加的符号：找不到是 None，不算加载失败。
-macro_rules! sym_opt {
-    ($lib:expr, $name:literal, $ty:ty) => {{
-        let s: Option<Symbol<$ty>> = unsafe { $lib.get(concat!($name, "\0").as_bytes()) }.ok();
-        s.map(|s| unsafe { *s.into_raw() })
-    }};
+/// 取一个导出函数。C ABI 的每个导出都是必需的：缺了就是运行库与本客户端不匹配，加载失败。
+///
+/// # Safety
+/// `T` 必须是该导出在 `c_api.h` 里的函数签名。
+pub(crate) unsafe fn symbol<T: Copy>(lib: &Library, name: &'static str) -> Result<T, CoreError> {
+    lib.get::<T>(name.as_bytes())
+        .map(|s| *s)
+        .map_err(|_| CoreError::MissingSymbol(name))
 }
 
 /// Windows 仅从 DLL 所在目录解析非系统运行依赖。
@@ -652,8 +641,8 @@ impl Core {
         let lib = open_library(path)
             .map_err(|e| CoreError::Load(format!("{} —— {e}", path.display())))?;
 
-        let abi_version = sym!(lib, "lyflow_abi_version_string", FnVersion);
-        let version = sym!(lib, "lyflow_version", FnVersion);
+        let abi_version: FnVersion = unsafe { symbol(&lib, "lyflow_abi_version_string")? };
+        let version: FnVersion = unsafe { symbol(&lib, "lyflow_version")? };
         let read_version = |function: FnVersion| -> Result<String, CoreError> {
             let raw = unsafe { function() };
             if raw.is_null() {
@@ -671,52 +660,55 @@ impl Core {
             });
         }
 
-        Ok(Core {
-            version,
-            abi_version,
-            source_revision: sym!(lib, "lyflow_source_revision", FnVersion),
-            manifest_json: sym!(lib, "lyflow_manifest_json", FnJson),
-            manifest_problems: sym!(lib, "lyflow_manifest_problems", FnJson),
-            string_free: sym!(lib, "lyflow_string_free", FnStringFree),
-            validate: sym!(lib, "lyflow_validate", FnValidate),
-            validate_params: sym!(lib, "lyflow_validate_params", FnValidateParams),
-            plan: sym!(lib, "lyflow_plan", FnPlan),
-            plan_params: sym!(lib, "lyflow_plan_params", FnPlanParams),
-            // 与 validate 同签名（graph_json, base_dir）→ JSON 文本。
-            effective_params: sym!(lib, "lyflow_effective_params", FnValidate),
-            cache_clear: sym!(lib, "lyflow_cache_clear", FnVoid),
-            cache_evict: sym!(lib, "lyflow_cache_evict", FnCacheEvict),
-            cache_stats: sym!(lib, "lyflow_cache_stats", FnJson),
-            run_start: sym!(lib, "lyflow_run_start", FnRunStart),
-            run_cancel: sym!(lib, "lyflow_run_cancel", FnRunOp),
-            run_join: sym!(lib, "lyflow_run_join", FnRunOp),
-            run_free: sym!(lib, "lyflow_run_free", FnRunOp),
-            output_cloud: sym!(lib, "lyflow_output_cloud", FnOutputCloud),
-            cloud_view_free: sym!(lib, "lyflow_cloud_view_free", FnCloudViewFree),
-            output_tensor: sym!(lib, "lyflow_output_tensor", FnOutputTensor),
-            tensor_view_free: sym!(lib, "lyflow_tensor_view_free", FnTensorViewFree),
-            output_indices: sym!(lib, "lyflow_output_indices", FnOutputIndices),
-            indices_view_free: sym!(lib, "lyflow_indices_view_free", FnIndicesViewFree),
-            output_image: sym!(lib, "lyflow_output_image", FnOutputImage),
-            image_view_free: sym!(lib, "lyflow_image_view_free", FnImageViewFree),
-            output_info: sym!(lib, "lyflow_output_info", FnOutputInfo),
-            run_outputs: sym!(lib, "lyflow_run_outputs", FnRunOutputs),
-            run_summary: sym!(lib, "lyflow_run_summary", FnRunSummary),
-            import: sym!(lib, "lyflow_import", FnImport),
-            output_save: sym!(lib, "lyflow_output_save", FnOutputSave),
-            set_library_dirs: sym!(lib, "lyflow_set_library_dirs", FnSetLibraryDirs),
-            library_count: sym!(lib, "lyflow_library_count", FnLibraryCount),
-            library_definition: sym!(lib, "lyflow_library_definition", FnLibraryDefinition),
-            cache_set_dir: sym!(lib, "lyflow_cache_set_dir", FnCacheSetDir),
-            plan_inputs: sym_opt!(lib, "lyflow_plan_inputs", FnPlanInputs),
-            cache_evict_inputs: sym_opt!(lib, "lyflow_cache_evict_inputs", FnCacheEvictInputs),
-            configure_python: sym_opt!(lib, "lyflow_configure_python", FnPythonConfigure),
-            python_status: sym_opt!(lib, "lyflow_python_status", FnJson),
-            refresh_python: sym_opt!(lib, "lyflow_refresh_python", FnJson),
-            migrate: sym_opt!(lib, "lyflow_migrate", FnMigrate),
-            frames: frames::Functions::load(&lib),
-            profiles: profiles::Functions::load(&lib),
-            lib,
+        // SAFETY: 每个字段的函数指针类型与 c_api.h 中同名导出的签名一致。
+        Ok(unsafe {
+            Core {
+                version,
+                abi_version,
+                source_revision: symbol(&lib, "lyflow_source_revision")?,
+                manifest_json: symbol(&lib, "lyflow_manifest_json")?,
+                manifest_problems: symbol(&lib, "lyflow_manifest_problems")?,
+                string_free: symbol(&lib, "lyflow_string_free")?,
+                validate: symbol(&lib, "lyflow_validate")?,
+                validate_params: symbol(&lib, "lyflow_validate_params")?,
+                plan: symbol(&lib, "lyflow_plan")?,
+                plan_params: symbol(&lib, "lyflow_plan_params")?,
+                // 与 validate 同签名（graph_json, base_dir）→ JSON 文本。
+                effective_params: symbol(&lib, "lyflow_effective_params")?,
+                cache_clear: symbol(&lib, "lyflow_cache_clear")?,
+                cache_evict: symbol(&lib, "lyflow_cache_evict")?,
+                cache_stats: symbol(&lib, "lyflow_cache_stats")?,
+                run_start: symbol(&lib, "lyflow_run_start")?,
+                run_cancel: symbol(&lib, "lyflow_run_cancel")?,
+                run_join: symbol(&lib, "lyflow_run_join")?,
+                run_free: symbol(&lib, "lyflow_run_free")?,
+                output_cloud: symbol(&lib, "lyflow_output_cloud")?,
+                cloud_view_free: symbol(&lib, "lyflow_cloud_view_free")?,
+                output_tensor: symbol(&lib, "lyflow_output_tensor")?,
+                tensor_view_free: symbol(&lib, "lyflow_tensor_view_free")?,
+                output_indices: symbol(&lib, "lyflow_output_indices")?,
+                indices_view_free: symbol(&lib, "lyflow_indices_view_free")?,
+                output_image: symbol(&lib, "lyflow_output_image")?,
+                image_view_free: symbol(&lib, "lyflow_image_view_free")?,
+                output_info: symbol(&lib, "lyflow_output_info")?,
+                run_outputs: symbol(&lib, "lyflow_run_outputs")?,
+                run_summary: symbol(&lib, "lyflow_run_summary")?,
+                import: symbol(&lib, "lyflow_import")?,
+                output_save: symbol(&lib, "lyflow_output_save")?,
+                set_library_dirs: symbol(&lib, "lyflow_set_library_dirs")?,
+                library_count: symbol(&lib, "lyflow_library_count")?,
+                library_definition: symbol(&lib, "lyflow_library_definition")?,
+                cache_set_dir: symbol(&lib, "lyflow_cache_set_dir")?,
+                plan_inputs: symbol(&lib, "lyflow_plan_inputs")?,
+                cache_evict_inputs: symbol(&lib, "lyflow_cache_evict_inputs")?,
+                configure_python: symbol(&lib, "lyflow_configure_python")?,
+                python_status: symbol(&lib, "lyflow_python_status")?,
+                refresh_python: symbol(&lib, "lyflow_refresh_python")?,
+                migrate: symbol(&lib, "lyflow_migrate")?,
+                frames: frames::Functions::load(&lib)?,
+                profiles: profiles::Functions::load(&lib)?,
+                lib,
+            }
         })
     }
 
@@ -886,15 +878,9 @@ impl Core {
         }
     }
 
-    /// 运行库认不认带注入的计划与清缓存（1.1.3 起有）。
-    pub fn supports_injected_plan(&self) -> bool {
-        self.plan_inputs.is_some() && self.cache_evict_inputs.is_some()
-    }
-
-    /// 1.1.3：同 [`Core::plan_with_params`]，另带运行时注入。注入的数据进 cacheKey（ADR-0017），
+    /// 同 [`Core::plan_with_params`]，另带运行时注入。注入的数据进 cacheKey（ADR-0017），
     /// 「注入点云再跑」之后要给那次运行的**同一份** `inputs` / `image_inputs`，cacheKey 与 cached
-    /// 才对得上；两者都空时就是 `plan_with_params`。运行库早于 1.1.3 而又给了注入时报
-    /// `MissingSymbol("lyflow_plan_inputs")`。
+    /// 才对得上；两者都空时就是 `plan_with_params`。
     pub fn plan_with_inputs(
         &self,
         graph_json: &str,
@@ -908,9 +894,6 @@ impl Core {
         if raw.is_empty() {
             return self.plan_with_params(graph_json, base_dir, targets, params_json);
         }
-        let plan_inputs = self
-            .plan_inputs
-            .ok_or(CoreError::MissingSymbol("lyflow_plan_inputs"))?;
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
@@ -925,7 +908,7 @@ impl Core {
             ptrs.as_ptr()
         };
         unsafe {
-            self.take_owned(plan_inputs(
+            self.take_owned((self.plan_inputs)(
                 g.as_ptr(),
                 b.as_ptr(),
                 head,
@@ -939,7 +922,7 @@ impl Core {
         }
     }
 
-    /// 1.1.3：同 [`Core::cache_evict`]，另带运行时注入，规则同 [`Core::plan_with_inputs`]：
+    /// 同 [`Core::cache_evict`]，另带运行时注入，规则同 [`Core::plan_with_inputs`]：
     /// 「注入再跑」的结果只有给同一份注入才清得掉。两者都空时就是 `cache_evict`。
     #[allow(clippy::too_many_arguments)]
     pub fn cache_evict_with_inputs(
@@ -962,9 +945,6 @@ impl Core {
                 params_json,
             );
         }
-        let cache_evict_inputs = self
-            .cache_evict_inputs
-            .ok_or(CoreError::MissingSymbol("lyflow_cache_evict_inputs"))?;
         let g = CString::new(graph_json)?;
         let b = CString::new(base_dir)?;
         let p = params_json.map(CString::new).transpose()?;
@@ -979,7 +959,7 @@ impl Core {
             ptrs.as_ptr()
         };
         unsafe {
-            self.take_owned(cache_evict_inputs(
+            self.take_owned((self.cache_evict_inputs)(
                 g.as_ptr(),
                 b.as_ptr(),
                 head,
@@ -1043,32 +1023,17 @@ impl Core {
         unsafe { (self.library_count)() }
     }
 
-    pub fn supports_python(&self) -> bool {
-        self.configure_python.is_some()
-            && self.python_status.is_some()
-            && self.refresh_python.is_some()
-    }
-
     pub fn configure_python(&self, config_json: &str) -> Result<String, CoreError> {
-        let call = self
-            .configure_python
-            .ok_or(CoreError::MissingSymbol("lyflow_configure_python"))?;
         let config = CString::new(config_json)?;
-        unsafe { self.take_owned(call(config.as_ptr())) }
+        unsafe { self.take_owned((self.configure_python)(config.as_ptr())) }
     }
 
     pub fn python_status(&self) -> Result<String, CoreError> {
-        let call = self
-            .python_status
-            .ok_or(CoreError::MissingSymbol("lyflow_python_status"))?;
-        unsafe { self.take_owned(call()) }
+        unsafe { self.take_owned((self.python_status)()) }
     }
 
     pub fn refresh_python(&self) -> Result<String, CoreError> {
-        let call = self
-            .refresh_python
-            .ok_or(CoreError::MissingSymbol("lyflow_refresh_python"))?;
-        unsafe { self.take_owned(call()) }
+        unsafe { self.take_owned((self.refresh_python)()) }
     }
 
     /// 落盘缓存放在 `<dir>/<build_identity>/` 下，`dir` 空串 = 关。
@@ -1163,14 +1128,11 @@ impl Core {
     /// 离线图迁移。`request_json` 为 None 时用图自身的 `contractUpgrade`。成功是迁移后的
     /// GraphDoc（'{' 开头），Err 里是诊断数组的文本（'[' 开头）或调用错误。
     pub fn migrate(&self, graph_json: &str, request_json: Option<&str>) -> Result<String, String> {
-        let migrate = self
-            .migrate
-            .ok_or_else(|| CoreError::MissingSymbol("lyflow_migrate").to_string())?;
         let cs = |s: &str| CString::new(s).map_err(|e| e.to_string());
         let graph = cs(graph_json)?;
         let request = request_json.map(cs).transpose()?;
         let request_ptr = request.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
-        let raw = unsafe { self.take_owned(migrate(graph.as_ptr(), request_ptr)) }
+        let raw = unsafe { self.take_owned((self.migrate)(graph.as_ptr(), request_ptr)) }
             .map_err(|e| e.to_string())?;
         if raw.starts_with('{') {
             Ok(raw)
@@ -1638,13 +1600,7 @@ impl RunHandle {
                     "frame belongs to a different Core".into(),
                 ));
             }
-            Some((
-                core.frames
-                    .run_start
-                    .ok_or(CoreError::MissingSymbol("lyflow_run_start_frame"))?,
-                frame,
-                CString::new(bindings)?,
-            ))
+            Some((core.frames.run_start, frame, CString::new(bindings)?))
         } else {
             None
         };
@@ -1785,79 +1741,6 @@ mod load_contract_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
-    }
-
-    #[test]
-    fn older_patch_loads_and_reports_new_frame_operations_only_when_called() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let fixtures = Fixtures(
-            std::env::temp_dir().join(format!("lyflow-old-patch-{}-{unique}", std::process::id())),
-        );
-        std::fs::create_dir_all(&fixtures.0).unwrap();
-        let old_version = format!("{}.0", ABI_VERSION.rsplit_once('.').unwrap().0);
-        let mut source=format!("#[no_mangle] pub extern \"C\" fn lyflow_version()->*const u8{{b\"{old_version}\\0\".as_ptr()}}\n#[no_mangle] pub extern \"C\" fn lyflow_abi_version_string()->*const u8{{b\"{old_version}\\0\".as_ptr()}}\n");
-        for line in include_str!("lib.rs")
-            .lines()
-            .filter(|line| line.contains(": sym!(lib, \""))
-        {
-            let name = line
-                .split("sym!(lib, \"")
-                .nth(1)
-                .unwrap()
-                .split('"')
-                .next()
-                .unwrap();
-            source.push_str(&format!("#[no_mangle] pub extern \"C\" fn {name}(){{}}\n"));
-        }
-        let input = fixtures.0.join("fixture.rs");
-        let library = fixtures
-            .0
-            .join(format!("old.{}", std::env::consts::DLL_EXTENSION));
-        std::fs::write(&input, source).unwrap();
-        let mut command = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
-        command
-            .args(["--crate-type=cdylib", "--edition=2021"])
-            .arg(&input)
-            .arg("-o")
-            .arg(&library);
-        #[cfg(windows)]
-        command.args(["-C", "target-feature=+crt-static"]);
-        let result = command.output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let core = Arc::new(Core::load_from(&library).unwrap());
-        assert!(matches!(
-            core.runtime_capabilities(),
-            Err(CoreError::MissingSymbol("lyflow_runtime_capabilities"))
-        ));
-        assert!(matches!(
-            core.capture_frame("run", "{}", "{}"),
-            Err(CoreError::MissingSymbol("lyflow_frame_capture"))
-        ));
-        assert!(matches!(
-            core.load_frame(Path::new("missing.lyframe"), 1024),
-            Err(CoreError::MissingSymbol("lyflow_frame_load"))
-        ));
-        assert!(matches!(
-            core.create_session("{}"),
-            Err(CoreError::MissingSymbol("lyflow_session_create"))
-        ));
-        assert!(matches!(
-            core.run_bindings("run"),
-            Err(CoreError::MissingSymbol("lyflow_run_bindings"))
-        ));
-        assert!(matches!(
-            core.effective_params_with_inputs("{}", "", None, &[], &[]),
-            Err(CoreError::MissingSymbol("lyflow_effective_params_inputs"))
-        ));
-        drop(core);
-        std::fs::remove_file(library).unwrap();
     }
 
     #[test]

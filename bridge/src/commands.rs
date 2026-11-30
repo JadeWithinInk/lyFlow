@@ -120,13 +120,12 @@ pub async fn get_python_settings<R: Runtime>(
             Ok(config) => (config, None),
             Err(error) => (PythonRuntimeConfig::default(), Some(error)),
         };
-        let supported = core_ffi::core()?.supports_python();
-        let mut status = if supported { python_settings::status()? } else { python_settings::unavailable_status(&config) };
+        let mut status = python_settings::status()?;
         if let Some(message) = error {
             status["problems"].as_array_mut().ok_or("Python 问题列表格式无效")?
                 .push(serde_json::json!({"path": python_settings::settings_file(), "message": message}));
         }
-        Ok(PythonSettings { supported, editable: host::config(&app).python.is_none(), config, status })
+        Ok(PythonSettings { supported: true, editable: host::config(&app).python.is_none(), config, status })
     }).await
 }
 
@@ -142,9 +141,6 @@ pub async fn set_python_settings<R: Runtime>(
     let config = config.normalized()?;
     let runs = runs.inner().clone();
     off_main(move || {
-        if !core_ffi::core()?.supports_python() {
-            return Err("当前运行库不支持 Python 节点".into());
-        }
         let mut paused = runs.pause(PauseMode::KeepResults);
         paused.drain();
         python_settings::write(config)?;
@@ -221,15 +217,10 @@ pub fn get_core_info() -> Result<CoreInfo, String> {
 #[tauri::command]
 pub async fn get_runtime_capabilities() -> Result<serde_json::Value, String> {
     off_main(|| {
-        let core = core_ffi::core()?;
-        match core.runtime_capabilities() {
-            Ok(raw) => serde_json::from_str(&raw)
-                .map_err(|e| format!("core 返回的运行时能力不是合法 JSON: {e}")),
-            Err(lyflow_client::CoreError::MissingSymbol(_)) => Ok(
-                serde_json::json!({"schemaVersion":1,"resultBindings":false,"frames":false,"sessions":false}),
-            ),
-            Err(error) => Err(error.to_string()),
-        }
+        let raw = core_ffi::core()?
+            .runtime_capabilities()
+            .map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw).map_err(|e| format!("core 返回的运行时能力不是合法 JSON: {e}"))
     })
     .await
 }
@@ -1247,18 +1238,17 @@ pub fn push_recent_file<R: Runtime>(
 }
 
 /// 定时备份。只在有文件路径时才有意义 —— 没存过盘的图没有 `<file>~` 可写。
+/// 与 `discard_backup` 一样同步执行：两者在主线程上按发起顺序完成，保存或丢弃之后
+/// 不会再被一次迟到的定时备份重新写出。
 #[tauri::command]
-pub async fn write_backup<R: Runtime>(
+pub fn write_backup<R: Runtime>(
     app: tauri::AppHandle<R>,
     path: String,
     doc: GraphDoc,
 ) -> Result<(), String> {
-    off_main(move || {
-        let text = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-        let target = backup_path(&host::resolve_path(&host::config(&app), &path)?);
-        std::fs::write(&target, text).map_err(|e| format!("写入 {} 失败: {e}", target.display()))
-    })
-    .await
+    let text = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+    let target = backup_path(&host::resolve_path(&host::config(&app), &path)?);
+    std::fs::write(&target, text).map_err(|e| format!("写入 {} 失败: {e}", target.display()))
 }
 
 #[derive(Serialize)]

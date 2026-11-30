@@ -581,7 +581,7 @@ export function registerTools(server: McpServer, config: Config, http: LyFlowHtt
             ...recipeInfo,
           });
         }
-        // 老 core（ABI < v9）没有 summary：退回 M5 那套形状，字段名不变。
+        // 没有 summary（超时、被取消，或宿主在交给 core 之前就拒绝了这次运行）：给事件流里的状态、诊断和已产出的输出。
         let outputs: unknown = {};
         try {
           outputs = summarizeOutputs(await http.runOutputs(result.runId));

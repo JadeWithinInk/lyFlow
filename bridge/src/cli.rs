@@ -634,7 +634,6 @@ impl RunResult {
 
     /// 本次运行的 run summary（ADR-0022）。事件里那份与 `lyflow_run_summary`
     /// 拿到的是同一个对象，所以直接从 run_finished 上取 —— 不必再过一次 FFI。
-    /// 老 core 没有这个字段时返回 None。
     pub(crate) fn summary(&self) -> Option<&Value> {
         self.events
             .iter()
@@ -1806,7 +1805,11 @@ fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
                 json_line(out, &wrapped);
             }
             None => {
-                return fail(err, "这份 core 不产出 run summary（ABI < v9）", EXIT_FAILED);
+                return fail(
+                    err,
+                    "core 的 run_finished 事件缺少 run summary",
+                    EXIT_FAILED,
+                );
             }
         }
     }
@@ -2784,11 +2787,7 @@ fn cmd_python(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     }
     let result = (|| -> Result<Value, String> {
         let core = core()?;
-        let supported = core.supports_python();
         let config = if action == "configure" {
-            if !supported {
-                return Err("当前运行库不支持 Python 节点".into());
-            }
             let file = parsed
                 .one("config")
                 .ok_or("configure 需要 --config <json>")?;
@@ -2802,11 +2801,8 @@ fn cmd_python(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         if action == "settings" {
             let status = crate::python_settings::status()?;
             return Ok(
-                json!({"supported": supported, "editable": true, "config": config, "status": status}),
+                json!({"supported": true, "editable": true, "config": config, "status": status}),
             );
-        }
-        if !supported {
-            return Err("当前运行库不支持 Python 节点".into());
         }
         let status = crate::python_settings::apply(&config)?;
         let manifest: Value =
