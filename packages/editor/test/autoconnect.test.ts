@@ -8,12 +8,23 @@ import { pasteNotice } from '../src/lib/editActions.ts';
 import { addNodeWithAutoConnect } from '../src/lib/insert.ts';
 import { decodeNodeClipboard, encodeNodeClipboard } from '../src/lib/nodeClipboard.ts';
 import { subgraphsUsedBy } from '../src/lib/subgraph.ts';
-import { onCommitted, useGraphStore } from '../src/store/graph.ts';
+import { onCommitted, useGraphStore, type CommittedChange } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import { useUiStore } from '../src/store/ui.ts';
+import type { GraphDoc, GraphEdge, GraphNode, SubgraphDef } from '../src/types/graph.ts';
+import type {
+  OperatorDesc,
+  OperatorManifestBundle,
+  Port,
+  SnippetDesc,
+} from '../src/types/manifest.ts';
 
-const port = (name, type, extra = {}) => ({ name, type, ...extra });
-const op = (id, inputs, outputs) => ({
+const port = (name: string, type: string, extra: Partial<Port> = {}): Port => ({
+  name,
+  type,
+  ...extra,
+});
+const op = (id: string, inputs: Port[], outputs: Port[]): OperatorDesc => ({
   id,
   version: '1.0.0',
   label: id,
@@ -24,7 +35,7 @@ const op = (id, inputs, outputs) => ({
 });
 
 // gap 积木算子的端口形状，缩到这几条测试要的那些
-const bundle = {
+const bundle: OperatorManifestBundle = {
   schemaVersion: 1,
   types: [
     { name: 'PointCloud', color: '#1' },
@@ -76,15 +87,15 @@ function ctx() {
 }
 
 const doc = () => useGraphStore.getState().doc;
-const edgesInto = (node) => doc().edges.filter((e) => e.to.node === node);
+const edgesInto = (node: string) => doc().edges.filter((e) => e.to.node === node);
 
-async function verifyCases(cases) {
+async function verifyCases(cases: [string, () => void | Promise<void>, boolean?][]) {
   for (const [name, verify, fresh = true] of cases) {
     if (fresh) reset();
     try {
       await verify();
     } catch (error) {
-      error.message = `${name}：${error.message}`;
+      if (error instanceof Error) error.message = `${name}：${error.message}`;
       throw error;
     }
   }
@@ -109,11 +120,11 @@ test('自动连线候选契约：唯一/歧义、下游支配、Any类型和可�
     const ids = sources.map((id, i) => g().addNodeAuto(id, { x: 0, y: i * 100 }).nodeIds[0]);
     const before = doc();
     const r = g().addNodeAuto(target, { x: 200, y: 0 });
-    const node = r.nodeIds[0];
+    const node = r.nodeIds[0]!;
     assert.deepEqual([r.wired, r.ambiguous.length], [wired, ambiguous], name);
     if (ambiguous) {
-      assert.deepEqual(new Set(r.ambiguous[0].candidates.map((c) => c.node)), new Set(ids), name);
-      const hint = useUiStore.getState().autoHint;
+      assert.deepEqual(new Set(r.ambiguous[0]!.candidates.map((c) => c.node)), new Set(ids), name);
+      const hint = useUiStore.getState().autoHint!;
       assert.ok(hint.targets.has(`${node}:scan`), name);
       for (const id of ids) assert.ok(hint.candidates.has(`${id}:scan`), `${name}：${id}`);
     } else if (wired) {
@@ -124,7 +135,7 @@ test('自动连线候选契约：唯一/歧义、下游支配、Any类型和可�
       );
     } else {
       const plan = planAutoConnect(ctx(), doc(), [
-        { node: g().addNode('t.reroute', { x: 0, y: 99 }), port: 'in' },
+        { node: g().addNode('t.reroute', { x: 0, y: 99 })!, port: 'in' },
       ]);
       assert.equal(plan.wires.length, 0, `${name}：Any输入不去猜`);
       g().undo();
@@ -142,8 +153,8 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
         const g = useGraphStore.getState();
         g.addNode('t.read', { x: 0, y: 0 });
         const locate = useGraphStore.getState().addNodeAuto('t.locate', { x: 200, y: 0 })
-          .nodeIds[0];
-        const snippet = {
+          .nodeIds[0]!;
+        const snippet: SnippetDesc = {
           id: 't.skeleton',
           label: '骨架',
           nodes: [
@@ -181,20 +192,15 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
         assert.deepEqual(r.missing, ['t.nope']);
         assert.equal(r.wired, 2);
         assert.equal(doc().edges.length, before + 2 + 2);
-        const line = doc().nodes.find((n) => n.op === 't.line');
+        const line = doc().nodes.find((n) => n.op === 't.line')!;
         assert.equal(line.opVersion, '0.9.0');
         assert.deepEqual(line.params, { historicalDistanceMm: 1 });
-        const flush = doc().nodes.find((n) => n.op === 't.flush');
+        const flush = doc().nodes.find((n) => n.op === 't.flush')!;
         assert.equal(flush.opVersion, '1.0.0');
         assert.deepEqual(flush.params, { mode: 'registration' });
-        assert.ok(
-          !Object.hasOwn(
-            doc().nodes.find((n) => n.op === 't.judge'),
-            'opVersion',
-          ),
-        );
-        assert.equal(line.ui.title, '基准线');
-        assert.deepEqual(line.ui.position, { x: 500, y: 300 });
+        assert.ok(!Object.hasOwn(doc().nodes.find((n) => n.op === 't.judge')!, 'opVersion'));
+        assert.equal(line.ui?.title, '基准线');
+        assert.deepEqual(line.ui?.position, { x: 500, y: 300 });
         for (const e of edgesInto(line.id)) assert.equal(e.from.node, locate);
         // 一次插入一条撤销
         useGraphStore.getState().undo();
@@ -237,8 +243,8 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
     [
       '复制粘贴（P0 #12）：id 重映射、内部连线留着、整体平移到落点、静音照旧；系统剪贴板的两种文字都认',
       () => {
-        const r = addNodeWithAutoConnect('t.read', { x: 100, y: 100 }).nodeIds[0];
-        const l = addNodeWithAutoConnect('t.locate', { x: 300, y: 140 }).nodeIds[0];
+        const r = addNodeWithAutoConnect('t.read', { x: 100, y: 100 }).nodeIds[0]!;
+        const l = addNodeWithAutoConnect('t.locate', { x: 300, y: 140 }).nodeIds[0]!;
         useGraphStore.getState().setBypass([l], true);
         const doc = useGraphStore.getState().doc;
         const clip = {
@@ -260,13 +266,16 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         const pasted = useGraphStore.getState().pasteNodes(round, { x: 1000, y: 500 });
         assert.equal(pasted.nodeIds.length, 2);
         const after = useGraphStore.getState().doc;
-        const [pr, pl] = pasted.nodeIds.map((id) => after.nodes.find((n) => n.id === id));
+        const [pr, pl] = pasted.nodeIds.map((id) => after.nodes.find((n) => n.id === id)!) as [
+          GraphNode,
+          GraphNode,
+        ];
         assert.ok(![r, l].includes(pr.id) && ![r, l].includes(pl.id), 'id 重新分配');
         assert.equal(pr.opVersion, '1.0.0');
         assert.deepEqual(pr.params, { mode: 'registration' });
         assert.ok(!Object.hasOwn(pl, 'opVersion'));
         assert.deepEqual(
-          [pr.ui.position, pl.ui.position],
+          [pr.ui?.position, pl.ui?.position],
           [
             { x: 1000, y: 500 },
             { x: 1200, y: 540 },
@@ -305,7 +314,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
     [
       '复制粘贴带着子图定义：另一张图里认得出来、同内容的不再加、同名不同内容的另起一份、放不进它自己里面',
       () => {
-        const sub = (name, nodes) => ({
+        const sub = (name: string, nodes: GraphNode[]): SubgraphDef => ({
           name,
           nodes,
           edges: [],
@@ -313,7 +322,12 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           outputs: [],
           params: [],
         });
-        const node = (id, op, x = 0) => ({ id, op, params: {}, ui: { position: { x, y: 0 } } });
+        const node = (id: string, op: string, x = 0): GraphNode => ({
+          id,
+          op,
+          params: {},
+          ui: { position: { x, y: 0 } },
+        });
         // 外层 A 里套着内层 B；C 没被谁用
         const defs = {
           A: sub('外层', [node('a1', 't.read'), node('a2', 'sub:B', 200)]),
@@ -332,59 +346,58 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           ['A', 'B'],
           '复制时带上它用到的，连同里面的',
         );
-        assert.deepEqual(subgraphsUsedBy([source.nodes[1]], defs), {}, '没有子图节点就不带');
+        assert.deepEqual(subgraphsUsedBy([source.nodes[1]!], defs), {}, '没有子图节点就不带');
         const clip = decodeNodeClipboard(
           encodeNodeClipboard({
             nodes: source.nodes,
             edges: [],
             subgraphs: subgraphsUsedBy(source.nodes, defs),
           }),
-        );
+        )!;
         assert.deepEqual(
-          Object.keys(clip.subgraphs).sort(),
+          Object.keys(clip.subgraphs!).sort(),
           ['A', 'B'],
           '经系统剪贴板走一圈定义还在',
         );
-        const paste = (c) =>
+        const paste = (c: Parameters<ReturnType<typeof useGraphStore.getState>['pasteNodes']>[0]) =>
           useGraphStore.getState().pasteNodes(structuredClone(c), { x: 0, y: 0 });
-        const opsOf = (r) => r.nodeIds.map((id) => doc().nodes.find((n) => n.id === id).op);
+        const opsOf = (r: ReturnType<typeof paste>) =>
+          r.nodeIds.map((id) => doc().nodes.find((n) => n.id === id)!.op);
+        const subs = () => doc().subgraphs!;
 
         // 另一张图（没有这几份定义）：照原 id 加进来，子图节点粘上；一条撤销连定义一起撤掉
         let r = paste(clip);
         assert.deepEqual(opsOf(r), ['sub:A', 't.read']);
-        assert.deepEqual(Object.keys(doc().subgraphs).sort(), ['A', 'B']);
+        assert.deepEqual(Object.keys(subs()).sort(), ['A', 'B']);
         assert.equal(pasteNotice(r), null, '都粘上了、没另起名字：不说话');
         useGraphStore.getState().undo();
         assert.deepEqual(Object.keys(doc().subgraphs ?? {}), [], '撤销连带走定义');
 
         // 加进来的只有粘上的节点用得到的：剪贴板里多带了一份没人用的 C 也不加
         paste({ ...clip, subgraphs: { ...clip.subgraphs, C: defs.C } });
-        assert.deepEqual(Object.keys(doc().subgraphs).sort(), ['A', 'B']);
+        assert.deepEqual(Object.keys(subs()).sort(), ['A', 'B']);
 
         // 再粘一次：这张图里已有一模一样的（子图里节点挪过位置也算一样），不再加
         const moved = structuredClone(clip);
-        moved.subgraphs.B.nodes[0].ui.position = { x: 999, y: 999 };
+        moved.subgraphs!.B!.nodes[0]!.ui!.position = { x: 999, y: 999 };
         r = paste(moved);
         assert.deepEqual(opsOf(r), ['sub:A', 't.read']);
-        assert.deepEqual(Object.keys(doc().subgraphs).sort(), ['A', 'B']);
+        assert.deepEqual(Object.keys(subs()).sort(), ['A', 'B']);
 
         // 同 id 内容不同（内层的参数改过）：内层另起一份，套着它的外层也得另起；这张图里原来那两份不动
         const changed = structuredClone(clip);
-        changed.subgraphs.B.nodes[0].params = { k: 1 };
-        const before = structuredClone(doc().subgraphs);
+        changed.subgraphs!.B!.nodes[0]!.params = { k: 1 };
+        const before = structuredClone(subs());
         r = paste(changed);
         assert.deepEqual(opsOf(r), ['sub:A_2', 't.read']);
-        assert.deepEqual(Object.keys(doc().subgraphs).sort(), ['A', 'A_2', 'B', 'B_2']);
-        assert.deepEqual({ A: doc().subgraphs.A, B: doc().subgraphs.B }, before);
+        assert.deepEqual(Object.keys(subs()).sort(), ['A', 'A_2', 'B', 'B_2']);
+        assert.deepEqual({ A: subs().A, B: subs().B }, before);
         assert.deepEqual(
-          doc().subgraphs.A_2.nodes.map((n) => n.op),
+          subs().A_2!.nodes.map((n) => n.op),
           ['t.read', 'sub:B_2'],
           '外层那份里面指向另起的内层',
         );
-        assert.deepEqual(
-          [doc().subgraphs.A_2.name, doc().subgraphs.B_2.name],
-          ['外层 2', '内层 2'],
-        );
+        assert.deepEqual([subs().A_2!.name, subs().B_2!.name], ['外层 2', '内层 2']);
         assert.deepEqual(pasteNotice(r), {
           kind: 'info',
           text: '这张图里已有同名、内容不同的子图，粘进来的「外层」另存为「外层 2」、「内层」另存为「内层 2」',
@@ -405,12 +418,12 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         r = paste(clip);
         assert.deepEqual([r.nodeIds.length, r.recursive], [1, 1]);
         assert.equal(
-          doc().subgraphs.A.nodes.filter((n) => n.op === 't.read').length,
+          subs().A!.nodes.filter((n) => n.op === 't.read').length,
           2,
           '别的节点粘进了 A 这一层',
         );
         useUiStore.getState().enterSubgraph({ nodeId: 'a2', subgraphId: 'B' });
-        r = paste({ nodes: [clip.nodes[0]], edges: [], subgraphs: clip.subgraphs });
+        r = paste({ nodes: [clip.nodes[0]!], edges: [], subgraphs: clip.subgraphs });
         assert.deepEqual([r.nodeIds, r.recursive], [[], 1]);
         assert.deepEqual(pasteNotice(r), { kind: 'warn', text: '没粘上：子图不能放进它自己里面' });
         // B 里面粘 B 也不行；顶层粘 A 可以
@@ -436,9 +449,9 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
     [
       '删节点（P0 #5）：连着它的边一并删掉，别的边不动；一次撤销全回来',
       () => {
-        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0];
-        const b = addNodeWithAutoConnect('t.locate', { x: 200, y: 0 }).nodeIds[0];
-        const c = addNodeWithAutoConnect('t.line', { x: 400, y: 0 }).nodeIds[0];
+        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0]!;
+        const b = addNodeWithAutoConnect('t.locate', { x: 200, y: 0 }).nodeIds[0]!;
+        const c = addNodeWithAutoConnect('t.line', { x: 400, y: 0 }).nodeIds[0]!;
         const edgesOf = () =>
           useGraphStore
             .getState()
@@ -466,30 +479,35 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
     [
       'healPlan：删掉节点时上下游怎么接回去 —— 单个、一分二、合并取第一个输入、连着删一串、隔着 reroute、源头接不回',
       () => {
-        const P = (name, type) => ({ name, type, label: name, doc: '', required: true });
-        const O = (id, inputs, outputs) => ({ id, label: id, inputs, outputs, params: [] });
+        const P = (name: string, type: string): Port => ({
+          name,
+          type,
+          label: name,
+          doc: '',
+          required: true,
+        });
         const ctx = {
           operatorsById: new Map([
-            ['gen', O('gen', [], [P('cloud', 'PointCloud')])],
-            ['vox', O('vox', [P('cloud', 'PointCloud')], [P('cloud', 'PointCloud')])],
+            ['gen', op('gen', [], [P('cloud', 'PointCloud')])],
+            ['vox', op('vox', [P('cloud', 'PointCloud')], [P('cloud', 'PointCloud')])],
             [
               'merge',
-              O('merge', [P('a', 'PointCloud'), P('b', 'PointCloud')], [P('cloud', 'PointCloud')]),
+              op('merge', [P('a', 'PointCloud'), P('b', 'PointCloud')], [P('cloud', 'PointCloud')]),
             ],
-            ['reroute', O('reroute', [P('in', 'Any')], [P('out', 'Any')])],
+            ['reroute', op('reroute', [P('in', 'Any')], [P('out', 'Any')])],
           ]),
           typesByName: new Map([
             ['PointCloud', { name: 'PointCloud', color: '#1' }],
             ['Any', { name: 'Any', color: '#2' }],
           ]),
         };
-        const E = (f, fp, t, tp) => ({
+        const E = (f: string, fp: string, t: string, tp: string): GraphEdge => ({
           id: `${f}.${fp}-${t}.${tp}`,
           from: { node: f, port: fp },
           to: { node: t, port: tp },
         });
-        const N = (id, opId) => ({ id, op: opId, params: {} });
-        const doc = {
+        const N = (id: string, opId: string): GraphNode => ({ id, op: opId, params: {} });
+        const doc: GraphDoc = {
           schemaVersion: 1,
           id: 'h',
           nodes: [
@@ -520,9 +538,9 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
           ...doc,
           edges: [E('g', 'cloud', 'r', 'in'), E('r', 'out', 'v2', 'cloud')],
         };
-        const wires = (plan) =>
+        const wires = (plan: ReturnType<typeof healPlan>) =>
           plan.wires.map((w) => `${w.from.node}.${w.from.port}>${w.to.node}.${w.to.port}`).sort();
-        const cases = [
+        const cases: [string, GraphDoc, string[], string[], number][] = [
           ['删 v1：g 接到 v2', doc, ['v1'], ['g.cloud>v2.cloud'], 0],
           ['v1 一分二：两支都接回 g', fanOut, ['v1'], ['g.cloud>v2.cloud', 'g.cloud>v4.cloud'], 0],
           ['删合并：取第一个输入 a 的来源', doc, ['m'], ['g.cloud>w.cloud'], 0],
@@ -545,9 +563,9 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
       'deleteNodesHealing：删中间那个、上下游接回去，一条撤销',
       () => {
         const g = useGraphStore.getState();
-        const j1 = g.addNode('t.judge', { x: 0, y: 0 });
-        const j2 = useGraphStore.getState().addNode('t.judge', { x: 200, y: 0 });
-        const j3 = useGraphStore.getState().addNode('t.judge', { x: 400, y: 0 });
+        const j1 = g.addNode('t.judge', { x: 0, y: 0 })!;
+        const j2 = useGraphStore.getState().addNode('t.judge', { x: 200, y: 0 })!;
+        const j3 = useGraphStore.getState().addNode('t.judge', { x: 400, y: 0 })!;
         useGraphStore.getState().connect({ node: j1, port: 'value' }, { node: j2, port: 'value' });
         useGraphStore.getState().connect({ node: j2, port: 'value' }, { node: j3, port: 'value' });
         const past = useGraphStore.getState().past.length;
@@ -578,9 +596,9 @@ test('编辑事务契约：batch/拖动原子性、撤回和提交事件生命�
       'batch：一个手势里的几个动作一条撤销；拖动的事务里并进那一条；cancel 撤回、不记',
       async () => {
         const g = () => useGraphStore.getState();
-        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0];
-        const b = addNodeWithAutoConnect('t.locate', { x: 200, y: 0 }).nodeIds[0];
-        const edge = doc().edges.find((e) => e.from.node === a && e.to.node === b).id;
+        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0]!;
+        const b = addNodeWithAutoConnect('t.locate', { x: 200, y: 0 }).nodeIds[0]!;
+        const edge = doc().edges.find((e) => e.from.node === a && e.to.node === b)!.id;
         const start = { doc: doc(), past: g().past.length };
 
         // Delete 键删掉框选的节点与连线：断边、删节点以前记成两条
@@ -589,7 +607,7 @@ test('编辑事务契约：batch/拖动原子性、撤回和提交事件生命�
           g().deleteNodes([b]);
         });
         assert.equal(g().past.length, start.past + 1);
-        assert.equal(g().past.at(-1).label, '删除节点');
+        assert.equal(g().past.at(-1)!.label, '删除节点');
         g().undo();
         assert.equal(doc(), start.doc, '一次撤销全回来');
 
@@ -635,8 +653,8 @@ test('编辑事务契约：batch/拖动原子性、撤回和提交事件生命�
       '提交了一步（onCommitted，自动运行靠它）：单步动作、拖动松手、batch 各一次；拖动中间帧、没改动、撤回、cancel 不算；撤销 / 重做 / 跳步带上是哪一种',
       () => {
         const g = () => useGraphStore.getState();
-        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0];
-        const seen = [];
+        const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0]!;
+        const seen: { kind: CommittedChange['kind']; changed: boolean }[] = [];
         const stop = onCommitted((c) =>
           seen.push({ kind: c.kind, changed: c.before.doc !== c.after.doc }),
         );

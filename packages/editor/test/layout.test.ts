@@ -6,9 +6,17 @@ import { test } from 'node:test';
 
 import { initialLayout, layoutGraph, needsInitialLayout } from '../src/lib/layout.ts';
 import { fitSidePanes } from '../src/lib/panes.ts';
-import { branchSlot, estimateNodeHeight, placeMenu, revealShift } from '../src/lib/placement.ts';
+import {
+  branchSlot,
+  estimateNodeHeight,
+  placeMenu,
+  revealShift,
+  type Placement,
+} from '../src/lib/placement.ts';
+import type { MigrationAction } from '../src/types/execution.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
 
-const chain = (withPositions) => ({
+const chain = (withPositions: boolean): GraphDoc => ({
   schemaVersion: 1,
   id: 'x',
   nodes: [
@@ -27,16 +35,16 @@ const chain = (withPositions) => ({
 });
 
 test('文档布局生命周期：缺坐标判定、初始落点、手动撤销与迁移重排', async () => {
-  for (const [name, doc, want] of [
+  const docCases: [string, GraphDoc, boolean][] = [
     ['缺坐标', chain(false), true],
     ['坐标齐全', chain(true), false],
     ['空文档', { schemaVersion: 1, id: 'y', nodes: [], edges: [] }, false],
-  ])
-    assert.equal(needsInitialLayout(doc), want, name);
+  ];
+  for (const [name, doc, want] of docCases) assert.equal(needsInitialLayout(doc), want, name);
   const moves = layoutGraph(chain(false));
   assert.equal(moves.length, 2);
   const at = Object.fromEntries(moves.map((m) => [m.id, m.position]));
-  assert.ok(at.a.x < at.b.x, JSON.stringify(at));
+  assert.ok(at.a!.x < at.b!.x, JSON.stringify(at));
 
   // 2026-10-04 拍板：打开文件时缺坐标排出来的那一次不算一步撤销 —— 当成文件本来就排成这样
   const { useGraphStore } = await import('../src/store/graph.ts');
@@ -49,7 +57,7 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
     useRecipeStore.getState(),
     useUiStore.getState(),
     useCompareStore.getState(),
-  ];
+  ] as const;
   try {
     g().loadDoc(chain(false), 'c.lyflow.json');
     g().layoutLoaded(moves);
@@ -75,13 +83,13 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
       partial.map((m) => m.id),
       ['c'],
     );
-    assert.ok(partial[0].position.x >= 300 + 300, JSON.stringify(partial));
+    assert.ok(partial[0]!.position.x >= 300 + 300, JSON.stringify(partial));
     assert.deepEqual(initialLayout(chain(false)), moves, '一个坐标都没有：整张排');
     assert.deepEqual(initialLayout(chain(true)), [], '坐标都有：不排');
 
     // 一个坐标都没有的图、迁移时又加了节点：同一步里整张重排（不然加出来的按 near 摆，压在刚排好的那一列上）；撤销回到打开时排好的样子
     // 五个上游汇进一个节点：迁移按 near 加在它左下方的节点正好压在上游那一列上
-    const fan = {
+    const fan: GraphDoc = {
       schemaVersion: 1,
       id: 'f',
       nodes: [
@@ -96,9 +104,10 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
     };
     g().loadDoc(fan, 'm.lyflow.json');
     g().layoutLoaded(initialLayout(g().doc));
-    const laid = structuredClone(g().doc.nodes.map((n) => n.ui.position));
-    const action = {
+    const laid = structuredClone(g().doc.nodes.map((n) => n.ui!.position));
+    const action: MigrationAction = {
       kind: 'migration',
+      phase: 'validate',
       nodeId: 'b',
       severity: 'warning',
       code: 'migrated',
@@ -113,7 +122,7 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
       },
     };
     g().applyMigrations([action], (d) => layoutGraph(d));
-    const boxes = g().doc.nodes.map((n) => ({ id: n.id, ...n.ui.position }));
+    const boxes = g().doc.nodes.map((n) => ({ id: n.id, ...n.ui!.position! }));
     const overlap = boxes.some((p, i) =>
       boxes.some((q, j) => i < j && Math.abs(p.x - q.x) < 220 && Math.abs(p.y - q.y) < 90),
     );
@@ -124,7 +133,7 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
     );
     g().undo();
     assert.deepEqual(
-      g().doc.nodes.map((n) => n.ui.position),
+      g().doc.nodes.map((n) => n.ui!.position),
       laid,
     );
   } finally {
@@ -140,7 +149,13 @@ test('文档布局生命周期：缺坐标判定、初始落点、手动撤销�
 test('视口空间约束：侧栏缩窄保住画布，菜单翻转贴边并限高', () => {
   const palette = { width: 280, min: 180 };
   const panel = { width: 804, min: 360 };
-  const paneCases = [
+  const paneCases: [
+    string,
+    number,
+    Parameters<typeof fitSidePanes>[1],
+    Parameters<typeof fitSidePanes>[2],
+    ReturnType<typeof fitSidePanes>,
+  ][] = [
     ['放得下：原样', 1436, palette, { width: 380, min: 260 }, { left: 280, right: 380 }],
     ['只缩右栏就够', 1020, palette, panel, { left: 280, right: 420 }],
     ['右栏到最窄，再缩左栏', 896, palette, panel, { left: 216, right: 360 }],
@@ -155,7 +170,12 @@ test('视口空间约束：侧栏缩窄保住画布，菜单翻转贴边并限�
   // 修前照鼠标位置往右下摆，画布下半部分右键节点时菜单大半截在窗口外
   const vp = { width: 1440, height: 900 };
   const menu = { width: 150, height: 300 };
-  const menuCases = [
+  const menuCases: [
+    string,
+    Parameters<typeof placeMenu>[0],
+    Parameters<typeof placeMenu>[1],
+    Placement,
+  ][] = [
     ['放得下：照鼠标位置', { x: 100, y: 100 }, menu, { left: 100, top: 100 }],
     ['下面放不下：翻到鼠标上面', { x: 100, y: 800 }, menu, { left: 100, top: 500 }],
     ['右边放不下：翻到鼠标左边', { x: 1400, y: 100 }, menu, { left: 1250, top: 100 }],
@@ -180,12 +200,18 @@ test('视口空间约束：侧栏缩窄保住画布，菜单翻转贴边并限�
 // 记在 localStorage 里的开关（检查器端口小节的开合）：只认 "1" / "0"，存储读不到、写不进都不报错
 test('开关存储：只认0/1，坏值回退且读写异常不阻断操作', async () => {
   const { readStoredBool, writeStoredBool } = await import('../src/lib/prefs.ts');
-  const mem = new Map();
+  const mem = new Map<string, string>();
   const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  globalThis.localStorage = {
-    getItem: (k) => mem.get(k) ?? null,
-    setItem: (k, v) => mem.set(k, String(v)),
-  };
+  const useStorage = (fake: Pick<Storage, 'getItem' | 'setItem'>) =>
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fake,
+      configurable: true,
+      writable: true,
+    });
+  useStorage({
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => mem.set(k, String(v)),
+  });
   try {
     assert.equal(readStoredBool('k'), null, '没存过');
     writeStoredBool('k', false);
@@ -196,19 +222,19 @@ test('开关存储：只认0/1，坏值回退且读写异常不阻断操作', as
       mem.set('k', bad);
       assert.equal(readStoredBool('k'), null, `存的是 ${JSON.stringify(bad)}`);
     }
-    globalThis.localStorage = {
+    useStorage({
       getItem: () => {
         throw new Error('denied');
       },
       setItem: () => {
         throw new Error('quota');
       },
-    };
+    });
     assert.equal(readStoredBool('k'), null, '读不到');
     writeStoredBool('k', true); // 写不进：不抛
   } finally {
     if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
-    else delete globalThis.localStorage;
+    else Reflect.deleteProperty(globalThis, 'localStorage');
   }
 });
 
@@ -217,7 +243,7 @@ test('revealShift：节点移进视野只挪最少的一点，缩放不变；bra
   const pane = { width: 800, height: 600 };
   const inset = { top: 40, right: 40, bottom: 40, left: 40 };
   const at1 = { x: 0, y: 0, zoom: 1 };
-  const cases = [
+  const cases: [string, ...Parameters<typeof revealShift>, ReturnType<typeof revealShift>][] = [
     ['已经在视野里', at1, pane, { x: 100, y: 100, w: 200, h: 90 }, inset, null],
     ['出了右边：只横着挪', at1, pane, { x: 700, y: 100, w: 200, h: 90 }, inset, { x: 540, y: 300 }],
     [
@@ -249,7 +275,7 @@ test('revealShift：节点移进视野只挪最少的一点，缩放不变；bra
     assert.deepEqual(revealShift(view, size, rect, pad), want, name);
 
   const anchor = { x: 0, y: 0, w: 200, h: 90 };
-  const slots = [
+  const slots: [string, Parameters<typeof branchSlot>[1], ReturnType<typeof branchSlot>][] = [
     // [说明, 别的节点, 期望]
     ['右边空着：同一高度、隔 80', [], { x: 280, y: 0 }],
     ['右边是它接着的下游：往下让到它下面', [{ x: 300, y: 10, w: 220, h: 100 }], { x: 280, y: 150 }],

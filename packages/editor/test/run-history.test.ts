@@ -15,31 +15,54 @@ import {
   runReadingsOf,
   shortValue,
 } from '../src/lib/runHistory.ts';
+import type { RunReading, RunRecord } from '../src/lib/runHistory.ts';
+import type { NodeExecution } from '../src/store/execution.ts';
 import { MAX_RUN_RECORDS, useRunHistoryStore } from '../src/store/runHistory.ts';
+import type { OutputStat } from '../src/types/execution.ts';
+import type { GraphDoc, GraphNode } from '../src/types/graph.ts';
+import type { OperatorDesc, Param } from '../src/types/manifest.ts';
 
-const ops = new Map([
+const desc = (id: string, label: string, params: Param[]): OperatorDesc => ({
+  id,
+  version: '1',
+  label,
+  category: 'test',
+  inputs: [],
+  outputs: [],
+  params,
+});
+
+const ops = new Map<string, OperatorDesc>([
   [
     'filter.voxel_grid',
-    {
-      id: 'filter.voxel_grid',
-      label: '体素降采样',
-      params: [
-        { name: 'leafSize', label: 'Leaf Size', type: 'vec3f', default: [0.01, 0.01, 0.01] },
-        { name: 'minPoints', label: '', type: 'int', default: 1 },
-      ],
-    },
+    desc('filter.voxel_grid', '体素降采样', [
+      { name: 'leafSize', label: 'Leaf Size', type: 'vec3f', default: [0.01, 0.01, 0.01] },
+      { name: 'minPoints', label: '', type: 'int', default: 1 },
+    ]),
   ],
   [
     'gen.synthetic',
-    {
-      id: 'gen.synthetic',
-      label: '合成点云',
-      params: [{ name: 'pointCount', label: 'Point Count', type: 'int', default: 30000 }],
-    },
+    desc('gen.synthetic', '合成点云', [
+      { name: 'pointCount', label: 'Point Count', type: 'int', default: 30000 },
+    ]),
   ],
 ]);
 
-const base = {
+const run = (over: Partial<RunRecord>): RunRecord => ({
+  seq: 0,
+  runId: '',
+  at: 0,
+  doc: base,
+  params: undefined,
+  recipe: null,
+  targets: [],
+  status: 'ok',
+  durationMs: null,
+  readings: [],
+  ...over,
+});
+
+const base: GraphDoc = {
   schemaVersion: 1,
   id: 'd',
   nodes: [
@@ -52,24 +75,31 @@ const base = {
     },
   ],
   edges: [],
-  params: { thr: { type: 'float', default: 1, label: '阈值' } },
+  params: { thr: { type: 'float', default: 1, label: '阈值', binds: [] } },
 };
-const withNodes = (nodes, extra = {}) => ({ ...base, nodes, ...extra });
+const withNodes = (nodes: GraphNode[], extra: Partial<GraphDoc> = {}): GraphDoc => ({
+  ...base,
+  nodes,
+  ...extra,
+});
 
 test('调参差异与比较基线：有效参数/静音/结构、共享定义去重及预览/取消回退', () => {
-  const rec = (doc, params = { thr: 1 }) => ({ doc, params });
-  const cases = [
+  const rec = (doc: GraphDoc, params: Record<string, unknown> = { thr: 1 }) => ({ doc, params });
+  const cases: [string, ReturnType<typeof rec>, string][] = [
     // [说明, 后一次, 期望的一行]
     ['没改', rec(base), '参数没变'],
     [
       '稀疏存储里写上缺省值不算改',
-      rec(withNodes([{ ...base.nodes[0], params: { pointCount: 30000 } }, base.nodes[1]])),
+      rec(withNodes([{ ...base.nodes[0]!, params: { pointCount: 30000 } }, base.nodes[1]!])),
       '参数没变',
     ],
     [
       '改一个参数',
       rec(
-        withNodes([base.nodes[0], { ...base.nodes[1], params: { leafSize: [0.03, 0.03, 0.03] } }]),
+        withNodes([
+          base.nodes[0]!,
+          { ...base.nodes[1]!, params: { leafSize: [0.03, 0.03, 0.03] } },
+        ]),
       ),
       '粗降采样 · Leaf Size [0.02, 0.02, 0.02] → [0.03, 0.03, 0.03]',
     ],
@@ -77,16 +107,20 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
       '参数没有 label 用名字',
       rec(
         withNodes([
-          base.nodes[0],
-          { ...base.nodes[1], params: { ...base.nodes[1].params, minPoints: 3 } },
+          base.nodes[0]!,
+          { ...base.nodes[1]!, params: { ...base.nodes[1]!.params, minPoints: 3 } },
         ]),
       ),
       '粗降采样 · minPoints 1 → 3',
     ],
-    ['静音', rec(withNodes([{ ...base.nodes[0], bypass: true }, base.nodes[1]])), '静音 合成点云'],
+    [
+      '静音',
+      rec(withNodes([{ ...base.nodes[0]!, bypass: true }, base.nodes[1]!])),
+      '静音 合成点云',
+    ],
     [
       '删一个、加一个',
-      rec(withNodes([base.nodes[1], { id: 'g2', op: 'gen.synthetic', params: {} }])),
+      rec(withNodes([base.nodes[1]!, { id: 'g2', op: 'gen.synthetic', params: {} }])),
       '加了 合成点云；删了 合成点云',
     ],
     ['图参数（配方叠上去之后的取值）', rec(base, { thr: 2.5 }), '图参数 · 阈值 1 → 2.5'],
@@ -94,8 +128,8 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
       '多了写「等 N 处」',
       rec(
         withNodes([
-          { ...base.nodes[0], params: { pointCount: 9 }, bypass: true },
-          { ...base.nodes[1], params: { leafSize: [1, 1, 1], minPoints: 2 } },
+          { ...base.nodes[0]!, params: { pointCount: 9 }, bypass: true },
+          { ...base.nodes[1]!, params: { leafSize: [1, 1, 1], minPoints: 2 } },
         ]),
         { thr: 3 },
       ),
@@ -104,7 +138,7 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
   ];
   for (const [name, next, want] of cases)
     assert.equal(diffText(diffRuns(rec(base), next, ops)), want, name);
-  const shared = (leaf) => ({
+  const shared = (leaf: number): GraphDoc => ({
     ...base,
     nodes: [
       { id: 'L', op: 'sub:s', params: {} },
@@ -121,7 +155,7 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
       },
     },
   });
-  const subOps = new Map([...ops, ['sub:s', { id: 'sub:s', label: 'S', params: [] }]]);
+  const subOps = new Map([...ops, ['sub:s', desc('sub:s', 'S', [])]]);
   assert.equal(
     diffRuns(rec(shared(0.02)), rec(shared(0.03)), subOps).changes.length,
     1,
@@ -129,9 +163,9 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
   );
   assert.equal(shortValue('x'.repeat(40)).length, 24, '长字符串截短');
   assert.equal(shortValue(true), '开');
-  const r = (runId, status) => ({ runId, status });
+  const r = (runId: string, status: RunRecord['status']) => run({ runId, status });
   const records = [r('p', 'running'), r('c', 'cancelled'), r('b', 'error'), r('a', 'ok')];
-  const baselines = [
+  const baselines: [string, string | null, string][] = [
     // [说明, 屏幕上是哪一次的结果, 期望跟哪一次比]
     ['屏幕上就是 a', 'a', 'a'],
     ['出错的那一次也算跑完', 'b', 'b'],
@@ -151,8 +185,8 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
     rec(base),
     rec(
       withNodes([
-        { ...base.nodes[0], bypass: true },
-        { ...base.nodes[1], params: { leafSize: [0.03, 0.03, 0.03] } },
+        { ...base.nodes[0]!, bypass: true },
+        { ...base.nodes[1]!, params: { leafSize: [0.03, 0.03, 0.03] } },
       ]),
       { thr: 2 },
     ),
@@ -172,20 +206,28 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
 });
 
 test('调参记录：读数按 id、端口排好，比上一次找同一个；预览与单节点运行不记，最多留 50 次', () => {
-  const m = (port, value, verdict) => ({
+  const m = (port: string, value: number | null, verdict: string): OutputStat => ({
     port,
     type: 'Measurement',
     elementCount: 1,
     value: { kind: 'Measurement', value, unit: 'mm', verdict },
   });
-  const nodes = new Map([
-    ['s/b', { state: 'done', errors: [], stats: { outputs: [m('gap', 3.5, 'ok')] } }],
+  const nodes = new Map<string, NodeExecution>([
+    [
+      's/b',
+      {
+        state: 'done',
+        errors: [],
+        stats: { outputsAvailable: true, outputs: [m('gap', 3.5, 'ok')] },
+      },
+    ],
     [
       'a',
       {
         state: 'done',
         errors: [],
         stats: {
+          outputsAvailable: true,
           outputs: [
             m('flush', Number.NaN, ''),
             { port: 'cloud', type: 'PointCloud', elementCount: 10 },
@@ -200,47 +242,55 @@ test('调参记录：读数按 id、端口排好，比上一次找同一个；�
     { id: 'a', port: 'flush', value: null, unit: 'mm', verdict: null },
     { id: 's/b', port: 'gap', value: 3.5, unit: 'mm', verdict: 'ok' },
   ]);
-  assert.equal(previousReading({ readings }, { id: 's/b', port: 'gap' })?.value, 3.5);
-  assert.equal(previousReading(undefined, readings[0]), null);
-  const gapAt = (v) => [{ id: 's/b', port: 'gap', value: v, unit: 'mm', verdict: null }];
+  assert.equal(
+    previousReading(run({ readings }), { id: 's/b', port: 'gap' } as RunReading)?.value,
+    3.5,
+  );
+  assert.equal(previousReading(undefined, readings[0]!), null);
+  const gapAt = (v: number): RunReading[] => [
+    { id: 's/b', port: 'gap', value: v, unit: 'mm', verdict: null },
+  ];
   const recs = [
-    { status: 'ok', readings: gapAt(0.61) },
-    { status: 'cancelled', readings: [] },
-    { status: 'ok', readings: [] },
-    { status: 'ok', readings: gapAt(0.5) },
+    run({ status: 'ok', readings: gapAt(0.61) }),
+    run({ status: 'cancelled', readings: [] }),
+    run({ status: 'ok', readings: [] }),
+    run({ status: 'ok', readings: gapAt(0.5) }),
   ];
   assert.equal(
-    previousReadingIn(recs, 0, recs[0].readings[0])?.value,
+    previousReadingIn(recs, 0, recs[0]!.readings[0]!)?.value,
     0.5,
     '被顶掉的、没算它的都跳过，比的是 0.5',
   );
-  assert.equal(previousReadingIn(recs, 3, recs[3].readings[0]), null, '最早的那一次没有上一次');
+  assert.equal(previousReadingIn(recs, 3, recs[3]!.readings[0]!), null, '最早的那一次没有上一次');
   // 定了基准：读数与基准比（不是与上一次）；基准自己那一行照旧与上一次比
   const withBase = [
-    { seq: 4, status: 'ok', readings: gapAt(0.61) },
-    { seq: 3, status: 'ok', readings: gapAt(0.7) },
-    { seq: 2, status: 'ok', readings: gapAt(0.5) },
+    run({ seq: 4, status: 'ok', readings: gapAt(0.61) }),
+    run({ seq: 3, status: 'ok', readings: gapAt(0.7) }),
+    run({ seq: 2, status: 'ok', readings: gapAt(0.5) }),
   ];
-  assert.deepEqual(readingBefore(withBase, 0, withBase[0], withBase[2], withBase[0].readings[0]), {
-    reading: withBase[2].readings[0],
-    label: '基准 #2',
-  });
-  assert.deepEqual(readingBefore(withBase, 0, withBase[0], undefined, withBase[0].readings[0]), {
-    reading: withBase[1].readings[0],
+  assert.deepEqual(
+    readingBefore(withBase, 0, withBase[0]!, withBase[2], withBase[0]!.readings[0]!),
+    {
+      reading: withBase[2]!.readings[0]!,
+      label: '基准 #2',
+    },
+  );
+  assert.deepEqual(readingBefore(withBase, 0, withBase[0]!, undefined, withBase[0]!.readings[0]!), {
+    reading: withBase[1]!.readings[0]!,
     label: '上一次',
   });
   assert.equal(
-    readingBefore(withBase, 2, withBase[2], withBase[2], withBase[2].readings[0]).label,
+    readingBefore(withBase, 2, withBase[2]!, withBase[2], withBase[2]!.readings[0]!).label,
     '上一次',
     '基准自己那一行',
   );
   // 基准被挤出 50 条时接在最后、不连号：不是谁的「上一次」
   assert.deepEqual(
-    previousChain([{ seq: 9 }, { seq: 8 }, { seq: 1 }]).map((r) => r.seq),
+    previousChain([run({ seq: 9 }), run({ seq: 8 }), run({ seq: 1 })]).map((r) => r.seq),
     [9, 8],
   );
   assert.deepEqual(
-    previousChain([{ seq: 9 }, { seq: 8 }, { seq: 7 }]).map((r) => r.seq),
+    previousChain([run({ seq: 9 }), run({ seq: 8 }), run({ seq: 7 })]).map((r) => r.seq),
     [9, 8, 7],
   );
 
@@ -273,17 +323,17 @@ test('调参记录：读数按 id、端口排好，比上一次找同一个；�
     'r2 的收场后到也照样记上；只记计划里的 s/b',
   );
   h().begin('r4', base, {}, null, {});
-  assert.equal(h().records[1].status, 'cancelled', 'r3 一直没收场就被 r4 顶掉：记成取消');
+  assert.equal(h().records[1]!.status, 'cancelled', 'r3 一直没收场就被 r4 顶掉：记成取消');
   h().begin('p', base, {}, null, { preview: true });
   assert.deepEqual(
-    [h().records[0].runId, h().records[0].status],
+    [h().records[0]!.runId, h().records[0]!.status],
     ['r4', 'cancelled'],
     '被预览顶掉的也记成取消（预览自己不记）',
   );
   h().begin('r5', base, {}, null, { targets: ['s/b'] });
   h().finish('r5', 'error', 3, nodes);
   assert.deepEqual(
-    h().records[0].readings,
+    h().records[0]!.readings,
     [],
     '运行到某处、没收到 run_started（编译就失败了）：节点表里的是上一次的，不记',
   );
@@ -294,12 +344,12 @@ test('调参记录：读数按 id、端口排好，比上一次找同一个；�
   for (let i = 0; i < MAX_RUN_RECORDS + 5; i += 1) h().begin(`x${i}`, base, {}, null, {});
   assert.equal(h().records.length, MAX_RUN_RECORDS, '只留最近 50 次');
   assert.equal(
-    h().records[0].seq,
+    h().records[0]!.seq,
     5 + MAX_RUN_RECORDS + 5,
     '新的在前，序号接着数（r1–r5 之后又 55 次）',
   );
   assert.deepEqual(
-    [h().records.at(-1).runId, h().baseline],
+    [h().records.at(-1)!.runId, h().baseline],
     ['r1', 'r1'],
     '基准 r1 留在最后一个位置',
   );

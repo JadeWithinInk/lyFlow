@@ -13,14 +13,22 @@ import {
   pythonConfigProblem,
   unsupportedPythonSettings,
 } from '../src/lib/pythonConfig.ts';
-import {
-  setTransport,
-  HttpTransport,
-  TauriTransport,
-  StaticTransport,
-} from '../src/transport/index.ts';
+import { HttpTransport, TauriTransport, StaticTransport } from '../src/transport/index.ts';
+import type {
+  PythonRefresh,
+  PythonRuntimeConfig,
+  PythonRuntimeStatus,
+  PythonSettings,
+  Transport,
+} from '../src/transport/types.ts';
+import type { MigrationAction } from '../src/types/execution.ts';
+import type { GraphDoc } from '../src/types/graph.ts';
+import type { OperatorDesc, OperatorManifestBundle } from '../src/types/manifest.ts';
+import { deferred, installTransport } from './helpers.ts';
 
-function doc() {
+const plainDoc = () => JSON.parse(JSON.stringify(useGraphStore.getState().doc)) as GraphDoc;
+
+function doc(): GraphDoc {
   return {
     schemaVersion: 1,
     id: '01J8XQZ4K7N3M2R5V8W1YB6TCF',
@@ -37,7 +45,7 @@ function doc() {
   };
 }
 
-const action = {
+const action: MigrationAction = {
   kind: 'migration',
   nodeId: 's',
   severity: 'warning',
@@ -73,17 +81,13 @@ test('edits：删两条旧边、插一个节点、加三条边，一次撤销全
   };
   g.loadDoc(structuredClone(before), 'g.lyflow.json');
   assert.equal(g.applyMigrations([]), 0);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(useGraphStore.getState().doc)),
-    before,
-    '编辑器不解释旧迁移请求，留给 lyflow migrate',
-  );
+  assert.deepEqual(plainDoc(), before, '编辑器不解释旧迁移请求，留给 lyflow migrate');
   assert.equal(g.applyMigrations([action]), 1);
 
-  const after = JSON.parse(JSON.stringify(useGraphStore.getState().doc));
+  const after = plainDoc();
   assert.deepEqual(after.contractUpgrade, before.contractUpgrade);
   assert.deepEqual(after.meta, before.meta);
-  assert.equal(after.nodes.find((n) => n.id === 's').opVersion, '2.0.0');
+  assert.equal(after.nodes.find((n) => n.id === 's')!.opVersion, '2.0.0');
   const pack = after.nodes.find((n) => n.id === 's_pack');
   assert.deepEqual(pack, {
     id: 's_pack',
@@ -105,13 +109,13 @@ test('edits：删两条旧边、插一个节点、加三条边，一次撤销全
   assert.equal(useGraphStore.getState().dirty, true);
 
   useGraphStore.getState().undo();
-  assert.deepEqual(JSON.parse(JSON.stringify(useGraphStore.getState().doc)), before);
+  assert.deepEqual(plainDoc(), before);
 
   // 不带 edits 的迁移照旧只改版本与参数，节点和边都不动
   const { edits: _, ...plain } = action;
   assert.equal(useGraphStore.getState().applyMigrations([{ ...plain, params: { level: 2 } }]), 1);
-  const migrated = JSON.parse(JSON.stringify(useGraphStore.getState().doc));
-  const s = migrated.nodes.find((n) => n.id === 's');
+  const migrated = plainDoc();
+  const s = migrated.nodes.find((n) => n.id === 's')!;
   assert.equal(s.opVersion, '2.0.0');
   assert.deepEqual(s.params, { level: 2 });
   assert.deepEqual(
@@ -125,30 +129,24 @@ test('edits：删两条旧边、插一个节点、加三条边，一次撤销全
   useGraphStore.getState().setTopologyLocked(true);
   const paramOnly = { ...plain, nodeId: 'a', op: 't.src', opVersion: '2.0.0', params: { k: 1 } };
   assert.equal(useGraphStore.getState().applyMigrations([action, paramOnly]), 1);
-  const locked = JSON.parse(JSON.stringify(useGraphStore.getState().doc));
+  const locked = plainDoc();
   assert.equal(useGraphStore.getState().lastRejection, '拓扑已锁定');
-  assert.equal(locked.nodes.find((n) => n.id === 's').opVersion, '1.1.0');
-  assert.equal(locked.nodes.find((n) => n.id === 'a').opVersion, '2.0.0');
+  assert.equal(locked.nodes.find((n) => n.id === 's')!.opVersion, '1.1.0');
+  assert.equal(locked.nodes.find((n) => n.id === 'a')!.opVersion, '2.0.0');
   assert.deepEqual(locked.edges, before.edges);
   useGraphStore.getState().setTopologyLocked(false);
 });
 
 test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护、迟到隔离及传输契约', async () => {
   const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  };
-  const config = {
+  const host = globalThis as unknown as { window?: unknown };
+  const originalWindow = host.window;
+  const config: PythonRuntimeConfig = {
     executable: 'C:/Python/python.exe',
     packagePaths: ['C:/nodes/package.py'],
     timeoutMs: 60_000,
   };
-  const status = {
+  const status: PythonRuntimeStatus = {
     ...config,
     configured: true,
     ready: true,
@@ -157,8 +155,8 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     numpyVersion: '2.1.0',
     problems: [],
   };
-  const settings = { supported: true, editable: true, config, status };
-  const native = {
+  const settings: PythonSettings = { supported: true, editable: true, config, status };
+  const native: OperatorDesc = {
     id: 'native.keep',
     label: '原生算子',
     version: '1.0.0',
@@ -167,14 +165,14 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     outputs: [{ name: 'cloud', type: 'PointCloud' }],
     params: [],
   };
-  const python = {
+  const python: OperatorDesc = {
     ...native,
     id: 'py.pkg.node',
     inputs: [{ name: 'cloud', type: 'PointCloud' }],
     outputs: [{ name: 'value', type: 'Record' }],
     params: [{ name: 'gain', type: 'float', default: 2 }],
   };
-  const bundle = {
+  const bundle: OperatorManifestBundle = {
     schemaVersion: 1,
     types: ['PointCloud', 'Image', 'Measurement', 'Record'].map((name) => ({
       name,
@@ -182,7 +180,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     })),
     operators: [native, python],
   };
-  const refresh = { status, manifest: bundle };
+  const refresh: PythonRefresh = { status, manifest: bundle };
   const state = () => usePythonStore.getState();
   try {
     assert.deepEqual(defaultPythonConfig(), {
@@ -199,7 +197,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       config,
       '路径清理并去重，超时保持毫秒',
     );
-    for (const [name, candidate, valid] of [
+    const configCases: [string, PythonRuntimeConfig, boolean][] = [
       ['缺解释器', { ...config, executable: '' }, false],
       ['负超时', { ...config, timeoutMs: -1 }, false],
       ['超过一天', { ...config, timeoutMs: 86_400_001 }, false],
@@ -208,21 +206,22 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       ['小数毫秒', { ...config, timeoutMs: 1.5 }, false],
       ['无效数字', { ...config, timeoutMs: Number.NaN }, false],
       ['有效设置', config, true],
-    ])
+    ];
+    for (const [name, candidate, valid] of configCases)
       assert.equal(pythonConfigProblem(candidate) === null, valid, name);
-    setTransport({ kind: 'static' });
+    installTransport({ kind: 'static' } satisfies Partial<Transport>);
     await state().load();
-    assert.equal(state().settings.supported, false, '旧宿主没有可选方法时仍能继续');
+    assert.equal(state().settings!.supported, false, '旧宿主没有可选方法时仍能继续');
     assert.deepEqual(await new StaticTransport().getPythonSettings(), unsupportedPythonSettings());
     let writes = 0;
-    setTransport({
+    installTransport({
       kind: 'http',
       getPythonSettings: async () => ({ ...settings, editable: false }),
       setPythonSettings: async () => {
         writes++;
         return refresh;
       },
-    });
+    } satisfies Partial<Transport>);
     await state().load();
     state().edit({ executable: 'changed' });
     assert.deepEqual(
@@ -230,10 +229,10 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       [config, false, false, 0],
       '只读宿主不改草稿且不写入',
     );
-    const gate = deferred();
-    const received = [];
+    const gate = deferred<PythonRefresh>();
+    const received: PythonRuntimeConfig[] = [];
     let fail = false;
-    setTransport({
+    installTransport({
       kind: 'tauri',
       getPythonSettings: async () => settings,
       setPythonSettings: async (next) => {
@@ -246,7 +245,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       },
       planGraph: async () => [],
       validateGraph: async () => [],
-    });
+    } satisfies Partial<Transport>);
     await state().load();
     useManifestStore
       .getState()
@@ -287,8 +286,8 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     assert.deepEqual(received, [config]);
     assert.deepEqual(
       {
-        ready: state().settings.status.ready,
-        problems: state().settings.status.problems,
+        ready: state().settings!.status.ready,
+        problems: state().settings!.status.problems,
         inspected: useUiStore.getState().inspectedOperator,
         selection: [...useUiStore.getState().selectedNodes],
         operators: [...useManifestStore.getState().operatorsById.keys()],
@@ -299,7 +298,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     assert.equal(useGraphStore.getState().doc, graph, '刷新保留节点参数与连线的文档身份');
     assert.equal(await state().refresh(), true);
     assert.deepEqual(
-      useManifestStore.getState().operatorsById.get(python.id).params,
+      useManifestStore.getState().operatorsById.get(python.id)!.params,
       python.params,
       '现有表单直接消费Python参数描述',
     );
@@ -310,17 +309,24 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       [false, 'Python 服务不可用', false],
     );
     assert.equal(useManifestStore.getState().bundle, kept, '失败保留有效manifest');
-    const late = deferred();
-    setTransport({ kind: 'http', getPythonSettings: () => late.promise });
+    const late = deferred<PythonSettings>();
+    installTransport({
+      kind: 'http',
+      getPythonSettings: () => late.promise,
+    } satisfies Partial<Transport>);
     const pending = state().load();
-    setTransport({ kind: 'static' });
+    installTransport({ kind: 'static' } satisfies Partial<Transport>);
     await state().load();
     late.resolve(settings);
     await pending;
-    assert.equal(state().settings.supported, false, '旧宿主迟到回复不能覆盖新宿主');
-    const calls = [];
+    assert.equal(state().settings!.supported, false, '旧宿主迟到回复不能覆盖新宿主');
+    const calls: unknown[][] = [];
     globalThis.fetch = async (url, init = {}) => {
-      calls.push([url, init.method ?? 'GET', init.body ? JSON.parse(init.body) : null]);
+      calls.push([
+        url,
+        init.method ?? 'GET',
+        init.body ? (JSON.parse(init.body as string) as unknown) : null,
+      ]);
       return new Response(JSON.stringify(init.method ? refresh : settings));
     };
     const http = new HttpTransport('http://localhost:9000');
@@ -341,17 +347,19 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       ],
       'HTTP路径、动词和正文',
     );
-    const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
+    const reply = (status: number, body: unknown) => async () =>
+      new Response(JSON.stringify(body), { status });
     globalThis.fetch = reply(404, { error: '没有这个路由' });
     assert.deepEqual(
       await http.getRuntimeCapabilities(),
       { schemaVersion: 1 },
       '可选路由 404：没有运行时能力',
     );
-    for (const [status, message] of [
+    const failures: [number, string][] = [
       [401, '鉴权失败'],
       [500, '后端内部错误'],
-    ]) {
+    ];
+    for (const [status, message] of failures) {
       globalThis.fetch = reply(status, { error: message });
       await assert.rejects(http.getRuntimeCapabilities(), { message }, `${status} 原样报错`);
     }
@@ -359,11 +367,11 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       throw new TypeError('fetch failed');
     };
     await assert.rejects(http.getRuntimeCapabilities(), TypeError, '网络错误原样报错');
-    calls.length = 0;
-    globalThis.window = {
+    const invocations: unknown[][] = [];
+    host.window = {
       __TAURI_INTERNALS__: {
-        invoke: async (command, args) => {
-          calls.push([command, args]);
+        invoke: async (command: string, args: unknown) => {
+          invocations.push([command, args]);
           return command === 'get_python_settings' ? settings : refresh;
         },
       },
@@ -378,7 +386,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       [settings, refresh, refresh],
     );
     assert.deepEqual(
-      calls,
+      invocations,
       [
         ['get_python_settings', {}],
         ['set_python_settings', { config }],
@@ -388,9 +396,13 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
     );
   } finally {
     globalThis.fetch = originalFetch;
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
-    setTransport({ kind: 'static', planGraph: async () => [], validateGraph: async () => [] });
+    if (originalWindow === undefined) delete host.window;
+    else host.window = originalWindow;
+    installTransport({
+      kind: 'static',
+      planGraph: async () => [],
+      validateGraph: async () => [],
+    } satisfies Partial<Transport>);
     useUiStore.setState({ inspectedOperator: null, selectedNodes: new Set() });
     useGraphStore.getState().setTopologyLocked(false);
   }
