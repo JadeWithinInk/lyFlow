@@ -13,6 +13,12 @@
 | [`eval-sample.schema.json`](eval-sample.schema.json) | MCP / CLI ↔ 磁盘 | 评估样本 JSONL 的一行：图参数、工件标签和真值。CLI 另验 id 唯一、路径、单位与区间顺序。 |
 | [`overlay2d.schema.json`](overlay2d.schema.json) | core → 宿主 / MCP | 原图像素坐标中的叠画几何与标签。 |
 
+**TS 类型由这里生成。** `operator-manifest`、`graph-doc`、`execution-event` 三份 schema 生成
+[`packages/contract`](../packages/contract)（`@lyflow/contract`）里的 `.d.ts`，编辑器与 MCP 都从那里取契约类型，不再手写。
+改了这三份 schema 后运行 `pnpm --filter @lyflow/contract generate` 并提交生成物；`check.ps1 -Steps schema` 会重新生成一遍比对，
+不一致就失败。类型名取 `title`（`$defs` 没写 `title` 时取键名的 PascalCase），所以要给 TS 一侧起名字的内联对象、枚举或
+`oneOf` 分支加 `title`。`title` 只是注解，不影响校验。生成规则写在 `packages/contract/scripts/generate.mjs` 开头。
+
 示例见 [`examples/`](examples/)，三个示例都已通过对应 schema 校验，
 `pnpm check` 每次都会重跑一遍。
 
