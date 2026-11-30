@@ -14,6 +14,22 @@ function Want($name) { return $picked.Count -eq 0 -or $picked -contains $name }
 
 function Step($name) { Write-Host "`n=== $name ===" -ForegroundColor Cyan }
 
+# CLI、MCP 冒烟与 cargo 测试都会读 app data（库目录设置、Python 设置）：本次检查用自己的临时目录，
+# 不读也不写开发者自己的那份，多个 worktree 同时跑 check 也不会互相踩。调用方已经设了就沿用它。
+$ownAppData = $null
+if (-not $env:LYFLOW_APP_DATA_DIR) {
+  $ownAppData = Join-Path ([IO.Path]::GetTempPath()) "lyflow-check-appdata-$PID"
+  New-Item -ItemType Directory -Path $ownAppData -Force | Out-Null
+  $env:LYFLOW_APP_DATA_DIR = $ownAppData
+}
+function Remove-OwnAppData {
+  if ($ownAppData) {
+    Remove-Item Env:LYFLOW_APP_DATA_DIR -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ownAppData -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+trap { Remove-OwnAppData; break }
+
 function Test-Schema([string]$Instance, [string]$Schema, [string]$Failure, [string[]]$Options = @()) {
   python "$PSScriptRoot/validate_schema.py" ([IO.Path]::Combine($root, $Instance)) ([IO.Path]::Combine($root, $Schema)) @Options
   if ($LASTEXITCODE -ne 0) { throw $Failure }
@@ -112,8 +128,13 @@ if (Want "client") {
 }
 
 if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
-  $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
-  if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
+  # cargo metadata 输出 UTF-8（包描述里有中文），控制台代码页不是 UTF-8 时（如 GBK）解码后 JSON 会被破坏
+  $previousEncoding = [Console]::OutputEncoding
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  try {
+    $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
+  } finally { [Console]::OutputEncoding = $previousEncoding }
   $env:LYFLOW_CLI = Join-Path $metadata.target_directory "debug/lyflow.exe"
 }
 
@@ -169,6 +190,8 @@ if (Want "mcp") {
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/mcp 测试失败" }
   } finally { Pop-Location }
 }
+
+Remove-OwnAppData
 
 if ($picked.Count -eq 0) { Write-Host "`n全链路绿" -ForegroundColor Green }
 else { Write-Host "`n点名的几步都绿：$($picked -join '、')" -ForegroundColor Green }

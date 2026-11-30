@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -17,6 +17,12 @@ const ROOT = findRepoRoot();
 const CLI =
   process.env['LYFLOW_CLI'] || (ROOT ? path.join(ROOT, 'target', 'debug', 'lyflow.exe') : '');
 const TEST_SERVER = ROOT ? path.join(ROOT, 'packages', 'editor', 'test-server', 'server.mjs') : '';
+
+// 冒烟起的 CLI 与桩服务器会读 app data（库目录设置、Python 设置）：本文件的所有子进程共用一个专用临时目录，
+// 不读也不写开发者自己的那份。
+const APP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-mcp-appdata-'));
+process.env['LYFLOW_APP_DATA_DIR'] = APP_DATA;
+after(() => fs.rmSync(APP_DATA, { recursive: true, force: true }));
 
 const ENTRY = fileURLToPath(new URL('../src/index.ts', import.meta.url));
 

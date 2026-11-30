@@ -98,37 +98,14 @@ export function stagePackagedApp() {
   return { dir, exe: path.join(dir, 'lyflow-app.exe'), cli: path.join(dir, 'lyflow.exe'), dlls };
 }
 
-/** 没存过盘的图的自动备份（packages/editor/src/lib/autosave.ts）在 app data 里，验收用的是真的 app data。
- *  验收搭的图都没存过盘，30 秒一拍会写下一份：跑之前把用户自己的那份挪开（不然开 app 时那一问会挡在脚本前面），
- *  收尾时删掉跑出来的、再挪回去（不然用户下次开 app 会被问要不要恢复一张验收脚本搭的图）。 */
-export const UNTITLED_BACKUP = path.join(
-  process.env.APPDATA ?? os.homedir(),
-  'com.lyflow.app',
+/** 没存过盘的图的自动备份（packages/editor/src/lib/autosave.ts）在 app data 里。自己起 app 时 app data 是这次运行
+ *  专用的临时目录（LYFLOW_APP_DATA_DIR），launchApp 起来后把这里改成它里面的路径；LYFLOW_E2E_ATTACH 连的是已开着的实例，
+ *  按它自己的 app data 算（设了 LYFLOW_APP_DATA_DIR 用它，否则是系统默认位置）。 */
+export let UNTITLED_BACKUP = path.join(
+  process.env.LYFLOW_APP_DATA_DIR ??
+    path.join(process.env.APPDATA ?? os.homedir(), 'com.lyflow.app'),
   'untitled.lyflow.json~',
 );
-const UNTITLED_PARKED = `${UNTITLED_BACKUP}.e2e-parked`;
-
-function parkUntitledBackup() {
-  try {
-    // 上一回跑崩了没收尾：挪开的那份还在，现在这一份是验收留下的，收尾时会删
-    if (fs.existsSync(UNTITLED_BACKUP) && !fs.existsSync(UNTITLED_PARKED)) {
-      fs.renameSync(UNTITLED_BACKUP, UNTITLED_PARKED);
-    } else if (fs.existsSync(UNTITLED_BACKUP)) {
-      fs.rmSync(UNTITLED_BACKUP, { force: true });
-    }
-  } catch {
-    /* 挪不动就算了：最多开 app 时多问一句 */
-  }
-}
-
-function unparkUntitledBackup() {
-  try {
-    fs.rmSync(UNTITLED_BACKUP, { force: true });
-    if (fs.existsSync(UNTITLED_PARKED)) fs.renameSync(UNTITLED_PARKED, UNTITLED_BACKUP);
-  } catch {
-    /* 同上 */
-  }
-}
 
 function portAnswers(port) {
   return Promise.all(
@@ -183,14 +160,14 @@ function portOwner(port) {
 /** 新起的 app 绑不上已被占的 CDP 端口，脚本会连到占着端口的那个实例上（多半是上次中断留下的 app，
  *  页面在新的 Vite 起来后整页重载），表现为运行等不到结束。Vite 端口被占时 tauri dev 会直接退出。
  *  两种情况都在起 app 之前报出来。 */
-async function assertPortsFree(ports) {
+export async function assertPortsFree(ports) {
   for (const { port, what } of ports) {
     if (!(await portAnswers(port))) continue;
     const owner = portOwner(port);
     throw new Error(
       `${what}端口 ${port} 已被占用${owner ? `：\n  ${owner.split('\n').join('\n  ')}` : ''}\n` +
         '多半是上次中断的验收留下的 lyflow-app / Vite，或另一个 worktree 正在跑 e2e。' +
-        '是自己留下的就结束它；CDP 端口可用 LYFLOW_CDP_PORT 换一个；有意连已开着的实例用 LYFLOW_E2E_ATTACH=1。',
+        '是自己留下的就结束它；CDP 端口可用 LYFLOW_CDP_PORT 换一个，Vite 端口可用 LYFLOW_VITE_PORT 换一个；有意连已开着的实例用 LYFLOW_E2E_ATTACH=1。',
     );
   }
 }
@@ -198,6 +175,27 @@ async function assertPortsFree(ports) {
 function devUrlPort() {
   const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'bridge', 'tauri.conf.json'), 'utf8'));
   return Number(new URL(conf.build.devUrl).port);
+}
+
+/** dev 模式的 Vite 端口：LYFLOW_VITE_PORT，不设就是 tauri.conf.json 的 devUrl（5173）。 */
+function vitePort() {
+  return Number(process.env.LYFLOW_VITE_PORT ?? devUrlPort());
+}
+
+/** 端口与 tauri.conf.json 不同时，写一份只覆盖 devUrl 与 Vite 启动命令的配置给 `tauri dev --config`，
+ *  不改仓库里的 tauri.conf.json 和 vite.config.ts（Vite 的 --port 优先于配置里的 server.port，strictPort 仍然生效）。 */
+function writeDevPortConfig(dir, port) {
+  const file = path.join(dir, 'tauri.dev-port.conf.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      build: {
+        devUrl: `http://localhost:${port}`,
+        beforeDevCommand: `pnpm --filter lyflow-app dev --port ${port}`,
+      },
+    }),
+  );
+  return file;
 }
 
 /** 启动 app 并连上它的 WebView2。三种模式（默认 `tauri dev` / `packagedExe` /
@@ -209,13 +207,23 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
   // 每次一个新的 WebView2 数据目录：编辑器把没存盘的工作区备份在 IndexedDB 里，被强杀的上一次运行留下的那份
   // 会让下一次一开 app 就弹「恢复工作区？」，F5 被模态框挡住，运行一直不开始。也不碰开发者自己的那份备份
   let webviewData = null;
+  // 每次一个新的 app data 目录（LYFLOW_APP_DATA_DIR）：库目录设置、Python 设置、最近文件与未存盘图的自动备份都在里面。
+  // 设在本进程的环境里，起的 app 与验收脚本自己拉起的 CLI 都继承它，不碰开发者自己的 %APPDATA%\com.lyflow.app，
+  // 多个 worktree 同时跑也不会互相踩
+  let appData = null;
+  const port = vitePort();
   if (!attach) {
     await assertPortsFree([
       { port: CDP_PORT, what: 'CDP ' },
-      ...(packagedExe ? [] : [{ port: devUrlPort(), what: 'Vite（tauri.conf.json 的 devUrl）' }]),
+      ...(packagedExe
+        ? []
+        : [{ port, what: 'Vite（LYFLOW_VITE_PORT，默认取 tauri.conf.json 的 devUrl）' }]),
     ]);
-    parkUntitledBackup();
     webviewData = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-e2e-webview2-'));
+    appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-e2e-appdata-'));
+    process.env.LYFLOW_APP_DATA_DIR = appData;
+    UNTITLED_BACKUP = path.join(appData, 'untitled.lyflow.json~');
+    console.log(`app data 目录：${appData}`);
   }
 
   if (packagedExe && !attach) {
@@ -234,8 +242,11 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
     child.stdout?.on('data', (c) => verbose || process.stdout.write(c));
     child.stderr?.on('data', (c) => process.stderr.write(c));
   } else if (!attach) {
-    console.log(`启动 tauri dev（CDP 端口 ${CDP_PORT}）…首次运行要编 Rust，请耐心`);
-    child = spawn('pnpm', ['tauri', 'dev'], {
+    console.log(
+      `启动 tauri dev（CDP 端口 ${CDP_PORT}，Vite 端口 ${port}）…首次运行要编 Rust，请耐心`,
+    );
+    const portConfig = port === devUrlPort() ? [] : ['--config', writeDevPortConfig(appData, port)];
+    child = spawn('pnpm', ['tauri', 'dev', ...portConfig.map((a) => JSON.stringify(a))], {
       cwd: ROOT,
       shell: true,
       env: {
@@ -279,7 +290,9 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
   const target = await waitForTarget(CDP_PORT, {
     timeoutMs: attach ? 15_000 : 15 * 60_000,
     // Tauri 的 WebView2 里还会有 devtools 之类的 target，认页面 URL
-    match: (t) => /localhost:5173|tauri\.localhost|index\.html/.test(t.url ?? ''),
+    match: (t) =>
+      (t.url ?? '').includes(`localhost:${port}`) ||
+      /tauri\.localhost|index\.html/.test(t.url ?? ''),
   });
   const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
   await cdp.send('Runtime.enable');
@@ -318,12 +331,12 @@ export async function launchApp({ verbose = false, packagedExe = null } = {}) {
         // tauri dev 会拉起 vite 和真正的 exe，光 kill 父进程会留下孤儿。
         await killTree(child);
       }
-      if (!attach) unparkUntitledBackup();
-      if (webviewData) {
+      for (const dir of [webviewData, appData]) {
+        if (!dir) continue;
         try {
-          fs.rmSync(webviewData, { recursive: true, force: true });
+          fs.rmSync(dir, { recursive: true, force: true });
         } catch {
-          console.log(`（没能删掉 ${webviewData}，手动清理即可）`);
+          console.log(`（没能删掉 ${dir}，手动清理即可）`);
         }
       }
     },

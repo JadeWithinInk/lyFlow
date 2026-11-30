@@ -3604,7 +3604,7 @@ async function suitePanels(cdp, report, ws) {
   );
 
   // 没存过盘的图也定时备份（lib/autosave.ts；逻辑的单测在 packages/editor/test/autosave.test.ts）：
-  // 这里验真的 app data 位置与真的写盘。用户自己的那份已经被 harness 挪开了，收尾时挪回去
+  // 这里验真的 app data 位置与真的写盘（app data 是 harness 给这次运行专用的目录，收尾时整个删掉）
   await newDoc(cdp);
   await cdp.eval(
     `window.__lyflow.stores.graph.getState().addNode('gen.synthetic', { x: 0, y: 0 }); return true;`,

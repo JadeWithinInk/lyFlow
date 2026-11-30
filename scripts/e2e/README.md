@@ -69,18 +69,36 @@ pnpm e2e --only measure-build:suiteImagePreviewScale,noderun   # 只跑点名的
 
 ### 隔离、端口与并行
 
-自己起 app 的两种模式每次都用一个新建的 WebView2 数据目录（`WEBVIEW2_USER_DATA_FOLDER`），收尾时删掉。
-编辑器把没存盘的工作区备份在 WebView2 的 IndexedDB 里，验收搭的图都没存盘，收尾又是强杀。
-共用数据目录的话，下一次一开 app 就弹「恢复工作区？」，F5 被模态框挡住，分组卡在「新一次运行结束」上等满 120 秒。
-打包模式的页面来源不同（`tauri.localhost`），不会读到 dev 模式留下的备份。
+自己起 app 的两种模式每次运行都新建两个临时目录，收尾时删掉：
+
+- **WebView2 数据目录**（`WEBVIEW2_USER_DATA_FOLDER`）。编辑器把没存盘的工作区备份在 WebView2 的 IndexedDB 里，验收搭的图都没存盘，收尾又是强杀。
+  共用数据目录的话，下一次一开 app 就弹「恢复工作区？」，F5 被模态框挡住，分组卡在「新一次运行结束」上等满 120 秒。
+  打包模式的页面来源不同（`tauri.localhost`），不会读到 dev 模式留下的备份。
+- **app data 目录**（`LYFLOW_APP_DATA_DIR`，见 [库算子目录的设置](../../docs/library-dirs.md)）。库目录设置与 `library/`、Python 配置、最近文件、未存盘图的自动备份都在 `%APPDATA%\com.lyflow.app` 下，
+  多个 worktree 共用它会互相覆盖（曾导致 #139 的偶发失败），也会碰到开发者自己的数据。harness 把变量设在自己的进程环境里，所以拉起的 app 与脚本自己调用的 CLI 都继承它；
+  不再需要把开发者自己的自动备份挪开再放回。
 
 起 app 之前先检查端口，被占就立即报错，并列出占用的进程及其父进程：CDP 端口（`LYFLOW_CDP_PORT`，默认 9222）；
-dev 模式还要检查 Vite 端口（`bridge/tauri.conf.json` 的 `devUrl`，5173）。
+dev 模式还要检查 Vite 端口（`LYFLOW_VITE_PORT`，默认取 `bridge/tauri.conf.json` 的 `devUrl`，5173）。
 不检查的话，新起的 app 绑不上已被占的 CDP 端口，脚本会连到占着端口的那个实例，多半是上次被中断的验收留下的 lyflow-app。
 新的 Vite 起来后，那个页面会整页重载。报错里的进程如果是自己留下的，结束它再跑。
 
-同一台机器上并行跑时，每个 worktree 设自己的 `LYFLOW_CDP_PORT`。dev 模式的 Vite 端口固定，
-同一时刻只能有一个 `pnpm e2e`（打包模式不起 Vite）。
+**同一台机器上并行跑**：端口各不相同即可。dev 模式每个 worktree 跑一个（各自的 `target/`）；打包模式不起 Vite，exe 拷进各自的临时目录，同一个 worktree 里也可以起多个。
+
+```powershell
+# worktree A
+$env:LYFLOW_CDP_PORT = 9222; $env:LYFLOW_VITE_PORT = 5173; pnpm e2e
+# worktree B（另一个终端）
+$env:LYFLOW_CDP_PORT = 9223; $env:LYFLOW_VITE_PORT = 5183; pnpm e2e
+# 打包模式不起 Vite，只要 CDP 端口不同
+$env:LYFLOW_CDP_PORT = 9224; pnpm e2e:packaged
+# e2e:http 的三个端口（桩服务器、宿主 dev server、浏览器 CDP）
+$env:LYFLOW_HTTP_PORT = 8789; $env:LYFLOW_HOST_PORT = 5184; $env:LYFLOW_HTTP_CDP_PORT = 9334; pnpm e2e:http
+```
+
+`LYFLOW_VITE_PORT` 与 `tauri.conf.json` 的 devUrl 不同时，harness 写一份只覆盖 `devUrl` 与 Vite 启动命令（`--port`）的临时配置，经 `tauri dev --config` 传入，仓库里的配置不动；端口被占时 Vite（`strictPort`）直接退出，不会静默换端口。
+两个 worktree 各有自己的 `target/` 与 `build/native-sdk`，互不影响；同一个 worktree 里同时起两次 dev 模式的 `pnpm e2e` 会争用同一个 `target/`（构建锁、正在运行的 exe），不要这样做。
+`e2e:http` 同样每次新建 app data 目录给桩服务器起的 CLI 用，并在起进程之前检查三个端口。
 
 调试脚本本身时，另开一个窗口跑
 

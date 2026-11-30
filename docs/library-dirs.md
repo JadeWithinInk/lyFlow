@@ -10,6 +10,9 @@
 2. **设置里加的** —— 工具栏「库 ▾」里增删，存在 `<app data>/library-dirs.json`：`{ "extraDirs": ["D:/libs", …] }`。
 3. **环境变量** `LYFLOW_LIBRARY_DIRS`（分号分隔）—— 面板里标出来，只读。
 
+`<app data>` 默认是 `%APPDATA%\com.lyflow.app`。环境变量 `LYFLOW_APP_DATA_DIR` 设为一个目录时整个换成它：库目录设置、`library/`、`snippets/`、Python 配置、最近文件和未存盘图的自动备份都改读写那里，桌面与 CLI 一致。
+并行的验收和测试靠它让每次运行用自己的临时目录，不读也不写开发者自己的那份；平时不要设。
+
 **app 与 CLI 读同一份**（`bridge/src/library_settings.rs`）：两边各算一份迟早漂开，就会出现「界面里能跑、CLI 里报缺算子」。
 嵌入宿主经 `HostConfig.library_dirs` 整个指定了目录时，以宿主为准，面板只读并写明「目录由宿主配置」。
 

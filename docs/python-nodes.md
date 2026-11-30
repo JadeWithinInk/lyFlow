@@ -52,7 +52,7 @@ SDK 随原生 SDK 放在 `bin/python/lyflow_python/`。独立编写或运行节�
 
 ## 配置与运行
 
-桌面和 CLI 共用 `%APPDATA%/com.lyflow.app/python-nodes.json`；`LYFLOW_PYTHON_CONFIG` 可指定独立配置文件：
+桌面和 CLI 共用 `%APPDATA%/com.lyflow.app/python-nodes.json`（设了 `LYFLOW_APP_DATA_DIR` 时在该目录下，见[库目录设置](library-dirs.md)）；`LYFLOW_PYTHON_CONFIG` 可指定独立配置文件：
 
 ```json
 {

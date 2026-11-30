@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { Cdp, sleep, waitForTarget } from './cdp.mjs';
-import { findBrowser, killTree, ROOT, Report } from './harness.mjs';
+import { assertPortsFree, findBrowser, killTree, ROOT, Report } from './harness.mjs';
 import {
   buildGraph,
   lit,
@@ -772,8 +772,17 @@ async function main() {
     process.exit(1);
   }
 
+  // 桩服务器、宿主 dev server 与浏览器的端口被占用时，在起任何进程之前报出来（浏览器会连到占着 CDP 端口的那一个实例）
+  await assertPortsFree([
+    { port: API_PORT, what: '桩服务器（LYFLOW_HTTP_PORT）' },
+    { port: HOST_PORT, what: '宿主 dev server（LYFLOW_HOST_PORT）' },
+    { port: CDP_PORT, what: '浏览器 CDP（LYFLOW_HTTP_CDP_PORT）' },
+  ]);
+
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-http-e2e-'));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-http-chrome-'));
+  // 桩起的 CLI 读库目录、Python 设置都在 app data 里：每次运行用自己的临时目录，不读开发者自己的那份
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-http-appdata-'));
   console.log(`工作区 ${ws}`);
   seedWorkspaceFiles(ws);
 
@@ -791,7 +800,11 @@ async function main() {
       TOKEN,
     ],
     // LYFLOW_TEST_OPS：桩起的 CLI 继承它，test.make_image 才注册得上（suiteImageOverHttp）
-    { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LYFLOW_TEST_OPS: '1' } },
+    {
+      cwd: ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, LYFLOW_TEST_OPS: '1', LYFLOW_APP_DATA_DIR: appData },
+    },
   );
   const serverLog = tail(server);
 
@@ -905,7 +918,7 @@ async function main() {
     report.summary();
     cdp?.close();
     await Promise.all([browser, host, server].filter(Boolean).map(killTree));
-    for (const dir of [ws, profile]) {
+    for (const dir of [ws, profile, appData]) {
       try {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       } catch {
