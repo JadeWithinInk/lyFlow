@@ -1,6 +1,7 @@
 import { produce } from 'immer';
 
 import { healPlan, planAutoConnect, unconnectedRequiredInputs } from '../../lib/autoconnect';
+import { cloneNodesAt, originOf } from '../../lib/cloneNodes';
 import { materializeBindings, splitBind } from '../../lib/graphParams';
 import { newLocalId } from '../../lib/ids';
 import {
@@ -17,14 +18,13 @@ import {
   SUBGRAPH_OP_PREFIX,
   type GraphDoc,
   type GraphNode,
-  type NodeUi,
   type SubgraphDef,
 } from '../../types/graph';
 import { useManifestStore } from '../manifest';
 import { currentOverrides } from '../recipe';
 import { useUiStore } from '../ui';
 import { TOPOLOGY_LOCKED, type SliceContext } from './context';
-import { allIds, ctx, level, plain } from './shared';
+import { allIds, ctx, level } from './shared';
 import type { GraphState, PasteResult } from './types';
 
 /** sub: 节点放进当前这一层会不会套进它自己（含更里面一层）：当前所在的这几层子图它都不能用到。 */
@@ -123,55 +123,18 @@ export function createNodeSlice(kit: SliceContext) {
       const { doc } = get();
       const c = ctx(doc);
       const taken = allIds(doc);
-      const idMap = new Map<string, string>();
       const missing: string[] = [];
-      const origin = snippet.nodes.reduce(
-        (acc, n) => ({
-          x: Math.min(acc.x, n.ui?.position?.x ?? 0),
-          y: Math.min(acc.y, n.ui?.position?.y ?? 0),
-        }),
-        { x: Infinity, y: Infinity },
-      );
-      const dx = Number.isFinite(origin.x) ? at.x - origin.x : at.x;
-      const dy = Number.isFinite(origin.y) ? at.y - origin.y : at.y;
-
-      const nodes: GraphNode[] = [];
-      for (const n of snippet.nodes) {
+      const cloned = cloneNodesAt(snippet.nodes, snippet.edges ?? [], at, taken, (n) => {
         const op = c.operatorsById.get(n.op);
-        if (!op) {
-          missing.push(n.op);
-          continue;
-        }
-        const id = newLocalId('n', taken);
-        taken.add(id);
-        idMap.set(n.id, id);
-        const ui: NodeUi = {
-          position: { x: (n.ui?.position?.x ?? 0) + dx, y: (n.ui?.position?.y ?? 0) + dy },
-        };
-        if (n.ui?.title) ui.title = n.ui.title;
-        nodes.push({
-          id,
-          op: op.id,
-          ...(n.opVersion === undefined ? {} : { opVersion: n.opVersion }),
-          params: plain(n.params ?? {}),
-          ui,
-        });
-      }
+        if (op) return op.id;
+        missing.push(n.op);
+        return null;
+      });
+      const { nodes, edges: inner, idMap } = cloned;
       if (nodes.length === 0) {
         set({ lastRejection: `片段 ${snippet.label} 里的算子当前 core 一个都没有` });
         return { nodeIds: [], wired: 0, ambiguous: [], missing };
       }
-      const inner = (snippet.edges ?? [])
-        .filter((e) => idMap.has(e.from.node) && idMap.has(e.to.node))
-        .map((e) => {
-          const eid = newLocalId('e', taken);
-          taken.add(eid);
-          return {
-            id: eid,
-            from: { node: idMap.get(e.from.node)!, port: e.from.port },
-            to: { node: idMap.get(e.to.node)!, port: e.to.port },
-          };
-        });
 
       const view = levelDoc(doc);
       const merged: GraphDoc = {
@@ -321,7 +284,6 @@ export function createNodeSlice(kit: SliceContext) {
       if (locked()) return NOTHING_PASTED;
       const doc = get().doc;
       const taken = allIds(doc);
-      const idMap = new Map<string, string>();
       // 剪贴板带来的子图定义：这张图里没有的加进来，同 id 不同内容的另起一个（不覆盖这张图里的）
       const merge = mergeSubgraphs(doc.subgraphs, payload.subgraphs ?? {});
       const subgraphs =
@@ -332,62 +294,21 @@ export function createNodeSlice(kit: SliceContext) {
       const missing: string[] = [];
       let recursive = 0;
 
-      // 粘贴的节点整体平移到目标位置，保持相对布局
-      const origin = payload.nodes.reduce(
-        (acc, n) => ({
-          x: Math.min(acc.x, n.ui?.position?.x ?? 0),
-          y: Math.min(acc.y, n.ui?.position?.y ?? 0),
-        }),
-        { x: Infinity, y: Infinity },
-      );
-      const dx = Number.isFinite(origin.x) ? at.x - origin.x : 0;
-      const dy = Number.isFinite(origin.y) ? at.y - origin.y : 0;
-
-      const newNodes: GraphNode[] = [];
-      for (const n of payload.nodes) {
+      const cloned = cloneNodesAt(payload.nodes, payload.edges, at, taken, (n) => {
         const sub = subgraphIdOf(n.op);
         const target = sub !== null ? (merge.ids.get(sub) ?? sub) : null;
         const opId = target !== null ? SUBGRAPH_OP_PREFIX + target : n.op;
         if (!manifest.has(opId)) {
           missing.push(n.op); // 剪贴板里的算子在当前 core 里不存在，跳过
-          continue;
+          return null;
         }
         if (target !== null && subgraphReaches(subgraphs, target, around)) {
           recursive += 1;
-          continue;
+          return null;
         }
-        const id = newLocalId('n', taken);
-        taken.add(id);
-        idMap.set(n.id, id);
-        newNodes.push({
-          id,
-          op: opId,
-          ...(n.opVersion === undefined ? {} : { opVersion: n.opVersion }),
-          params: plain(n.params ?? {}),
-          // 静音的节点粘出来还是静音的（以前丢了）
-          ...(n.bypass ? { bypass: true } : {}),
-          ui: {
-            ...n.ui,
-            position: {
-              x: (n.ui?.position?.x ?? 0) + dx,
-              y: (n.ui?.position?.y ?? 0) + dy,
-            },
-          },
-        });
-      }
-
-      // 只保留两端都在选区内的边 —— 这就是「复制粘贴保留内部连线」
-      const newEdges = payload.edges
-        .filter((e) => idMap.has(e.from.node) && idMap.has(e.to.node))
-        .map((e) => {
-          const id = newLocalId('e', taken);
-          taken.add(id);
-          return {
-            id,
-            from: { node: idMap.get(e.from.node)!, port: e.from.port },
-            to: { node: idMap.get(e.to.node)!, port: e.to.port },
-          };
-        });
+        return opId;
+      });
+      const { nodes: newNodes, edges: newEdges, idMap } = cloned;
 
       if (newNodes.length === 0) return { ...NOTHING_PASTED, idMap, missing, recursive };
 
@@ -531,13 +452,7 @@ export function createNodeSlice(kit: SliceContext) {
       );
       if (nodes.length === 0) return NOTHING_PASTED;
       const edges = lvl.edges.filter((e) => kept.has(e.from.node) && kept.has(e.to.node));
-      const origin = nodes.reduce(
-        (acc, n) => ({
-          x: Math.min(acc.x, n.ui?.position?.x ?? 0),
-          y: Math.min(acc.y, n.ui?.position?.y ?? 0),
-        }),
-        { x: Infinity, y: Infinity },
-      );
+      const origin = originOf(nodes);
       // 偏移一点，否则复制出来的节点完全盖在原件上，用户以为什么都没发生
       const paste = () =>
         get().pasteNodes(
@@ -546,8 +461,8 @@ export function createNodeSlice(kit: SliceContext) {
             edges: JSON.parse(JSON.stringify(edges)) as typeof edges,
           },
           {
-            x: (Number.isFinite(origin.x) ? origin.x : 0) + 40,
-            y: (Number.isFinite(origin.y) ? origin.y : 0) + 40,
+            x: origin.x + 40,
+            y: origin.y + 40,
           },
         );
       if (!opts?.keepInputs) return paste();

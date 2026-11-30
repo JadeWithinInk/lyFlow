@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { healPlan, planAutoConnect } from '../src/lib/autoconnect.ts';
+import { cloneNodesAt, originOf } from '../src/lib/cloneNodes.ts';
 import { pasteNotice } from '../src/lib/editActions.ts';
 import { addNodeWithAutoConnect } from '../src/lib/insert.ts';
 import { decodeNodeClipboard, encodeNodeClipboard } from '../src/lib/nodeClipboard.ts';
@@ -200,7 +201,14 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
         assert.deepEqual(flush.params, { mode: 'registration' });
         assert.ok(!Object.hasOwn(doc().nodes.find((n) => n.op === 't.judge')!, 'opVersion'));
         assert.equal(line.ui?.title, '基准线');
-        assert.deepEqual(line.ui?.position, { x: 500, y: 300 });
+        assert.deepEqual(
+          [line.ui?.position, flush.ui?.position],
+          [
+            { x: 500, y: 300 },
+            { x: 700, y: 300 },
+          ],
+          '整体平移到落点，相对位置不变',
+        );
         for (const e of edgesInto(line.id)) assert.equal(e.from.node, locate);
         // 一次插入一条撤销
         useGraphStore.getState().undo();
@@ -246,6 +254,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         const r = addNodeWithAutoConnect('t.read', { x: 100, y: 100 }).nodeIds[0]!;
         const l = addNodeWithAutoConnect('t.locate', { x: 300, y: 140 }).nodeIds[0]!;
         useGraphStore.getState().setBypass([l], true);
+        useGraphStore.getState().setCollapsed([l], true);
         const doc = useGraphStore.getState().doc;
         const clip = {
           nodes: doc.nodes
@@ -283,6 +292,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           '左上角落到落点，相对位置不变',
         );
         assert.equal(pl.bypass, true, '静音的粘出来还是静音的');
+        assert.equal(pl.ui?.collapsed, true, 'ui 的其它字段照旧');
         assert.ok(
           after.edges.some((e) => e.from.node === pr.id && e.to.node === pl.id),
           '内部连线跟着走',
@@ -309,6 +319,66 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         ]) {
           assert.equal(decodeNodeClipboard(text), null, text);
         }
+      },
+    ],
+    [
+      '粘贴与插入片段共用的平移规则：原点按全部输入节点算，保留静音与全部 ui 字段只换位置，只留内部连线',
+      () => {
+        assert.deepEqual(
+          originOf([
+            { id: 'x', op: 't.read' },
+            { id: 'y', op: 't.read', ui: { position: { x: 5, y: -3 } } },
+          ]),
+          { x: 0, y: -3 },
+          '没有位置按 0 计',
+        );
+        assert.deepEqual(originOf([]), { x: 0, y: 0 });
+        const nodes: GraphNode[] = [
+          {
+            id: 'a',
+            op: 't.read',
+            opVersion: '1.0.0',
+            bypass: true,
+            params: { k: 1 },
+            ui: { position: { x: 100, y: 50 }, title: 'A', collapsed: true, color: '#f00' },
+          },
+          { id: 'b', op: 't.locate', ui: { position: { x: 300, y: 80 } } },
+          { id: 'skip', op: 't.nope', ui: { position: { x: 20, y: 10 } } },
+        ];
+        const taken = new Set(['n_old']);
+        const r = cloneNodesAt(
+          nodes,
+          [
+            { from: { node: 'a', port: 'scan' }, to: { node: 'b', port: 'scan' } },
+            { from: { node: 'a', port: 'scan' }, to: { node: 'skip', port: 'in' } },
+          ],
+          { x: 1000, y: 500 },
+          taken,
+          (n) => (n.op === 't.nope' ? null : n.op),
+        );
+        const [ia, ib] = [r.idMap.get('a')!, r.idMap.get('b')!];
+        assert.equal(r.idMap.has('skip'), false);
+        assert.deepEqual(r.nodes, [
+          {
+            id: ia,
+            op: 't.read',
+            opVersion: '1.0.0',
+            params: { k: 1 },
+            bypass: true,
+            ui: { position: { x: 1080, y: 540 }, title: 'A', collapsed: true, color: '#f00' },
+          },
+          { id: ib, op: 't.locate', params: {}, ui: { position: { x: 1280, y: 570 } } },
+        ]);
+        assert.notEqual(r.nodes[0]!.params, nodes[0]!.params, '参数深拷一份');
+        assert.deepEqual(r.edges, [
+          {
+            id: r.edges[0]!.id,
+            from: { node: ia, port: 'scan' },
+            to: { node: ib, port: 'scan' },
+          },
+        ]);
+        assert.deepEqual([...taken], ['n_old', ia, ib, r.edges[0]!.id], '先节点后连线');
+        assert.ok(ia.startsWith('n_') && r.edges[0]!.id.startsWith('e_'));
       },
     ],
     [
