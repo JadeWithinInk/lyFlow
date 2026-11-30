@@ -581,7 +581,7 @@ export function registerTools(server: McpServer, config: Config, http: LyFlowHtt
             ...recipeInfo,
           });
         }
-        // 没等到 run_finished（超时或被取消）就没有 summary：只给事件流里已有的状态和已产出的输出。
+        // 没有 summary（超时、被取消，或宿主在交给 core 之前就拒绝了这次运行）：给事件流里的状态、诊断和已产出的输出。
         let outputs: unknown = {};
         try {
           outputs = summarizeOutputs(await http.runOutputs(result.runId));

@@ -43,14 +43,13 @@ interface CoreRunSummary {
   contractViolations: unknown[];
 }
 
-/** 从事件流里把 core 那份 summary 取出来。还没等到 run_finished（超时或被取消）时返回 null；
- *  run_finished 不带 summary 说明运行库与契约不符，直接报错。 */
+/** 从事件流里把 core 那份 summary 取出来。没有时返回 null：没等到 run_finished（超时或被取消），
+ *  或运行在交给 core 之前就被宿主拒绝（如单节点运行的 upstream_not_ready），run_finished 由宿主发出、不带 summary。 */
 export function coreSummary(events: ExecutionEvent[]): CoreRunSummary | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i]?.kind !== 'run_finished') continue;
     const s = events[i]?.['summary'];
-    if (s && typeof s === 'object') return s as CoreRunSummary;
-    throw new Error('core 的 run_finished 事件缺少 run summary');
+    return s && typeof s === 'object' ? (s as CoreRunSummary) : null;
   }
   return null;
 }
