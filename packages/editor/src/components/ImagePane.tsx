@@ -230,7 +230,7 @@ export function ImagePane({
   // 拿新 runId 配旧尺寸，预览 ↔ 正式之间切换时取到的是另一种尺度的图，画面重新适配、叠画偏一倍
   return (
     <div
-      className="viewer__image"
+      className="lyflow-viewer__image"
       data-testid="viewer-image-pane"
       data-source={src.from}
       data-source-node={src.nodeId}
@@ -240,7 +240,7 @@ export function ImagePane({
       data-rendered-epoch={renderedKey ?? ''}
     >
       {
-        <div className="viewer__result-tools">
+        <div className="lyflow-viewer__result-tools">
           {op.outputs.filter((port) => port.type === 'Image').length > 1 && !wantInput && (
             <label>
               图像输出
@@ -260,7 +260,7 @@ export function ImagePane({
             </label>
           )}
           <button
-            className="viewer__btn"
+            className="lyflow-viewer__btn"
             type="button"
             data-testid="viewer-image-export"
             disabled={!imageEpochReady(m.key, renderedKey) || m.ownerNodeId !== node.id}
@@ -295,7 +295,10 @@ export function ImagePane({
       />
       {(status !== null || m.key !== metaKey) && (
         // 画面是上一次的结果：状态缩在角上，不盖住图
-        <div className="viewer__empty viewer__empty--corner" data-testid="viewer3d-status">
+        <div
+          className="lyflow-viewer__empty lyflow-viewer__empty--corner"
+          data-testid="viewer3d-status"
+        >
           {status ?? metaError ?? '正在更新图像信息，当前为上次结果'}
         </div>
       )}
@@ -317,7 +320,7 @@ function ShapeOverlay({
   if (view.isCurrent === false) return null;
   const [W, H] = [view.fullWidth, view.fullHeight];
   return (
-    <svg className="viewer-image__shapes" data-testid="viewer-image-shapes">
+    <svg className="lyflow-viewer-image__shapes" data-testid="viewer-image-shapes">
       {shapes.map((o) => {
         const v = o.value!;
         const color = colorOf(o.type);
@@ -453,7 +456,7 @@ function RoiOverlay({
 
   return (
     <div
-      className="roi-layer viewer-image__rois"
+      className="lyflow-roi-layer lyflow-viewer-image__rois"
       data-testid="viewer-image-rois"
       data-node={nodeId}
     >
@@ -466,7 +469,7 @@ function RoiOverlay({
         return (
           <div
             key={p.name}
-            className={`roi-box${active === p.name ? ' is-active' : ''}`}
+            className={`lyflow-roi-box${active === p.name ? ' lyflow-is-active' : ''}`}
             style={{
               ['--roi-color' as string]: ROI_COLORS[i % ROI_COLORS.length],
               left: x0,
@@ -482,11 +485,11 @@ function RoiOverlay({
             onPointerCancel={up}
             title={`${label}：拖框身平移，拖四角拉伸（像素）`}
           >
-            <span className="roi-box__label">{label}</span>
+            <span className="lyflow-roi-box__label">{label}</span>
             {CORNERS.map((c) => (
               <span
                 key={c}
-                className={`roi-box__handle roi-box__handle--${c}`}
+                className={`lyflow-roi-box__handle lyflow-roi-box__handle--${c}`}
                 data-testid={`viewer-image-roi-${p.name}-${c}`}
                 onPointerDown={(e) => down(e, p.name, label, r, c)}
                 onPointerMove={move}

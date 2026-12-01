@@ -36,7 +36,7 @@ function SnippetRow({ snippet }: { snippet: SnippetDesc }) {
   return (
     <button
       type="button"
-      className={`op-row op-row--snippet${missing > 0 ? ' is-missing' : ''}`}
+      className={`lyflow-op-row lyflow-op-row--snippet${missing > 0 ? ' lyflow-is-missing' : ''}`}
       data-snippet-id={snippet.id}
       data-testid={`snippet-${snippet.id}`}
       draggable
@@ -47,13 +47,13 @@ function SnippetRow({ snippet }: { snippet: SnippetDesc }) {
       onDoubleClick={() => insertSnippet(snippet, viewportCenter())}
       title={`${snippet.doc ?? ''}${missing > 0 ? `\n（${missing} 个节点的算子当前 core 没有）` : ''}`}
     >
-      <span className="op-row__label">
-        <span className="op-row__glyph" aria-hidden>
+      <span className="lyflow-op-row__label">
+        <span className="lyflow-op-row__glyph" aria-hidden>
           ⧉
         </span>
         {snippet.label}
       </span>
-      <span className="op-row__id">
+      <span className="lyflow-op-row__id">
         {snippet.nodes.length} 节点
         {snippet.source ? ' · 用户' : snippet.pack ? ` · ${snippet.pack}` : ''}
       </span>
@@ -70,24 +70,24 @@ function SnippetBranch({ query }: { query: string }) {
   if (shown.length === 0) return null;
   return (
     <div
-      className="tree-branch tree-branch--snippets"
+      className="lyflow-tree-branch lyflow-tree-branch--snippets"
       data-testid="snippet-library"
       style={{ ['--depth' as string]: 0 }}
     >
       <button
         type="button"
-        className="tree-branch__head"
+        className="lyflow-tree-branch__head"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className={`tree-branch__caret${open ? ' is-open' : ''}`} aria-hidden>
+        <span className={`lyflow-tree-branch__caret${open ? ' lyflow-is-open' : ''}`} aria-hidden>
           ▸
         </span>
         片段
-        <span className="tree-branch__count">{shown.length}</span>
+        <span className="lyflow-tree-branch__count">{shown.length}</span>
       </button>
       {open && (
-        <div className="tree-branch__body">
+        <div className="lyflow-tree-branch__body">
           {shown.map((s) => (
             <SnippetRow key={s.id} snippet={s} />
           ))}
@@ -110,24 +110,24 @@ function RecentBranch() {
   if (ops.length === 0) return null;
   return (
     <div
-      className="tree-branch tree-branch--recent"
+      className="lyflow-tree-branch lyflow-tree-branch--recent"
       data-testid="palette-recent"
       style={{ ['--depth' as string]: 0 }}
     >
       <button
         type="button"
-        className="tree-branch__head"
+        className="lyflow-tree-branch__head"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className={`tree-branch__caret${open ? ' is-open' : ''}`} aria-hidden>
+        <span className={`lyflow-tree-branch__caret${open ? ' lyflow-is-open' : ''}`} aria-hidden>
           ▸
         </span>
         最近使用
-        <span className="tree-branch__count">{ops.length}</span>
+        <span className="lyflow-tree-branch__count">{ops.length}</span>
       </button>
       {open && (
-        <div className="tree-branch__body">
+        <div className="lyflow-tree-branch__body">
           {ops.map((op) => (
             <OperatorRow key={op.id} op={op} active={op.id === inspected} />
           ))}
@@ -209,7 +209,7 @@ function OperatorRow({
   return (
     <button
       type="button"
-      className={`op-row${active ? ' is-active' : ''}`}
+      className={`lyflow-op-row${active ? ' lyflow-is-active' : ''}`}
       aria-pressed={active}
       data-op-id={op.id}
       draggable
@@ -224,12 +224,12 @@ function OperatorRow({
       }}
       title={op.doc}
     >
-      <span className="op-row__label">
+      <span className="lyflow-op-row__label">
         <Highlight text={op.label} indices={highlightLabel} />
       </span>
-      <span className="op-row__id">{op.id}</span>
+      <span className="lyflow-op-row__id">{op.id}</span>
       {hit && hit.fieldIndex > 0 && (
-        <span className="op-row__why">{FIELD_LABELS[hit.fieldIndex]}</span>
+        <span className="lyflow-op-row__why">{FIELD_LABELS[hit.fieldIndex]}</span>
       )}
     </button>
   );
@@ -241,21 +241,23 @@ function TreeBranch({ node, depth }: { node: TreeNode; depth: number }) {
   const childBranches = [...node.children.values()];
 
   return (
-    <div className="tree-branch" style={{ ['--depth' as string]: depth }}>
+    <div className="lyflow-tree-branch" style={{ ['--depth' as string]: depth }}>
       <button
         type="button"
-        className="tree-branch__head"
+        className="lyflow-tree-branch__head"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className={`tree-branch__caret${open ? ' is-open' : ''}`} aria-hidden>
+        <span className={`lyflow-tree-branch__caret${open ? ' lyflow-is-open' : ''}`} aria-hidden>
           ▸
         </span>
         {node.name}
-        <span className="tree-branch__count">{node.operators.length + childBranches.length}</span>
+        <span className="lyflow-tree-branch__count">
+          {node.operators.length + childBranches.length}
+        </span>
       </button>
       {open && (
-        <div className="tree-branch__body">
+        <div className="lyflow-tree-branch__body">
           {childBranches.map((child) => (
             <TreeBranch key={child.path} node={child} depth={depth + 1} />
           ))}
@@ -314,9 +316,9 @@ export function NodePalette({ onClose }: { onClose?: (() => void) | undefined })
   const searching = query.trim().length > 0;
 
   return (
-    <div className="palette">
-      <header className="workspace-heading">
-        <span className="workspace-heading__icon" aria-hidden="true">
+    <div className="lyflow-palette">
+      <header className="lyflow-workspace-heading">
+        <span className="lyflow-workspace-heading__icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
             <rect x="3" y="3" width="7" height="7" rx="2" />
             <rect x="14" y="3" width="7" height="7" rx="2" />
@@ -325,7 +327,9 @@ export function NodePalette({ onClose }: { onClose?: (() => void) | undefined })
           </svg>
         </span>
         <h2>算子库</h2>
-        <span className="workspace-heading__count">{searching ? hits.length : all.length}</span>
+        <span className="lyflow-workspace-heading__count">
+          {searching ? hits.length : all.length}
+        </span>
         {onClose && (
           <button
             className="qs-btn icon xs"
@@ -338,9 +342,9 @@ export function NodePalette({ onClose }: { onClose?: (() => void) | undefined })
           </button>
         )}
       </header>
-      <div className="palette__search">
+      <div className="lyflow-palette__search">
         <svg
-          className="palette__search-icon"
+          className="lyflow-palette__search-icon"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -362,11 +366,11 @@ export function NodePalette({ onClose }: { onClose?: (() => void) | undefined })
         />
       </div>
 
-      <div className="palette__list" ref={listRef}>
+      <div className="lyflow-palette__list" ref={listRef}>
         <SnippetBranch query={query} />
         {searching ? (
           hits.length === 0 ? (
-            <p className="palette__empty">没有匹配的算子</p>
+            <p className="lyflow-palette__empty">没有匹配的算子</p>
           ) : (
             hits.map((hit, i) => (
               <OperatorRow
@@ -387,7 +391,7 @@ export function NodePalette({ onClose }: { onClose?: (() => void) | undefined })
         )}
       </div>
 
-      <p className="palette__tip">
+      <p className="lyflow-palette__tip">
         <span aria-hidden="true">↗</span> 拖入画布或双击添加 · 单击查看说明
       </p>
     </div>

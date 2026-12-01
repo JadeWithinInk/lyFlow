@@ -55,37 +55,39 @@ function OutputValues({ outputs, nodeKey }: { outputs: OutputStat[]; nodeKey: st
   const pick = useUiStore((s) => s.viewerPortPick.get(nodeKey) ?? null);
   if (shown.length === 0 && clouds.length < 2) return null;
   return (
-    <section className="insp__group" data-testid="inspector-outputs">
-      <h4 className="insp__group-title">输出</h4>
+    <section className="lyflow-insp__group" data-testid="inspector-outputs">
+      <h4 className="lyflow-insp__group-title">输出</h4>
       {clouds.length > 1 &&
         clouds.map((o) => (
           <button
             type="button"
-            className={`insp-cloud${pick === o.port ? ' is-picked' : ''}`}
+            className={`lyflow-insp-cloud${pick === o.port ? ' lyflow-is-picked' : ''}`}
             key={o.port}
             data-testid={`output-cloud-${o.port}`}
             title="在预览里看这个输出"
             onClick={() => useUiStore.getState().setViewerPortPick(nodeKey, o.port)}
           >
-            <span className="insp-out__port">{o.port}</span>
-            <span className="insp-out__value">{o.elementCount.toLocaleString()} 点</span>
+            <span className="lyflow-insp-out__port">{o.port}</span>
+            <span className="lyflow-insp-out__value">{o.elementCount.toLocaleString()} 点</span>
           </button>
         ))}
       {shown.map((o) => {
         const verdict = o.value?.kind === 'Measurement' ? o.value.verdict : undefined;
         return (
           <div
-            className="insp-out"
+            className="lyflow-insp-out"
             key={o.port}
             data-testid={`output-${o.port}`}
             data-type={o.type}
             data-verdict={verdict || undefined}
           >
-            <span className="insp-out__port" title={o.type}>
+            <span className="lyflow-insp-out__port" title={o.type}>
               {o.port}
             </span>
-            <span className="insp-out__value">{formatOutputValue(o)}</span>
-            {verdict && <span className={`insp-out__verdict is-${verdict}`}>{verdict}</span>}
+            <span className="lyflow-insp-out__value">{formatOutputValue(o)}</span>
+            {verdict && (
+              <span className={`lyflow-insp-out__verdict lyflow-is-${verdict}`}>{verdict}</span>
+            )}
           </div>
         );
       })}
@@ -103,8 +105,8 @@ function GraphOutputs() {
   if (names.length === 0) return null;
 
   return (
-    <section className="insp__group insp__outputs" data-testid="graph-outputs">
-      <h4 className="insp__group-title">图级输出</h4>
+    <section className="lyflow-insp__group lyflow-insp__outputs" data-testid="graph-outputs">
+      <h4 className="lyflow-insp__group-title">图级输出</h4>
       {names.map((name) => {
         const ref = outputs![name]!;
         const stat = nodes.get(ref.node)?.stats?.outputs?.find((o) => o.port === ref.port);
@@ -118,7 +120,7 @@ function GraphOutputs() {
         const missing = !at || (exact ? onInstance : !isLib);
         return (
           <div
-            className={`insp-out${missing ? ' is-missing' : ''}`}
+            className={`lyflow-insp-out${missing ? ' lyflow-is-missing' : ''}`}
             data-missing={missing ? '1' : undefined}
             key={name}
             data-testid={`graph-output-${name}`}
@@ -126,10 +128,10 @@ function GraphOutputs() {
             data-port={ref.port}
             data-type={stat?.type}
           >
-            <span className="insp-out__port" title={`${ref.node}.${ref.port}`}>
+            <span className="lyflow-insp-out__port" title={`${ref.node}.${ref.port}`}>
               {name}
             </span>
-            <span className="insp-out__value">
+            <span className="lyflow-insp-out__value">
               {missing
                 ? onInstance
                   ? `指着子图节点本身（${ref.node}），运行时取不到`
@@ -140,7 +142,7 @@ function GraphOutputs() {
             </span>
             <button
               type="button"
-              className="ctl-btn"
+              className="lyflow-ctl-btn"
               data-testid={`remove-output-${name}`}
               title="取消这个图级输出"
               onClick={() => remove(name)}
@@ -169,11 +171,11 @@ function GraphParams() {
   if (names.length === 0) return null;
   return (
     <details
-      className="insp__group insp__graph-params"
+      className="lyflow-insp__group lyflow-insp__graph-params"
       data-testid="graph-params"
       open={names.length <= GRAPH_PARAMS_OPEN_MAX}
     >
-      <summary className={`insp__group-title${invalid > 0 ? ' is-invalid' : ''}`}>
+      <summary className={`lyflow-insp__group-title${invalid > 0 ? ' lyflow-is-invalid' : ''}`}>
         图参数 {names.length}
         {invalid > 0 && ` · ${invalid} 处有错`}
       </summary>
@@ -203,18 +205,18 @@ function GraphParamRow({ name }: { name: string }) {
 
   return (
     <div
-      className={`insp-param${error ? ' has-error' : ''}${overridden ? ' is-recipe-override' : ''}`}
+      className={`lyflow-insp-param${error ? ' lyflow-has-error' : ''}${overridden ? ' lyflow-is-recipe-override' : ''}`}
       data-testid={`graph-param-${name}`}
       data-graph-param={name}
       data-param-error={error ? '1' : undefined}
       data-recipe-override={overridden ? '1' : undefined}
     >
-      <div className="insp-param__label insp-gparam__head">
+      <div className="lyflow-insp-param__label lyflow-insp-gparam__head">
         <span title={gp.doc}>{gp.label || name}</span>
-        <span className="insp-gparam__name">{name}</span>
+        <span className="lyflow-insp-gparam__name">{name}</span>
         {overridden && (
           <span
-            className="prow__tag prow__tag--recipe"
+            className="lyflow-prow__tag lyflow-prow__tag--recipe"
             title={`值来自配方「${recipe}」；基础是后面那个`}
           >
             配方 · 基础 {formatValue(gp.default, spec ?? undefined)}
@@ -222,7 +224,7 @@ function GraphParamRow({ name }: { name: string }) {
         )}
         <button
           type="button"
-          className="ctl-btn"
+          className="lyflow-ctl-btn"
           data-testid={`remove-graph-param-${name}`}
           title="删除这个图参数：当前值写回它绑定的每一个参数，行为不变"
           onClick={() => g.removeGraphParam(name)}
@@ -230,7 +232,7 @@ function GraphParamRow({ name }: { name: string }) {
           ✕
         </button>
       </div>
-      <div className="insp-param__control">
+      <div className="lyflow-insp-param__control">
         {spec ? (
           <ParamControl
             param={spec}
@@ -244,15 +246,15 @@ function GraphParamRow({ name }: { name: string }) {
         ) : (
           <code>{JSON.stringify(value)}</code>
         )}
-        {error && <p className="insp-param__error">{error}</p>}
-        <div className="insp-gparam__binds">
+        {error && <p className="lyflow-insp-param__error">{error}</p>}
+        <div className="lyflow-insp-gparam__binds">
           {gp.binds.length === 0 && <span>（没有绑定任何参数）</span>}
           {gp.binds.map((b) => (
-            <span className="insp-gparam__bind" key={b} data-bind={b}>
+            <span className="lyflow-insp-gparam__bind" key={b} data-bind={b}>
               {b}
               <button
                 type="button"
-                className="ctl-btn"
+                className="lyflow-ctl-btn"
                 data-testid={`unbind-graph-param-${name}-${b}`}
                 title="解除这一条绑定：当前值写回这个参数，行为不变"
                 onClick={() => g.unbindFromGraphParam(name, b)}
@@ -276,7 +278,7 @@ function NodePorts({ op }: { op: OperatorDesc }) {
   const [open, setOpen] = useState(() => readStoredBool(PORTS_OPEN_KEY) ?? true);
   return (
     <details
-      className="insp__group insp__ports"
+      className="lyflow-insp__group lyflow-insp__ports"
       data-testid="inspector-ports"
       open={open}
       // 读 currentTarget.open，不自己取反：浏览器已经切过了，取反会和它打架
@@ -287,19 +289,19 @@ function NodePorts({ op }: { op: OperatorDesc }) {
         writeStoredBool(PORTS_OPEN_KEY, next);
       }}
     >
-      <summary className="insp__group-title" data-testid="inspector-ports-toggle">
+      <summary className="lyflow-insp__group-title" data-testid="inspector-ports-toggle">
         {open ? '▾ ' : '▸ '}端口
-        <span className="insp__group-count">
+        <span className="lyflow-insp__group-count">
           {op.inputs.length} 入 · {op.outputs.length} 出
         </span>
       </summary>
-      <div className="insp__ports-body">
+      <div className="lyflow-insp__ports-body">
         <div>
-          <h5 className="insp__ports-label">输入</h5>
+          <h5 className="lyflow-insp__ports-label">输入</h5>
           {op.inputs.length === 0 ? (
-            <p className="insp__none">无（源节点）</p>
+            <p className="lyflow-insp__none">无（源节点）</p>
           ) : (
-            <ul className="port-list">
+            <ul className="lyflow-port-list">
               {op.inputs.map((p) => (
                 <PortRow key={p.name} port={p} isInput compact />
               ))}
@@ -307,11 +309,11 @@ function NodePorts({ op }: { op: OperatorDesc }) {
           )}
         </div>
         <div>
-          <h5 className="insp__ports-label">输出</h5>
+          <h5 className="lyflow-insp__ports-label">输出</h5>
           {op.outputs.length === 0 ? (
-            <p className="insp__none">无（终端节点）</p>
+            <p className="lyflow-insp__none">无（终端节点）</p>
           ) : (
-            <ul className="port-list">
+            <ul className="lyflow-port-list">
               {op.outputs.map((p) => (
                 <PortRow key={p.name} port={p} isInput={false} compact />
               ))}
@@ -354,24 +356,24 @@ function ParamRow({
 
   return (
     <div
-      className={`insp-param${disabled ? ' is-disabled' : ''}${error ? ' has-error' : ''}`}
+      className={`lyflow-insp-param${disabled ? ' lyflow-is-disabled' : ''}${error ? ' lyflow-has-error' : ''}`}
       data-testid={`param-${param.name}`}
       data-param-error={error ? '1' : undefined}
       data-promoted={promoted ? promoted.name : undefined}
       data-graph-param={binding ? binding.graphParam : undefined}
     >
-      <div className="insp-param__label">
-        <span className={modified ? 'is-overridden' : ''} title={param.doc}>
+      <div className="lyflow-insp-param__label">
+        <span className={modified ? 'lyflow-is-overridden' : ''} title={param.doc}>
           {param.label || param.name}
         </span>
         {promoted && (
-          <span className="insp-param__promoted" title={`已提升为子图参数 ${promoted.name}`}>
+          <span className="lyflow-insp-param__promoted" title={`已提升为子图参数 ${promoted.name}`}>
             ↑{promoted.name}
           </span>
         )}
         {binding && (
           <span
-            className="insp-param__graph"
+            className="lyflow-insp-param__graph"
             data-testid={`param-graph-${param.name}`}
             title={`值来自顶层图参数 ${binding.graphParam}；在这一行改的是它（选着「基础」时改它的默认值）`}
           >
@@ -381,7 +383,7 @@ function ParamRow({
         {resettable && (
           <button
             type="button"
-            className="insp-param__reset"
+            className="lyflow-insp-param__reset"
             title={`重置为默认值 ${JSON.stringify(param.default)}`}
             onClick={() => setParam(node.id, param.name, param.default)}
           >
@@ -389,7 +391,7 @@ function ParamRow({
           </button>
         )}
       </div>
-      <div className="insp-param__control">
+      <div className="lyflow-insp-param__control">
         <ParamControl
           param={param}
           value={value}
@@ -405,11 +407,11 @@ function ParamRow({
         />
         {/* 错误消息直接贴在控件下面，而不是只做个红框 ——
             红框只说明「这里错了」，用户还得自己猜错在哪（P0 #15）。 */}
-        {error && <p className="insp-param__error">{error}</p>}
+        {error && <p className="lyflow-insp-param__error">{error}</p>}
         {showDoc && (
-          <div className="insp-param__doc" data-testid={`param-doc-${param.name}`}>
-            {param.doc && <p className="insp-param__doc-text">{param.doc}</p>}
-            <p className="insp-param__facts">{paramFacts(param)}</p>
+          <div className="lyflow-insp-param__doc" data-testid={`param-doc-${param.name}`}>
+            {param.doc && <p className="lyflow-insp-param__doc-text">{param.doc}</p>}
+            <p className="lyflow-insp-param__facts">{paramFacts(param)}</p>
           </div>
         )}
       </div>
@@ -434,7 +436,7 @@ function NodeIdChip({ id }: { id: string }) {
   return (
     <button
       type="button"
-      className="insp__nodeid"
+      className="lyflow-insp__nodeid"
       data-testid="inspector-node-id"
       title="节点 id，点一下复制：lyflow run --to、--set <节点>.<参数> 与诊断里认的都是它（子图里是路径 id）"
       onClick={() => {
@@ -520,23 +522,23 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
   const staleVersion = node.opVersion && node.opVersion !== op.version;
 
   return (
-    <div className="insp">
-      <header className="insp__head">
+    <div className="lyflow-insp">
+      <header className="lyflow-insp__head">
         <CommitText
-          className="insp__title"
+          className="lyflow-insp__title"
           data-testid="inspector-title"
           value={node.ui?.title ?? ''}
           placeholder={op.label}
           spellCheck={false}
           onCommit={(text) => setNodeUi(node.id, { title: text || null })}
         />
-        <div className="insp__meta">
+        <div className="lyflow-insp__meta">
           <code>{op.id}</code>
-          <span className="tag tag--version">v{op.version}</span>
+          <span className="lyflow-tag lyflow-tag--version">v{op.version}</span>
           <NodeIdChip id={fullId(path, node.id)} />
         </div>
         {staleVersion && (
-          <p className="insp__warn">
+          <p className="lyflow-insp__warn">
             此节点保存于 v{node.opVersion}，当前算子是 v{op.version}。 默认值或参数含义可能已变更。
           </p>
         )}
@@ -546,8 +548,8 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
       {/* 该节点这次运行的全部诊断（D5）。带 paramPath 的会同时在下面标红框，
           不带的（端口、IO 问题）只有这里看得到，所以一条都不能省。 */}
       {exec && exec.errors.length > 0 && (
-        <section className="insp__errors" data-testid="inspector-errors">
-          <h4 className="insp__errors-title">
+        <section className="lyflow-insp__errors" data-testid="inspector-errors">
+          <h4 className="lyflow-insp__errors-title">
             {exec.state === 'cancelled' ? '未执行' : '执行出错'}
           </h4>
           <ul>
@@ -557,11 +559,11 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
               const where = source ? describeEventNode(doc, operatorsById, source) : null;
               return (
                 <li key={i}>
-                  <code className="insp__errcode">{e.code}</code>
+                  <code className="lyflow-insp__errcode">{e.code}</code>
                   {where?.reveal && (
                     <button
                       type="button"
-                      className="insp__errsrc"
+                      className="lyflow-insp__errsrc"
                       data-testid="inspector-error-source"
                       title="打开到这个内部节点"
                       onClick={() => {
@@ -583,16 +585,19 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
       )}
 
       {validation.length > 0 && (
-        <section className="insp__errors insp__errors--validate" data-testid="inspector-validation">
-          <h4 className="insp__errors-title">校验</h4>
+        <section
+          className="lyflow-insp__errors lyflow-insp__errors--validate"
+          data-testid="inspector-validation"
+        >
+          <h4 className="lyflow-insp__errors-title">校验</h4>
           <ul>
             {validation.map((d, i) => (
               <li key={i} data-severity={d.severity} data-param={d.paramPath ?? undefined}>
-                <code className="insp__errcode">{d.code}</code>
+                <code className="lyflow-insp__errcode">{d.code}</code>
                 {d.notes && d.notes.length > 0 ? (
-                  <div className="insp__errbody">
+                  <div className="lyflow-insp__errbody">
                     <span>{d.message}</span>
-                    <ul className="insp__notes" data-testid="inspector-migration-notes">
+                    <ul className="lyflow-insp__notes" data-testid="inspector-migration-notes">
                       {d.notes.map((note, k) => (
                         <li key={k}>{note}</li>
                       ))}
@@ -612,10 +617,10 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
       )}
 
       {op.params.length > 0 && (
-        <div className="insp__params-bar">
+        <div className="lyflow-insp__params-bar">
           <button
             type="button"
-            className={`insp__docs-toggle${showDocs ? ' is-on' : ''}`}
+            className={`lyflow-insp__docs-toggle${showDocs ? ' lyflow-is-on' : ''}`}
             data-testid="inspector-param-docs"
             aria-pressed={showDocs}
             title="每个参数下面写出说明、默认值与范围（开合所有节点共用、记住）"
@@ -626,7 +631,7 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
         </div>
       )}
       {op.params.length === 0 ? (
-        <p className="insp__none">此算子没有参数</p>
+        <p className="lyflow-insp__none">此算子没有参数</p>
       ) : (
         groups.map((g, gi) => {
           const visible = g.params.filter((p) => isVisible(p, effective));
@@ -652,21 +657,21 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
             return (
               <section
                 key={`${g.name}-${g.advanced}`}
-                className="insp__group insp__group--advanced"
+                className="lyflow-insp__group lyflow-insp__group--advanced"
                 data-testid={`inspector-advanced-${g.name}`}
                 data-open={open ? '1' : '0'}
               >
                 <button
                   type="button"
-                  className={`insp__group-title insp__group-toggle${invalid ? ' is-invalid' : ''}`}
+                  className={`lyflow-insp__group-title lyflow-insp__group-toggle${invalid ? ' lyflow-is-invalid' : ''}`}
                   aria-expanded={open}
                   onClick={() => toggleAdvanced(g.name)}
                   title={invalid ? '组里有参数报错，保持展开' : undefined}
                 >
                   {open ? '▾ ' : '▸ '}
                   {g.name}
-                  {g.name !== '高级' && <span className="insp__group-adv">高级</span>}
-                  <span className="insp__group-count">{visible.length}</span>
+                  {g.name !== '高级' && <span className="lyflow-insp__group-adv">高级</span>}
+                  <span className="lyflow-insp__group-count">{visible.length}</span>
                 </button>
                 {open && rows}
               </section>
@@ -674,8 +679,8 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
           }
           if (!frame) {
             return (
-              <section key={`${g.name}-${g.advanced}`} className="insp__group">
-                {g.name && <h4 className="insp__group-title">{g.name}</h4>}
+              <section key={`${g.name}-${g.advanced}`} className="lyflow-insp__group">
+                {g.name && <h4 className="lyflow-insp__group-title">{g.name}</h4>}
                 {rows}
               </section>
             );
@@ -685,14 +690,14 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
           return (
             <details
               key={`${g.name}-${g.advanced}`}
-              className="insp__group insp__group--frame"
+              className="lyflow-insp__group lyflow-insp__group--frame"
               data-testid={`inspector-frame-${g.name}`}
               data-frame={frame}
               data-open={open ? '1' : '0'}
               open={open}
             >
               <summary
-                className={`insp__group-title${invalid ? ' is-invalid' : ''}`}
+                className={`lyflow-insp__group-title${invalid ? ' lyflow-is-invalid' : ''}`}
                 onClick={(e) => {
                   // 开合由 roiFrame 决定，不让 <details> 自己切
                   e.preventDefault();
@@ -734,13 +739,17 @@ function ClampedDoc({ text }: { text: string }) {
   }, [text, open]);
   return (
     <>
-      <p ref={ref} className={`insp__doc${open ? ' is-open' : ''}`} data-testid="inspector-doc">
+      <p
+        ref={ref}
+        className={`lyflow-insp__doc${open ? ' lyflow-is-open' : ''}`}
+        data-testid="inspector-doc"
+      >
         {text}
       </p>
       {(overflow || open) && (
         <button
           type="button"
-          className="insp__doc-more"
+          className="lyflow-insp__doc-more"
           data-testid="inspector-doc-more"
           onClick={() => setOpen(!open)}
         >
@@ -756,38 +765,38 @@ function SubgraphInspector({ subgraphId, def }: { subgraphId: string; def: Subgr
   const rename = useGraphStore((s) => s.renameSubgraph);
   const unpromote = useGraphStore((s) => s.unpromoteParam);
   return (
-    <div className="insp" data-testid="subgraph-inspector">
-      <header className="insp__head">
+    <div className="lyflow-insp" data-testid="subgraph-inspector">
+      <header className="lyflow-insp__head">
         <CommitText
-          className="insp__title"
+          className="lyflow-insp__title"
           data-testid="subgraph-name"
           value={def.name ?? ''}
           placeholder={subgraphId}
           spellCheck={false}
           onCommit={(text) => rename(subgraphId, text)}
         />
-        <div className="insp__meta">
+        <div className="lyflow-insp__meta">
           <code>sub:{subgraphId}</code>
-          <span className="tag tag--version">
+          <span className="lyflow-tag lyflow-tag--version">
             {def.nodes.length} 节点 · {def.inputs?.length ?? 0} 入 · {def.outputs?.length ?? 0} 出
           </span>
         </div>
       </header>
-      <section className="insp__group">
-        <h4 className="insp__group-title">提升的参数</h4>
+      <section className="lyflow-insp__group">
+        <h4 className="lyflow-insp__group-title">提升的参数</h4>
         {!def.params?.length ? (
-          <p className="insp__none">还没有提升任何参数。在内部节点的参数上右键即可提升。</p>
+          <p className="lyflow-insp__none">还没有提升任何参数。在内部节点的参数上右键即可提升。</p>
         ) : (
           def.params.map((p) => (
-            <div className="insp-param" key={p.name} data-testid={`promoted-${p.name}`}>
-              <div className="insp-param__label">
+            <div className="lyflow-insp-param" key={p.name} data-testid={`promoted-${p.name}`}>
+              <div className="lyflow-insp-param__label">
                 <span>{p.label || p.name}</span>
               </div>
-              <div className="insp-param__control">
+              <div className="lyflow-insp-param__control">
                 <code>{p.binds.map((b) => `${b.node}.${b.param}`).join(', ')}</code>
                 <button
                   type="button"
-                  className="ctl-btn"
+                  className="lyflow-ctl-btn"
                   data-testid={`unpromote-${p.name}`}
                   onClick={() => unpromote(p.name)}
                 >
@@ -806,8 +815,8 @@ export function Inspector() {
   const selectedCount = useUiStore((s) => s.selectedNodes.size);
   return (
     <>
-      <header className="workspace-heading workspace-heading--inspector">
-        <span className="workspace-heading__icon" aria-hidden="true">
+      <header className="lyflow-workspace-heading lyflow-workspace-heading--inspector">
+        <span className="lyflow-workspace-heading__icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
             <path d="M4 7h16M4 17h16" />
             <circle cx="9" cy="7" r="3" fill="var(--surface-low)" />
@@ -816,7 +825,7 @@ export function Inspector() {
         </span>
         <h2>节点参数</h2>
         {selectedCount > 0 && (
-          <span className="workspace-heading__count">{selectedCount} 个选中</span>
+          <span className="lyflow-workspace-heading__count">{selectedCount} 个选中</span>
         )}
       </header>
       <GraphOutputs />
@@ -845,17 +854,17 @@ function MultiInspector({ ids }: { ids: string[] }) {
   for (const n of nodes) counts.set(n.op, (counts.get(n.op) ?? 0) + 1);
   const op = counts.size === 1 && nodes[0] ? operatorsById.get(nodes[0].op) : undefined;
   return (
-    <div className="insp insp--multi" data-testid="inspector-multi">
-      <header className="insp__head">
-        <p className="insp__multi-count">已选中 {ids.length} 个节点</p>
-        <ul className="insp__multi-ops">
+    <div className="lyflow-insp lyflow-insp--multi" data-testid="inspector-multi">
+      <header className="lyflow-insp__head">
+        <p className="lyflow-insp__multi-count">已选中 {ids.length} 个节点</p>
+        <ul className="lyflow-insp__multi-ops">
           {[...counts].map(([opId, n]) => (
             <li key={opId}>
               {counts.size > 1 ? (
                 // 混选了几种算子：点一种就把选区收窄成它，一起改参数的表单就出来了
                 <button
                   type="button"
-                  className="insp__multi-pick"
+                  className="lyflow-insp__multi-pick"
                   data-testid={`multi-pick-${opId}`}
                   title="只留这一种算子，一起改参数"
                   onClick={() =>
@@ -879,7 +888,7 @@ function MultiInspector({ ids }: { ids: string[] }) {
       {op && op.params.length > 0 ? (
         <MultiParams nodes={nodes} op={op} />
       ) : (
-        <p className="insp__hint">
+        <p className="lyflow-insp__hint">
           {op
             ? '此算子没有参数'
             : '选中的是同一种算子时，可以在这里一起改参数：点上面的一种，只留它。'}
@@ -909,11 +918,13 @@ function MultiParams({ nodes, op }: { nodes: GraphNode[]; op: OperatorDesc }) {
         const visible = g.params.filter((p) => each.some((e) => isVisible(p, e)));
         if (visible.length === 0) return null;
         return (
-          <section key={`${g.name}-${g.advanced}`} className="insp__group">
+          <section key={`${g.name}-${g.advanced}`} className="lyflow-insp__group">
             {(g.name || g.advanced) && (
-              <h4 className="insp__group-title">
+              <h4 className="lyflow-insp__group-title">
                 {g.name || '高级'}
-                {g.advanced && g.name !== '高级' && <span className="insp__group-adv">高级</span>}
+                {g.advanced && g.name !== '高级' && (
+                  <span className="lyflow-insp__group-adv">高级</span>
+                )}
               </h4>
             )}
             {visible.map((p) => {
@@ -961,22 +972,22 @@ function MultiParamRow({
   const same = values.every((v) => valueEquals(v, first));
   return (
     <div
-      className={`insp-param${disabled ? ' is-disabled' : ''}`}
+      className={`lyflow-insp-param${disabled ? ' lyflow-is-disabled' : ''}`}
       data-testid={`multi-param-${param.name}`}
       data-mixed={same ? undefined : '1'}
     >
-      <div className="insp-param__label">
+      <div className="lyflow-insp-param__label">
         <span title={param.doc}>{param.label || param.name}</span>
         {!same && (
           <span
-            className="insp-param__mixed"
+            className="lyflow-insp-param__mixed"
             title="选中的节点里这个参数的值不一样；改了就统一成新值"
           >
             不同
           </span>
         )}
       </div>
-      <div className="insp-param__control">
+      <div className="lyflow-insp-param__control">
         <MultiEditContext.Provider value={true}>
           <ParamControl
             param={param}
@@ -1010,7 +1021,7 @@ function InspectorBody() {
     if (node && op) return <NodeInspector node={node} op={op} />;
     if (node) {
       return (
-        <div className="insp insp--missing">
+        <div className="lyflow-insp lyflow-insp--missing">
           <h3>未知算子</h3>
           <code>{node.op}</code>
           <p>当前 core 里没有注册这个算子。可能是打开了用别的版本存的图。</p>
@@ -1032,15 +1043,15 @@ function InspectorBody() {
   if (op) return <OperatorDetail op={op} />;
 
   return (
-    <div className="insp insp--empty">
-      <span className="insp__empty-icon" aria-hidden="true">
+    <div className="lyflow-insp lyflow-insp--empty">
+      <span className="lyflow-insp__empty-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
           <path d="m6 3 13 9-6 1.5L10 20 6 3Z" strokeLinejoin="round" />
         </svg>
       </span>
       <h3>选择一个节点</h3>
-      <p className="insp__hint">在这里调整参数，立即查看处理结果。</p>
-      <p className="insp__empty-shortcut">
+      <p className="lyflow-insp__hint">在这里调整参数，立即查看处理结果。</p>
+      <p className="lyflow-insp__empty-shortcut">
         双击画布添加算子 <kbd>Tab</kbd>
       </p>
     </div>

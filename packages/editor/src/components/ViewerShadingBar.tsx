@@ -29,9 +29,9 @@ export function ViewerShadingBar({
   } = view;
   return (
     <>
-      <span className="viewer__label">着色</span>
+      <span className="lyflow-viewer__label">着色</span>
       <select
-        className="viewer__select"
+        className="lyflow-viewer__select"
         data-testid="viewer-shading"
         value={effectiveShading}
         onChange={(e) => setPrefs({ shading: e.target.value as ShadingMode })}
@@ -56,7 +56,7 @@ export function ViewerShadingBar({
         <option value="flat">单色</option>
       </select>
       <select
-        className="viewer__select"
+        className="lyflow-viewer__select"
         data-testid="viewer-ramp"
         value={ramp}
         onChange={(e) => setPrefs({ ramp: e.target.value as RampName })}
@@ -68,7 +68,7 @@ export function ViewerShadingBar({
         <option value="jet">蓝→红</option>
       </select>
       <input
-        className="viewer__num"
+        className="lyflow-viewer__num"
         data-testid="viewer-range-min"
         type="number"
         step="any"
@@ -78,7 +78,7 @@ export function ViewerShadingBar({
         title="着色范围下限"
       />
       <input
-        className="viewer__num"
+        className="lyflow-viewer__num"
         data-testid="viewer-range-max"
         type="number"
         step="any"
@@ -89,7 +89,7 @@ export function ViewerShadingBar({
       />
       <button
         type="button"
-        className="viewer__btn"
+        className="lyflow-viewer__btn"
         data-testid="viewer-range-auto"
         onClick={resetRange}
         disabled={noRamp || rangeAuto}

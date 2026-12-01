@@ -107,7 +107,7 @@ async function suiteNativeResults(cdp, report, ws) {
   await cdp.waitFor("document.querySelector('[data-testid=viewer-pose-controls]') !== null");
   report.eq(
     '原生 Pose3D 节点：3D 视图带叠加',
-    await cdp.eval("return document.querySelector('.viewer').dataset.overlay;"),
+    await cdp.eval("return document.querySelector('.lyflow-viewer').dataset.overlay;"),
     '1',
   );
   await clickSelector(
@@ -144,7 +144,9 @@ async function suiteNativeResults(cdp, report, ws) {
   await change(cdp, '[aria-label=点云分组来源]', 'fixture:groups');
   await cdp.waitFor("document.querySelector('[aria-label=点云组身份]')?.options.length===3");
   await change(cdp, '[aria-label=点云组身份]', '乙');
-  await cdp.waitFor("document.querySelector('.viewer__count')?.textContent.startsWith('1 / 3')");
+  await cdp.waitFor(
+    "document.querySelector('.lyflow-viewer__count')?.textContent.startsWith('1 / 3')",
+  );
 
   await fixture(cdp, 'scene');
   await cdp.waitFor("document.querySelector('[data-testid=result-scene] img')?.naturalWidth>0");
@@ -355,7 +357,7 @@ async function suiteRunBindingsRefresh(cdp, report) {
     return true;
   `);
   await cdp.waitFor(
-    "document.querySelector('.viewer')?.dataset.run==='bindings-live' && window.__bindingsProbe.calls.includes('bindings-live')",
+    "document.querySelector('.lyflow-viewer')?.dataset.run==='bindings-live' && window.__bindingsProbe.calls.includes('bindings-live')",
   );
   // 反向断言：绑定还没回来时分组来源下拉不该出现，留一拍让它有机会（错误地）出现
   await sleep(150);
@@ -386,7 +388,7 @@ async function suiteRunBindingsRefresh(cdp, report) {
   await cdp.waitFor("typeof window.__bindingsProbe.release==='function'");
   await cdp.eval('window.__bindingsProbe.begin("bindings-next");return true;');
   await cdp.waitFor(
-    "document.querySelector('.viewer')?.dataset.run==='bindings-next' && [...document.querySelectorAll('[aria-label=点云分组来源] option')].some(option=>option.value==='late:groups')",
+    "document.querySelector('.lyflow-viewer')?.dataset.run==='bindings-next' && [...document.querySelectorAll('[aria-label=点云分组来源] option')].some(option=>option.value==='late:groups')",
   );
   await cdp.eval('window.__bindingsProbe.release();return true;');
   // 反向断言：放行的过期响应不该把新运行已有的 late 选项冲掉，留一拍让它有机会（错误地）覆盖

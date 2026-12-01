@@ -1,11 +1,11 @@
-.peek-tensor {
+.lyflow-peek-tensor {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-tensor__bar {
+.lyflow-peek-tensor__bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -18,28 +18,28 @@
   color: var(--lyflow-fg-2);
 }
 
-.peek-tensor__field {
+.lyflow-peek-tensor__field {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   white-space: nowrap;
 }
 
-.peek-tensor__check {
+.lyflow-peek-tensor__check {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   cursor: pointer;
 }
 
-.peek-tensor__check input {
+.lyflow-peek-tensor__check input {
   margin: 0;
   width: 11px;
   height: 11px;
   accent-color: var(--lyflow-accent);
 }
 
-.peek-tensor__eff {
+.lyflow-peek-tensor__eff {
   padding: 0 4px;
   border: 1px solid var(--lyflow-border);
   border-radius: var(--r-sm);
@@ -48,8 +48,8 @@
   line-height: 15px;
 }
 
-.peek-tensor__select,
-.peek-tensor__num {
+.lyflow-peek-tensor__select,
+.lyflow-peek-tensor__num {
   padding: 1px 2px;
   border: 1px solid var(--lyflow-border);
   border-radius: var(--r-sm);
@@ -58,16 +58,16 @@
   font-size: 11px;
 }
 
-.peek-tensor__num {
+.lyflow-peek-tensor__num {
   width: 58px;
   font-family: var(--lyflow-mono);
 }
 
-.peek-tensor__num--idx {
+.lyflow-peek-tensor__num--idx {
   width: 44px;
 }
 
-.peek-tensor__stage {
+.lyflow-peek-tensor__stage {
   position: relative;
   display: flex;
   align-items: center;
@@ -78,18 +78,18 @@
   background: var(--lyflow-bg-0);
 }
 
-.peek-tensor__canvas {
+.lyflow-peek-tensor__canvas {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 
-.peek-tensor__canvas[data-mode='image'] {
+.lyflow-peek-tensor__canvas[data-mode='image'] {
   image-rendering: pixelated;
 }
 
-.peek-tensor__overlay {
+.lyflow-peek-tensor__overlay {
   position: absolute;
   inset: 0;
   display: flex;
@@ -103,7 +103,7 @@
   background: color-mix(in srgb, var(--surface-lowest) 80%, transparent);
 }
 
-.peek-tensor__foot {
+.lyflow-peek-tensor__foot {
   flex: 0 0 auto;
   padding: 4px 8px;
   border-top: 1px solid var(--lyflow-border);
@@ -116,27 +116,27 @@
   text-overflow: ellipsis;
 }
 
-.peek-tensor__msg {
+.lyflow-peek-tensor__msg {
   margin: 0;
   padding: 14px 12px;
   color: var(--lyflow-fg-2);
   font-size: 12px;
 }
 
-.peek-tensor__stats {
+.lyflow-peek-tensor__stats {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
 }
 
-.peek-tensor__stats table {
+.lyflow-peek-tensor__stats table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
 
-.peek-tensor__stats th,
-.peek-tensor__stats td {
+.lyflow-peek-tensor__stats th,
+.lyflow-peek-tensor__stats td {
   padding: 3px 8px;
   border-bottom: 1px solid var(--lyflow-border);
   text-align: left;
@@ -145,12 +145,12 @@
   font-family: var(--lyflow-mono);
 }
 
-.peek-tensor__stats th {
+.lyflow-peek-tensor__stats th {
   width: 1%;
   color: var(--lyflow-fg-2);
   font-weight: normal;
 }
 
-.peek-tensor__stats td {
+.lyflow-peek-tensor__stats td {
   color: var(--lyflow-fg-0);
 }

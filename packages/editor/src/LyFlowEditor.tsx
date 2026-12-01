@@ -60,6 +60,7 @@ import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
 import type { GraphDoc } from './types/graph';
 import { errorMessage } from './lib/errors';
+import { ROOT_CLASS } from './lib/root';
 
 import './styles.css';
 import './styles.editor.css';
@@ -423,7 +424,12 @@ function Workspace({
   useHostGraph(graphPath, openPath, onDocChange);
 
   // 关动效时 CSS 那一半靠根上的 lyflow-motion-off（系统设置另有 @media 兜底，见 styles.motion.css）
-  const rootClass = ['app', 'qs-scheme-dark', motionOn ? '' : 'lyflow-motion-off', className ?? '']
+  const rootClass = [
+    ROOT_CLASS,
+    'qs-scheme-dark',
+    motionOn ? '' : 'lyflow-motion-off',
+    className ?? '',
+  ]
     .filter(Boolean)
     .join(' ');
 
@@ -432,7 +438,6 @@ function Workspace({
       className={rootClass}
       ref={root}
       tabIndex={-1}
-      data-lyflow-editor="1"
       data-motion={motionOn ? 'on' : 'off'}
       data-flow-busy={flowBusy ? '1' : undefined}
       style={qingTheme(theme)}
@@ -463,7 +468,7 @@ function Workspace({
       />
 
       <main
-        className={`app__body${viewerMax ? ' is-viewer-max' : panel.open && panel.maximized ? ' is-panel-max' : ''}`}
+        className={`lyflow__body${viewerMax ? ' lyflow-is-viewer-max' : panel.open && panel.maximized ? ' lyflow-is-panel-max' : ''}`}
         data-viewer-max={viewerMax ? '1' : undefined}
       >
         <NavigationRail
@@ -495,19 +500,19 @@ function Workspace({
           onHelp={() => useUiStore.getState().setHelpOpen(true)}
         />
         <aside
-          className="app__sidebar qs-panel"
+          className="lyflow__sidebar qs-panel"
           style={{
             width: layout.paletteWidth ?? undefined,
             display: layout.paletteWidth === null || topologyLocked ? 'none' : undefined,
           }}
         >
           <div
-            className="app__sidebar-content"
+            className="lyflow__sidebar-content"
             style={{ display: navigation === 'nodes' ? undefined : 'none' }}
           >
-            {manifestStatus === 'loading' && <p className="app__hint">正在读取算子描述…</p>}
+            {manifestStatus === 'loading' && <p className="lyflow__hint">正在读取算子描述…</p>}
             {manifestStatus === 'error' && (
-              <div className="app__error">
+              <div className="lyflow__error">
                 <strong>读不到算子描述</strong>
                 <p>{manifestError}</p>
                 <button type="button" onClick={() => void loadManifest()}>
@@ -537,7 +542,7 @@ function Workspace({
 
         {layout.paletteWidth !== null && !topologyLocked && (
           <div
-            className="app__splitter app__splitter--left"
+            className="lyflow__splitter lyflow__splitter--left"
             onPointerDown={layout.onPaletteSplitterDown}
             role="separator"
             aria-orientation="vertical"
@@ -546,7 +551,7 @@ function Workspace({
           />
         )}
 
-        <section className="app__canvas">
+        <section className="lyflow__canvas">
           <GraphCanvas
             onRunToNode={handlers.onRunToNode}
             onRunToSelected={handlers.onRunToSelected}
@@ -556,7 +561,7 @@ function Workspace({
         </section>
 
         <div
-          className="app__splitter"
+          className="lyflow__splitter"
           onPointerDown={layout.onRightSplitterDown}
           role="separator"
           aria-orientation="vertical"
@@ -564,7 +569,7 @@ function Workspace({
         />
 
         <aside
-          className={`app__right qs-panel${panel.open ? ' app__right--panel' : ''}`}
+          className={`lyflow__right qs-panel${panel.open ? ' lyflow__right--panel' : ''}`}
           style={{ width: layout.rightWidth }}
           data-testid="right-pane"
           ref={rightCol}
@@ -576,7 +581,7 @@ function Workspace({
           {panel.open && (
             <button
               type="button"
-              className="app__viewer-toggle"
+              className="lyflow__viewer-toggle"
               data-testid="pp-viewer-toggle"
               aria-expanded={panel.viewerOpen}
               onClick={() => useUiStore.getState().setPanelViewerOpen(!panel.viewerOpen)}
@@ -585,7 +590,7 @@ function Workspace({
             </button>
           )}
           <div
-            className={`app__viewer${layout.viewer.shown || viewerMax ? '' : ' is-collapsed'}`}
+            className={`lyflow__viewer${layout.viewer.shown || viewerMax ? '' : ' lyflow-is-collapsed'}`}
             ref={viewerBox}
             style={
               layout.viewer.fraction !== null && !viewerMax
@@ -597,7 +602,7 @@ function Workspace({
           </div>
           {layout.viewer.shown && !viewerMax && (
             <div
-              className="app__hsplit"
+              className="lyflow__hsplit"
               onPointerDown={layout.viewer.onPointerDown}
               onDoubleClick={layout.viewer.reset}
               role="separator"
@@ -609,7 +614,7 @@ function Workspace({
           {panel.open ? (
             <ParamPanel />
           ) : (
-            <div className="app__inspector">
+            <div className="lyflow__inspector">
               <Inspector />
             </div>
           )}

@@ -1,4 +1,4 @@
-.peek {
+.lyflow-peek {
   position: fixed;
   display: flex;
   flex-direction: column;
@@ -9,12 +9,12 @@
   padding: 0;
 }
 
-.peek.is-flash {
+.lyflow-peek.lyflow-is-flash {
   outline: 2px solid var(--lyflow-accent);
   outline-offset: 2px;
 }
 
-.peek__title {
+.lyflow-peek__title {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -28,18 +28,18 @@
   touch-action: none;
 }
 
-.peek__name {
+.lyflow-peek__name {
   max-width: 42%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.peek__sep {
+.lyflow-peek__sep {
   color: var(--lyflow-fg-2);
 }
 
-.peek__port {
+.lyflow-peek__port {
   font-family: var(--lyflow-mono);
   color: var(--lyflow-fg-1);
   overflow: hidden;
@@ -47,7 +47,7 @@
   white-space: nowrap;
 }
 
-.peek__type {
+.lyflow-peek__type {
   flex: 0 0 auto;
   padding: 0 5px;
   border: 1px solid currentColor;
@@ -56,7 +56,7 @@
   line-height: 15px;
 }
 
-.peek__locked {
+.lyflow-peek__locked {
   flex: 0 0 auto;
   padding: 0 5px;
   border: 1px solid var(--lyflow-accent);
@@ -67,11 +67,11 @@
   white-space: nowrap;
 }
 
-.peek__spacer {
+.lyflow-peek__spacer {
   flex: 1 1 auto;
 }
 
-.peek__btn {
+.lyflow-peek__btn {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 0;
@@ -82,15 +82,15 @@
   cursor: pointer;
 }
 
-.peek__btn:hover {
+.lyflow-peek__btn:hover {
   background: var(--lyflow-bg-2);
   color: var(--lyflow-fg-0);
 }
-.peek__btn[data-on='1'] {
+.lyflow-peek__btn[data-on='1'] {
   color: var(--lyflow-accent);
 }
 
-.peek__tools {
+.lyflow-peek__tools {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -99,7 +99,7 @@
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.peek__tool {
+.lyflow-peek__tool {
   padding: 2px 8px;
   border: 1px solid var(--lyflow-border);
   border-radius: var(--r-full);
@@ -109,19 +109,19 @@
   cursor: pointer;
 }
 
-.peek__tool:hover {
+.lyflow-peek__tool:hover {
   border-color: var(--lyflow-border-strong);
   color: var(--lyflow-fg-0);
 }
 
-.peek__tool:disabled {
+.lyflow-peek__tool:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   border-color: var(--lyflow-border);
   color: var(--lyflow-fg-2);
 }
 
-.peek__body {
+.lyflow-peek__body {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -131,7 +131,7 @@
 }
 
 /* 正在重算时接着显示上一帧：角上写一句，不挡画面、不接鼠标 */
-.peek__busy {
+.lyflow-peek__busy {
   position: absolute;
   top: 6px;
   right: 8px;
@@ -144,34 +144,34 @@
   pointer-events: none;
 }
 
-.peek__status {
+.lyflow-peek__status {
   margin: 0;
   padding: 14px 12px;
   color: var(--lyflow-fg-2);
   font-size: 12px;
 }
 
-.peek-value {
+.lyflow-peek-value {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-value__scroll {
+.lyflow-peek-value__scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
 }
 
-.peek-value__table {
+.lyflow-peek-value__table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
 
-.peek-value__table th,
-.peek-value__table td {
+.lyflow-peek-value__table th,
+.lyflow-peek-value__table td {
   padding: 3px 8px;
   border-bottom: 1px solid var(--lyflow-border);
   text-align: left;
@@ -179,19 +179,19 @@
   white-space: nowrap;
 }
 
-.peek-value__table th {
+.lyflow-peek-value__table th {
   width: 1%;
   color: var(--lyflow-fg-2);
   font-weight: normal;
   font-family: var(--lyflow-mono);
 }
 
-.peek-value__table td {
+.lyflow-peek-value__table td {
   color: var(--lyflow-fg-0);
   font-family: var(--lyflow-mono);
 }
 
-.peek-value__raw {
+.lyflow-peek-value__raw {
   flex: 0 0 auto;
   max-height: 55%;
   display: flex;
@@ -200,7 +200,7 @@
   background: var(--lyflow-bg-1);
 }
 
-.peek-value__rawtoggle {
+.lyflow-peek-value__rawtoggle {
   flex: 0 0 auto;
   padding: 4px 8px;
   border: 0;
@@ -211,11 +211,11 @@
   cursor: pointer;
 }
 
-.peek-value__rawtoggle:hover {
+.lyflow-peek-value__rawtoggle:hover {
   color: var(--lyflow-fg-0);
 }
 
-.peek-value__raw pre {
+.lyflow-peek-value__raw pre {
   margin: 0;
   padding: 0 8px 8px;
   overflow: auto;
@@ -224,7 +224,7 @@
   font-size: 11px;
 }
 
-.peek__views {
+.lyflow-peek__views {
   display: flex;
   flex: 0 0 auto;
   margin-right: 2px;
@@ -233,7 +233,7 @@
   overflow: hidden;
 }
 
-.peek__view {
+.lyflow-peek__view {
   padding: 2px 7px;
   border: 0;
   border-left: 1px solid var(--lyflow-border);
@@ -244,28 +244,28 @@
   cursor: pointer;
 }
 
-.peek__view:first-child {
+.lyflow-peek__view:first-child {
   border-left: 0;
 }
-.peek__view:hover {
+.lyflow-peek__view:hover {
   color: var(--lyflow-fg-0);
 }
 
-.peek__view[data-active='1'] {
+.lyflow-peek__view[data-active='1'] {
   background: var(--lyflow-accent-dim);
   color: var(--lyflow-fg-0);
 }
 
 /* ------------------------------------------------------------- 点云视图 */
 
-.peek-cloud {
+.lyflow-peek-cloud {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-cloud__bar {
+.lyflow-peek-cloud__bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -278,11 +278,11 @@
   color: var(--lyflow-fg-2);
 }
 
-.peek-cloud__spacer {
+.lyflow-peek-cloud__spacer {
   flex: 1 1 auto;
 }
 
-.peek-cloud__base {
+.lyflow-peek-cloud__base {
   flex: 0 1 auto;
   min-width: 4em;
   max-width: 150px;
@@ -295,7 +295,7 @@
   color: var(--lyflow-fg-1);
 }
 
-.peek-cloud__count {
+.lyflow-peek-cloud__count {
   flex: 0 1 auto;
   overflow: hidden;
   white-space: nowrap;
@@ -303,7 +303,7 @@
   font-family: var(--lyflow-mono);
 }
 
-.peek-cloud__select {
+.lyflow-peek-cloud__select {
   flex: 0 0 auto;
   max-width: 84px;
   padding: 1px 2px;
@@ -314,18 +314,18 @@
   font-size: 11px;
 }
 
-.peek-cloud__select:disabled {
+.lyflow-peek-cloud__select:disabled {
   opacity: 0.45;
 }
 
-.peek-cloud__stage {
+.lyflow-peek-cloud__stage {
   position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-cloud__canvas {
+.lyflow-peek-cloud__canvas {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
@@ -333,7 +333,7 @@
   overflow: hidden;
 }
 
-.peek-cloud__canvas canvas {
+.lyflow-peek-cloud__canvas canvas {
   display: block;
   position: absolute;
   inset: 0;
@@ -341,7 +341,7 @@
   height: 100%;
 }
 
-.peek-cloud__empty {
+.lyflow-peek-cloud__empty {
   position: absolute;
   inset: 0;
   display: flex;
@@ -355,14 +355,14 @@
 
 /* ------------------------------------------------------------ 下标视图 */
 
-.peek-indices {
+.lyflow-peek-indices {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-indices__head {
+.lyflow-peek-indices__head {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -374,15 +374,15 @@
   color: var(--lyflow-fg-1);
 }
 
-.peek-indices__sep {
+.lyflow-peek-indices__sep {
   color: var(--lyflow-fg-2);
 }
-.peek-indices__spacer {
+.lyflow-peek-indices__spacer {
   flex: 1 1 auto;
 }
 
-.peek-indices__src,
-.peek-indices__shown {
+.lyflow-peek-indices__src,
+.lyflow-peek-indices__shown {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -390,18 +390,18 @@
   font-family: var(--lyflow-mono);
 }
 
-.peek-indices__scroll {
+.lyflow-peek-indices__scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
 }
 
-.peek-indices__spacerbox {
+.lyflow-peek-indices__spacerbox {
   position: relative;
   width: 100%;
 }
 
-.peek-indices__row {
+.lyflow-peek-indices__row {
   position: absolute;
   left: 0;
   right: 0;
@@ -413,18 +413,18 @@
   font-size: 11px;
 }
 
-.peek-indices__ord {
+.lyflow-peek-indices__ord {
   flex: 0 0 auto;
   min-width: 46px;
   text-align: right;
   color: var(--lyflow-fg-2);
 }
 
-.peek-indices__val {
+.lyflow-peek-indices__val {
   color: var(--lyflow-fg-0);
 }
 
-.peek-indices__foot {
+.lyflow-peek-indices__foot {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -436,11 +436,11 @@
   color: var(--lyflow-fg-2);
 }
 
-.peek-indices__foot--err {
+.lyflow-peek-indices__foot--err {
   color: var(--lyflow-warn);
 }
 
-.peek-indices__more {
+.lyflow-peek-indices__more {
   padding: 2px 8px;
   border: 1px solid var(--lyflow-border);
   border-radius: var(--r-full);
@@ -450,12 +450,12 @@
   cursor: pointer;
 }
 
-.peek-indices__more:hover:not(:disabled) {
+.lyflow-peek-indices__more:hover:not(:disabled) {
   border-color: var(--lyflow-border-strong);
   color: var(--lyflow-fg-0);
 }
 
-.peek-indices__more:disabled {
+.lyflow-peek-indices__more:disabled {
   opacity: 0.45;
   cursor: default;
 }

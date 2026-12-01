@@ -72,7 +72,7 @@ export function CompareStage({
     const cloud = p.display.cloud;
     return (
       <div
-        className={`compare-pane compare-pane--${side.toLowerCase()}`}
+        className={`lyflow-compare-pane lyflow-compare-pane--${side.toLowerCase()}`}
         data-testid={`compare-pane-${side.toLowerCase()}`}
         data-view={view}
         data-node={p.display.nodeId ?? ''}
@@ -80,25 +80,27 @@ export function CompareStage({
         data-base={p.display.base?.localId ?? ''}
         data-cloud-bounds={boundsAttr(cloud && cloud.pointCount > 0 ? cloud.bounds : null)}
       >
-        <div className="compare-pane__bar">
-          <span className="compare-pane__side">{side === 'A' ? 'A · 当前' : 'B · 基准'}</span>
-          <span className="compare-pane__label" title={p.label}>
+        <div className="lyflow-compare-pane__bar">
+          <span className="lyflow-compare-pane__side">
+            {side === 'A' ? 'A · 当前' : 'B · 基准'}
+          </span>
+          <span className="lyflow-compare-pane__label" title={p.label}>
             {p.label}
           </span>
           {p.display.base && (
             <span
-              className="viewer__base"
+              className="lyflow-viewer__base"
               title={`底图取自上游最近的一片云（${p.display.base.localId}）`}
             >
               底图：{p.display.base.label}
             </span>
           )}
-          <span className="viewer__spacer" />
+          <span className="lyflow-viewer__spacer" />
           {side === 'B' && (
             <>
               <button
                 type="button"
-                className={`viewer__btn compare-pane__freeze${frozen ? ' is-on' : ''}`}
+                className={`lyflow-viewer__btn lyflow-compare-pane__freeze${frozen ? ' lyflow-is-on' : ''}`}
                 data-testid="compare-freeze"
                 data-frozen={frozen ? '1' : '0'}
                 disabled={!frozen && !canFreeze}
@@ -115,7 +117,7 @@ export function CompareStage({
               </button>
               <button
                 type="button"
-                className="viewer__btn"
+                className="lyflow-viewer__btn"
                 data-testid="compare-exit-b"
                 onClick={onExit}
                 title="退出对比"
@@ -128,14 +130,14 @@ export function CompareStage({
         {stage === 'value' && view === 'value' && <ValuePane outputs={p.outputs} />}
         {status && (
           <div
-            className="compare-pane__status"
+            className="lyflow-compare-pane__status"
             data-testid={`compare-status-${side.toLowerCase()}`}
           >
             {status}
           </div>
         )}
         {cloud && cloud.pointCount > 0 && stage === 'cloud' && (
-          <span className="compare-pane__count" title="显示点数 / 总点数">
+          <span className="lyflow-compare-pane__count" title="显示点数 / 总点数">
             {cloud.pointCount.toLocaleString()} / {cloud.totalPoints.toLocaleString()} 点
           </span>
         )}
@@ -143,7 +145,10 @@ export function CompareStage({
     );
   };
   return (
-    <div className={`compare-stage compare-stage--${split}`} data-testid="compare-stage">
+    <div
+      className={`lyflow-compare-stage lyflow-compare-stage--${split}`}
+      data-testid="compare-stage"
+    >
       {pane('A', a)}
       {pane('B', b)}
     </div>

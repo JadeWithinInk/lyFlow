@@ -402,7 +402,7 @@ async function suiteEditSemantics(cdp, report, ws) {
   const row = await cdp.eval(`
     const r = document.querySelector('[data-testid="pp-gp-cutMax"]');
     return { override: r?.getAttribute('data-recipe-override'), tag: document.querySelector('[data-testid="pp-recipe-tag-gp-cutMax"]')?.textContent ?? null,
-             stripe: r ? getComputedStyle(r.querySelector('.prow__stripe')).backgroundColor : null,
+             stripe: r ? getComputedStyle(r.querySelector('.lyflow-prow__stripe')).backgroundColor : null,
              recipe: ${tokenColor('--lyflow-recipe')} };
   `);
   report.ok(
@@ -744,7 +744,7 @@ async function suiteMatrix(cdp, report, ws) {
   // 只显示差异 / 全部
   await click(cdp, '[data-testid="mx-diff"]');
   const rowsDiff = await cdp.eval(
-    `return [...document.querySelectorAll('tr.mx-row')].map((r) => r.getAttribute('data-param'));`,
+    `return [...document.querySelectorAll('tr.lyflow-mx-row')].map((r) => r.getAttribute('data-param'));`,
   );
   report.eq('只显示差异：有配方存了值的三行（leafSize、cutMax、meanK）', rowsDiff, [
     'leafSize',
@@ -758,14 +758,14 @@ async function suiteMatrix(cdp, report, ws) {
   report.eq(
     '只显示差异随值变化：清掉 A 的 cutMax 之后 cutMax 那行不见了',
     await cdp.eval(
-      `return [...document.querySelectorAll('tr.mx-row')].map((r) => r.getAttribute('data-param'));`,
+      `return [...document.querySelectorAll('tr.lyflow-mx-row')].map((r) => r.getAttribute('data-param'));`,
     ),
     ['leafSize', 'meanK'],
   );
   await click(cdp, '[data-testid="mx-all"]');
   report.eq(
     '全部：三个图参数都在',
-    await cdp.eval(`return document.querySelectorAll('tr.mx-row').length;`),
+    await cdp.eval(`return document.querySelectorAll('tr.lyflow-mx-row').length;`),
     3,
   );
   await cdp.eval(
@@ -894,7 +894,7 @@ async function suiteMismatch(cdp, report, ws) {
     await click(cdp, `[data-testid="mg-item"][data-name=${lit(name)}]`);
     return cdp.eval(`return [...document.querySelectorAll('[data-testid="mg-mismatch"]')].map((li) => ({
       kind: li.getAttribute('data-kind'), param: li.getAttribute('data-param'),
-      badge: li.querySelector('.mg-kind').textContent, fix: li.querySelector('[data-testid="mg-fix"]').textContent }));`);
+      badge: li.querySelector('.lyflow-mg-kind').textContent, fix: li.querySelector('[data-testid="mg-fix"]').textContent }));`);
   };
   const mismatches = {};
   for (const name of ['失配-多出', '失配-类型', '失配-越界', '失配-规格'])

@@ -46,14 +46,14 @@ export function TransformControl({ param, value, disabled, onChange, nodeId }: C
   };
 
   return (
-    <div className="ctl-tf" data-testid={`transform-${param.name}`} data-view={shown}>
-      <div className="ctl-tf__head">
-        <code className="ctl-tf__summary" data-testid={`transform-summary-${param.name}`}>
+    <div className="lyflow-ctl-tf" data-testid={`transform-${param.name}`} data-view={shown}>
+      <div className="lyflow-ctl-tf__head">
+        <code className="lyflow-ctl-tf__summary" data-testid={`transform-summary-${param.name}`}>
           {summarize(m)}
         </code>
         <button
           type="button"
-          className="ctl-btn"
+          className="lyflow-ctl-btn"
           data-testid={`transform-view-${param.name}`}
           disabled={!rigid}
           title={rigid ? '在 平移/旋转 与 4×4 矩阵 之间切换' : '含缩放或切变，只能按矩阵改'}
@@ -63,7 +63,7 @@ export function TransformControl({ param, value, disabled, onChange, nodeId }: C
         </button>
         <button
           type="button"
-          className="ctl-btn"
+          className="lyflow-ctl-btn"
           disabled={disabled || valueEquals(m, IDENTITY)}
           title="设为单位阵（不平移、不旋转）"
           onClick={() => onChange([...IDENTITY])}
@@ -72,11 +72,11 @@ export function TransformControl({ param, value, disabled, onChange, nodeId }: C
         </button>
       </div>
       {shown === 'tr' && tr ? (
-        <div className="ctl-tf__tr">
-          <span className="ctl-tf__label">T{param.unit ? ` (${param.unit})` : ''}</span>
+        <div className="lyflow-ctl-tf__tr">
+          <span className="lyflow-ctl-tf__label">T{param.unit ? ` (${param.unit})` : ''}</span>
           {tr.t.map((v, i) => (
-            <label key={`t${i}`} className="ctl-vec__item">
-              <span className="ctl-vec__axis">{AXES[i]}</span>
+            <label key={`t${i}`} className="lyflow-ctl-vec__item">
+              <span className="lyflow-ctl-vec__axis">{AXES[i]}</span>
               <NumberInput
                 value={v}
                 disabled={disabled}
@@ -90,14 +90,14 @@ export function TransformControl({ param, value, disabled, onChange, nodeId }: C
             </label>
           ))}
           <span
-            className="ctl-tf__label"
+            className="lyflow-ctl-tf__label"
             title="内旋 X→Y→Z（R = Rz·Ry·Rx），与 transform.make 同一约定"
           >
             R (°)
           </span>
           {tr.r.map((v, i) => (
-            <label key={`r${i}`} className="ctl-vec__item">
-              <span className="ctl-vec__axis">{AXES[i]}</span>
+            <label key={`r${i}`} className="lyflow-ctl-vec__item">
+              <span className="lyflow-ctl-vec__axis">{AXES[i]}</span>
               <NumberInput
                 value={v}
                 disabled={disabled}
@@ -112,7 +112,7 @@ export function TransformControl({ param, value, disabled, onChange, nodeId }: C
           ))}
         </div>
       ) : (
-        <div className="ctl-tf__matrix" title="行主序：第一行是 m00 m01 m02 tx">
+        <div className="lyflow-ctl-tf__matrix" title="行主序：第一行是 m00 m01 m02 tx">
           {m.map((v, i) => (
             <NumberInput
               key={i}

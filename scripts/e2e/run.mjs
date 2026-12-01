@@ -251,7 +251,7 @@ async function suiteBadParam(cdp, report, ids) {
     const other = document.querySelector('[data-testid="param-minPointsPerVoxel"]');
     return {
       hasError: !!row && row.getAttribute('data-param-error') === '1',
-      message: row ? (row.querySelector('.insp-param__error')?.textContent ?? '') : '',
+      message: row ? (row.querySelector('.lyflow-insp-param__error')?.textContent ?? '') : '',
       otherClean: !other || other.getAttribute('data-param-error') !== '1',
       errorList: !!document.querySelector('[data-testid="inspector-errors"]'),
     };
@@ -277,7 +277,7 @@ async function suiteBadParam(cdp, report, ids) {
     await select(cdp, nodeId);
     for (let i = 0; i < 80; i += 1) {
       const r = await cdp.eval(`
-        const v = document.querySelector('.viewer');
+        const v = document.querySelector('.lyflow-viewer');
         if (!v || v.getAttribute('data-node') !== ${lit(nodeId)} || v.getAttribute('data-view') === 'loading') return null;
         const q = (id) => v.querySelector('[data-testid="' + id + '"]');
         if (!q('viewer3d-status')) return null;
@@ -335,7 +335,7 @@ async function suiteBadParam(cdp, report, ids) {
     JSON.stringify(onSor),
   );
   // 真鼠标点「定位到出错的节点」：选中跳到 voxel，检查器标出 leafSize
-  await clickAt(cdp, await centerOf(cdp, '.viewer [data-testid="viewer-reveal-upstream"]'));
+  await clickAt(cdp, await centerOf(cdp, '.lyflow-viewer [data-testid="viewer-reveal-upstream"]'));
   const located = await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
     return { sel: [...s.selectedNodes], param: s.focusedDiagnostic?.paramPath ?? null };
@@ -478,8 +478,8 @@ async function suiteCancel(cdp, report) {
 
   const domRunning = await cdp.eval(`
     return {
-      running: document.querySelectorAll('.node--running').length,
-      cancelled: document.querySelectorAll('.node--cancelled').length,
+      running: document.querySelectorAll('.lyflow-node--running').length,
+      cancelled: document.querySelectorAll('.lyflow-node--cancelled').length,
       cancelBtnDisabled: document.querySelector('[data-testid="cancel-button"]')?.disabled ?? null,
       summary: document.querySelector('[data-testid="run-summary"]')?.getAttribute('data-run-status'),
     };

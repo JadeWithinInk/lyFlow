@@ -124,10 +124,10 @@ export function useCanvasMotion(
         const host = root.querySelector<HTMLElement>(
           `.react-flow__node[data-id="${CSS.escape(id)}"]`,
         );
-        const node = host?.querySelector('.node');
+        const node = host?.querySelector('.lyflow-node');
         if (!host || !node) continue; // 虚拟化下不在视野里的节点本来就没有 DOM
         const ghost = document.createElement('div');
-        ghost.className = 'canvas__ghost';
+        ghost.className = 'lyflow-canvas__ghost';
         ghost.setAttribute('aria-hidden', 'true');
         // React Flow 把节点位置写在包装层的 translate 上，残影层同在视口坐标系里，照抄即可
         ghost.style.transform = host.style.transform;

@@ -66,9 +66,9 @@ export function FlowEdge({
   // 生长期间画实线：dasharray 被 pathLength 占用，惰性边长完再恢复 6 4（E2）
   const growStyle = style && lazy ? withoutDash(style) : style;
   const classes = [
-    'ly-edge',
+    'lyflow-edge',
     flowing ? 'is-flowing' : '',
-    related ? 'is-related' : '',
+    related ? 'lyflow-is-related' : '',
     lazy ? 'is-lazy' : '',
   ]
     .filter(Boolean)
@@ -114,7 +114,7 @@ export function FlowEdge({
         <path
           d={path}
           fill="none"
-          className="ly-edge__flow"
+          className="lyflow-edge__flow"
           style={color ? { stroke: color } : undefined}
         />
       )}

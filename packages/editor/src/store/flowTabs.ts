@@ -25,6 +25,7 @@ import { useUiStore } from './ui';
 import { invalidateValidationRequests, scheduleValidate, useValidationStore } from './validation';
 import type { GraphDoc } from '../types/graph';
 import { errorMessage } from '../lib/errors';
+import { rootOf } from '../lib/root';
 
 type Data<T> = Pick<
   T,
@@ -277,7 +278,7 @@ function invalidate(): void {
 function stash(): void {
   if (typeof document !== 'undefined') {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active.closest('[data-lyflow-editor]')) active.blur();
+    if (active instanceof HTMLElement && rootOf(active)) active.blur();
   }
   const graph = useGraphStore.getState();
   if (graph.pendingSnapshot) graph.commit();

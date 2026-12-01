@@ -23,7 +23,7 @@ export function NavigationRail({
 }: NavigationRailProps) {
   return (
     <nav
-      className="navigation-rail qs-nav rail"
+      className="lyflow-navigation-rail qs-nav rail"
       aria-label="工作区导航"
       data-testid="navigation-rail"
     >

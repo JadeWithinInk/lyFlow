@@ -83,7 +83,7 @@ function useDragSplit(
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
       const pane = container.current?.querySelector(
-        side === 'left' ? '.app__sidebar' : '.app__right',
+        side === 'left' ? '.lyflow__sidebar' : '.lyflow__right',
       );
       dragging.current = {
         x: event.clientX,

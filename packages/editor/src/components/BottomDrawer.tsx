@@ -47,7 +47,7 @@ function LogTab() {
   const ops = useManifestStore((s) => s.operatorsById);
   const [onlyWarn, setOnlyWarn] = useState(false);
   const [query, setQuery] = useState('');
-  if (logs.length === 0) return <p className="drawer__empty">还没有日志。运行一次试试。</p>;
+  if (logs.length === 0) return <p className="lyflow-drawer__empty">还没有日志。运行一次试试。</p>;
 
   const described = new Map<string, ReturnType<typeof describeEventNode>>();
   const describe = (id: string) => {
@@ -67,7 +67,7 @@ function LogTab() {
   });
   return (
     <>
-      <div className="drawer__logbar">
+      <div className="lyflow-drawer__logbar">
         <label>
           <input
             type="checkbox"
@@ -84,20 +84,20 @@ function LogTab() {
           data-testid="drawer-log-filter"
           onChange={(e) => setQuery(e.target.value)}
         />
-        <span className="drawer__logcount" data-testid="drawer-log-count">
+        <span className="lyflow-drawer__logcount" data-testid="drawer-log-count">
           {shown.length} / {logs.length}
         </span>
       </div>
-      <ol className="drawer__logs" data-testid="drawer-logs">
+      <ol className="lyflow-drawer__logs" data-testid="drawer-logs">
         {shown.map((l) => {
           const d = l.nodeId ? describe(l.nodeId) : null;
           return (
-            <li key={l.seq} className={`drawer__log drawer__log--${l.level}`}>
-              <span className="drawer__log-level">{l.level}</span>
+            <li key={l.seq} className={`lyflow-drawer__log lyflow-drawer__log--${l.level}`}>
+              <span className="lyflow-drawer__log-level">{l.level}</span>
               {l.nodeId && d && (
                 <button
                   type="button"
-                  className="drawer__log-node"
+                  className="lyflow-drawer__log-node"
                   title={l.nodeId}
                   disabled={!d.reveal}
                   onClick={() => {
@@ -108,7 +108,7 @@ function LogTab() {
                   {d.names.join(' › ')}
                 </button>
               )}
-              <span className="drawer__log-text">{l.message}</span>
+              <span className="lyflow-drawer__log-text">{l.message}</span>
             </li>
           );
         })}
@@ -142,19 +142,27 @@ function SummaryHeader() {
   const decisions = Object.entries(summary.decisions);
 
   return (
-    <div className="drawer__summary" data-testid="drawer-summary" data-status={summary.status}>
-      <p className={`drawer__summary-status drawer__summary-status--${summary.status}`}>
+    <div
+      className="lyflow-drawer__summary"
+      data-testid="drawer-summary"
+      data-status={summary.status}
+    >
+      <p
+        className={`lyflow-drawer__summary-status lyflow-drawer__summary-status--${summary.status}`}
+      >
         <span data-testid="summary-status">
           {SUMMARY_STATUS_LABEL[summary.status] ?? summary.status}
         </span>
         <code>{summary.status}</code>
         {typeof summary.durationMs === 'number' && (
-          <span className="drawer__summary-duration">{summary.durationMs.toFixed(0)} ms</span>
+          <span className="lyflow-drawer__summary-duration">
+            {summary.durationMs.toFixed(0)} ms
+          </span>
         )}
       </p>
 
       {outputs.length > 0 && (
-        <ul className="drawer__summary-outputs" data-testid="summary-outputs">
+        <ul className="lyflow-drawer__summary-outputs" data-testid="summary-outputs">
           {outputs.map(([name, o]) => {
             const where = describeEventNode(doc, ops, o.node);
             const verdict = o.value?.kind === 'Measurement' ? o.value.verdict || null : null;
@@ -170,23 +178,27 @@ function SummaryHeader() {
                 data-state={o.state}
                 data-verdict={verdict ?? undefined}
               >
-                <span className="drawer__summary-name">{name}</span>
-                <code className={`drawer__summary-state drawer__summary-state--${o.state}`}>
+                <span className="lyflow-drawer__summary-name">{name}</span>
+                <code
+                  className={`lyflow-drawer__summary-state lyflow-drawer__summary-state--${o.state}`}
+                >
                   {OUTPUT_STATE_LABEL[o.state] ?? o.state}
                 </code>
                 {text && (
                   <span
-                    className="drawer__summary-value"
+                    className="lyflow-drawer__summary-value"
                     data-testid={`summary-value-${name}`}
                     title={text}
                   >
                     {text}
                   </span>
                 )}
-                {verdict && <span className={`insp-out__verdict is-${verdict}`}>{verdict}</span>}
+                {verdict && (
+                  <span className={`lyflow-insp-out__verdict lyflow-is-${verdict}`}>{verdict}</span>
+                )}
                 <button
                   type="button"
-                  className="drawer__log-node drawer__summary-node"
+                  className="lyflow-drawer__log-node lyflow-drawer__summary-node"
                   data-testid={`summary-node-${name}`}
                   title={`${o.node}.${o.port}${where.reveal ? ' —— 点此打开到它' : ''}`}
                   disabled={!where.reveal}
@@ -199,15 +211,15 @@ function SummaryHeader() {
                 </button>
                 {/* failed 的那一维带着回溯出来的源头：不必再去事件流里找 */}
                 {o.state === 'failed' && (
-                  <span className="drawer__summary-from">
+                  <span className="lyflow-drawer__summary-from">
                     来自 {o.from} · {o.code}
                   </span>
                 )}
                 {o.state === 'inactive' && o.reason && (
-                  <span className="drawer__summary-from">{o.reason}</span>
+                  <span className="lyflow-drawer__summary-from">{o.reason}</span>
                 )}
                 {o.state === 'value' && !text && typeof o.elementCount === 'number' && (
-                  <span className="drawer__summary-from">{o.elementCount} 个</span>
+                  <span className="lyflow-drawer__summary-from">{o.elementCount} 个</span>
                 )}
               </li>
             );
@@ -216,12 +228,12 @@ function SummaryHeader() {
       )}
 
       {decisions.length > 0 && (
-        <ul className="drawer__summary-decisions" data-testid="summary-decisions">
+        <ul className="lyflow-drawer__summary-decisions" data-testid="summary-decisions">
           {decisions.map(([nodeId, d]) => (
             <li key={nodeId} data-testid={`summary-decision-${nodeId}`}>
-              <span className="drawer__summary-name">{nodeId}</span>
-              <code className="drawer__summary-choice">{d.choice ?? '?'}</code>
-              {d.reason && <span className="drawer__summary-from">{d.reason}</span>}
+              <span className="lyflow-drawer__summary-name">{nodeId}</span>
+              <code className="lyflow-drawer__summary-choice">{d.choice ?? '?'}</code>
+              {d.reason && <span className="lyflow-drawer__summary-from">{d.reason}</span>}
             </li>
           ))}
         </ul>
@@ -240,7 +252,7 @@ function DiagnosticsTab() {
     return (
       <>
         <SummaryHeader />
-        <p className="drawer__empty">
+        <p className="lyflow-drawer__empty">
           {summary ? '没有节点级诊断。' : '没有诊断。上一次运行是干净的。'}
         </p>
       </>
@@ -249,7 +261,7 @@ function DiagnosticsTab() {
   return (
     <>
       <SummaryHeader />
-      <ul className="drawer__diags" data-testid="drawer-diagnostics">
+      <ul className="lyflow-drawer__diags" data-testid="drawer-diagnostics">
         {items.map((d, i) => {
           // 事件 id 是路径（ADR-0010）：子图里的节点带上一层层的子图名，点了打开到那一层
           const target = describeEventNode(doc, label, d.nodeId);
@@ -267,10 +279,10 @@ function DiagnosticsTab() {
                   else useUiStore.getState().focusDiagnostic(d.nodeId, d.paramPath);
                 }}
               >
-                <span className="drawer__diag-node">{target.names.join(' › ')}</span>
-                <code className="drawer__diag-code">{d.code}</code>
-                {d.paramPath && <code className="drawer__diag-param">{d.paramPath}</code>}
-                <span className="drawer__diag-text">{d.message}</span>
+                <span className="lyflow-drawer__diag-node">{target.names.join(' › ')}</span>
+                <code className="lyflow-drawer__diag-code">{d.code}</code>
+                {d.paramPath && <code className="lyflow-drawer__diag-param">{d.paramPath}</code>}
+                <span className="lyflow-drawer__diag-text">{d.message}</span>
               </button>
             </li>
           );
@@ -292,7 +304,7 @@ function CacheTab() {
   for (const n of plan.values()) if (n.cached) cached += 1;
 
   return (
-    <div className="drawer__cache" data-testid="drawer-cache">
+    <div className="lyflow-drawer__cache" data-testid="drawer-cache">
       {stats ? (
         <dl>
           <div>
@@ -325,9 +337,9 @@ function CacheTab() {
           </div>
         </dl>
       ) : (
-        <p className="drawer__empty">读不到缓存统计（浏览器模式没有 core）。</p>
+        <p className="lyflow-drawer__empty">读不到缓存统计（浏览器模式没有 core）。</p>
       )}
-      <div className="drawer__cache-actions">
+      <div className="lyflow-drawer__cache-actions">
         <button type="button" onClick={() => void refreshCacheStats()}>
           刷新
         </button>
@@ -365,7 +377,7 @@ export function BottomDrawer() {
 
   return (
     <div
-      className={`drawer${drawer ? ' is-open' : ''}`}
+      className={`lyflow-drawer${drawer ? ' lyflow-is-open' : ''}`}
       ref={self}
       style={
         drawer && resize.fraction !== null ? { height: `${resize.fraction * 100}%` } : undefined
@@ -375,7 +387,7 @@ export function BottomDrawer() {
     >
       {drawer && (
         <div
-          className="drawer__resize"
+          className="lyflow-drawer__resize"
           onPointerDown={resize.onPointerDown}
           onDoubleClick={resize.reset}
           role="separator"
@@ -384,31 +396,33 @@ export function BottomDrawer() {
           data-testid="drawer-splitter"
         />
       )}
-      <div className="drawer__tabs">
+      <div className="lyflow-drawer__tabs">
         {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
-            className={drawer === t.id ? 'is-active' : ''}
+            className={drawer === t.id ? 'lyflow-is-active' : ''}
             data-testid={`drawer-tab-${t.id}`}
             onClick={() => toggle(t.id)}
           >
             {t.label}
-            {t.id === 'log' && logCount > 0 && <span className="drawer__badge">{logCount}</span>}
+            {t.id === 'log' && logCount > 0 && (
+              <span className="lyflow-drawer__badge">{logCount}</span>
+            )}
             {t.id === 'diagnostics' && diagCount > 0 && (
-              <span className="drawer__badge drawer__badge--error">{diagCount}</span>
+              <span className="lyflow-drawer__badge lyflow-drawer__badge--error">{diagCount}</span>
             )}
           </button>
         ))}
-        <span className="drawer__spacer" />
+        <span className="lyflow-drawer__spacer" />
         {drawer && (
-          <button type="button" className="drawer__close" onClick={() => toggle(drawer)}>
+          <button type="button" className="lyflow-drawer__close" onClick={() => toggle(drawer)}>
             收起
           </button>
         )}
       </div>
       {drawer && (
-        <div className="drawer__body">
+        <div className="lyflow-drawer__body">
           {drawer === 'log' && <LogTab />}
           {drawer === 'diagnostics' && <DiagnosticsTab />}
           {drawer === 'runs' && <RunHistoryTab />}

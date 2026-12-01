@@ -103,7 +103,7 @@ export function FlowTabs({
 
   return (
     <div
-      className={`flow-tabs${windowChrome ? ' flow-tabs--titlebar' : ''}`}
+      className={`lyflow-flow-tabs${windowChrome ? ' lyflow-flow-tabs--titlebar' : ''}`}
       data-testid="flow-tabs"
       data-window-focused={windowChrome?.focused}
       role={windowChrome ? 'banner' : undefined}
@@ -120,7 +120,7 @@ export function FlowTabs({
           : undefined
       }
     >
-      <div className="flow-tabs__brand" aria-label="LyFlow">
+      <div className="lyflow-flow-tabs__brand" aria-label="LyFlow">
         <svg className="qs-ic" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="3" width="6" height="6" rx="2" />
           <rect x="15" y="15" width="6" height="6" rx="2" />
@@ -129,7 +129,7 @@ export function FlowTabs({
         <strong>LyFlow</strong>
       </div>
       <div
-        className="flow-tabs__list"
+        className="lyflow-flow-tabs__list"
         ref={tablist}
         role="tablist"
         aria-label="已打开的工作流"
@@ -140,7 +140,7 @@ export function FlowTabs({
           const title = tab.title.trim() || '未命名工作流';
           return (
             <div
-              className={`flow-tab${active ? ' is-active' : ''}`}
+              className={`lyflow-flow-tab${active ? ' lyflow-is-active' : ''}`}
               key={tab.id}
               role="presentation"
               data-testid="flow-tab"
@@ -148,7 +148,7 @@ export function FlowTabs({
             >
               <button
                 type="button"
-                className="flow-tab__select"
+                className="lyflow-flow-tab__select"
                 role="tab"
                 aria-selected={active}
                 tabIndex={active ? 0 : -1}
@@ -170,10 +170,10 @@ export function FlowTabs({
                 data-testid="flow-tab-select"
                 data-id={tab.id}
               >
-                <span className="flow-tab__title">{title}</span>
+                <span className="lyflow-flow-tab__title">{title}</span>
                 {tab.dirty && (
                   <span
-                    className="flow-tab__dirty"
+                    className="lyflow-flow-tab__dirty"
                     aria-label="未保存"
                     data-testid="flow-tab-dirty"
                   />
@@ -181,7 +181,7 @@ export function FlowTabs({
               </button>
               <button
                 type="button"
-                className="flow-tab__close qs-btn icon xs"
+                className="lyflow-flow-tab__close qs-btn icon xs"
                 aria-label={`关闭 ${title}`}
                 title={`关闭 ${title}（标签获得焦点时按 Delete）`}
                 tabIndex={-1}
@@ -203,7 +203,7 @@ export function FlowTabs({
       </div>
       <button
         type="button"
-        className="qs-btn icon flow-tabs__new"
+        className="qs-btn icon lyflow-flow-tabs__new"
         disabled={disabled}
         onClick={onNew}
         aria-label="新建工作流"
@@ -216,7 +216,7 @@ export function FlowTabs({
       </button>
       {windowChrome && (
         <>
-          <div className="flow-tabs__drag-space" data-testid="titlebar-drag-region" />
+          <div className="lyflow-flow-tabs__drag-space" data-testid="titlebar-drag-region" />
           {windowChrome.controls}
         </>
       )}

@@ -101,17 +101,19 @@ export function ValueView({ stat }: { stat: OutputStat }) {
   const raw = JSON.stringify(stat.value ?? stat, null, 2);
 
   return (
-    <div className="peek-value">
+    <div className="lyflow-peek-value">
       {stat.value && <ResultScene value={stat.value} />}
-      <div className="peek-value__scroll">
-        <table className="peek-value__table" data-testid="peek-value-table">
+      <div className="lyflow-peek-value__scroll">
+        <table className="lyflow-peek-value__table" data-testid="peek-value-table">
           <tbody>
             {rows.slice(currentPage * 100, (currentPage + 1) * 100).map((r) => (
               <tr key={r.field} data-field={r.field}>
                 <th scope="row">{r.field}</th>
                 <td>
                   {r.verdict ? (
-                    <span className={`insp-out__verdict is-${r.verdict}`}>{r.verdict}</span>
+                    <span className={`lyflow-insp-out__verdict lyflow-is-${r.verdict}`}>
+                      {r.verdict}
+                    </span>
                   ) : (
                     r.text
                   )}
@@ -122,7 +124,7 @@ export function ValueView({ stat }: { stat: OutputStat }) {
         </table>
       </div>
       {pageCount > 1 && (
-        <div className="viewer__bar">
+        <div className="lyflow-viewer__bar">
           <button
             type="button"
             disabled={currentPage === 0}
@@ -142,10 +144,14 @@ export function ValueView({ stat }: { stat: OutputStat }) {
           </button>
         </div>
       )}
-      <div className="peek-value__raw" data-testid="peek-raw" data-open={rawOpen ? '1' : '0'}>
+      <div
+        className="lyflow-peek-value__raw"
+        data-testid="peek-raw"
+        data-open={rawOpen ? '1' : '0'}
+      >
         <button
           type="button"
-          className="peek-value__rawtoggle"
+          className="lyflow-peek-value__rawtoggle"
           data-testid="peek-raw-toggle"
           onClick={() => setRawOpen((v) => !v)}
         >

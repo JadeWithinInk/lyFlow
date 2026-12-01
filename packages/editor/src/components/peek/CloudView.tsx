@@ -385,7 +385,7 @@ export function CloudView({ win, src }: PeekViewProps) {
   return (
     <div
       ref={peekRoot}
-      className="peek-cloud"
+      className="lyflow-peek-cloud"
       data-view-presets={cameraMode === '3d' ? '1' : undefined}
       data-testid="peek-cloud"
       data-camera={cameraMode}
@@ -397,10 +397,10 @@ export function CloudView({ win, src }: PeekViewProps) {
       data-overlay-bounds={boundsAttr(overlayBounds)}
       {...measureAttrs(measureOn, measure)}
     >
-      <div className="peek-cloud__bar">
+      <div className="lyflow-peek-cloud__bar">
         {display.base && (
           <span
-            className="peek-cloud__base"
+            className="lyflow-peek-cloud__base"
             data-testid="peek-base"
             data-node={display.base.localId}
             title={`该端口没有点云，底图取自 ${display.base.localId}`}
@@ -409,13 +409,13 @@ export function CloudView({ win, src }: PeekViewProps) {
           </span>
         )}
         {cloud && (
-          <span className="peek-cloud__count" title="显示点数 / 总点数">
+          <span className="lyflow-peek-cloud__count" title="显示点数 / 总点数">
             {cloud.pointCount.toLocaleString()} / {cloud.totalPoints.toLocaleString()}
           </span>
         )}
         {cloud?.profile && (
           <span
-            className="peek-cloud__count"
+            className="lyflow-peek-cloud__count"
             data-testid="peek-profile-metadata"
             title={`来源 ${cloud.profile.descriptor.sourceId}；显示坐标为米，保留全部采样槽`}
           >
@@ -425,13 +425,13 @@ export function CloudView({ win, src }: PeekViewProps) {
           </span>
         )}
         {gridText && (
-          <span className="peek-cloud__count" data-testid="peek-grid" title="网格一格多大">
+          <span className="lyflow-peek-cloud__count" data-testid="peek-grid" title="网格一格多大">
             {gridText}
           </span>
         )}
-        <span className="peek-cloud__spacer" />
+        <span className="lyflow-peek-cloud__spacer" />
         <select
-          className="peek-cloud__select"
+          className="lyflow-peek-cloud__select"
           data-testid="peek-shading"
           value={effectiveShading}
           onChange={(e) => setOpts(win.id, { shading: e.target.value as ShadingMode })}
@@ -456,7 +456,7 @@ export function CloudView({ win, src }: PeekViewProps) {
           <option value="flat">单色</option>
         </select>
         <select
-          className="peek-cloud__select"
+          className="lyflow-peek-cloud__select"
           data-testid="peek-ramp"
           value={ramp}
           onChange={(e) => setOpts(win.id, { ramp: e.target.value as RampName })}
@@ -468,7 +468,7 @@ export function CloudView({ win, src }: PeekViewProps) {
           <option value="jet">蓝→红</option>
         </select>
         <select
-          className="peek-cloud__select"
+          className="lyflow-peek-cloud__select"
           data-testid="peek-maxpoints"
           value={maxPoints}
           onChange={(e) => setOpts(win.id, { maxPoints: Number(e.target.value) })}
@@ -483,7 +483,7 @@ export function CloudView({ win, src }: PeekViewProps) {
         </select>
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-point-smaller"
           disabled={pointSize <= POINT_SIZE_MIN}
           onClick={() => resize(1 / 1.25)}
@@ -493,7 +493,7 @@ export function CloudView({ win, src }: PeekViewProps) {
         </button>
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-point-bigger"
           disabled={pointSize >= POINT_SIZE_MAX}
           onClick={() => resize(1.25)}
@@ -503,7 +503,7 @@ export function CloudView({ win, src }: PeekViewProps) {
         </button>
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-fit"
           disabled={empty}
           onClick={fit}
@@ -512,13 +512,13 @@ export function CloudView({ win, src }: PeekViewProps) {
           ⤢
         </button>
         <ViewPresetButtons
-          className="peek__btn"
+          className="lyflow-peek__btn"
           disabled={cameraMode !== '3d'}
           onPick={pickPreset}
         />
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-measure"
           data-on={measureOn ? '1' : '0'}
           disabled={!cloud || cloud.pointCount === 0}
@@ -529,10 +529,10 @@ export function CloudView({ win, src }: PeekViewProps) {
         </button>
       </div>
 
-      <div className="peek-cloud__stage">
-        <div className="peek-cloud__canvas" ref={hostRef} data-testid="peek-cloud-canvas" />
+      <div className="lyflow-peek-cloud__stage">
+        <div className="lyflow-peek-cloud__canvas" ref={hostRef} data-testid="peek-cloud-canvas" />
         {status !== null && (loading || empty) && (
-          <div className="peek-cloud__empty" data-testid="peek-cloud-status">
+          <div className="lyflow-peek-cloud__empty" data-testid="peek-cloud-status">
             {status}
           </div>
         )}

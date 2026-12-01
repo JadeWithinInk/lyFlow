@@ -13,7 +13,7 @@ export function Modal() {
   if (!current) return null;
   return (
     <div
-      className="qs-scrim lf-modal__backdrop"
+      className="qs-scrim lyflow-dialog__backdrop"
       data-testid="modal-backdrop"
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -40,7 +40,7 @@ function TextModal() {
   };
   return (
     <div
-      className="qs-dialog lf-modal"
+      className="qs-dialog lyflow-dialog"
       role="dialog"
       aria-modal="true"
       aria-label={req.title}
@@ -52,22 +52,22 @@ function TextModal() {
         if (e.key === 'Enter') ok();
       }}
     >
-      <h3 className="lf-modal__title">{req.title}</h3>
-      {req.message && <p className="lf-modal__msg">{req.message}</p>}
+      <h3 className="lyflow-dialog__title">{req.title}</h3>
+      {req.message && <p className="lyflow-dialog__msg">{req.message}</p>}
       <input
         ref={input}
-        className="ctl ctl--str lf-modal__input"
+        className="lyflow-ctl lyflow-ctl--str lyflow-dialog__input"
         data-testid="modal-input"
         value={value}
         placeholder={req.placeholder}
         spellCheck={false}
         onChange={(e) => setValue(e.target.value)}
       />
-      <p className="lf-modal__problem" data-testid="modal-problem">
+      <p className="lyflow-dialog__problem" data-testid="modal-problem">
         {problem ?? ' '}
       </p>
       {req.checkbox && (
-        <label className="lf-modal__check">
+        <label className="lyflow-dialog__check">
           <input
             type="checkbox"
             data-testid="modal-check"
@@ -77,10 +77,10 @@ function TextModal() {
           {req.checkbox.label}
         </label>
       )}
-      <div className="lf-modal__buttons">
+      <div className="lyflow-dialog__buttons">
         <button
           type="button"
-          className="qs-btn sm tonal lf-btn"
+          className="qs-btn sm tonal lyflow-btn"
           data-testid="modal-cancel"
           onClick={() => settleModal(null)}
         >
@@ -88,7 +88,7 @@ function TextModal() {
         </button>
         <button
           type="button"
-          className="qs-btn sm lf-btn lf-btn--primary"
+          className="qs-btn sm lyflow-btn lyflow-btn--primary"
           data-testid="modal-ok"
           disabled={problem !== null}
           onClick={ok}
@@ -107,7 +107,7 @@ function ChoiceModal() {
   if (!req || req.kind !== 'choice') return null;
   return (
     <div
-      className="qs-dialog lf-modal"
+      className="qs-dialog lyflow-dialog"
       role="dialog"
       aria-modal="true"
       aria-label={req.title}
@@ -118,22 +118,22 @@ function ChoiceModal() {
         if (e.key === 'Escape') settleModal(null);
       }}
     >
-      <h3 className="lf-modal__title">{req.title}</h3>
-      {req.message && <p className="lf-modal__msg">{req.message}</p>}
+      <h3 className="lyflow-dialog__title">{req.title}</h3>
+      {req.message && <p className="lyflow-dialog__msg">{req.message}</p>}
       {req.items && req.items.length > 0 && (
-        <ul className="lf-modal__items">
+        <ul className="lyflow-dialog__items">
           {req.items.map((it) => (
             <li key={it}>{it}</li>
           ))}
         </ul>
       )}
-      <div className="lf-modal__buttons">
+      <div className="lyflow-dialog__buttons">
         {req.choices.map((c, i) => (
           <button
             key={c.id}
             ref={i === 0 ? first : undefined}
             type="button"
-            className={`qs-btn sm lf-btn${c.tone === 'primary' ? ' lf-btn--primary' : c.tone === 'danger' ? ' danger-tonal lf-btn--danger' : ' tonal'}`}
+            className={`qs-btn sm lyflow-btn${c.tone === 'primary' ? ' lyflow-btn--primary' : c.tone === 'danger' ? ' danger-tonal lyflow-btn--danger' : ' tonal'}`}
             data-testid={`modal-choice-${c.id}`}
             onClick={() => settleModal(c.id)}
           >

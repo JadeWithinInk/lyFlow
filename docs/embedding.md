@@ -564,8 +564,9 @@ run.join();
 同一页面挂两个 `<LyFlowEditor>` 会共用同一份文档与 store，后挂载的 `transport` 顶掉先挂的。
 编辑器检测到第二个实例挂载时会 `console.error`，不再静默串台。要在一个宿主里切换多份图，
 优先使用编辑器自带的工作流标签，或由宿主显式管理卸载与重新挂载；真正的实例隔离尚未实现。编辑器往 DOM 上挂的状态类（拖分栏时的
-`lyflow-is-resizing`、拖动参数时的 `lyflow-param-dragging`）加在编辑器自己的根元素（`[data-lyflow-editor]`）上，
-不碰宿主的 `body`。
+`lyflow-is-resizing`、拖动参数时的 `lyflow-param-dragging`）加在编辑器自己的根元素（`.lyflow`）上，
+不碰宿主的 `body`。编辑器的类名都带 `lyflow` 前缀，qing-steel 样式由宿主引入一次，见
+[`packages/editor/README.md`](../packages/editor/README.md) 的安装与「主题」两节。
 
 **自己实现 `Transport` 时**，`runGraph(doc, graphPath, options)` 的 `options` 里多了
 `isolate?: string[]` 与 `force?: string[]`（展开后的路径 id）：节点标题栏的运行按钮（单击 `targets`、

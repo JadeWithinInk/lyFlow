@@ -141,7 +141,7 @@ function readPeek(cdp, peekId) {
       const td = tr.querySelector('td');
       rows[tr.getAttribute('data-field')] = td ? td.textContent : '';
     }
-    const head = q('[data-testid="peek-indices"] .peek-indices__head');
+    const head = q('[data-testid="peek-indices"] .lyflow-peek-indices__head');
     const tensor = q('[data-testid="peek-tensor"]');
     const tcanvas = q('[data-testid="peek-tensor-canvas"]');
     const base = q('[data-testid="peek-base"]');
@@ -160,10 +160,10 @@ function readPeek(cdp, peekId) {
       status: text('[data-testid="peek-status"]'),
       cloudStatus: text('[data-testid="peek-cloud-status"]'),
       cloudCanvas: !!q('[data-testid="peek-cloud-canvas"] canvas'),
-      countText: text('.peek-cloud__count'),
+      countText: text('.lyflow-peek-cloud__count'),
       base: base ? base.getAttribute('data-node') : null,
       baseText: base ? base.textContent : null,
-      views: [...el.querySelectorAll('.peek__view')].map((b) => b.getAttribute('data-testid')),
+      views: [...el.querySelectorAll('.lyflow-peek__view')].map((b) => b.getAttribute('data-testid')),
       rows,
       indicesTotal: head ? Number(head.getAttribute('data-total')) : null,
       indicesSource: head ? head.getAttribute('data-source-cloud') : null,
@@ -216,7 +216,7 @@ function clickIn(cdp, peekId, selector) {
 async function inspectorOutput(cdp, nodeId, port) {
   await select(cdp, nodeId);
   await cdp
-    .waitFor(`!!document.querySelector('[data-testid="output-${port}"] .insp-out__value')`, {
+    .waitFor(`!!document.querySelector('[data-testid="output-${port}"] .lyflow-insp-out__value')`, {
       timeoutMs: 5000,
       what: `Inspector 列出 ${port} 输出`,
     })
@@ -224,7 +224,7 @@ async function inspectorOutput(cdp, nodeId, port) {
   return cdp.eval(`
     const row = document.querySelector('[data-testid="output-${port}"]');
     if (!row) return null;
-    const v = row.querySelector('.insp-out__value');
+    const v = row.querySelector('.lyflow-insp-out__value');
     return v ? v.textContent : null;
   `);
 }
@@ -300,7 +300,7 @@ async function suiteCloudPeek(cdp, report, fixture) {
     async () => (await peekPicks()) === 1,
   );
   const mainMeasuring = await cdp.eval(
-    `return document.querySelector('.viewer').getAttribute('data-measuring');`,
+    `return document.querySelector('.lyflow-viewer').getAttribute('data-measuring');`,
   );
   report.ok(
     '查看器里开「测量」：单击点中一个点，主预览的测量没跟着开',
@@ -418,12 +418,12 @@ async function suiteCloudPeek(cdp, report, fixture) {
   await clickIn(cdp, opened.win.id, '[data-testid="peek-open-main"]');
   await cdp
     .waitFor(
-      `window.__lyflow.stores.ui.getState().pinnedNode !== null && document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`,
+      `window.__lyflow.stores.ui.getState().pinnedNode !== null && document.querySelector('.lyflow-viewer')?.getAttribute('data-pinned') === '1'`,
       { timeoutMs: 5000, what: '主 3D 视图钉住' },
     )
     .catch(() => {});
   const pinState = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return {
       pinnedNode: window.__lyflow.stores.ui.getState().pinnedNode,
       viewerPinned: v ? v.getAttribute('data-pinned') : null,
@@ -660,7 +660,7 @@ function readImagePeek(cdp, peekId) {
     const n = (k) => Number(v.getAttribute(k));
     const readout = el.querySelector('[data-testid="peek-image-readout"]');
     const msg = el.querySelector('[data-testid="peek-image-msg"]');
-    const stage = el.querySelector('.peek-image__stage');
+    const stage = el.querySelector('.lyflow-peek-image__stage');
     const r = stage ? stage.getBoundingClientRect() : null;
     return {
       fullW: n('data-full-w'), fullH: n('data-full-h'), channels: n('data-channels'),

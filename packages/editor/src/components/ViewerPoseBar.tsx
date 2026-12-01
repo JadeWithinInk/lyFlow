@@ -25,7 +25,7 @@ export function ViewerPoseBar({
     setConfirmedFrame,
   } = pose;
   return (
-    <div className="viewer__bar" data-testid="viewer-pose-controls">
+    <div className="lyflow-viewer__bar" data-testid="viewer-pose-controls">
       <span>
         {poses.map(({ poses: result }) => `${result.frame} · ${result.unit}`).join(' / ')}
       </span>

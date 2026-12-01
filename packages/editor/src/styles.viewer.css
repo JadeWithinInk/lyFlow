@@ -1,17 +1,17 @@
 /* 3D 视图补齐（M3 §2.6）新增的样式。styles.editor.css 有人并行在改，新类一律放这里。 */
 
 /* 右侧栏窄时（参数面板开着）一行放不下：折行而不是把「钉住 / 对比 / PNG」挤出栏外 */
-.viewer__bar--tools {
+.lyflow-viewer__bar--tools {
   border-bottom: 1px solid var(--lyflow-border);
   flex-wrap: wrap;
   row-gap: 2px;
 }
 
-.viewer__label {
+.lyflow-viewer__label {
   color: var(--lyflow-fg-2);
 }
 
-.viewer__pinned {
+.lyflow-viewer__pinned {
   max-width: 120px;
   overflow: hidden;
   white-space: nowrap;
@@ -20,7 +20,7 @@
 }
 
 /* 「底图：xxx」——几何节点借上游的云当背景时得说清楚画的是谁的点。 */
-.viewer__base {
+.lyflow-viewer__base {
   max-width: 150px;
   overflow: hidden;
   white-space: nowrap;
@@ -31,7 +31,7 @@
   padding: 0 4px;
 }
 
-.viewer__num {
+.lyflow-viewer__num {
   width: 66px;
   min-height: var(--ctl-h-sm);
   background: var(--surface-lowest);
@@ -44,7 +44,7 @@
   padding: 2px var(--space-8);
 }
 
-.viewer__btn {
+.lyflow-viewer__btn {
   min-height: var(--ctl-h-sm);
   border: 0;
   border-radius: var(--r-full);
@@ -55,30 +55,30 @@
   padding: 2px var(--space-8);
 }
 
-.viewer__btn:disabled {
+.lyflow-viewer__btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-.viewer__btn[data-pinned='1'] {
+.lyflow-viewer__btn[data-pinned='1'] {
   border-color: var(--primary);
   color: var(--primary);
 }
 
 /* 空态文案要盖住画布而不是压住工具栏；老规则写死的 inset:28px 在两行栏下会错位。 */
-.viewer__stage {
+.lyflow-viewer__stage {
   position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
-.viewer__stage .viewer__empty {
+.lyflow-viewer__stage .lyflow-viewer__empty {
   inset: 0;
 }
 
 /* 出错节点的画面是它的输入：状态挪到左下角，错误原文与「定位」照旧给，不盖住点 */
-.viewer__stage .viewer__empty.viewer__empty--docked {
+.lyflow-viewer__stage .lyflow-viewer__empty.lyflow-viewer__empty--docked {
   inset: auto auto 8px 8px;
   max-width: min(72%, 440px);
   align-items: flex-start;
@@ -90,19 +90,19 @@
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--surface-low) 90%, transparent);
 }
-.viewer__empty--docked [data-testid='viewer3d-status'] {
+.lyflow-viewer__empty--docked [data-testid='viewer3d-status'] {
   color: var(--lyflow-danger);
 }
-.viewer__empty--docked .viewer__empty-actions {
+.lyflow-viewer__empty--docked .lyflow-viewer__empty-actions {
   align-items: flex-start;
 }
-.viewer__empty-note {
+.lyflow-viewer__empty-note {
   font-size: 11px;
   color: var(--lyflow-fg-2);
 }
 
 /* 参数改过、画面还是上一次的结果：左上角一条，不挡点（左下是重跑时的状态，右下是测量） */
-.viewer__stale {
+.lyflow-viewer__stale {
   position: absolute;
   top: 6px;
   left: 8px;
@@ -119,12 +119,12 @@
   font-size: 11px;
   pointer-events: none;
 }
-.viewer__stale > span {
+.lyflow-viewer__stale > span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.viewer__stale button {
+.lyflow-viewer__stale button {
   flex: none;
   padding: 1px 8px;
   border: 1px solid var(--lyflow-border-strong);
@@ -135,17 +135,17 @@
   cursor: pointer;
   pointer-events: auto;
 }
-.viewer__stale button:hover {
+.lyflow-viewer__stale button:hover {
   border-color: var(--lyflow-accent);
 }
 /* 值 / 图像盖满画布：角标在时它们往下让出一条，不压表头与「级别 / 通道 / 色带」那条栏，▶ 也不挡栏上的选择框 */
-.viewer__stage:has(> .viewer__stale) > .viewer__values,
-.viewer__stage:has(> .viewer__stale) > .viewer__image {
+.lyflow-viewer__stage:has(> .lyflow-viewer__stale) > .lyflow-viewer__values,
+.lyflow-viewer__stage:has(> .lyflow-viewer__stale) > .lyflow-viewer__image {
   top: 34px;
 }
 
 /* 网格一格多大：栏窄时排在尺寸之后让 */
-.viewer__grid {
+.lyflow-viewer__grid {
   min-width: 0;
   flex-shrink: 5;
   overflow: hidden;
@@ -156,19 +156,19 @@
 }
 
 /* 标准视角的一组按钮：挤不下时整组换到下一行（工具栏会换行），不把钉住、对比挤出去 */
-.view-presets {
+.lyflow-view-presets {
   display: inline-flex;
   flex-shrink: 0;
   gap: 2px;
 }
 
 /* 最大化按钮：栏不换行，窄栏里它不能是被挤出去的那个 */
-.viewer__max {
+.lyflow-viewer__max {
   flex-shrink: 0;
 }
 
 /* 包围盒尺寸：栏窄时它最先让（省略号），全文在 title */
-.viewer__extent {
+.lyflow-viewer__extent {
   min-width: 0;
   flex-shrink: 10;
   overflow: hidden;
@@ -179,13 +179,13 @@
 }
 
 /* 2D 拖框的模板切换条（m8-plan L20）：一次只处理一个模板槽的框。 */
-.viewer__bar--roi {
+.lyflow-viewer__bar--roi {
   border-bottom: 1px solid var(--lyflow-border);
   flex-wrap: wrap;
   row-gap: 2px;
 }
 
-.viewer__tab {
+.lyflow-viewer__tab {
   min-height: var(--ctl-h-sm);
   border: 0;
   border-radius: var(--r-full);
@@ -197,13 +197,13 @@
   white-space: nowrap;
 }
 
-.viewer__tab.is-active {
+.lyflow-viewer__tab.lyflow-is-active {
   color: var(--on-secondary-container);
   background: var(--secondary-container);
 }
 
 /* 「值」内容（lib/viewRule）：盖在画布上。画布本身不卸载 —— three.js 场景只建一次。 */
-.viewer__values {
+.lyflow-viewer__values {
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -211,12 +211,12 @@
   background: var(--lyflow-bg-0);
 }
 
-.viewer__value + .viewer__value {
+.lyflow-viewer__value + .lyflow-viewer__value {
   border-top: 1px solid var(--lyflow-border-strong);
 }
 
 /* 图像内容（docs/image-plan.md 阶段 3）：同样盖在画布上，里面是与连线查看器共用的 ImageCanvas。 */
-.viewer__image {
+.lyflow-viewer__image {
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -225,7 +225,7 @@
   background: var(--lyflow-bg-0);
 }
 
-.viewer__result-tools {
+.lyflow-viewer__result-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -235,15 +235,15 @@
   font: var(--text-label);
   color: var(--on-surface-variant);
 }
-.viewer__result-tools label,
-.result-scene .viewer__bar label {
+.lyflow-viewer__result-tools label,
+.lyflow-result-scene .lyflow-viewer__bar label {
   display: inline-flex;
   align-items: center;
   gap: var(--space-4);
 }
-.viewer__result-tools select,
-.viewer__result-tools input:not([type='checkbox']):not([type='range']),
-.result-scene select {
+.lyflow-viewer__result-tools select,
+.lyflow-viewer__result-tools input:not([type='checkbox']):not([type='range']),
+.lyflow-result-scene select {
   min-height: var(--ctl-h-sm);
   max-width: 220px;
   border: 1px solid var(--outline-variant);
@@ -252,21 +252,21 @@
   color: var(--on-surface);
   font: inherit;
 }
-.viewer__result-tools [role='status'],
-.viewer__result-tools [role='alert'] {
+.lyflow-viewer__result-tools [role='status'],
+.lyflow-viewer__result-tools [role='alert'] {
   flex-basis: 100%;
 }
-.viewer__result-tools--popover {
+.lyflow-viewer__result-tools--popover {
   display: block;
   position: relative;
   z-index: 4;
   flex: none;
 }
-.viewer__result-tools--popover summary {
+.lyflow-viewer__result-tools--popover summary {
   cursor: pointer;
   color: var(--primary);
 }
-.viewer__result-panel {
+.lyflow-viewer__result-panel {
   position: absolute;
   top: 100%;
   left: 0;
@@ -283,27 +283,27 @@
   border-radius: var(--r-sm);
   box-shadow: var(--shadow-md);
 }
-.result-scene {
+.lyflow-result-scene {
   flex: none;
   min-width: 0;
 }
-.result-scene__viewport {
+.lyflow-result-scene__viewport {
   max-height: 560px;
   overflow: auto;
 }
-.result-scene__viewport > img {
+.lyflow-result-scene__viewport > img {
   display: block;
   height: auto;
 }
-.result-scene .viewer__bar {
+.lyflow-result-scene .lyflow-viewer__bar {
   flex-wrap: wrap;
 }
-.peek-value__table td {
+.lyflow-peek-value__table td {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.viewer-image__shapes {
+.lyflow-viewer-image__shapes {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -312,7 +312,7 @@
   pointer-events: none;
 }
 
-.viewer__value-head {
+.lyflow-viewer__value-head {
   display: flex;
   gap: 8px;
   padding: 4px 8px;
@@ -322,24 +322,24 @@
   font-size: 12px;
 }
 
-.viewer__value-type {
+.lyflow-viewer__value-type {
   color: var(--lyflow-fg-2);
 }
 
 /* 连线查看器里值视图自己滚动、原始 JSON 限高；这里整块一起滚 */
-.viewer__values .peek-value {
+.lyflow-viewer__values .lyflow-peek-value {
   flex: none;
 }
-.viewer__values .peek-value__scroll {
+.lyflow-viewer__values .lyflow-peek-value__scroll {
   overflow: visible;
 }
-.viewer__values .peek-value__raw {
+.lyflow-viewer__values .lyflow-peek-value__raw {
   max-height: none;
 }
 
 /* ---------------------------------------------- 两节点输出并排对比（交互清单 #35）
    两栏盖在同一块画布上（一个场景、两个 scissor 视口）：标签条以外不接鼠标，拖动落到画布上两栏一起转。 */
-.compare-stage {
+.lyflow-compare-stage {
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -347,14 +347,14 @@
   pointer-events: none;
 }
 
-.compare-stage--lr {
+.lyflow-compare-stage--lr {
   flex-direction: row;
 }
-.compare-stage--tb {
+.lyflow-compare-stage--tb {
   flex-direction: column;
 }
 
-.compare-pane {
+.lyflow-compare-pane {
   position: relative;
   flex: 1;
   min-width: 0;
@@ -363,14 +363,14 @@
   flex-direction: column;
 }
 
-.compare-stage--lr .compare-pane--a {
+.lyflow-compare-stage--lr .lyflow-compare-pane--a {
   border-right: 1px solid var(--lyflow-border-strong);
 }
-.compare-stage--tb .compare-pane--a {
+.lyflow-compare-stage--tb .lyflow-compare-pane--a {
   border-bottom: 1px solid var(--lyflow-border-strong);
 }
 
-.compare-pane__bar {
+.lyflow-compare-pane__bar {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -382,28 +382,28 @@
   pointer-events: auto;
 }
 
-.compare-pane__side {
+.lyflow-compare-pane__side {
   font-weight: 600;
   white-space: nowrap;
   color: var(--primary);
 }
-.compare-pane--b .compare-pane__side {
+.lyflow-compare-pane--b .lyflow-compare-pane__side {
   color: var(--warn);
 }
 
-.compare-pane__label {
+.lyflow-compare-pane__label {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.compare-pane__freeze.is-on {
+.lyflow-compare-pane__freeze.lyflow-is-on {
   border-color: var(--primary);
   color: var(--primary);
 }
 
-.compare-pane__status {
+.lyflow-compare-pane__status {
   position: absolute;
   inset: 24px 0 0;
   display: flex;
@@ -416,7 +416,7 @@
   background: color-mix(in srgb, var(--surface-low) 90%, transparent);
 }
 
-.compare-pane__count {
+.lyflow-compare-pane__count {
   position: absolute;
   left: 6px;
   bottom: 4px;
@@ -425,12 +425,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.compare-pane .viewer__values {
+.lyflow-compare-pane .lyflow-viewer__values {
   inset: 24px 0 0;
   pointer-events: auto;
 }
 
-.compare-diff {
+.lyflow-compare-diff {
   flex: 0 0 auto;
   max-height: 40%;
   min-height: 0;
@@ -441,14 +441,14 @@
   font-size: 11px;
 }
 
-.compare-diff__head {
+.lyflow-compare-diff__head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 3px 8px;
 }
 
-.compare-diff__toggle {
+.lyflow-compare-diff__toggle {
   padding: 0;
   border: none;
   background: none;
@@ -457,49 +457,49 @@
   cursor: pointer;
 }
 
-.compare-diff__summary {
+.lyflow-compare-diff__summary {
   color: var(--lyflow-fg-2);
 }
-.compare-diff__summary b {
+.lyflow-compare-diff__summary b {
   font-weight: 500;
   color: var(--lyflow-fg-1);
 }
-.compare-diff__summary b.is-changed {
+.lyflow-compare-diff__summary b.lyflow-is-changed {
   color: var(--lyflow-accent);
 }
 
-.compare-diff__badge {
+.lyflow-compare-diff__badge {
   padding: 0 4px;
   border: 1px solid var(--lyflow-warn);
   border-radius: var(--r-sm);
   color: var(--lyflow-warn);
 }
 
-.compare-diff__filter {
+.lyflow-compare-diff__filter {
   display: flex;
   align-items: center;
   gap: 3px;
   color: var(--lyflow-fg-2);
 }
 
-.compare-diff__scroll {
+.lyflow-compare-diff__scroll {
   overflow: auto;
   min-height: 0;
 }
 
 /* 一侧来自预览运行：数字不可比，整表变淡（§2.3 modeMismatch） */
-.compare-diff.is-mismatch .compare-diff__scroll {
+.lyflow-compare-diff.lyflow-is-mismatch .lyflow-compare-diff__scroll {
   opacity: 0.55;
 }
 
-.compare-diff__table {
+.lyflow-compare-diff__table {
   width: 100%;
   border-collapse: collapse;
   font-family: var(--lyflow-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.compare-diff__table th {
+.lyflow-compare-diff__table th {
   position: sticky;
   top: 0;
   padding: 2px 6px;
@@ -510,36 +510,36 @@
 }
 
 /* 值列可以折行：右侧栏窄，三元组一长就把 Δ 挤到横向滚动条外面去了，而 Δ 是最该看见的那一列 */
-.compare-diff__table td {
+.lyflow-compare-diff__table td {
   padding: 1px 6px;
   color: var(--lyflow-fg-1);
   border-top: 1px solid var(--lyflow-border);
   vertical-align: top;
 }
 
-.compare-diff__table td.compare-diff__key {
+.lyflow-compare-diff__table td.lyflow-compare-diff__key {
   white-space: nowrap;
 }
 
-.compare-diff__table tr.is-changed td:first-child {
+.lyflow-compare-diff__table tr.lyflow-is-changed td:first-child {
   box-shadow: inset 2px 0 0 var(--lyflow-accent);
 }
-.compare-diff__table tr.is-changed .compare-diff__delta {
+.lyflow-compare-diff__table tr.lyflow-is-changed .lyflow-compare-diff__delta {
   color: var(--lyflow-accent);
 }
-.compare-diff__table tr.is-only td {
+.lyflow-compare-diff__table tr.lyflow-is-only td {
   color: var(--lyflow-fg-2);
   opacity: 0.7;
 }
 
-.compare-diff__empty {
+.lyflow-compare-diff__empty {
   padding: 6px 8px;
   color: var(--lyflow-fg-2);
 }
 
 /* ---------------------------------------------- 测量（docs/measure-plan.md）：读数放右下角的固定小框
    只是读数，鼠标穿过它落到画布上 —— 两栏上下叠时它正好压在 B 栏上，挡住就点不了 B 栏的点 */
-.measure-readout {
+.lyflow-measure-readout {
   position: absolute;
   right: 8px;
   bottom: 8px;
@@ -555,42 +555,42 @@
   pointer-events: none;
 }
 
-.measure-readout button {
+.lyflow-measure-readout button {
   pointer-events: auto;
 }
 
-.measure-readout__row {
+.lyflow-measure-readout__row {
   display: flex;
   gap: 8px;
   font-family: var(--lyflow-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.measure-readout__label {
+.lyflow-measure-readout__label {
   flex: none;
   width: 40px;
   color: var(--lyflow-fg-2);
 }
-.measure-readout__row[data-key='p1'] .measure-readout__label {
+.lyflow-measure-readout__row[data-key='p1'] .lyflow-measure-readout__label {
   color: var(--ok);
 }
-.measure-readout__row[data-key='p2'] .measure-readout__label {
+.lyflow-measure-readout__row[data-key='p2'] .lyflow-measure-readout__label {
   color: var(--cam-4);
 }
-.measure-readout__row[data-key='dist'] .measure-readout__value {
+.lyflow-measure-readout__row[data-key='dist'] .lyflow-measure-readout__value {
   color: var(--lyflow-fg-0);
   font-weight: 500;
 }
-.measure-readout__value {
+.lyflow-measure-readout__value {
   overflow-wrap: anywhere;
 }
 
-.measure-readout__stale {
+.lyflow-measure-readout__stale {
   margin-top: 2px;
   color: var(--lyflow-warn);
 }
 
-.measure-readout__foot {
+.lyflow-measure-readout__foot {
   display: flex;
   align-items: center;
   justify-content: space-between;

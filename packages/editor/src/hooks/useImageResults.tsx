@@ -324,14 +324,14 @@ export function useImageResults(
   const toolbar =
     poses.length || cloudGroups.length ? (
       <details
-        className="viewer__result-tools viewer__result-tools--popover"
+        className="lyflow-viewer__result-tools lyflow-viewer__result-tools--popover"
         data-testid="image-result-tools"
       >
         <summary>
           结果叠加{poseOutput ? ' · 工件' : ''}
           {group ? ' · 点云' : ''}
         </summary>
-        <div className="viewer__result-panel">
+        <div className="lyflow-viewer__result-panel">
           <label>
             工件
             <select

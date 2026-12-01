@@ -412,10 +412,10 @@ async function suiteNested(cdp, report) {
   `);
   await nextFrames(cdp);
   const logRow = await cdp.eval(`
-    const rows = [...document.querySelectorAll('[data-testid="drawer-logs"] .drawer__log')];
-    const hit = rows.find((r) => r.querySelector('.drawer__log-node')?.title === ${lit(sorPath)});
-    return { rows: rows.length, name: hit?.querySelector('.drawer__log-node')?.textContent ?? null,
-             text: hit?.querySelector('.drawer__log-text')?.textContent ?? null };
+    const rows = [...document.querySelectorAll('[data-testid="drawer-logs"] .lyflow-drawer__log')];
+    const hit = rows.find((r) => r.querySelector('.lyflow-drawer__log-node')?.title === ${lit(sorPath)});
+    return { rows: rows.length, name: hit?.querySelector('.lyflow-drawer__log-node')?.textContent ?? null,
+             text: hit?.querySelector('.lyflow-drawer__log-text')?.textContent ?? null };
   `);
   report.ok(
     '日志按内容筛出 sor 那条，节点写的是带层级的名字',
@@ -425,7 +425,7 @@ async function suiteNested(cdp, report) {
     JSON.stringify(logRow),
   );
   await cdp.eval(`
-    const rows = [...document.querySelectorAll('[data-testid="drawer-logs"] .drawer__log-node')];
+    const rows = [...document.querySelectorAll('[data-testid="drawer-logs"] .lyflow-drawer__log-node')];
     rows.find((b) => b.title === ${lit(sorPath)})?.click();
     return true;
   `);
@@ -443,9 +443,9 @@ async function suiteNested(cdp, report) {
   // 选中的节点不进剪贴板、也不被剪掉。测试自己的 copy / cut 监听取消默认动作，不动用户的剪贴板
   await stubClipboard(cdp);
   await cdp.eval(`
-    [...document.querySelectorAll('[data-testid="drawer-logs"] .drawer__log')]
-      .find((r) => r.querySelector('.drawer__log-node')?.title === ${lit(sorPath)})
-      ?.querySelector('.drawer__log-text')?.setAttribute('data-ly-probe', '');
+    [...document.querySelectorAll('[data-testid="drawer-logs"] .lyflow-drawer__log')]
+      .find((r) => r.querySelector('.lyflow-drawer__log-node')?.title === ${lit(sorPath)})
+      ?.querySelector('.lyflow-drawer__log-text')?.setAttribute('data-ly-probe', '');
     return true;
   `);
   const logText = await centerOf(cdp, '[data-ly-probe]');
@@ -492,8 +492,8 @@ async function suiteNested(cdp, report) {
   // 再选上那段文字、然后在画布上点那个节点：点节点（拖也一样）不清掉旧的文字选区（点空白处才清），
   // 这时 Ctrl+C 要的是节点 —— 所以不能只看「页面上有没有选区」
   await cdp.eval(`
-    const t = [...document.querySelectorAll('[data-testid="drawer-logs"] .drawer__log')]
-      .find((r) => r.querySelector('.drawer__log-node')?.title === ${lit(sorPath)})?.querySelector('.drawer__log-text');
+    const t = [...document.querySelectorAll('[data-testid="drawer-logs"] .lyflow-drawer__log')]
+      .find((r) => r.querySelector('.lyflow-drawer__log-node')?.title === ${lit(sorPath)})?.querySelector('.lyflow-drawer__log-text');
     const range = document.createRange();
     range.selectNodeContents(t);
     getSelection().removeAllRanges();
@@ -670,7 +670,7 @@ async function suiteNested(cdp, report) {
   );
   const found = await cdp.eval(`
     const row = document.querySelector('[data-testid="node-finder-row"]');
-    return row ? { id: row.dataset.id, where: row.querySelector('.finder__where')?.textContent ?? null } : null;
+    return row ? { id: row.dataset.id, where: row.querySelector('.lyflow-finder__where')?.textContent ?? null } : null;
   `);
   report.ok(
     '按名字找到两层子图里的那个节点，行上写着它在哪两层里',
@@ -740,7 +740,7 @@ async function suiteNested(cdp, report) {
     await cdp.eval(`
     return { query: document.querySelector('[data-testid="node-finder-input"]')?.value ?? null,
              rows: [...document.querySelectorAll('[data-testid="node-finder-row"]')]
-               .map((r) => ({ id: r.dataset.id, muted: !!r.querySelector('.finder__muted') })) };
+               .map((r) => ({ id: r.dataset.id, muted: !!r.querySelector('.lyflow-finder__muted') })) };
   `),
     {
       query: 'is:muted ',
@@ -917,18 +917,18 @@ async function suiteRecursion(cdp, report) {
     );
     await settle(
       cdp,
-      `document.activeElement?.matches('.search-popup__input') === true`,
+      `document.activeElement?.matches('.lyflow-search-popup__input') === true`,
       '搜索弹层打开、输入框拿到焦点',
     );
     await cdp.send('Input.insertText', { text: q });
     await nextFrames(cdp);
     const ids = await cdp.eval(
-      `return [...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId);`,
+      `return [...document.querySelectorAll('.lyflow-search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId);`,
     );
     await pressEscape(cdp);
     await settle(
       cdp,
-      `!window.__lyflow.stores.ui.getState().searchPopup && !document.querySelector('.search-popup__input')`,
+      `!window.__lyflow.stores.ui.getState().searchPopup && !document.querySelector('.lyflow-search-popup__input')`,
       'Esc 之后搜索弹层收起',
     );
     return ids;
@@ -1244,7 +1244,7 @@ async function suitePreview(cdp, report) {
   await select(cdp, ids.sample);
   await settle(
     cdp,
-    `(() => { const v = document.querySelector('.viewer');
+    `(() => { const v = document.querySelector('.lyflow-viewer');
       return v?.getAttribute('data-node') === ${lit(ids.sample)} && v.getAttribute('data-view') === 'cloud'
         && ${inspectorShows(ids.sample)}; })()`,
     '预览与检查器换到 sample',
@@ -1264,7 +1264,7 @@ async function suitePreview(cdp, report) {
   // 在页面里装一个观察器，记录 3D 视图**真的换了一片云**的时刻
   await cdp.eval(`
     window.__m4 = { marks: [] };
-    const viewer = document.querySelector('.viewer');
+    const viewer = document.querySelector('.lyflow-viewer');
     window.__m4.observer = new MutationObserver(() => {
       window.__m4.marks.push({
         run: viewer.getAttribute('data-run'),
@@ -1415,7 +1415,7 @@ async function suitePreview(cdp, report) {
   const pinState = () =>
     cdp.eval(`
     const s = window.__lyflow.snapshot();
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { pinned: window.__lyflow.stores.ui.getState().pinnedNode, node: v?.getAttribute('data-node') ?? null,
              s1: s.run.nodes[${lit(pin.s1)}]?.elementCount ?? null, s2: s.run.nodes[${lit(pin.s2)}]?.elementCount ?? null,
              targets: s.run.targets, preview: s.run.preview, runId: s.run.runId,
@@ -1452,7 +1452,7 @@ async function suitePreview(cdp, report) {
   await settle(
     cdp,
     `!document.querySelector('[data-testid="viewer-stale"]')
-      && document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(pin.s2)}`,
+      && document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(pin.s2)}`,
     '预览停在 s2、没标过时',
   );
   const p1 = await pinState();
@@ -1658,7 +1658,7 @@ async function suitePreview(cdp, report) {
   await settle(
     cdp,
     `window.__lyflow.stores.ui.getState().pinnedNode === null
-      && document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(pin.s1)}`,
+      && document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(pin.s1)}`,
     '取消钉住、预览回到 s1',
   );
   const p4 = await pinState();
@@ -1683,7 +1683,7 @@ async function suitePreview(cdp, report) {
   const runRows = await cdp.eval(`
     return [...document.querySelectorAll('[data-testid="run-record"]')].map((r) => ({
       seq: Number(r.dataset.seq), status: r.dataset.status,
-      head: r.querySelector('.runs__head')?.textContent ?? '',
+      head: r.querySelector('.lyflow-runs__head')?.textContent ?? '',
       diff: r.querySelector('[data-testid="run-diff"]')?.textContent ?? '' }));
   `);
   const s1Name = await cdp.eval(`
@@ -2039,7 +2039,7 @@ async function suiteBigGraph(cdp, report) {
     await cdp.eval(`return !document.querySelector('.react-flow__node[data-id="${tail}"]');`),
     '链尾一开始不在 DOM 里',
   );
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${head}"] .node__head`));
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${head}"] .lyflow-node__head`));
   await settle(
     cdp,
     `(() => { const s = window.__lyflow.stores.ui.getState().selectedNodes;
@@ -2058,7 +2058,7 @@ async function suiteBigGraph(cdp, report) {
   }
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(tail)}`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(tail)}`,
     '预览换到链尾',
   );
   const walked = await cdp.eval(`
@@ -2070,7 +2070,7 @@ async function suiteBigGraph(cdp, report) {
       selected: [...window.__lyflow.stores.ui.getState().selectedNodes],
       focused: document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') ?? null,
       inPane: !!r && r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= p.bottom,
-      viewer: document.querySelector('.viewer')?.getAttribute('data-node') ?? null,
+      viewer: document.querySelector('.lyflow-viewer')?.getAttribute('data-node') ?? null,
       pastDelta: g.past.length - ${walk0.past},
       headMoved: JSON.stringify(g.doc.nodes.find((n) => n.id === ${lit(head)}).ui.position) !== ${lit(walk0.pos)},
     };
@@ -2355,7 +2355,7 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
     setter.call(sel, 'normal');
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     await new Promise((d) => setTimeout(d, 250));
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { shading: v.getAttribute('data-shading'), value: sel.value };
   `);
   report.eq('切到法线着色之后视图确实是 normal', shaded.shading, 'normal');
@@ -2372,7 +2372,7 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
   const rgb = await cdp.eval(`
     const sel = document.querySelector('[data-testid="viewer-shading"]');
     const opt = [...sel.options].find((o) => o.value === 'rgb');
-    return { shading: document.querySelector('.viewer').getAttribute('data-shading'), rgbEnabled: opt ? !opt.disabled : null };
+    return { shading: document.querySelector('.lyflow-viewer').getAttribute('data-shading'), rgbEnabled: opt ? !opt.disabled : null };
   `);
   report.eq('自带颜色、没有强度的点云默认按 RGB 着色', rgb, { shading: 'rgb', rgbEnabled: true });
 
@@ -2394,14 +2394,14 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
   // 以前原样存下、跑的时候才报「文件不存在」。桌面壳的「浏览…」是原生的文件对话框（2026-10-04 起，验收里是 run.mjs 装的桩）
   const copy = path.join(ws.dir, '彩色 副本.pcd');
   fs.copyFileSync(colored, copy);
-  const pathInput = `document.querySelector('[data-testid="param-path"] input.ctl--str')`;
+  const pathInput = `document.querySelector('[data-testid="param-path"] input.lyflow-ctl--str')`;
   const rgbPath = `window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)}).params.path`;
   await select(cdp, ids.rgb);
   await cdp.waitFor(`${inspectorShows(ids.rgb)} && !!${pathInput}`, {
     timeoutMs: 5000,
     what: '检查器换到读文件节点、有路径框',
   });
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.ctl--str'));
+  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.lyflow-ctl--str'));
   await settle(cdp, `document.activeElement === ${pathInput}`, '点进路径框');
   await pressCtrl(cdp, 'a');
   await cdp.send('Input.insertText', { text: `  "${copy}"  ` });
@@ -2409,8 +2409,8 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
   await settle(cdp, `${rgbPath} !== ${lit(colored)}`, '回车提交了路径');
   const pasted = await cdp.eval(`
     const n = window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.rgb)});
-    return { param: n.params.path, shown: document.querySelector('[data-testid="param-path"] input.ctl--str')?.value ?? null,
-             browse: !!document.querySelector('[data-testid="param-path"] .ctl-btn') };
+    return { param: n.params.path, shown: document.querySelector('[data-testid="param-path"] input.lyflow-ctl--str')?.value ?? null,
+             browse: !!document.querySelector('[data-testid="param-path"] .lyflow-ctl-btn') };
   `);
   const ranPasted = await runAndWait(cdp, () => pressF5(cdp));
   await pressCtrl(cdp, 'z');
@@ -2433,7 +2433,7 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
 
   // 真点「浏览…」：弹文件对话框 —— 从框里的那个路径开、按参数声明的类型过滤（打开 .pcd）；选了就写进参数，一条撤销
   const picksBefore = await answerPickPath(cdp, copy);
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .ctl-btn'));
+  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .lyflow-ctl-btn'));
   await settle(cdp, `${rgbPath} !== ${lit(colored)}`, '「浏览…」选的路径写进参数');
   const [pickReq] = await pickRequests(cdp, picksBefore);
   const browsed = await cdp.eval(
@@ -2464,7 +2464,7 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
   `);
   await settle(cdp, `${pathInput}?.value === ${lit(path.basename(colored))}`, '路径框显示相对路径');
   const relPicks = await answerPickPath(cdp, copy);
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .ctl-btn'));
+  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] .lyflow-ctl-btn'));
   await settle(cdp, `${rgbPath} !== ${lit(path.basename(colored))}`, '「浏览…」选的路径写进参数');
   const [relReq] = await pickRequests(cdp, relPicks);
   const relStored = await cdp.eval(
@@ -2488,7 +2488,7 @@ async function suiteNormalsAndPngExport(cdp, report, ws) {
     return window.__lyflow.stores.graph.getState().past.length;
   `);
   await nextFrames(cdp);
-  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.ctl--str'));
+  await clickAt(cdp, await centerOf(cdp, '[data-testid="param-path"] input.lyflow-ctl--str'));
   await settle(cdp, `document.activeElement === ${pathInput}`, '点进路径框');
   await pressKey(cdp, 'Tab', 9);
   await nextFrames(cdp);
@@ -2558,11 +2558,11 @@ async function suiteInnerError(cdp, report) {
   const item = `diag-${composed.nodeId}/${ids.voxel}`;
   await settle(
     cdp,
-    `!!document.querySelector('[data-testid="${item}"] .drawer__diag-node')`,
+    `!!document.querySelector('[data-testid="${item}"] .lyflow-drawer__diag-node')`,
     '诊断页列出体素那条',
   );
   const name = await cdp.eval(
-    `return document.querySelector('[data-testid="${item}"] .drawer__diag-node')?.textContent ?? null;`,
+    `return document.querySelector('[data-testid="${item}"] .lyflow-drawer__diag-node')?.textContent ?? null;`,
   );
   report.ok(
     '诊断里的名字带着它所在的子图（不是一串路径 id）',

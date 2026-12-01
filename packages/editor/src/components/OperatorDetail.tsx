@@ -75,17 +75,17 @@ export function PortRow({
   const contractParts = port.contract ? describeContract(port.contract) : [];
 
   return (
-    <li className={compact ? 'port port--compact' : 'port'}>
-      <span className="port__dot" style={{ background: color }} aria-hidden />
-      <span className="port__name">{port.label || port.name}</span>
-      <code className="port__type" style={{ color }}>
+    <li className={compact ? 'lyflow-port lyflow-port--compact' : 'lyflow-port'}>
+      <span className="lyflow-port__dot" style={{ background: color }} aria-hidden />
+      <span className="lyflow-port__name">{port.label || port.name}</span>
+      <code className="lyflow-port__type" style={{ color }}>
         {port.type}
       </code>
-      {optional && <span className="port__optional">可选</span>}
-      {port.doc && <span className="port__doc">{port.doc}</span>}
+      {optional && <span className="lyflow-port__optional">可选</span>}
+      {port.doc && <span className="lyflow-port__doc">{port.doc}</span>}
       {contractParts.length > 0 && (
         <span
-          className="port__contract"
+          className="lyflow-port__contract"
           data-testid="port-contract"
           title={JSON.stringify(port.contract)}
         >
@@ -93,7 +93,7 @@ export function PortRow({
         </span>
       )}
       {port.example !== undefined && (
-        <details className="port__example" data-testid="port-example">
+        <details className="lyflow-port__example" data-testid="port-example">
           <summary>样例</summary>
           <pre>{JSON.stringify(port.example, null, 2)}</pre>
         </details>
@@ -107,20 +107,20 @@ function ParamRow({ param }: { param: Param }) {
   const condition = conditionText(param);
 
   return (
-    <li className="param">
-      <div className="param__head">
-        <span className="param__name">{param.label || param.name}</span>
-        <code className="param__type">{param.type}</code>
-        {param.advanced && <span className="tag tag--muted">高级</span>}
+    <li className="lyflow-param">
+      <div className="lyflow-param__head">
+        <span className="lyflow-param__name">{param.label || param.name}</span>
+        <code className="lyflow-param__type">{param.type}</code>
+        {param.advanced && <span className="lyflow-tag lyflow-tag--muted">高级</span>}
       </div>
 
-      {param.doc && <p className="param__doc">{param.doc}</p>}
+      {param.doc && <p className="lyflow-param__doc">{param.doc}</p>}
 
-      <dl className="param__facts">
+      <dl className="lyflow-param__facts">
         <dt>默认</dt>
         <dd>
           <code>{formatDefault(param.default)}</code>
-          {param.unit && <span className="param__unit">{param.unit}</span>}
+          {param.unit && <span className="lyflow-param__unit">{param.unit}</span>}
         </dd>
 
         {range && (
@@ -133,9 +133,9 @@ function ParamRow({ param }: { param: Param }) {
         {param.options && (
           <>
             <dt>选项</dt>
-            <dd className="param__options">
+            <dd className="lyflow-param__options">
               {param.options.map((o) => (
-                <span key={String(o.value)} className="tag" title={o.doc}>
+                <span key={String(o.value)} className="lyflow-tag" title={o.doc}>
                   {o.label}
                 </span>
               ))}
@@ -153,7 +153,7 @@ function ParamRow({ param }: { param: Param }) {
         {condition && (
           <>
             <dt>联动</dt>
-            <dd className="param__condition">{condition}</dd>
+            <dd className="lyflow-param__condition">{condition}</dd>
           </>
         )}
       </dl>
@@ -165,47 +165,47 @@ export function OperatorDetail({ op }: { op: OperatorDesc }) {
   const caps = op.capabilities ?? {};
 
   return (
-    <article className="detail">
-      <header className="detail__head">
+    <article className="lyflow-detail">
+      <header className="lyflow-detail__head">
         <h2>{op.label}</h2>
-        <div className="detail__meta">
+        <div className="lyflow-detail__meta">
           <code>{op.id}</code>
-          <span className="tag tag--version">v{op.version}</span>
-          <span className="detail__category">{op.category}</span>
+          <span className="lyflow-tag lyflow-tag--version">v{op.version}</span>
+          <span className="lyflow-detail__category">{op.category}</span>
         </div>
-        {op.doc && <p className="detail__doc">{op.doc}</p>}
-        <div className="detail__caps">
+        {op.doc && <p className="lyflow-detail__doc">{op.doc}</p>}
+        <div className="lyflow-detail__caps">
           {caps.cancellable && (
-            <span className="tag" title="支持中途取消，可用于 live preview">
+            <span className="lyflow-tag" title="支持中途取消，可用于 live preview">
               可取消
             </span>
           )}
           {caps.previewable && (
-            <span className="tag" title="支持降级质量的快速预览">
+            <span className="lyflow-tag" title="支持降级质量的快速预览">
               可预览
             </span>
           )}
           {caps.deterministic ? (
-            <span className="tag" title="同输入同输出，可参与缓存复用">
+            <span className="lyflow-tag" title="同输入同输出，可参与缓存复用">
               确定性
             </span>
           ) : (
-            <span className="tag tag--warn" title="结果不可复现，不能参与缓存">
+            <span className="lyflow-tag lyflow-tag--warn" title="结果不可复现，不能参与缓存">
               非确定性
             </span>
           )}
         </div>
       </header>
 
-      <section className="detail__section">
+      <section className="lyflow-detail__section">
         <h3>端口</h3>
-        <div className="detail__ports">
+        <div className="lyflow-detail__ports">
           <div>
             <h4>输入</h4>
             {op.inputs.length === 0 ? (
-              <p className="detail__none">无（源节点）</p>
+              <p className="lyflow-detail__none">无（源节点）</p>
             ) : (
-              <ul className="port-list">
+              <ul className="lyflow-port-list">
                 {op.inputs.map((p) => (
                   <PortRow key={p.name} port={p} isInput />
                 ))}
@@ -215,9 +215,9 @@ export function OperatorDetail({ op }: { op: OperatorDesc }) {
           <div>
             <h4>输出</h4>
             {op.outputs.length === 0 ? (
-              <p className="detail__none">无（终端节点）</p>
+              <p className="lyflow-detail__none">无（终端节点）</p>
             ) : (
-              <ul className="port-list">
+              <ul className="lyflow-port-list">
                 {op.outputs.map((p) => (
                   <PortRow key={p.name} port={p} isInput={false} />
                 ))}
@@ -227,12 +227,12 @@ export function OperatorDetail({ op }: { op: OperatorDesc }) {
         </div>
       </section>
 
-      <section className="detail__section">
+      <section className="lyflow-detail__section">
         <h3>参数</h3>
         {op.params.length === 0 ? (
-          <p className="detail__none">无参数</p>
+          <p className="lyflow-detail__none">无参数</p>
         ) : (
-          <ul className="param-list">
+          <ul className="lyflow-param-list">
             {op.params.map((p) => (
               <ParamRow key={p.name} param={p} />
             ))}

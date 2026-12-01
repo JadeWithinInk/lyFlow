@@ -404,15 +404,15 @@ export function NodeSearch() {
 
   return (
     <>
-      <div className="search-backdrop" onClick={closeSearch} />
+      <div className="lyflow-search-backdrop" onClick={closeSearch} />
       <div
-        className="qs-popover search-popup"
+        className="qs-popover lyflow-search-popup"
         style={{ left, top, width: POPUP_WIDTH, maxHeight: POPUP_HEIGHT }}
         onKeyDown={onKeyDown}
       >
         <input
           ref={inputRef}
-          className="search-popup__input"
+          className="lyflow-search-popup__input"
           type="text"
           aria-label="搜索算子"
           value={query}
@@ -421,40 +421,40 @@ export function NodeSearch() {
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div className="search-popup__list" ref={listRef}>
+        <div className="lyflow-search-popup__list" ref={listRef}>
           {rows.length === 0 ? (
-            <p className="search-popup__empty">没有匹配的算子</p>
+            <p className="lyflow-search-popup__empty">没有匹配的算子</p>
           ) : (
             rows.map((hit, i) => {
               const active = i === Math.min(cursor, rows.length - 1);
               if (hit.kind === 'snippet') {
                 return (
-                  <div key={hit.key} className="search-popup__item">
+                  <div key={hit.key} className="lyflow-search-popup__item">
                     <button
                       type="button"
                       data-row-key={hit.key}
                       data-snippet-id={hit.snippet.id}
                       data-testid="search-snippet"
-                      className={`search-popup__row${active ? ' is-active' : ''}${hit.missing > 0 ? ' is-incompatible' : ''}`}
+                      className={`lyflow-search-popup__row${active ? ' lyflow-is-active' : ''}${hit.missing > 0 ? ' lyflow-is-incompatible' : ''}`}
                       onMouseMove={hoverRow(i)}
                       onClick={() => pickRow(hit)}
                     >
-                      <span className="search-popup__label">
-                        <span className="search-popup__glyph" aria-hidden>
+                      <span className="lyflow-search-popup__label">
+                        <span className="lyflow-search-popup__glyph" aria-hidden>
                           ⧉
                         </span>
                         {hit.snippet.label}
                       </span>
-                      <span className="search-popup__port">
+                      <span className="lyflow-search-popup__port">
                         {hit.missing > 0
                           ? `缺 ${hit.missing} 个算子`
                           : `片段 · ${hit.snippet.nodes.length} 节点`}
                       </span>
                       {hit.snippet.category && (
-                        <span className="search-popup__cat">{hit.snippet.category}</span>
+                        <span className="lyflow-search-popup__cat">{hit.snippet.category}</span>
                       )}
                       {hit.fieldIndex > 0 && (
-                        <span className="search-popup__why">
+                        <span className="lyflow-search-popup__why">
                           {SNIPPET_FIELD_LABELS[hit.fieldIndex]}
                         </span>
                       )}
@@ -471,9 +471,9 @@ export function NodeSearch() {
               const firstGreyed =
                 greyed && (!prev || (prev.kind === 'op' && guide.fit.get(prev.op.id) != null));
               return (
-                <div key={hit.key} className="search-popup__item">
+                <div key={hit.key} className="lyflow-search-popup__item">
                   {firstGreyed && (
-                    <p className="search-popup__sep" data-testid="search-incompatible-sep">
+                    <p className="lyflow-search-popup__sep" data-testid="search-incompatible-sep">
                       {guide.sep(incompatible)}
                     </p>
                   )}
@@ -483,18 +483,20 @@ export function NodeSearch() {
                     data-op-id={hit.op.id}
                     data-port={port ?? undefined}
                     data-incompatible={greyed ? '1' : undefined}
-                    className={`search-popup__row${active ? ' is-active' : ''}${greyed ? ' is-incompatible' : ''}`}
+                    className={`lyflow-search-popup__row${active ? ' lyflow-is-active' : ''}${greyed ? ' lyflow-is-incompatible' : ''}`}
                     onMouseMove={hoverRow(i)}
                     onClick={() => pickRow(hit)}
                   >
-                    <span className="search-popup__label">{hit.op.label}</span>
-                    {note && <span className="search-popup__port">{note}</span>}
-                    <span className="search-popup__cat">
+                    <span className="lyflow-search-popup__label">{hit.op.label}</span>
+                    {note && <span className="lyflow-search-popup__port">{note}</span>}
+                    <span className="lyflow-search-popup__cat">
                       {hit.op.id.startsWith(SUBGRAPH_OP_PREFIX) ? '这张图的子图' : hit.op.category}
                     </span>
-                    {hit.recent && <span className="search-popup__why">最近</span>}
+                    {hit.recent && <span className="lyflow-search-popup__why">最近</span>}
                     {hit.fieldIndex > 0 && (
-                      <span className="search-popup__why">{FIELD_LABELS[hit.fieldIndex]}</span>
+                      <span className="lyflow-search-popup__why">
+                        {FIELD_LABELS[hit.fieldIndex]}
+                      </span>
                     )}
                   </button>
                 </div>
@@ -505,7 +507,7 @@ export function NodeSearch() {
         {/* 不放在滚动的列表里：键盘走到第 40 行时它还在下面看不见 */}
         {total > rows.length && (
           <p
-            className="search-popup__more"
+            className="lyflow-search-popup__more"
             data-testid="search-more"
             onMouseDown={(e) => e.preventDefault()}
           >
@@ -515,28 +517,28 @@ export function NodeSearch() {
         {activeOp && (
           // 点这一块不把焦点从输入框拿走：不然 ↑↓、回车、打字都没反应了
           <div
-            className="search-popup__detail"
+            className="lyflow-search-popup__detail"
             data-testid="search-detail"
             data-op-id={activeOp.id}
             onMouseDown={(e) => e.preventDefault()}
           >
-            {activeOp.doc && <p className="search-popup__doc">{activeOp.doc}</p>}
-            <p className="search-popup__io">
+            {activeOp.doc && <p className="lyflow-search-popup__doc">{activeOp.doc}</p>}
+            <p className="lyflow-search-popup__io">
               <span>输入 {portsText(activeOp.inputs)}</span>
-              <span className="search-popup__arrow">→</span>
+              <span className="lyflow-search-popup__arrow">→</span>
               <span>输出 {portsText(activeOp.outputs)}</span>
             </p>
           </div>
         )}
         {activeSnippet && (
           <div
-            className="search-popup__detail"
+            className="lyflow-search-popup__detail"
             data-testid="search-detail"
             data-snippet-id={activeSnippet.id}
             onMouseDown={(e) => e.preventDefault()}
           >
-            {activeSnippet.doc && <p className="search-popup__doc">{activeSnippet.doc}</p>}
-            <p className="search-popup__io">
+            {activeSnippet.doc && <p className="lyflow-search-popup__doc">{activeSnippet.doc}</p>}
+            <p className="lyflow-search-popup__io">
               <span>
                 {activeSnippet.nodes.length} 个节点：
                 {activeSnippet.nodes

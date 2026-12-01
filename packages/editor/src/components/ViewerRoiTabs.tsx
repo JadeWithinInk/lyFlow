@@ -14,13 +14,17 @@ export function ViewerRoiTabs({
 }) {
   const setRoiFrame = useUiStore((s) => s.setRoiFrame);
   return (
-    <div className="viewer__bar viewer__bar--roi" data-testid="roi-frames" role="tablist">
+    <div
+      className="lyflow-viewer__bar lyflow-viewer__bar--roi"
+      data-testid="roi-frames"
+      role="tablist"
+    >
       {roiTabs.map((f) => (
         <button
           key={f.key}
           type="button"
           role="tab"
-          className={`viewer__tab${f.key === roi.key ? ' is-active' : ''}`}
+          className={`lyflow-viewer__tab${f.key === roi.key ? ' lyflow-is-active' : ''}`}
           data-testid="roi-frame-tab"
           data-frame={f.key}
           data-active={f.key === roi.key ? '1' : '0'}
@@ -31,10 +35,10 @@ export function ViewerRoiTabs({
           {f.label}
         </button>
       ))}
-      <span className="viewer__spacer" />
+      <span className="lyflow-viewer__spacer" />
       <button
         type="button"
-        className="viewer__btn"
+        className="lyflow-viewer__btn"
         data-testid="roi-copy-frame"
         disabled={roiTabs.length < 2}
         onClick={copyFrameToOthers}

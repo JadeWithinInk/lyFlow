@@ -3,7 +3,7 @@
 
 /* ------------------------------------------------------------ 通用按钮 */
 
-.lf-btn:not(.qs-btn) {
+.lyflow-btn:not(.qs-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -19,27 +19,27 @@
   cursor: pointer;
 }
 
-.lf-btn:not(.qs-btn):hover:not(:disabled) {
+.lyflow-btn:not(.qs-btn):hover:not(:disabled) {
   border-color: var(--lyflow-border-strong);
   color: var(--lyflow-fg-0);
 }
 
-.lf-btn:not(.qs-btn):disabled {
+.lyflow-btn:not(.qs-btn):disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-.lf-btn--primary:not(.qs-btn) {
+.lyflow-btn--primary:not(.qs-btn) {
   background: var(--primary-container);
   color: var(--on-primary-container);
 }
 
-.lf-btn--danger:not(.qs-btn) {
+.lyflow-btn--danger:not(.qs-btn) {
   background: var(--ng-container);
   color: var(--on-ng-container);
 }
 
-.recipe-badge {
+.lyflow-recipe-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -52,24 +52,24 @@
   line-height: 1;
 }
 
-.recipe-badge--bad {
+.lyflow-recipe-badge--bad {
   background: var(--lyflow-danger);
   color: var(--on-ng);
 }
 
-.recipe-badge--spec {
+.lyflow-recipe-badge--spec {
   background: var(--lyflow-bg-3);
   color: var(--lyflow-fg-1);
 }
 
 /* ------------------------------------------------------------ 工具栏下拉框 */
 
-.recipe-menu {
+.lyflow-recipe-menu {
   position: relative;
   flex-shrink: 0;
 }
 
-.toolbar .recipe-menu__toggle {
+.lyflow-toolbar .lyflow-recipe-menu__toggle {
   display: inline-flex;
   align-items: center;
   gap: var(--space-8);
@@ -82,33 +82,33 @@
   color: var(--on-secondary-container);
 }
 
-.toolbar .recipe-menu__toggle.is-recipe {
+.lyflow-toolbar .lyflow-recipe-menu__toggle.lyflow-is-recipe {
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
 }
 
-.recipe-menu__label {
+.lyflow-recipe-menu__label {
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
-.recipe-menu__name {
+.lyflow-recipe-menu__name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--lyflow-fg-0);
 }
 
-.recipe-menu__toggle.is-recipe .recipe-menu__name {
+.lyflow-recipe-menu__toggle.lyflow-is-recipe .lyflow-recipe-menu__name {
   color: var(--lyflow-recipe);
 }
 
-.recipe-menu__chev {
+.lyflow-recipe-menu__chev {
   color: var(--lyflow-fg-2);
   font-size: 10px;
 }
 
-.recipe-menu__dirty {
+.lyflow-recipe-menu__dirty {
   flex: 0 0 7px;
   width: 7px;
   height: 7px;
@@ -116,19 +116,17 @@
   background: var(--lyflow-recipe);
 }
 
-.recipe-menu__list {
+.lyflow-recipe-menu__list {
   position: absolute;
   z-index: 60;
   top: calc(100% + 4px);
   right: 0;
-  min-width: 240px;
   max-height: 60vh;
   overflow: auto;
-  padding: 4px;
 }
 
-.recipe-menu__list .recipe-menu__item,
-.toolbar .recipe-menu__list .recipe-menu__item {
+.lyflow-recipe-menu__list .lyflow-recipe-menu__item,
+.lyflow-toolbar .lyflow-recipe-menu__list .lyflow-recipe-menu__item {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -144,49 +142,49 @@
   cursor: pointer;
 }
 
-.recipe-menu__item:hover:not(:disabled) {
+.lyflow-recipe-menu__item:hover:not(:disabled) {
   background: var(--lyflow-bg-3);
   color: var(--lyflow-fg-0);
 }
 
-.recipe-menu__item.is-current {
+.lyflow-recipe-menu__item.lyflow-is-current {
   color: var(--lyflow-fg-0);
 }
 
-.recipe-menu__check {
+.lyflow-recipe-menu__check {
   flex: 0 0 12px;
   color: var(--lyflow-recipe);
   font-size: 10px;
 }
 
-.recipe-menu__itemname {
+.lyflow-recipe-menu__itemname {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.recipe-menu__star {
+.lyflow-recipe-menu__star {
   color: var(--lyflow-recipe);
   font-size: 11px;
 }
 
-.recipe-menu__hint {
+.lyflow-recipe-menu__hint {
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
-.recipe-menu__sep {
+.lyflow-recipe-menu__sep {
   height: 1px;
   margin: 4px 2px;
   background: var(--lyflow-border);
 }
 
-.recipe-menu__action {
+.lyflow-recipe-menu__action {
   color: var(--lyflow-accent) !important;
 }
 
-.recipe-menu__note {
+.lyflow-recipe-menu__note {
   margin: 4px 8px;
   color: var(--lyflow-fg-2);
   font-size: 11px;
@@ -194,25 +192,25 @@
 
 /* ------------------------------------------------------------ 按节点页：被当前配方覆盖的行 */
 
-.prow.is-recipe-override {
+.lyflow-prow.lyflow-is-recipe-override {
   background: color-mix(in srgb, var(--lyflow-recipe) 7%, transparent);
 }
 
-.prow.is-recipe-override .prow__stripe {
+.lyflow-prow.lyflow-is-recipe-override .lyflow-prow__stripe {
   background: var(--lyflow-recipe);
 }
 
-.insp-param.is-recipe-override {
+.lyflow-insp-param.lyflow-is-recipe-override {
   box-shadow: inset 3px 0 0 var(--lyflow-recipe);
   background: color-mix(in srgb, var(--lyflow-recipe) 7%, transparent);
 }
 
-.prow__tag--recipe {
+.lyflow-prow__tag--recipe {
   background: color-mix(in srgb, var(--lyflow-recipe) 16%, transparent);
   color: var(--lyflow-recipe);
 }
 
-.prow__recipe-actions {
+.lyflow-prow__recipe-actions {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-end;
@@ -220,7 +218,7 @@
   margin-right: 2px;
 }
 
-.prow__textbtn {
+.lyflow-prow__textbtn {
   padding: 0 4px;
   background: none;
   border: 0;
@@ -233,11 +231,11 @@
   cursor: pointer;
 }
 
-.prow__textbtn:hover {
+.lyflow-prow__textbtn:hover {
   background: color-mix(in srgb, var(--lyflow-recipe) 14%, transparent);
 }
 
-.prow__basehint {
+.lyflow-prow__basehint {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -250,11 +248,11 @@
 /* ------------------------------------------------------------ 配方矩阵 */
 
 /* 与 .ppanel__body 同级的类选择器会被 styles.panel.css 的同名规则压住（加载顺序），这里加一级 */
-.ppanel__body.mx {
+.lyflow-ppanel__body.lyflow-mx {
   gap: 0;
 }
 
-.mx-bar {
+.lyflow-mx-bar {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -263,24 +261,24 @@
   flex-shrink: 0;
 }
 
-.mx-copy {
+.lyflow-mx-copy {
   position: relative;
 }
 
-.mx-scroll {
+.lyflow-mx-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
 
-.mx-table {
+.lyflow-mx-table {
   border-collapse: separate;
   border-spacing: 0;
   min-width: 100%;
   font-size: 12px;
 }
 
-.mx-th {
+.lyflow-mx-th {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -293,17 +291,17 @@
   white-space: nowrap;
 }
 
-.mx-th--param {
+.lyflow-mx-th--param {
   left: 0;
   z-index: 3;
   min-width: 180px;
 }
 
-.mx-th.is-current {
+.lyflow-mx-th.lyflow-is-current {
   color: var(--lyflow-fg-0);
 }
 
-.mx-th__name {
+.lyflow-mx-th__name {
   padding: 0;
   background: none;
   border: 0;
@@ -312,12 +310,12 @@
   cursor: pointer;
 }
 
-.mx-th__dot {
+.lyflow-mx-th__dot {
   margin-right: 4px;
   color: var(--lyflow-recipe);
 }
 
-.mx-th__hide {
+.lyflow-mx-th__hide {
   margin-left: 4px;
   padding: 0 3px;
   background: none;
@@ -328,11 +326,11 @@
   opacity: 0;
 }
 
-.mx-th:hover .mx-th__hide {
+.lyflow-mx-th:hover .lyflow-mx-th__hide {
   opacity: 1;
 }
 
-.mx-group td {
+.lyflow-mx-group td {
   padding: 8px 10px 3px;
   color: var(--lyflow-fg-2);
   font-size: 11px;
@@ -340,13 +338,13 @@
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.mx-td {
+.lyflow-mx-td {
   padding: 5px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--lyflow-border) 60%, transparent);
   vertical-align: middle;
 }
 
-.mx-td--param {
+.lyflow-mx-td--param {
   position: sticky;
   left: 0;
   z-index: 1;
@@ -355,18 +353,18 @@
   text-align: left;
 }
 
-.mx-param__label {
+.lyflow-mx-param__label {
   display: block;
   color: var(--lyflow-fg-0);
   white-space: nowrap;
 }
 
-.mx-param__name {
+.lyflow-mx-param__name {
   color: var(--lyflow-fg-2);
   font-size: 10px;
 }
 
-.mx-cell {
+.lyflow-mx-cell {
   position: relative;
   min-width: 110px;
   font-family: var(--lyflow-mono);
@@ -376,52 +374,50 @@
   user-select: none;
 }
 
-.mx-cell.is-base {
+.lyflow-mx-cell.lyflow-is-base {
   color: var(--lyflow-fg-0);
 }
 
-.mx-cell.is-inherit {
+.lyflow-mx-cell.lyflow-is-inherit {
   color: var(--lyflow-fg-2);
 }
 
-.mx-cell.is-override {
+.lyflow-mx-cell.lyflow-is-override {
   background: color-mix(in srgb, var(--lyflow-recipe) 13%, transparent);
   color: var(--lyflow-recipe);
 }
 
-.mx-cell.is-invalid {
+.lyflow-mx-cell.lyflow-is-invalid {
   background: color-mix(in srgb, var(--lyflow-danger) 15%, transparent);
   color: var(--lyflow-danger);
 }
 
-.mx-cell.is-selected {
+.lyflow-mx-cell.lyflow-is-selected {
   box-shadow: inset 0 0 0 2px var(--lyflow-accent);
 }
 
-.mx-edit--inline {
+.lyflow-mx-edit--inline {
   min-width: 140px;
 }
 
-.mx-edit--pop {
+.lyflow-mx-edit--pop {
   position: absolute;
   z-index: 20;
   top: calc(100% - 2px);
   left: 0;
-  min-width: 320px;
-  padding: 10px;
   font-family: inherit;
   white-space: normal;
   user-select: text;
 }
 
-.mx-edit__buttons {
+.lyflow-mx-edit__buttons {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
   margin-top: 8px;
 }
 
-.mx-legend {
+.lyflow-mx-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -432,35 +428,35 @@
   font-size: 11px;
 }
 
-.mx-legend__item {
+.lyflow-mx-legend__item {
   padding: 0 5px;
   border-radius: var(--r-sm);
 }
 
-.mx-legend__item.is-inherit {
+.lyflow-mx-legend__item.lyflow-is-inherit {
   color: var(--lyflow-fg-2);
   border: 1px solid var(--lyflow-border);
 }
 
-.mx-legend__item.is-override {
+.lyflow-mx-legend__item.lyflow-is-override {
   background: color-mix(in srgb, var(--lyflow-recipe) 13%, transparent);
   color: var(--lyflow-recipe);
 }
 
-.mx-legend__item.is-invalid {
+.lyflow-mx-legend__item.lyflow-is-invalid {
   background: color-mix(in srgb, var(--lyflow-danger) 15%, transparent);
   color: var(--lyflow-danger);
 }
 
 /* ------------------------------------------------------------ 配方管理 */
 
-.ppanel__body.mg {
+.lyflow-ppanel__body.lyflow-mg {
   flex-direction: row;
   gap: 0;
   min-height: 0;
 }
 
-.mg-side {
+.lyflow-mg-side {
   display: flex;
   flex-direction: column;
   flex: 0 0 34%;
@@ -469,14 +465,14 @@
   border-right: 1px solid var(--lyflow-border);
 }
 
-.mg-tools {
+.lyflow-mg-tools {
   display: flex;
   gap: 4px;
   padding: 8px;
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.mg-list {
+.lyflow-mg-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -485,13 +481,13 @@
   list-style: none;
 }
 
-.mg-empty {
+.lyflow-mg-empty {
   padding: 10px 8px;
   color: var(--lyflow-fg-2);
   font-size: 12px;
 }
 
-.mg-item {
+.lyflow-mg-item {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -507,32 +503,32 @@
   cursor: pointer;
 }
 
-.mg-item:hover {
+.lyflow-mg-item:hover {
   background: var(--lyflow-bg-2);
 }
 
-.mg-item.is-picked {
+.lyflow-mg-item.lyflow-is-picked {
   background: var(--secondary-container);
   border-color: transparent;
   color: var(--on-secondary-container);
 }
 
-.mg-item.is-current .mg-item__name {
+.lyflow-mg-item.lyflow-is-current .lyflow-mg-item__name {
   color: var(--lyflow-recipe);
 }
 
-.mg-item__star {
+.lyflow-mg-item__star {
   color: transparent;
   -webkit-text-stroke: 1px var(--lyflow-fg-2);
   font-size: 12px;
 }
 
-.mg-item__star.is-on {
+.lyflow-mg-item__star.lyflow-is-on {
   color: var(--lyflow-recipe);
   -webkit-text-stroke: 0;
 }
 
-.mg-item__name {
+.lyflow-mg-item__name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -540,12 +536,12 @@
   white-space: nowrap;
 }
 
-.mg-item__count {
+.lyflow-mg-item__count {
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
-.mg-dir {
+.lyflow-mg-dir {
   padding: 8px 10px;
   border-top: 1px solid var(--lyflow-border);
   color: var(--lyflow-fg-2);
@@ -554,20 +550,20 @@
   text-overflow: ellipsis;
 }
 
-.mg-problems {
+.lyflow-mg-problems {
   margin: 4px 0 0;
   padding-left: 14px;
   color: var(--lyflow-danger);
 }
 
-.mg-main {
+.lyflow-mg-main {
   flex: 1;
   min-width: 0;
   overflow: auto;
   padding: 12px 16px;
 }
 
-.mg-head {
+.lyflow-mg-head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -577,26 +573,26 @@
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.mg-head__title h3 {
+.lyflow-mg-head__title h3 {
   margin: 0;
   color: var(--lyflow-fg-0);
   font-size: 15px;
   font-weight: 600;
 }
 
-.mg-head__meta {
+.lyflow-mg-head__meta {
   margin: 3px 0 0;
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
-.mg-head__actions {
+.lyflow-mg-head__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.mg-tag {
+.lyflow-mg-tag {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: var(--r-full);
@@ -607,31 +603,31 @@
   vertical-align: middle;
 }
 
-.mg-tag--dirty {
+.lyflow-mg-tag--dirty {
   background: color-mix(in srgb, var(--lyflow-recipe) 18%, transparent);
   color: var(--lyflow-recipe);
 }
 
-.mg-section {
+.lyflow-mg-section {
   margin: 14px 0 6px;
   color: var(--lyflow-fg-1);
   font-size: 12px;
   font-weight: 500;
 }
 
-.mg-ok {
+.lyflow-mg-ok {
   margin: 0;
   color: var(--lyflow-fg-2);
   font-size: 12px;
 }
 
-.mg-report {
+.lyflow-mg-report {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.mg-mm {
+.lyflow-mg-mm {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -639,7 +635,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--lyflow-border) 60%, transparent);
 }
 
-.mg-kind {
+.lyflow-mg-kind {
   flex: 0 0 auto;
   min-width: 56px;
   padding: 1px 6px;
@@ -648,46 +644,46 @@
   text-align: center;
 }
 
-.mg-kind--extra {
+.lyflow-mg-kind--extra {
   background: color-mix(in srgb, var(--fault) 20%, transparent);
   color: var(--on-fault-container);
 }
 
-.mg-kind--type {
+.lyflow-mg-kind--type {
   background: color-mix(in srgb, var(--lyflow-danger) 20%, transparent);
   color: var(--on-ng-container);
 }
 
-.mg-kind--range {
+.lyflow-mg-kind--range {
   background: color-mix(in srgb, var(--lyflow-recipe) 20%, transparent);
   color: var(--lyflow-recipe);
 }
 
-.mg-kind--spec {
+.lyflow-mg-kind--spec {
   background: color-mix(in srgb, var(--lyflow-accent) 18%, transparent);
   color: var(--lyflow-accent);
 }
 
-.mg-mm__body {
+.lyflow-mg-mm__body {
   flex: 1;
   min-width: 0;
   color: var(--lyflow-fg-1);
   font-size: 12px;
 }
 
-.mg-mm__param {
+.lyflow-mg-mm__param {
   margin-right: 6px;
   color: var(--lyflow-fg-0);
 }
 
-.mg-mm__fix {
+.lyflow-mg-mm__fix {
   flex: 0 0 auto;
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.mg-foot {
+.lyflow-mg-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -695,43 +691,36 @@
   margin-top: 10px;
 }
 
-.mg-foot__note {
+.lyflow-mg-foot__note {
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
 /* ------------------------------------------------------------ 对话框（lib/modal.ts） */
 
-.lf-modal__backdrop {
+.lyflow-dialog__backdrop {
   position: fixed;
   inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: flex-start;
   justify-content: center;
-  padding-top: 14vh;
 }
 
-.lf-modal {
-  width: min(460px, calc(100% - 32px));
-  max-height: 72vh;
-  overflow-y: auto;
+.lyflow-dialog {
   padding: var(--space-24);
 }
 
-.lf-modal__title {
+.lyflow-dialog__title {
   margin: 0 0 6px;
   font-size: 14px;
   font-weight: 600;
 }
 
-.lf-modal__msg {
+.lyflow-dialog__msg {
   margin: 0 0 10px;
   color: var(--lyflow-fg-1);
   font-size: 12px;
 }
 
-.lf-modal__items {
+.lyflow-dialog__items {
   margin: 0 0 10px;
   padding-left: 18px;
   color: var(--lyflow-fg-1);
@@ -739,18 +728,18 @@
   font-size: 11.5px;
 }
 
-.lf-modal__input {
+.lyflow-dialog__input {
   width: 100%;
 }
 
-.lf-modal__problem {
+.lyflow-dialog__problem {
   min-height: 16px;
   margin: 4px 0 6px;
   color: var(--lyflow-danger);
   font-size: 11px;
 }
 
-.lf-modal__check {
+.lyflow-dialog__check {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -759,7 +748,7 @@
   font-size: 12px;
 }
 
-.lf-modal__buttons {
+.lyflow-dialog__buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;

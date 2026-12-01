@@ -198,7 +198,7 @@ export function NumberInput({
 
   return (
     <input
-      className={`ctl ctl--num${disabled ? '' : ' is-draggable'}`}
+      className={`lyflow-ctl lyflow-ctl--num${disabled ? '' : ' lyflow-is-draggable'}`}
       // 能打算式与相对改法（0.01*2、*2、+=5）：type=number 不让打 * ( )
       type="text"
       spellCheck={false}
@@ -291,7 +291,7 @@ export function Slider({
 }) {
   return (
     <input
-      className="ctl ctl--slider"
+      className="lyflow-ctl lyflow-ctl--slider"
       type="range"
       data-testid={testId}
       disabled={disabled}

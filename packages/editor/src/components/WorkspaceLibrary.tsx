@@ -52,10 +52,14 @@ export function WorkspaceLibrary({
   const history = (recent ?? []).filter((entry) => matches(baseName(entry.path), entry.path));
 
   return (
-    <section className="workspace-library" aria-label="工作流库" data-testid="workspace-library">
-      <div className="workspace-library__heading">
+    <section
+      className="lyflow-workspace-library"
+      aria-label="工作流库"
+      data-testid="workspace-library"
+    >
+      <div className="lyflow-workspace-library__heading">
         <h2>工作流</h2>
-        <span className="workspace-library__heading-actions">
+        <span className="lyflow-workspace-library__heading-actions">
           <span className="qs-chip" title="已打开的工作流数量">
             {tabs.length}
           </span>
@@ -75,7 +79,7 @@ export function WorkspaceLibrary({
           )}
         </span>
       </div>
-      <div className="workspace-library__actions">
+      <div className="lyflow-workspace-library__actions">
         <button
           type="button"
           className="qs-btn tonal sm with-leading"
@@ -99,7 +103,7 @@ export function WorkspaceLibrary({
           打开文件
         </button>
       </div>
-      <label className="qs-input workspace-library__search">
+      <label className="qs-input lyflow-workspace-library__search">
         <svg className="qs-ic" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="10.5" cy="10.5" r="6.5" />
           <path d="m16 16 5 5" />
@@ -113,17 +117,17 @@ export function WorkspaceLibrary({
           data-testid="library-flow-search"
         />
       </label>
-      <div className="workspace-library__content">
-        <div className="workspace-library__section-heading">
+      <div className="lyflow-workspace-library__content">
+        <div className="lyflow-workspace-library__section-heading">
           <h3>已打开</h3>
           <span>{opened.length}</span>
         </div>
-        <ul className="workspace-library__list">
+        <ul className="lyflow-workspace-library__list">
           {opened.map((tab) => (
             <li key={tab.id}>
               <button
                 type="button"
-                className={`workspace-file${tab.id === activeId ? ' is-active' : ''}`}
+                className={`lyflow-workspace-file${tab.id === activeId ? ' lyflow-is-active' : ''}`}
                 aria-current={tab.id === activeId ? 'page' : undefined}
                 title={tab.path ?? tab.title}
                 onClick={() => onSelect(tab.id)}
@@ -131,25 +135,25 @@ export function WorkspaceLibrary({
                 data-id={tab.id}
               >
                 <FileIcon />
-                <span className="workspace-file__text">
-                  <span className="workspace-file__title">
+                <span className="lyflow-workspace-file__text">
+                  <span className="lyflow-workspace-file__title">
                     {tab.title.trim() || '未命名工作流'}
                   </span>
-                  <span className="workspace-file__path">
+                  <span className="lyflow-workspace-file__path">
                     {tab.path ? parentName(tab.path) : '尚未保存'}
                   </span>
                 </span>
-                {tab.dirty && <span className="flow-tab__dirty" aria-label="未保存" />}
+                {tab.dirty && <span className="lyflow-flow-tab__dirty" aria-label="未保存" />}
               </button>
             </li>
           ))}
         </ul>
         {opened.length === 0 && (
-          <p className="workspace-library__empty">
+          <p className="lyflow-workspace-library__empty">
             {needle ? '没有匹配的已打开工作流' : '还没有打开的工作流'}
           </p>
         )}
-        <div className="workspace-library__section-heading workspace-library__section-heading--recent">
+        <div className="lyflow-workspace-library__section-heading lyflow-workspace-library__section-heading--recent">
           <h3>最近打开</h3>
           <button
             type="button"
@@ -165,33 +169,33 @@ export function WorkspaceLibrary({
             </svg>
           </button>
         </div>
-        <ul className="workspace-library__list">
+        <ul className="lyflow-workspace-library__list">
           {history.map((entry) => (
             <li key={entry.path}>
               <button
                 type="button"
-                className="workspace-file"
+                className="lyflow-workspace-file"
                 title={entry.path}
                 onClick={() => onOpenRecent(entry.path)}
                 data-testid="library-recent-document"
                 data-path={entry.path}
               >
                 <FileIcon />
-                <span className="workspace-file__text">
-                  <span className="workspace-file__title">{baseName(entry.path)}</span>
-                  <span className="workspace-file__path">{parentName(entry.path)}</span>
+                <span className="lyflow-workspace-file__text">
+                  <span className="lyflow-workspace-file__title">{baseName(entry.path)}</span>
+                  <span className="lyflow-workspace-file__path">{parentName(entry.path)}</span>
                 </span>
               </button>
             </li>
           ))}
         </ul>
         {recent === null && (
-          <p className="workspace-library__empty" role="status">
+          <p className="lyflow-workspace-library__empty" role="status">
             正在读取最近文件…
           </p>
         )}
         {recent !== null && history.length === 0 && (
-          <p className="workspace-library__empty">
+          <p className="lyflow-workspace-library__empty">
             {needle ? '没有匹配的最近文件' : '打开的文件会显示在这里'}
           </p>
         )}

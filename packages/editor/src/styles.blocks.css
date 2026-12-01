@@ -4,32 +4,32 @@
 /* ------------------------------------------------ 自动连线没能唯一确定（L13） */
 
 /* 没连上的那个输入：虚线描边，说明「这里等你挑一个」 */
-.node-port--auto-target .node-port__handle {
+.lyflow-node-port--auto-target .lyflow-node-port__handle {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 55%, transparent);
   outline: 1px dashed var(--warn);
   outline-offset: 3px;
 }
-.node-port--auto-target .node-port__label {
+.lyflow-node-port--auto-target .lyflow-node-port__label {
   color: var(--warn);
 }
 
 /* 它的每一个候选输出 */
-.node-port--auto-candidate .node-port__handle {
+.lyflow-node-port--auto-candidate .lyflow-node-port__handle {
   --lyflow-handle-scale: 1.35;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 55%, transparent);
 }
-.node-port--auto-candidate .node-port__label {
+.lyflow-node-port--auto-candidate .lyflow-node-port__label {
   color: var(--warn);
 }
 
 /* ------------------------------------------------------ 实时校验（L16） */
 
-.node.is-invalid {
+.lyflow-node.lyflow-is-invalid {
   border-color: var(--ng);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ng) 60%, transparent);
 }
 
-.node__invalid {
+.lyflow-node__invalid {
   display: flex;
   align-items: baseline;
   gap: 5px;
@@ -41,12 +41,12 @@
   color: var(--on-ng-container);
 }
 
-.node__invalid-mark {
+.lyflow-node__invalid-mark {
   flex-shrink: 0;
   font-weight: 700;
 }
 
-.node__invalid-text {
+.lyflow-node__invalid-text {
   max-width: 200px;
   overflow: hidden;
   display: -webkit-box;
@@ -54,48 +54,48 @@
   -webkit-box-orient: vertical;
 }
 
-.node__invalid-more {
+.lyflow-node__invalid-more {
   flex-shrink: 0;
   opacity: 0.75;
 }
 
-.insp__errors--validate li[data-severity='warning'] {
+.lyflow-insp__errors--validate li[data-severity='warning'] {
   color: var(--warn);
 }
 
 /* 迁移诊断：消息下面逐条列出手动修改说明 */
-.insp__errbody {
+.lyflow-insp__errbody {
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
 }
 
-.insp__errors .insp__notes {
+.lyflow-insp__errors .lyflow-insp__notes {
   gap: 2px;
   padding-left: 14px;
   list-style: disc;
 }
 
-.insp__errors .insp__notes li {
+.lyflow-insp__errors .lyflow-insp__notes li {
   display: list-item;
 }
 
 /* ---------------------------------------------------------- 片段库（L14） */
 
-.op-row--snippet .op-row__glyph,
-.search-popup__glyph {
+.lyflow-op-row--snippet .lyflow-op-row__glyph,
+.lyflow-search-popup__glyph {
   margin-right: 5px;
   color: var(--tertiary);
 }
 
-.op-row--snippet.is-missing {
+.lyflow-op-row--snippet.lyflow-is-missing {
   opacity: 0.5;
 }
 
 /* ------------------------------------------------------ 2D 拖框（L15） */
 
-.roi-layer {
+.lyflow-roi-layer {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -103,7 +103,7 @@
   z-index: 2;
 }
 
-.roi-box {
+.lyflow-roi-box {
   position: absolute;
   box-sizing: border-box;
   border: 1.5px solid var(--roi-color);
@@ -114,18 +114,18 @@
 }
 
 /* 最近动过的框整个（连同把手）压在邻居上面 */
-.roi-box.is-active {
+.lyflow-roi-box.lyflow-is-active {
   z-index: 3;
 }
 
-.roi-box.is-unset {
+.lyflow-roi-box.lyflow-is-unset {
   border-style: dashed;
   background: color-mix(in srgb, var(--roi-color) 6%, transparent);
 }
 
 /* 位置由 RoiLayer 按「互不遮挡」逐帧摆（m8-plan L21）；这里只是第一帧之前的默认（框上方） */
 /* 最近动过的那个框的读数：坐标、宽 × 高、框里几个点。贴在框下沿外面，不挡框里的点 */
-.roi-box__tag {
+.lyflow-roi-box__tag {
   position: absolute;
   left: -1px;
   top: 100%;
@@ -142,15 +142,15 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.roi-box:focus {
+.lyflow-roi-box:focus {
   outline: none;
 }
-.roi-box:focus-visible {
+.lyflow-roi-box:focus-visible {
   outline: 1px dashed var(--roi-color);
   outline-offset: 2px;
 }
 
-.roi-box__label {
+.lyflow-roi-box__label {
   position: absolute;
   left: -1px;
   top: -14px;
@@ -165,13 +165,13 @@
   pointer-events: none;
 }
 
-.roi-box__label[data-pos='inside'],
-.roi-box__label[data-pos='stack'],
-.roi-box__label[data-pos='below'] {
+.lyflow-roi-box__label[data-pos='inside'],
+.lyflow-roi-box__label[data-pos='stack'],
+.lyflow-roi-box__label[data-pos='below'] {
   border-radius: var(--r-sm);
 }
 
-.roi-box__handle {
+.lyflow-roi-box__handle {
   position: absolute;
   z-index: 1;
   width: 9px;
@@ -180,29 +180,29 @@
   border: 1px solid var(--surface-lowest);
   border-radius: var(--r-xs);
 }
-.roi-box__handle--nw {
+.lyflow-roi-box__handle--nw {
   left: -5px;
   top: -5px;
   cursor: nwse-resize;
 }
-.roi-box__handle--ne {
+.lyflow-roi-box__handle--ne {
   right: -5px;
   top: -5px;
   cursor: nesw-resize;
 }
-.roi-box__handle--sw {
+.lyflow-roi-box__handle--sw {
   left: -5px;
   bottom: -5px;
   cursor: nesw-resize;
 }
-.roi-box__handle--se {
+.lyflow-roi-box__handle--se {
   right: -5px;
   bottom: -5px;
   cursor: nwse-resize;
 }
 
 /* 拖框时状态文案缩到左下角，不盖住模板底图 */
-.viewer__stage .viewer__empty.viewer__empty--corner {
+.lyflow-viewer__stage .lyflow-viewer__empty.lyflow-viewer__empty--corner {
   inset: auto auto 6px 8px;
   padding: 2px 6px;
   font-size: 11px;
@@ -213,11 +213,11 @@
 
 /* -------------------------------------------------- Bundle 字段表（L17） */
 
-.peek__field {
+.lyflow-peek__field {
   color: var(--tertiary);
 }
 
-.peek-fields {
+.lyflow-peek-fields {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -225,20 +225,20 @@
   font-size: 11.5px;
 }
 
-.peek-fields__head {
+.lyflow-peek-fields__head {
   margin: 0;
   padding: 6px 10px;
   color: var(--lyflow-fg-2);
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.peek-fields__list {
+.lyflow-peek-fields__list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.peek-fields__row {
+.lyflow-peek-fields__row {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -252,16 +252,16 @@
   cursor: pointer;
 }
 
-.peek-fields__row:hover {
+.lyflow-peek-fields__row:hover {
   background: var(--lyflow-bg-2);
 }
 
-.peek-fields__name {
+.lyflow-peek-fields__name {
   min-width: 70px;
   font-weight: 600;
 }
 
-.peek-fields__type {
+.lyflow-peek-fields__type {
   flex-shrink: 0;
   padding: 0 4px;
   border: 1px solid;
@@ -269,7 +269,7 @@
   font-size: 10px;
 }
 
-.peek-fields__value {
+.lyflow-peek-fields__value {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
@@ -277,6 +277,6 @@
   color: var(--lyflow-fg-1);
 }
 
-.peek-fields__go {
+.lyflow-peek-fields__go {
   color: var(--lyflow-fg-2);
 }

@@ -53,8 +53,8 @@ export function StatusBar() {
   }, []);
 
   return (
-    <footer className="statusbar">
-      <span className="statusbar__milestone">工作流</span>
+    <footer className="lyflow-statusbar">
+      <span className="lyflow-statusbar__milestone">工作流</span>
       <span>{nodeCount} 节点</span>
       <span>{edgeCount} 连线</span>
       {libraryCount > 0 && (
@@ -66,7 +66,7 @@ export function StatusBar() {
       {muted.total > 0 && (
         <button
           type="button"
-          className="statusbar__muted"
+          className="lyflow-statusbar__muted"
           data-testid="statusbar-muted"
           title={`静音的节点不参与计算、输出直通上游：这一层 ${muted.here} 个${
             muted.total > muted.here ? `，别的层 ${muted.total - muted.here} 个` : ''
@@ -76,10 +76,10 @@ export function StatusBar() {
           静音 {muted.total}
         </button>
       )}
-      <span className="statusbar__spacer" />
+      <span className="lyflow-statusbar__spacer" />
       {stats && (
         <span
-          className="statusbar__cache"
+          className="lyflow-statusbar__cache"
           data-testid="statusbar-cache"
           title={`结果缓存 ${stats.entries} 条，预算 ${formatBytes(stats.budgetBytes)}`}
         >
@@ -92,7 +92,7 @@ export function StatusBar() {
           <span data-testid="statusbar-operators">{coreInfo.operatorCount} 算子</span>
           {coreInfo.hotReload && (
             <span
-              className="statusbar__hot"
+              className="lyflow-statusbar__hot"
               data-testid="statusbar-generation"
               data-generation={coreInfo.generation ?? 0}
               title="开发期热重载已开启：改 C++ 存盘即生效"
@@ -103,7 +103,7 @@ export function StatusBar() {
         </>
       )}
       <span
-        className={`statusbar__transport statusbar__transport--${transportKind}`}
+        className={`lyflow-statusbar__transport lyflow-statusbar__transport--${transportKind}`}
         title={TRANSPORT_TITLE[transportKind]}
       >
         {TRANSPORT_LABEL[transportKind]}
