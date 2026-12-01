@@ -48,7 +48,7 @@ tauri-plugin-dialog = { version = "2", optional = true }
 lyflow-client.workspace = true
 notify = { version = "8.2.0", default-features = false, optional = true }
 # 配方的规格摘要（specDigest，docs/recipe.md §3）。Tauri 本来就间接依赖它，锁文件里的同一个版本。
-sha2 = "0.10"
+sha2 = "0.11"
 
 # CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
 [target.'cfg(windows)'.dependencies]
