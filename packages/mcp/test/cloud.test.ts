@@ -64,58 +64,66 @@ function encode(
   return buffer;
 }
 
-test('解出含强度与 RGB 的点云，计算包围盒和通道统计并保留头部样本', () => {
-  const buffer = encode([0, 0, 0, 1, 2, 3, 2, 4, 6, 3, 6, 9], {
-    intensity: [0.25, 0.5, 0.75, 1],
-    rgb: [255, 0, 10, 0, 128, 20, 64, 255, 30, 191, 64, 40],
-  });
-  const summary = summarizeCloud(decodeCloud(buffer), 2);
-
-  assert.equal(summary.pointCount, 4);
-  assert.equal(summary.totalPoints, 4);
-  assert.deepEqual(summary.bbox.min, [0, 0, 0]);
-  assert.deepEqual(summary.bbox.max, [3, 6, 9]);
-  assert.deepEqual(summary.channels['x'], { min: 0, max: 3, mean: 1.5 });
-  assert.deepEqual(summary.channels['y'], { min: 0, max: 6, mean: 3 });
-  assert.deepEqual(summary.channels['z'], { min: 0, max: 9, mean: 4.5 });
-  assert.deepEqual(summary.channels['intensity'], { min: 0.25, max: 1, mean: 0.625 });
-  assert.deepEqual(summary.channels['r'], { min: 0, max: 255, mean: 127.5 });
-  assert.equal(summary.head.length, 2);
-  assert.deepEqual(summary.head[0], { x: 0, y: 0, z: 0, intensity: 0.25, rgb: [255, 0, 10] });
-  assert.deepEqual(summary.head[1], { x: 1, y: 2, z: 3, intensity: 0.5, rgb: [0, 128, 20] });
-});
-
-test('bbox 用的是头部的全量包围盒，不是抽稀之后这几个点', () => {
-  const buffer = encode([1, 1, 1, 2, 2, 2], {
-    totalPoints: 1000,
-    bounds: [-5, -5, -5, 5, 5, 5],
-  });
-  const summary = summarizeCloud(decodeCloud(buffer), 8);
-  assert.equal(summary.pointCount, 2);
-  assert.equal(summary.totalPoints, 1000);
-  assert.deepEqual(summary.bbox.min, [-5, -5, -5]);
-  assert.deepEqual(summary.bbox.max, [5, 5, 5]);
-  assert.equal(summary.head.length, 2);
-  assert.equal(summary.channels['intensity'], undefined);
-});
-
-test('空点云不炸，统计是 null', () => {
-  const summary = summarizeCloud(decodeCloud(encode([], { bounds: [0, 0, 0, 0, 0, 0] })), 8);
-  assert.equal(summary.pointCount, 0);
-  assert.deepEqual(summary.channels['x'], { min: null, max: null, mean: null });
-  assert.deepEqual(summary.head, []);
-});
-
-test('magic 不对或太短的载荷直接报错', () => {
-  assert.throws(() => decodeCloud(new ArrayBuffer(8)), /太短/);
-  const buffer = encode([0, 0, 0]);
-  new DataView(buffer).setUint32(0, 0x12345678, true);
-  assert.throws(() => decodeCloud(buffer), /magic/);
-  // 张量 / 下标的解码器同一口径：点云载荷塞给它们也认得出不是自己
-  assert.throws(() => decodeTensor(new ArrayBuffer(8)), /太短/);
-  assert.throws(() => decodeTensor(encode([0, 0, 0])), /magic/);
-  assert.throws(() => decodeIndices(new ArrayBuffer(8)), /太短/);
-  assert.throws(() => decodeIndices(encode([0, 0, 0])), /magic/);
+test('summarizeCloud：解出强度与 RGB、算通道统计并保留头部样本；包围盒与总点数取帧头；空点云统计是 null', () => {
+  const nullStat = { min: null, max: null, mean: null };
+  const cases: {
+    name: string;
+    buffer: ArrayBuffer;
+    head: number;
+    want: Partial<ReturnType<typeof summarizeCloud>>;
+  }[] = [
+    {
+      name: '含强度与 RGB',
+      buffer: encode([0, 0, 0, 1, 2, 3, 2, 4, 6, 3, 6, 9], {
+        intensity: [0.25, 0.5, 0.75, 1],
+        rgb: [255, 0, 10, 0, 128, 20, 64, 255, 30, 191, 64, 40],
+      }),
+      head: 2,
+      want: {
+        pointCount: 4,
+        totalPoints: 4,
+        bbox: { min: [0, 0, 0], max: [3, 6, 9] },
+        channels: {
+          x: { min: 0, max: 3, mean: 1.5 },
+          y: { min: 0, max: 6, mean: 3 },
+          z: { min: 0, max: 9, mean: 4.5 },
+          intensity: { min: 0.25, max: 1, mean: 0.625 },
+          r: { min: 0, max: 255, mean: 127.5 },
+          g: { min: 0, max: 255, mean: 111.75 },
+          b: { min: 10, max: 40, mean: 25 },
+        },
+        head: [
+          { x: 0, y: 0, z: 0, intensity: 0.25, rgb: [255, 0, 10] },
+          { x: 1, y: 2, z: 3, intensity: 0.5, rgb: [0, 128, 20] },
+        ],
+      },
+    },
+    {
+      name: '抽稀过的载荷不按这几个点算包围盒',
+      buffer: encode([1, 1, 1, 2, 2, 2], { totalPoints: 1000, bounds: [-5, -5, -5, 5, 5, 5] }),
+      head: 8,
+      want: {
+        pointCount: 2,
+        totalPoints: 1000,
+        bbox: { min: [-5, -5, -5], max: [5, 5, 5] },
+        head: [
+          { x: 1, y: 1, z: 1 },
+          { x: 2, y: 2, z: 2 },
+        ],
+      },
+    },
+    {
+      name: '空点云',
+      buffer: encode([], { bounds: [0, 0, 0, 0, 0, 0] }),
+      head: 8,
+      want: { pointCount: 0, channels: { x: nullStat, y: nullStat, z: nullStat }, head: [] },
+    },
+  ];
+  for (const { name, buffer, head, want } of cases) {
+    const summary = summarizeCloud(decodeCloud(buffer), head);
+    for (const [key, value] of Object.entries(want))
+      assert.deepEqual(summary[key as keyof typeof summary], value, `${name}: ${key}`);
+  }
 });
 
 /** 按 docs/http-transport.md 的布局造一片张量：完整形状 + 从 offset 起的 values。 */
@@ -148,7 +156,7 @@ function encodeIndices(total: number, sourceCloudId: bigint, values: number[]): 
   return buffer;
 }
 
-test('张量与下标的切片按契约解出来：形状是完整的、u64 的云 id 不丢精度', () => {
+test('张量与下标的切片按契约解出来：形状是完整的、u64 的云 id 不丢精度；magic 不对、太短或截断的载荷直接报错', () => {
   assert.deepEqual(
     {
       tensor: decodeTensor(encodeTensor([2, 3, 4], 0, 24, [0.5, -1, 2])),
@@ -164,9 +172,18 @@ test('张量与下标的切片按契约解出来：形状是完整的、u64 的�
   );
   const cut = encodeTensor([4], 0, 4, [1, 2, 3, 4]).slice(0, 40);
   assert.throws(() => decodeTensor(cut), /截断/);
+  assert.throws(() => decodeCloud(new ArrayBuffer(8)), /太短/);
+  const buffer = encode([0, 0, 0]);
+  new DataView(buffer).setUint32(0, 0x12345678, true);
+  assert.throws(() => decodeCloud(buffer), /magic/);
+  // 张量 / 下标的解码器同一口径：点云载荷塞给它们也认得出不是自己
+  assert.throws(() => decodeTensor(new ArrayBuffer(8)), /太短/);
+  assert.throws(() => decodeTensor(encode([0, 0, 0])), /magic/);
+  assert.throws(() => decodeIndices(new ArrayBuffer(8)), /太短/);
+  assert.throws(() => decodeIndices(encode([0, 0, 0])), /magic/);
 });
 
-test('图像载荷（LYIM）解出来；u16 拉伸到 8 位、超过边长按最近邻缩；PNG 头与像素经 inflate 读回一致', async () => {
+test('图像载荷（LYIM）解出来并按段取齐；u16 拉伸到 8 位或按给定范围映射、超过边长按最近邻缩；PNG 头与像素经 inflate 读回一致', async () => {
   const canvas = toPicture(10, 10, 1, 1, new Float64Array(100), 10);
   const overlay = {
     kind: 'Record',
@@ -224,8 +241,8 @@ test('图像载荷（LYIM）解出来；u16 拉伸到 8 位、超过边长按最
     { range: pic.range, bytes: [...pic.bytes] },
     { range: [0, 5000], bytes: [0, 51, 102, 153, 204, 255] },
   );
-  const { width, height } = toPicture(3, 2, 1, 2, img.values, 2);
-  assert.deepEqual([width, height], [2, 1]);
+  const shrunk = toPicture(3, 2, 1, 2, img.values, 2);
+  assert.deepEqual([shrunk.width, shrunk.height], [2, 1]);
 
   const png = encodePng(pic);
   assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -237,10 +254,17 @@ test('图像载荷（LYIM）解出来；u16 拉伸到 8 位、超过边长按最
   const raw = inflateSync(png.subarray(41, 41 + idatLen));
   assert.deepEqual([...raw], [0, 0, 51, 102, 0, 153, 204, 255]); // 每行前一个过滤器字节
   assert.throws(() => decodeImage(buffer.slice(0, 50)), /截断/);
-});
+  const ranged = toPicture(2, 1, 1, 4, new Float64Array([0, 10]), 8, [0, 20]);
+  assert.deepEqual(
+    { range: ranged.range, bytes: [...ranged.bytes] },
+    { range: [0, 20], bytes: [0, 128] },
+  );
+  assert.throws(
+    () => toPicture(2, 1, 1, 4, new Float64Array([0, 10]), 8, [1, 1]),
+    /Invalid image range/,
+  );
 
-test('view_output_image 按段取齐（fetchImage）：每段 4 行的 10 行图要三次，拼出来逐值相同；后续几段按帧头给的级别要', async () => {
-  // 这条路以前没有测试（image-acceptance「留到以后」）：服务端按 16 MB 收行数，测试里的图都一段取完
+  // fetchImage：服务端按 16 MB 收行数，每段 4 行的 10 行图要三次，后续几段按帧头给的级别要
   const width = 3;
   const height = 10;
   const asked: { level: number; row: number }[] = [];
@@ -328,9 +352,4 @@ test('可视化快照身份、字段引用与指标不猜值', async () => {
     captureSchema.safeParse({ policy: 'selected', outputs: [{ nodeId: 'n', port: 'p' }] }).success,
     true,
   );
-  const values = new Float64Array([0, 10]);
-  const picture = toPicture(2, 1, 1, 4, values, 8, [0, 20]);
-  assert.deepEqual([...picture.bytes], [0, 128]);
-  assert.deepEqual(picture.range, [0, 20]);
-  assert.throws(() => toPicture(2, 1, 1, 4, values, 8, [1, 1]), /Invalid image range/);
 });

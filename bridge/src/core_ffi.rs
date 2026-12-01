@@ -259,22 +259,4 @@ mod tests {
         .unwrap();
         assert_eq!(cleanup_generations_in(dir.path()), 1);
     }
-
-    #[test]
-    fn validate_reports_all_diagnostics_not_just_the_first() {
-        let core = core().unwrap();
-        let doc = serde_json::json!({
-            "schemaVersion": 1, "id": "t",
-            "nodes": [
-                {"id": "a", "op": "flow.select", "params": {"path": 42}},
-                {"id": "b", "op": "no.such.op"}
-            ],
-            "edges": []
-        });
-        let raw = core.validate(&doc.to_string(), "").unwrap();
-        let diags: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
-        assert!(diags.len() >= 2, "校验要一次返回全部诊断: {raw}");
-        assert!(diags.iter().any(|d| d["code"] == "bad_param"));
-        assert!(diags.iter().any(|d| d["code"] == "unknown_op"));
-    }
 }

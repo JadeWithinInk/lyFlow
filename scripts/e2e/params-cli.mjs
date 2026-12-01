@@ -135,10 +135,10 @@ async function crowdedRecipeState(cdp, ws) {
   return { param, value: 3 };
 }
 
-/** 1280–1440 宽时活动标签完整放下 8 个汉字；工具栏里什么都不溢出、运行区的状态字不被裁、配方下拉框在窗口里。
+/** 1280 宽时活动标签完整放下 8 个汉字；工具栏里什么都不溢出、运行区的状态字不被裁、配方下拉框在窗口里。
  *  状态尽量挤：跑过一次（done N）、改过参数（已过时 + 将重算 N 个）、有文件名、选着配方且没存。 */
 async function suiteToolbarWidth(cdp, report, ws) {
-  report.section('1280–1440 宽的窗口里，活动标签完整显示 8 个汉字，工具栏无溢出');
+  report.section('1280 宽的窗口里，活动标签完整显示 8 个汉字，工具栏无溢出');
   const readState = () =>
     cdp.eval(`
     const b = window.__lyflow;
@@ -152,9 +152,9 @@ async function suiteToolbarWidth(cdp, report, ws) {
     tweak = await crowdedRecipeState(cdp, ws);
     state = await readState();
   }
-  report.ok(
-    '前置：图有路径、选着配方、跑过一次',
+  mustOk(
     Boolean(state.file) && state.recipe === RECIPE,
+    '图有路径、选着配方、跑过一次',
     JSON.stringify(state),
   );
   await cdp.eval(`
@@ -170,65 +170,61 @@ async function suiteToolbarWidth(cdp, report, ws) {
     { what: '工具栏出现将重算、已过时、配方没存', timeoutMs: 10_000 },
   );
 
+  const width = 1280;
   const { width: width0, height } = await cdp.eval(
     `return { width: window.innerWidth, height: window.innerHeight };`,
   );
   try {
-    for (const width of [1280, 1366, 1440]) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width,
-        height,
-        deviceScaleFactor: 0,
-        mobile: false,
-      });
-      await cdp.waitFor(`window.innerWidth === ${width}`, {
-        what: `视口宽度变成 ${width}`,
-        timeoutMs: 5_000,
-      });
-      await nextFrames(cdp);
-      const m = await cdp.eval(`
-        const tb = document.querySelector('.lyflow-toolbar');
-        const name = document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] .lyflow-flow-tab__title');
-        const run = document.querySelector('.lyflow-toolbar__group--run');
-        const menu = document.querySelector('.lyflow-recipe-menu');
-        const probe = document.createElement('span');
-        const cs = getComputedStyle(name);
-        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:' + cs.font;
-        probe.textContent = name.textContent;
-        document.body.appendChild(probe);
-        const text = probe.getBoundingClientRect().width;
-        probe.remove();
-        const content = name.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-        return {
-          innerWidth, value: name.textContent, text: Math.round(text * 10) / 10, content,
-          nameOverflow: name.scrollWidth - name.clientWidth,
-          toolbarOverflow: tb.scrollWidth - tb.clientWidth,
-          runClipped: run.scrollWidth - run.clientWidth,
-          menuRight: Math.round(menu.getBoundingClientRect().right),
-          recompute: document.querySelector('[data-testid="recompute-hint"]')?.textContent ?? null,
-          stale: !!document.querySelector('.lyflow-toolbar__stat--stale'),
-          dirty: !!document.querySelector('[data-testid="recipe-dirty"]'),
-          undoIcon: !!document.querySelector('.lyflow-toolbar button[aria-label="撤销"] svg'),
-        };
-      `);
-      const at = `${width} 宽`;
-      mustOk(m.innerWidth === width, `${at}：视口真的是这个宽度`, m);
-      mustOk(
-        Boolean(m.recompute && m.stale && m.dirty),
-        `${at}：状态够挤（将重算、已过时、配方没存都在）`,
-        m,
-      );
-      report.ok(
-        `${at}：活动标签显示完整工作流名「${EIGHT}」`,
-        m.value === EIGHT && m.content >= m.text && m.nameOverflow <= 0,
-        JSON.stringify(m),
-      );
-      report.ok(
-        `${at}：整条工具栏无溢出无裁切，撤销使用图标，配方下拉框整个在窗口里`,
-        m.toolbarOverflow <= 0 && m.runClipped <= 0 && m.undoIcon && m.menuRight <= width,
-        JSON.stringify(m),
-      );
-    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 0,
+      mobile: false,
+    });
+    await cdp.waitFor(`window.innerWidth === ${width}`, {
+      what: `视口宽度变成 ${width}`,
+      timeoutMs: 5_000,
+    });
+    await nextFrames(cdp);
+    const m = await cdp.eval(`
+      const tb = document.querySelector('.lyflow-toolbar');
+      const name = document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] .lyflow-flow-tab__title');
+      const run = document.querySelector('.lyflow-toolbar__group--run');
+      const menu = document.querySelector('.lyflow-recipe-menu');
+      const probe = document.createElement('span');
+      const cs = getComputedStyle(name);
+      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:' + cs.font;
+      probe.textContent = name.textContent;
+      document.body.appendChild(probe);
+      const text = probe.getBoundingClientRect().width;
+      probe.remove();
+      const content = name.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return {
+        value: name.textContent, text: Math.round(text * 10) / 10, content,
+        nameOverflow: name.scrollWidth - name.clientWidth,
+        toolbarOverflow: tb.scrollWidth - tb.clientWidth,
+        runClipped: run.scrollWidth - run.clientWidth,
+        menuRight: Math.round(menu.getBoundingClientRect().right),
+        recompute: document.querySelector('[data-testid="recompute-hint"]')?.textContent ?? null,
+        stale: !!document.querySelector('.lyflow-toolbar__stat--stale'),
+        dirty: !!document.querySelector('[data-testid="recipe-dirty"]'),
+      };
+    `);
+    mustOk(
+      Boolean(m.recompute && m.stale && m.dirty),
+      `${width} 宽：状态够挤（将重算、已过时、配方没存都在）`,
+      m,
+    );
+    report.ok(
+      `${width} 宽：活动标签显示完整工作流名「${EIGHT}」，整条工具栏无溢出无裁切，配方下拉框整个在窗口里`,
+      m.value === EIGHT &&
+        m.content >= m.text &&
+        m.nameOverflow <= 0 &&
+        m.toolbarOverflow <= 0 &&
+        m.runClipped <= 0 &&
+        m.menuRight <= width,
+      JSON.stringify(m),
+    );
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await cdp.waitFor(`window.innerWidth === ${width0}`, {

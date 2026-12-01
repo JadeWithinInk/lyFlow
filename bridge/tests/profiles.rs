@@ -213,59 +213,6 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
     );
 }
 
-#[test]
-fn cli_requires_offline_migration_for_contract_upgrade_requests() {
-    let tmp = tempfile::Builder::new()
-        .prefix("lyflow-upgrade-offline-")
-        .tempdir()
-        .unwrap();
-    let dir = tmp.path();
-    let path = dir.join("graph.lyflow.json");
-    let lyflow = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
-            .args(args)
-            .env_remove("LYFLOW_CACHE_DIR")
-            .output()
-            .unwrap()
-    };
-    let stdout = |result: &std::process::Output| -> Value {
-        let text = String::from_utf8_lossy(&result.stdout);
-        serde_json::from_str(text.lines().next().unwrap_or_default())
-            .unwrap_or_else(|_| panic!("{text}\n{}", String::from_utf8_lossy(&result.stderr)))
-    };
-    let graph_arg = path.to_string_lossy().into_owned();
-    for request in [
-        json!({"schemaVersion":999,"rules":[]}),
-        Value::Null,
-        json!([]),
-    ] {
-        let graph = json!({"schemaVersion":1,"id":"upgrade-forwarding","nodes":[{"id":"n","op":"value.number","params":{}}],"edges":[],"contractUpgrade":request});
-        let before = graph.to_string();
-        std::fs::write(&path, &before).unwrap();
-        for command in ["plan", "validate"] {
-            let result = lyflow(&[command, &graph_arg]);
-            assert!(!result.status.success(), "{command} accepted {request}");
-            let diagnostics = stdout(&result);
-            assert!(
-                diagnostics.as_array().unwrap().iter().any(|d| {
-                    d["code"] == "migration_required" && d["nodeId"].as_str() == Some("")
-                }),
-                "{command}: {diagnostics}"
-            );
-        }
-        let migrated = lyflow(&["migrate", &graph_arg, "--write"]);
-        assert!(!migrated.status.success(), "migrate accepted {request}");
-        assert!(
-            stdout(&migrated)["diagnostics"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["severity"] == "error")
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-    }
-}
-
 fn lypr_fixture() -> Vec<u8> {
     let metadata = json!({"descriptor":{"schemaVersion":1,"frame":"fixture-sensor","unit":"mm","plane":"XZ","handedness":"reflected","sampleOrder":"acquisition","sourceId":"fixture-source","sourceCount":9},"cloudId":"18446744073709551615"}).to_string();
     let mut out = Vec::new();

@@ -8,22 +8,22 @@ cdp.mjs      极简 CDP 客户端
 harness.mjs  起 app、连 CDP、记断言、收尾
 page.mjs     页面侧的公共动作（搭图、按键、真鼠标拖拽、等一次运行）
 run.mjs      基础分组（中文路径、演示 pipeline、validate、坏参数、取消、安装包）+ main
-editor-core.mjs 编辑器核心与交互的分组（缓存、静音、迁移、连线手感、布局、面板、3D）
-subgraph.mjs  子图与大图的分组（子图、库算子、live preview、大图性能）
+editor-core.mjs 编辑器核心与交互的分组（缓存失效、静音、旧图迁移诊断、连线与插入、布局、编辑快捷键、窗口与标签、3D 视图与测量）
+subgraph.mjs  子图与大图的分组（子图进出与提升、嵌套、库算子、live preview、大图键盘导航）
 gap.mjs      gap 领域包的分组（量测输出、真实 gap 图、模型 gap 图）
 peek.mjs     连线内容查看器的分组（双击开窗、四种视图、快照锁、生命周期、边的右键菜单）
-compare.mjs  两节点输出并排对比（进入即冻结、重跑只有 A 变、共用相机、换 B 解冻、A 跟随选中 / 钉住）
+compare.mjs  两节点输出并排对比（右键进入、进入即冻结、重跑只有 A 变、共用相机）
 lazy-outputs.mjs 惰性分支与图级输出的分组（惰性分支半透明、plan_extended、图级输出与「标为输出」UI）
-measure-build.mjs 空白画布拼测点的分组（自动连线、片段、2D 拖框、实时校验、Bundle 的 Edge Peek）
-multi-template.mjs 多模板框的分组（三模板的图：2D 视图按槽切换、拖一个槽只改它、复制到其它槽、标签不遮挡、按槽的诊断）
-motion.mjs   动效的分组（docs/motion-plan.md：进场、删除残影、端点对齐、连线生长、流动、状态闪光、hover、关动效）
-noderun.mjs  节点运行按钮的分组（按钮位置与真鼠标、单击智能运行 / Shift 强制、hover 预告、「仅此节点」的兜底、停止与抢占、hover / 关动效 / 端点对齐、计划外节点挂结果、右键三项）
-params-graph.mjs 图参数成形的分组（完整规格的往返与 core 校验、右键「纳入配方」、子图里的逐层提升链、被绑定行上编辑、RunOptions.params、复制路径名与撤销回到保存点）
-params-panel.mjs 参数面板的分组（开关 / 拖宽 / 最大化 / 宽度记忆与双向定位、窄窗口自动收起算子面板、14 种类型控件与 transform / curve 往返、advanced 折叠与联动条件、搜索与过滤 chip、子图定义共享与库算子只读、ROI 缩略图进拖框、1000 参数的性能）
-params-recipes.mjs 配方的分组（新建两个配方 Ctrl+S 落盘与重开还原、编辑落点与外部修改检测、从基础重算、切配方后的缓存命中与自动运行、撤销、矩阵三态 / 只看差异 / 单元格编辑 / 多选复制 / 越界阻止运行、四类失配与按建议修复、管理动作的磁盘结果与自动备份）
-params-cli.mjs 在中文工作区打开公开的表达式示例，保存配方，比较桌面与 CLI 的命名输出、检验显式参数覆盖，并在 1280 / 1366 / 1440 宽度检查工具栏布局。可用 LYFLOW_CLI 指定配套的 CLI。
+measure-build.mjs 空白画布拼测点的分组（面板拖入与自动连线、测点骨架、2D 拖框、拖错侧即时标红、Bundle 的 Edge Peek、图像主视图与预览降采样）
+multi-template.mjs 多模板框的分组（三模板的图：2D 视图按槽切换、拖一个槽只改它、复制到其它槽）
+motion.mjs   动效的分组（docs/motion-plan.md：开着动效时进场与生长会播，prefers-reduced-motion 下全不出现）
+noderun.mjs  节点运行按钮的分组（单击智能运行 / Shift 强制 / 缓存命中、置灰按钮吞掉拖动与双击、「仅此节点」的兜底、停止与抢占、卡住的算子上的抢占与重扫、右键菜单）
+params-graph.mjs 图参数成形的分组（右键「纳入配方」、子图里的逐层提升、复制路径名、撤销回到保存点）
+params-panel.mjs 参数面板的分组（开关 / 拖宽 / 窄窗口自动收起侧栏 / 最大化与双向定位、键盘与真鼠标改值及撤销、advanced 折叠与联动条件、搜索、子图定义共享、ROI 进拖框）
+params-recipes.mjs 配方的分组（新建两个配方 Ctrl+S 落盘与重开还原、外部修改对话框、切配方后过时与自动运行、失配时运行被拦下、管理页重命名与删除）
+params-cli.mjs 在中文工作区打开公开的表达式示例，保存配方，比较桌面与 CLI 的命名输出、检验显式参数覆盖，并在 1280 宽度检查工具栏布局。可用 LYFLOW_CLI 指定配套的 CLI。
 http.mjs     e2e:http —— Node 桩服务器 + 系统 Chrome + examples/host-react
-result-viewer.mjs 结果查看的分组（原生 Pose3D、STL 采样的图像端口、点云组选择、SceneSpec 导出、叠图与法线映射、延迟到达时的运行归属、跨坐标系外参、绑定刷新），不挂在 run.mjs 下，由 http.mjs 在 e2e:http 里汇总
+result-viewer.mjs 结果查看的分组（原生 Pose3D、STL 采样的图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属），不挂在 run.mjs 下，由 http.mjs 在 e2e:http 里汇总
 ```
 
 CLI 不在这里：它没有界面，验收走 `cargo test`
@@ -58,14 +58,11 @@ pnpm e2e --only measure-build:suiteImagePreviewScale,noderun   # 只跑点名的
 分组按函数名挑，所以 `xxxSuites` 数组里放具名函数，不放匿名的箭头函数（name 是空串，`--only` 挑不出来；
 几段共用一个夹具时包一层具名的，见 `subgraph.mjs` 的 `suiteCompose`）。
 
-`multi-template` 的切槽、标签避让、槽位诊断各自创建三模板图，可以单独运行。使用带 `solution-gap` 和 `gap-template` 的正式 SDK。例如
-`pnpm e2e --only multi-template:suiteLabelsApart` 验证相邻框的标签，
-`pnpm e2e --only multi-template:suiteSlot3WrongSide` 验证拖框后的错误定位。
+`multi-template` 自己创建三模板图，可以单独运行（`pnpm e2e --only multi-template`），需要带 `solution-gap` 和 `gap-template` 的正式 SDK。
 
 挑出来的组照全量里的先后跑，但中间少了别的组，前一组留下的状态（视口缩放、hover 之类）会直接落到后一组头上。
 靠视口几何的组开头自己定死视口：`page.mjs` 的 `setViewport`（经窗口桥定 React Flow 的 x / y / zoom）；`normalizeZoom`
-只往小里压，上一组留下 0.2 的缩放它不管。以前记过的一处 —— `--only subgraph:suiteBigGraph,motion` 时 motion 的进场分组
-（平移之后有新节点进入视口）与 hover 分组的拖连线那条挂掉 —— 就是这么来的，两组开头定死视口之后过了。
+只往小里压，上一组留下 0.2 的缩放它不管。按视口几何断言的分组都要在开头定死视口，不能依赖前一组留下的状态。
 
 ### 隔离、端口与并行
 
@@ -189,41 +186,34 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   时才有，`placeAtScreen` 直调 `applyLayout` 一步到位。
 - **动效的断言靠标记属性 + MutationObserver。** `data-entering`（节点进场）、`data-growing`（连线生长）、
   `data-flash`（done / error 闪光）只在动画期间挂着，事后查 DOM 什么都看不到；`motion.mjs` 在页面里
-  装一个观察器，记下它们出现过几次。关动效用 `Emulation.setEmulatedMedia` 设 `prefers-reduced-motion`，
-  宿主的 `animations={false}` 在 `e2e:http` 里点宿主栏上的「动效」开关。
+  装一个观察器，记下它们出现过几次。关动效用 `Emulation.setEmulatedMedia` 设 `prefers-reduced-motion`。
 - **单节点运行的断言要看事件，不看节点表**（`noderun.mjs`）。这种运行不清空节点表、计划里其余节点的
   node_state 也不落进 store（它们的状态与耗时不变），所以「计划里有谁、isolate 是什么」只能从
   `run_started` 读：分组在页面里另挂一个 `transport.onExecutionEvent` 记下 run_started / run_finished。
   「只有 b 变了」看 `window.__lyflow.transitions` —— 它来自事件，被忽略的那些节点一条都不会有。
-- **要一个跑得够久的节点**（停止、抢占、进度环）：几百万点过一道 0.0006 的体素栅格，几乎每个点自成一格，耗时随点数线性涨。
+- **要一个跑得够久的节点**（停止、抢占）：几百万点过一道 0.0006 的体素栅格，几乎每个点自成一格，耗时随点数线性涨。
   机器快慢不一，`noderun.mjs` 的 `suiteStopAndPreempt` 先按三百万点跑一遍，不到 600 ms 就按实测耗时放大点数
   （最多到 `gen.synthetic` 的上限），最后要求至少 300 ms。等「按钮进入 running」要在页面里逐帧看（`waitButton`），从 Node 侧轮询会错过。
 - **同名的输入、输出端口 testid 相同**（voxel 的 `cloud` 进 `cloud` 出都是 `port-<id>-cloud`）。按侧别挑要加
   `.lyflow-node-port--input` / `.lyflow-node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
-- **图参数的「运行结果逐位相同」看 cacheKey**（`params-graph.mjs`）。结果仓按内容寻址，cacheKey 相同就是同一份结果；
-  所以纳入配方前后比的是 `run_started` 的键与 plan 的键，再跑一遍断言全部 `skipped`（命中缓存）。
-  换一组 `RunOptions.params` 走 `window.__lyflow.run({ params })`，它整份替换编辑器合成的那一组。
 - **在 Inspector 的输入框里「打字」**：用原生 value setter + `input` 事件 + `blur()`（NumberInput 失焦才提交），
   直接改 `value` 属性 React 看不见。复制路径名断言前把 `navigator.clipboard.writeText` 换成记录器 ——
   WebView2 里剪贴板未必授权，菜单自己的兜底路径（execCommand）读不回来。
 - **测试算子要 `LYFLOW_TEST_OPS=1`**。`test.param_showcase`（14 种参数类型各一个）编进了 core，
   但只在进程环境里有这个变量时才注册：`launchApp` 起 app 时自己设；`LYFLOW_E2E_ATTACH=1` 连的那个实例要自己带着它启动，
   否则 `params-panel` 的第一组直接中断，原因写着「test.param_showcase 没注册：起 app 时要 LYFLOW_TEST_OPS=1」。
-- **dev 模式的热重载要 `LYFLOW_WATCH_DLL`**。调试构建只在它指向一个存在的 DLL 时才开热重载，`editor-core` 的热重载分组断言它开着。
+- **dev 模式的热重载要 `LYFLOW_WATCH_DLL`**。调试构建只在它指向一个存在的 DLL 时才开热重载。
   `launchApp` 起 `tauri dev` 时把它设成所用 SDK 的 `bin/lyflow_core.dll`（已设的不动）；`LYFLOW_E2E_ATTACH=1` 连的实例要自己带着它启动。
 - **参数面板的行是虚拟化的**（`params-panel.mjs`）：只有视口附近的行在 DOM 里。操作某一行之前先 `reveal`（把列表一屏一屏往下翻，
-  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.lyflow-prow` 的键收齐（`listedKeys`，顺路把收起的 advanced 组点开）。
+  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.lyflow-prow` 的键收齐（`listedKeys`）。
 - **`placeAtScreen` 的坐标是相对画布容器的**，不是窗口坐标 —— 参数面板开着时画布只剩几百像素宽，传窗口坐标会把节点摆到面板底下，
   真鼠标点下去点中的是面板的行。
 - **不带移动的一次点击，React Flow 的选中会慢一拍**：它点选节点时只改内部的 nodeLookup、不发 store 更新，`onSelectionChange`
   要等下一次更新才来。画布在 `onNodesChange` 里把 select 变更直接写进 ui store，CDP 的真鼠标点一下就能选中。
 - **配方的分组要一张有路径的图**（`params-recipes.mjs`）：配方目录是图文件旁边的 `<图名>.recipes/`，没存过盘的图不能建配方；
   而 Ctrl+S 在没有路径时会弹系统的另存为对话框（CDP 点不到）。所以先 `saveGraphTo`（transport 写盘 + markSaved），之后的
-  Ctrl+S 都是真按键。起名、确认删除、「文件已被外部修改」是编辑器自己画的对话框（`lib/modal.ts`），照常点；导入导出在界面上
-  弹系统文件对话框，脚本经窗口桥 `window.__lyflow.recipes.importFrom / exportTo` 直接给路径。打开图走 `loadDoc(doc, path)`
+  Ctrl+S 都是真按键。起名、确认删除、「文件已被外部修改」是编辑器自己画的对话框（`lib/modal.ts`），照常点。打开图走 `loadDoc(doc, path)`
   就会跟着读配方目录（订阅在 LyFlowEditor 里），读完用 `recipes.loaded()` 等。
-- **结果仓按内容寻址，跨分组也记得**：验「切配方后受影响的节点重算」时换一个没用过的种子，否则同一个 app 里早先跑过的那一组
-  值会让「该重算的」也命中缓存。
 - **被拦下的运行没有 runId**（配方有失配时 `startRun` 直接 failRun）：`runAndWait` 靠 runId 变化判断结束，新图上第一次运行
   就被拦下时它会一直等。先 reset 执行 store、等 `runStatus === 'error'`（`params-recipes.mjs` 的 `f5Blocked`）。
 - **搭图走 store 的语义化动作，不直接塞 doc。** 塞一份构造好的 doc 会跳过

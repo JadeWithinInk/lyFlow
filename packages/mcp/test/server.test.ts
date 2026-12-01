@@ -75,8 +75,14 @@ test('loadConfig：LYFLOW_HTTP_BASE 必填、缺了说清楚；其余配置项�
   );
 });
 
-test('工具面和输入 schema 的必填项对得上，多余参数被拒收', async () => {
-  const client = await connect({ LYFLOW_HTTP_BASE: 'http://127.0.0.1:1' });
+test('工具面、输入 schema 必填项与 annotations 对得上，多余参数被拒收；结构化结果过 SDK 两端的 outputSchema 校验', async (t) => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-mcp-out-'));
+  t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  const client = await connect({
+    LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
+    LYFLOW_WORK_DIR: workDir,
+  });
+  t.after(() => client.close());
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map((t) => t.name).sort(), [...TOOLS].sort());
 
@@ -145,18 +151,8 @@ test('工具面和输入 schema 的必填项对得上，多余参数被拒收', 
     assert.match(text(typo), /Unrecognized key: "jobid"/, t.name);
   }
   assert.equal(client.getServerVersion()?.version, pkg.version);
-  await client.close();
-});
 
-test('结构化结果过 SDK 的 outputSchema 校验', async (t) => {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-mcp-out-'));
-  t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
   const ref = new ArtifactStore(workDir).put({ rows: [1, 2, 3] });
-  const client = await connect({
-    LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
-    LYFLOW_WORK_DIR: workDir,
-  });
-  t.after(() => client.close());
   const result = await client.callTool({
     name: 'read_artifact',
     arguments: { artifactId: ref.artifactId, limit: 2 },
@@ -190,10 +186,12 @@ test('resource 清单里有 manifest、图/样本/叠画 schema、调参文档�
   await client.close();
 });
 
-test('没配 LYFLOW_CLI 时 eval / perturb / diff_graphs / list_recipes / list_metrics / 带 recipe 的 run_graph 给一句说得清的错', async () => {
+test('后端连不上、没配 LYFLOW_CLI、图不成立时，工具在请求后端前给一句说得清的错而不是挂住', async (t) => {
   const client = await connect({ LYFLOW_HTTP_BASE: 'http://127.0.0.1:1' });
-  for (const [name, args] of [
-    ['eval', { graphPath: 'g.json', metric: ['outputs.gap'] }],
+  t.after(() => client.close());
+  const cases: [name: string, args: Record<string, unknown>, expected: RegExp[]][] = [
+    ['list_operators', {}, [/连不上/]],
+    ['eval', { graphPath: 'g.json', metric: ['outputs.gap'] }, [/LYFLOW_CLI/]],
     [
       'perturb',
       {
@@ -203,53 +201,27 @@ test('没配 LYFLOW_CLI 时 eval / perturb / diff_graphs / list_recipes / list_m
         axis: 'x=0:1:2',
         metric: ['outputs.gap'],
       },
+      [/LYFLOW_CLI/],
     ],
-    ['diff_graphs', { a: 'a.json', b: 'b.json' }],
-    ['list_recipes', { graphPath: 'g.json' }],
-    ['list_metrics', { graphPath: 'g.json' }],
-    // 带 recipe 的 run_graph 要 CLI 查失配：没配 CLI 时在碰后端之前就说清楚
+    ['diff_graphs', { a: 'a.json', b: 'b.json' }, [/LYFLOW_CLI/]],
+    ['list_recipes', { graphPath: 'g.json' }, [/LYFLOW_CLI/]],
+    ['list_metrics', { graphPath: 'g.json' }, [/LYFLOW_CLI/]],
+    // 带 recipe 的 run_graph 要 CLI 查失配
     [
       'run_graph',
       {
         graph: { schemaVersion: 1, id: 'g', nodes: [], edges: [] },
         recipe: 'A.lyflow-recipe.json',
       },
+      [/LYFLOW_CLI/],
     ],
-  ] as const) {
-    const result = await client.callTool({ name, arguments: args });
-    assert.equal(result.isError, true, name);
-    assert.match(text(result), /LYFLOW_CLI/, name);
-  }
-  await client.close();
-});
-
-test('后端连不上时工具报错而不是挂住', async () => {
-  const client = await connect({ LYFLOW_HTTP_BASE: 'http://127.0.0.1:1' });
-  const result = await client.callTool({ name: 'list_operators', arguments: {} });
-  assert.equal(result.isError, true);
-  assert.match(text(result), /连不上/);
-  await client.close();
-});
-
-test('运行和校验在请求后端前报告无效的图', async (t) => {
-  const client = await connect({ LYFLOW_HTTP_BASE: 'http://127.0.0.1:1' });
-  t.after(() => client.close());
-  const cases = [
-    {
-      name: 'run_graph',
-      args: {
-        graph: { schemaVersion: 1, id: 'g', nodes: [{ id: 'a', op: 'x' }], edges: [] },
-        set: { 'nope.p': 1 },
-      },
-      expected: [/没有节点 nope/],
-    },
-    {
-      name: 'validate_graph',
-      args: { graph: { schemaVersion: 1, nodes: [{ id: 'a', op: 'x' }] } },
-      expected: [/id/, /edges/],
-    },
+    [
+      'validate_graph',
+      { graph: { schemaVersion: 1, nodes: [{ id: 'a', op: 'x' }] } },
+      [/id/, /edges/],
+    ],
   ];
-  for (const { name, args, expected } of cases) {
+  for (const [name, args, expected] of cases) {
     const result = await client.callTool({ name, arguments: args });
     assert.equal(result.isError, true, name);
     for (const pattern of expected) assert.match(text(result), pattern, name);

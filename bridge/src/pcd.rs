@@ -315,8 +315,9 @@ mod tests {
         assert!(lzf_decompress(&packed, 10).is_err());
     }
 
+    /// ascii 保留 NaN 占位、认浮点打包的 rgb；binary 按点的顺序读出每个字段。
     #[test]
-    fn ascii_keeps_nan_slots_and_float_packed_rgb() {
+    fn ascii_and_binary_read_every_field_in_point_order() {
         let rgb = f32::from_bits(0x00_10_20_30);
         let text = format!(
             "# .PCD v0.7\nVERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n\
@@ -326,10 +327,7 @@ mod tests {
         assert_eq!(&c.xyz[..3], &[1.0, 2.0, 3.0]);
         assert!(c.xyz[3].is_nan() && c.xyz[5].is_nan());
         assert_eq!(c.rgb, vec![0x10, 0x20, 0x30, 0x10, 0x20, 0x30]);
-    }
 
-    #[test]
-    fn binary_reads_every_field_in_point_order() {
         let mut body = Vec::new();
         for (x, v) in [(0.5f32, 0x00_01_02_03u32), (-1.25, 0x00_ff_00_7f)] {
             body.extend(x.to_le_bytes());

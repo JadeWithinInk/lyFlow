@@ -15,7 +15,7 @@ const payload = (n: number) => ({
   rgb: null,
 });
 
-test('同一个键并发只取一次、取完进缓存；取失败不留占位，下一次照常再取', async () => {
+test('点云缓存：同键并发只取一次、失败不留占位；按 buffer 字节封顶', async () => {
   let calls = 0;
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
@@ -42,9 +42,7 @@ test('同一个键并发只取一次、取完进缓存；取失败不留占位�
   await assert.rejects(fetchCloud('run2|n|cloud|100', bad));
   await assert.rejects(fetchCloud('run2|n|cloud|100', bad));
   assert.equal(fails, 2, '失败的那次不留在进行中表里');
-});
 
-test('缓存按字节封顶，法线、颜色也算进去（各通道是同一个 IPC buffer 上的视图，记 buffer）', () => {
   cloudCache.clear();
   const n = 4_000_000; // 每片：坐标 48 MB + 法线 48 MB + 颜色 12 MB ≈ 108 MB
   const big = () => {

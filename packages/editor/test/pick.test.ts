@@ -20,7 +20,7 @@ const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const W_IS_Z = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const VP = { x: 0, y: 0, w: 100, h: 100 };
 
-test('空间选择：屏幕最近点、遮挡深度和视口边界，2D框选含边且忽略NaN', () => {
+test('拾取与测量：屏幕最近点、遮挡深度与视口边界、2D 框选含边忽略 NaN；两点测量重置与米/毫米包围盒格式', () => {
   const cases: [
     string,
     [number, number, number][],
@@ -114,9 +114,7 @@ test('空间选择：屏幕最近点、遮挡深度和视口边界，2D框选含
     ],
     [3, 2, 0, 0],
   );
-});
 
-test('测量读数生命周期：两点重置、米毫米与包围盒格式和浮点边界', () => {
   const p = (x: number, y: number, z: number, pane: 0 | 1 = 0): Pick => ({
     xyz: [x, y, z],
     pane,
@@ -155,7 +153,7 @@ test('测量读数生命周期：两点重置、米毫米与包围盒格式和�
   assert.deepEqual([pickCount(m), m.p1?.xyz], [1, [1, 1, 1]], '第 3 次点 = 新一组的 P1');
 
   // 预览栏上的包围盒尺寸：一组一个单位，最长边（取整后）不到 1 m 换成 mm；4 位有效数字同坐标
-  const cases: [string, ArrayLike<number> | null, string | null][] = [
+  const extentCases: [string, ArrayLike<number> | null, string | null][] = [
     ['没有', null, null],
     ['不够 6 个数', [0, 0, 0, 1, 1], null],
     ['NaN', [NaN, 0, 0, 1, 1, 1], null],
@@ -171,10 +169,10 @@ test('测量读数生命周期：两点重置、米毫米与包围盒格式和�
     ['一个点', [1, 2, 3, 1, 2, 3], '0 × 0 × 0 mm'],
     ['大的', [0, 0, 0, 12345.6, 1, 1], '12350 × 1 × 1 m'],
   ];
-  const wrong = cases
+  const extentWrong = extentCases
     .map(([name, b, want]) => [name, extentText(b)?.text ?? null, want])
     .filter(([, got, want]) => got !== want);
-  assert.deepEqual(wrong, [], '说明 / 实际 / 期望');
+  assert.deepEqual(extentWrong, [], '说明 / 实际 / 期望');
   assert.equal(
     extentText([0, 0, 0, 1.2, 0.5, 0.25])!.title,
     'X 1.2 m · 1200 mm\nY 0.5 m · 500 mm\nZ 0.25 m · 250 mm',

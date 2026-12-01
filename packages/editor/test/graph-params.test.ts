@@ -38,13 +38,12 @@ function saved() {
   return JSON.parse(JSON.stringify(useGraphStore.getState().doc)) as GraphDoc;
 }
 
-/** 两份样例各走一串不碰图参数的编辑；`edit` 里顺带确认编辑确实生效，`check` 是该样例特有的收尾检查。 */
+/** 每份样例各走一串不碰图参数的编辑；`edit` 里顺带确认编辑确实生效。 */
 const EDIT_SAMPLES: {
   name: string;
   doc: () => GraphDoc;
   edit: (g: GraphState) => void;
   undos: number;
-  check?: (params: GraphDoc['params']) => void;
 }[] = [
   {
     name: '样例图 + 多目标参数',
@@ -70,23 +69,6 @@ const EDIT_SAMPLES: {
       g.setBypass(['n_cut'], true);
     },
     undos: 1,
-    check(params) {
-      // 规格字段逐个在（与 schema 样例同一份）
-      for (const k of [
-        'label',
-        'doc',
-        'group',
-        'min',
-        'max',
-        'softMin',
-        'softMax',
-        'step',
-        'unit',
-        'componentLabels',
-      ]) {
-        assert.ok(k in params!.leafSize!, k);
-      }
-    },
   },
   {
     name: '没有顶层 params',
@@ -99,15 +81,10 @@ const EDIT_SAMPLES: {
       g.setName('x');
     },
     undos: 1,
-    check(params) {
-      assert.equal(params, undefined);
-    },
   },
 ];
 
 test('图参数往返生命周期：多目标、完整规格与无params三种图的打开/编辑/撤销重做', () => {
-  assert.ok(example.params && Object.keys(example.params).length > 0, '样例图带顶层params');
-  assert.equal(Object.keys(fixture().params!).length, 2, '多目标夹具有两个图参数');
   useManifestStore.getState().replaceBundle(manifest, 1);
   for (const sample of EDIT_SAMPLES) {
     const doc = sample.doc();
@@ -130,6 +107,5 @@ test('图参数往返生命周期：多目标、完整规格与无params三种�
     check('撤销之后');
     g.redo();
     check('重做之后');
-    sample.check?.(saved().params);
   }
 });

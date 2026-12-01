@@ -231,118 +231,79 @@ fn manifest_and_core_info_over_ipc() {
 
 // ------------------------------------------------------------------ 注入
 
-/// 端到端：宿主注入一条轮廓 → 图跑完 → 图级命名输出里有 flush，
-/// 且 `profile.input` 使用了注入的原生轮廓。
+fn run_scene(view: &tauri::WebviewWindow<MockRuntime>, scene: &str) -> Result<String, String> {
+    invoke(
+        view,
+        "run_graph",
+        serde_json::json!({
+            "doc": dts_default_graph(), "graphPath": null, "targets": null, "mode": "full",
+            "previewMaxPoints": null, "previewBudgetMs": null, "sceneId": scene,
+        }),
+    )
+    .map(|id| id.as_str().expect("run_graph 没返回 runId").to_string())
+}
+
+/// 端到端：宿主注入一条轮廓 → 图跑完 → 图级命名输出里有 flush，且 `profile.input` 使用了注入的原生轮廓。
+/// 换一片云，`n_in` 的 cacheKey 必须变 —— 不变的表现是「产线上两台车量出一模一样的值」。
+/// 会话不存在时宿主的报错原样交给人看。
 #[test]
 fn run_graph_injects_the_host_profile() {
     let f = fixture();
     let view = webview(&f.app);
-    let doc = dts_default_graph();
-
-    let run_id = invoke(
-        &view,
-        "run_graph",
-        serde_json::json!({
-            "doc": doc,
-            "graphPath": null,
-            "targets": null,
-            "mode": "full",
-            "previewMaxPoints": null,
-            "previewBudgetMs": null,
-            "sceneId": "s1",
-        }),
-    )
-    .expect("run_graph 失败");
-    let run_id = run_id.as_str().expect("run_graph 没返回 runId").to_string();
-
-    wait_for_finish(&f.events, &run_id);
-
-    // 注入命中的直接证据：节点事件上的 stats.provided（ADR-0017）。
-    let all = f.events.lock().unwrap().clone();
-    let provided = events_of(&all, &run_id).into_iter().any(|e| {
-        e["kind"] == "node_state" && e["nodeId"] == "n_in" && e["stats"]["provided"] == true
-    });
-    assert!(
-        provided,
-        "n_in 上没有 stats.provided=true，注入没生效：{:#?}",
-        events_of(&all, &run_id)
-    );
-    let core = core_ffi::core().unwrap();
-    let clean = core
-        .output_profile(&run_id, "n_clean", "clean", 0, 0)
-        .unwrap();
-    let descriptor: serde_json::Value = serde_json::from_str(clean.descriptor_json()).unwrap();
-    assert_eq!(descriptor["sourceId"], "fixture-scanner");
-
-    // 图级命名输出的键集合只由图决定，不由运行结果决定（ADR-0017）——
-    // 所以 flush 一定在，missing 与否不在本测试的关心范围内。
-    let outputs = invoke(
-        &view,
-        "get_run_outputs",
-        serde_json::json!({ "runId": run_id }),
-    )
-    .expect("get_run_outputs 失败");
-    assert!(
-        outputs.get("flush").is_some(),
-        "图输出里没有 flush: {outputs:#?}"
-    );
-}
-
-/// 换一片云，`n_in` 的 cacheKey 必须变 —— 不变的表现是「产线上两台车量出一模一样的值」。
-#[test]
-fn injected_data_changes_the_cache_key() {
-    let f = fixture();
-    let view = webview(&f.app);
-    let doc = dts_default_graph();
 
     let mut keys = Vec::new();
     for scene in ["s1", "s2"] {
-        let run_id = invoke(
-            &view,
-            "run_graph",
-            serde_json::json!({
-                "doc": doc, "graphPath": null, "targets": null, "mode": "full",
-                "previewMaxPoints": null, "previewBudgetMs": null, "sceneId": scene,
-            }),
-        )
-        .expect("run_graph 失败");
-        let run_id = run_id.as_str().unwrap().to_string();
+        let run_id = run_scene(&view, scene).expect("run_graph 失败");
         wait_for_finish(&f.events, &run_id);
-
         let all = f.events.lock().unwrap().clone();
-        let started = events_of(&all, &run_id)
-            .into_iter()
-            .find(|e| e["kind"] == "run_started")
-            .expect("没收到 run_started")
-            .clone();
-        let key = started["nodes"]
-            .as_array()
-            .expect("run_started 没有 nodes")
+        let events = events_of(&all, &run_id);
+        // 注入命中的直接证据：节点事件上的 stats.provided（ADR-0017）
+        assert!(
+            events.iter().any(|e| {
+                e["kind"] == "node_state" && e["nodeId"] == "n_in" && e["stats"]["provided"] == true
+            }),
+            "n_in 上没有 stats.provided=true，注入没生效：{events:#?}"
+        );
+        let started = events
             .iter()
-            .find(|n| n["id"] == "n_in")
-            .expect("计划里没有 n_in")["cacheKey"]
-            .as_str()
-            .expect("cacheKey 不是字符串")
-            .to_string();
-        keys.push(key);
+            .find(|e| e["kind"] == "run_started")
+            .expect("没收到 run_started");
+        keys.push(
+            started["nodes"]
+                .as_array()
+                .expect("run_started 没有 nodes")
+                .iter()
+                .find(|n| n["id"] == "n_in")
+                .expect("计划里没有 n_in")["cacheKey"]
+                .as_str()
+                .expect("cacheKey 不是字符串")
+                .to_string(),
+        );
+        if scene != "s1" {
+            continue;
+        }
+        let clean = core_ffi::core()
+            .unwrap()
+            .output_profile(&run_id, "n_clean", "clean", 0, 0)
+            .unwrap();
+        let descriptor: serde_json::Value = serde_json::from_str(clean.descriptor_json()).unwrap();
+        assert_eq!(descriptor["sourceId"], "fixture-scanner");
+        // 图级命名输出的键集合只由图决定，不由运行结果决定（ADR-0017）——
+        // 所以 flush 一定在，missing 与否不在本测试的关心范围内
+        let outputs = invoke(
+            &view,
+            "get_run_outputs",
+            serde_json::json!({ "runId": run_id }),
+        )
+        .expect("get_run_outputs 失败");
+        assert!(
+            outputs.get("flush").is_some(),
+            "图输出里没有 flush: {outputs:#?}"
+        );
     }
     assert_ne!(keys[0], keys[1], "换了一片云，n_in 的 cacheKey 却没变");
-}
 
-/// 会话不存在时的报错要能原样交给人看。
-#[test]
-fn unknown_scene_id_reports_the_hosts_message() {
-    let f = fixture();
-    let view = webview(&f.app);
-    let err = invoke(
-        &view,
-        "run_graph",
-        serde_json::json!({
-            "doc": dts_default_graph(), "graphPath": null, "targets": null, "mode": "full",
-            "previewMaxPoints": null, "previewBudgetMs": null, "sceneId": "不存在的会话",
-        }),
-    )
-    .unwrap_err();
+    let err = run_scene(&view, "不存在的会话").unwrap_err();
     assert!(err.contains("点云会话已失效"), "{err}");
 }
 
@@ -360,74 +321,49 @@ fn scene_id_without_a_provider_is_an_error() {
     .invoke_handler(lyflow_lib::lyflow_handler![])
     .build(mock_context(noop_assets()))
     .expect("建 mock app 失败");
-    let view = webview(&app);
-
-    let err = invoke(
-        &view,
-        "run_graph",
-        serde_json::json!({
-            "doc": dts_default_graph(), "graphPath": null, "targets": null, "mode": "full",
-            "previewMaxPoints": null, "previewBudgetMs": null, "sceneId": "s1",
-        }),
-    )
-    .unwrap_err();
+    let err = run_scene(&webview(&app), "s1").unwrap_err();
     assert!(err.contains("没有配置 SceneProvider"), "{err}");
 }
 
 // ------------------------------------------------------------------ 路径
 
+/// 没有工作区根时原样透传；有根时相对路径接到根上，`.` 与中间的 `..` 只要没逃出去就正常解析，
+/// 逃出去的（包括 Windows 上带盘符的「相对」路径 `D:x`，join 时会把根整个换掉）拒绝，绝对路径放行。
 #[test]
-fn resolve_path_without_a_workspace_root_is_a_passthrough() {
-    let cfg = HostConfig::default();
+fn resolve_path_keeps_relative_paths_inside_the_workspace() {
     assert_eq!(
-        host::resolve_path(&cfg, "任意/相对/路径.json").unwrap(),
+        host::resolve_path(&HostConfig::default(), "任意/相对/路径.json").unwrap(),
         PathBuf::from("任意/相对/路径.json")
     );
-}
-
-#[test]
-fn resolve_path_joins_relative_paths_onto_the_root() {
     let cfg = HostConfig {
         workspace_root: Some(PathBuf::from(root_str())),
         ..HostConfig::default()
     };
-    let got = host::resolve_path(&cfg, "graphs/a.lyflow.json").unwrap();
-    assert_eq!(
-        got,
-        Path::new(root_str()).join("graphs").join("a.lyflow.json")
-    );
-    // `.` 与中间的 `..` 只要没逃出去就正常解析
-    let got = host::resolve_path(&cfg, "./graphs/../a.json").unwrap();
-    assert_eq!(got, Path::new(root_str()).join("a.json"));
-}
-
-#[test]
-fn resolve_path_rejects_escapes() {
-    let cfg = HostConfig {
-        workspace_root: Some(PathBuf::from(root_str())),
-        ..HostConfig::default()
-    };
-    let err = host::resolve_path(&cfg, "../外面/a.json").unwrap_err();
-    assert!(err.contains("逃出了工作区"), "{err}");
-    let err = host::resolve_path(&cfg, "graphs/../../a.json").unwrap_err();
-    assert!(err.contains("逃出了工作区"), "{err}");
-    // 带盘符的「相对」路径（`D:x`）在 join 时会把根整个换掉，同样要被拦住
-    #[cfg(windows)]
-    {
-        let err = host::resolve_path(&cfg, "D:别的盘.json").unwrap_err();
-        assert!(err.contains("逃出了工作区"), "{err}");
-    }
-}
-
-#[test]
-fn resolve_path_lets_absolute_paths_through() {
-    let cfg = HostConfig {
-        workspace_root: Some(PathBuf::from(root_str())),
-        ..HostConfig::default()
-    };
+    let root = Path::new(root_str());
     let abs = std::env::temp_dir().join("lyflow-host-abs.json");
-    let got = host::resolve_path(&cfg, &abs.to_string_lossy()).unwrap();
-    assert_eq!(got, abs);
+    let abs_text = abs.to_string_lossy().into_owned();
+    let mut cases: Vec<(&str, Option<PathBuf>)> = vec![
+        (
+            "graphs/a.lyflow.json",
+            Some(root.join("graphs").join("a.lyflow.json")),
+        ),
+        ("./graphs/../a.json", Some(root.join("a.json"))),
+        ("../外面/a.json", None),
+        ("graphs/../../a.json", None),
+    ];
+    if cfg!(windows) {
+        cases.push(("D:别的盘.json", None));
+    }
+    cases.push((&abs_text, Some(abs)));
+    for (input, want) in cases {
+        match want {
+            Some(want) => assert_eq!(host::resolve_path(&cfg, input).unwrap(), want, "{input}"),
+            None => {
+                let err = host::resolve_path(&cfg, input).unwrap_err();
+                assert!(err.contains("逃出了工作区"), "{input}: {err}");
+            }
+        }
+    }
 }
 
 fn root_str() -> &'static str {
@@ -471,8 +407,9 @@ fn one_cloud(port: &str) -> BTreeMap<String, Cloud> {
     m
 }
 
+/// 注入找的是图里唯一的那个源节点；没有、不止一个都拒绝。注入是整节点级的（ADR-0017），声明的每个输出端口都要给。
 #[test]
-fn inputs_for_source_op_finds_the_single_source_node() {
+fn inputs_for_source_op_needs_exactly_one_source_and_every_port() {
     let g = graph_of(&[("a", "src.one"), ("b", "util.reroute")]);
     let got =
         host::inputs_for_source_op(&g, &tiny_manifest(), "src.one", &one_cloud("profile")).unwrap();
@@ -481,29 +418,25 @@ fn inputs_for_source_op_finds_the_single_source_node() {
     assert_eq!(got[0].port, "profile");
     assert_eq!(got[0].xyz.len(), 400 * 3);
     assert_eq!(got[0].intensity.len(), 400);
-}
 
-#[test]
-fn inputs_for_source_op_rejects_a_graph_without_the_source() {
-    let g = graph_of(&[("b", "util.reroute")]);
-    let err = host::inputs_for_source_op(&g, &tiny_manifest(), "src.one", &one_cloud("profile"))
-        .unwrap_err();
-    assert!(err.contains("图里没有 src.one 节点"), "{err}");
-}
-
-#[test]
-fn inputs_for_source_op_rejects_an_ambiguous_graph() {
-    let g = graph_of(&[("a", "src.one"), ("a2", "src.one")]);
-    let err = host::inputs_for_source_op(&g, &tiny_manifest(), "src.one", &one_cloud("profile"))
-        .unwrap_err();
-    assert!(err.contains("不知道该注入哪一个"), "{err}");
-}
-
-/// ADR-0017：注入是整节点级的，声明的每个输出端口都要给。
-#[test]
-fn inputs_for_source_op_rejects_a_missing_port() {
-    let g = graph_of(&[("a", "src.two")]);
-    let err = host::inputs_for_source_op(&g, &tiny_manifest(), "src.two", &one_cloud("primary"))
-        .unwrap_err();
-    assert!(err.contains("secondary"), "{err}");
+    for (nodes, op, port, want) in [
+        (
+            &[("b", "util.reroute")][..],
+            "src.one",
+            "profile",
+            "图里没有 src.one 节点",
+        ),
+        (
+            &[("a", "src.one"), ("a2", "src.one")][..],
+            "src.one",
+            "profile",
+            "不知道该注入哪一个",
+        ),
+        (&[("a", "src.two")][..], "src.two", "primary", "secondary"),
+    ] {
+        let err =
+            host::inputs_for_source_op(&graph_of(nodes), &tiny_manifest(), op, &one_cloud(port))
+                .unwrap_err();
+        assert!(err.contains(want), "{nodes:?}: {err}");
+    }
 }

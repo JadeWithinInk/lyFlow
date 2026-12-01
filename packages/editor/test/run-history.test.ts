@@ -1,5 +1,4 @@
 // 调参记录（lib/runHistory、store/runHistory）：两次运行之间改了什么、读数比上一次变了多少、记哪几种运行。
-// 抽屉「调参」页的真界面在 e2e subgraph.mjs 的 suitePreview 末尾。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

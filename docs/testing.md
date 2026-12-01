@@ -20,11 +20,20 @@
 | `pnpm --filter @lyflow/mcp test` | MCP 工具、资源、HTTP/CLI 的真实运行结果与调参流程；每个工具的 annotations 与 outputSchema，带多余参数的调用被拒收，结构化结果经 SDK 两端校验。直接运行 TS 源码，不先编译。指定本地 CLI 时，集成冒烟的依赖缺失会直接报错。 |
 | `pnpm e2e` | 起 `tauri dev` 跑同一套交互验收。每次运行使用新的 WebView2 数据目录和新的 app data 目录（`LYFLOW_APP_DATA_DIR`）；CDP 端口（`LYFLOW_CDP_PORT`）或 Vite 端口（`LYFLOW_VITE_PORT`）被占时，起 app 前就报错，并列出占用的进程。不同端口的多个 worktree 可以并行，做法和热重载前提见[交互验收](../scripts/e2e/README.md)。`editor-core:suiteMigration` 用真实引擎验证旧图标红、文件不改写、运行被拒。`./scripts/check.ps1` 与 MCP 冒烟同样使用本次专用的 app data 目录。 |
 | `pnpm e2e:packaged --only noderun:suiteSmart` | 从构建产物暂存独立目录，启动 Tauri/WebView2，执行点云图并验证单节点运行和缓存。桌面及 CLI 须已构建，分组选择见[交互验收](../scripts/e2e/README.md)。 |
-| `pnpm e2e:packaged --only params-cli` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和不同宽度的窗口布局。 |
+| `pnpm e2e:packaged --only params-cli` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和 1280 宽窗口的工具栏布局。 |
 | `pnpm e2e:http` | 浏览器中的外部 React 宿主（含样式隔离：宿主元素用编辑器旧的通用类名不受影响，编辑器规则不匹配根以外的元素，qing-steel 只加载一次、宿主改过的 token 不被覆盖）、HTTP 传输、结果取数，以及结果查看（原生 Pose3D、科学图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属）。 |
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 
 公共 PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 匿名恢复 SDK 后运行 Rust、CLI、MCP 与真实桌面。Rust 构建缓存只用于公共客户端和工具。SDK 采用版本锁指定的原始 ZIP。CI 与本地共用 `scripts/check.ps1`：schema、frontend 与 manifest、bridge、client、cli、mcp 两组步骤分别在一个 job 里调用，每项检查只跑一次，CI 里额外只有 clang-format、格式检查、cargo fmt、其余 feature 组合的 clippy 与桌面运行。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
+
+## 数量上限
+
+本仓测试总量有硬上限，由 `node scripts/test-budget.mjs` 按已跟踪文件静态计数，`./scripts/check.ps1` 的 frontend 步骤会运行它，超过上限即失败：
+
+- 测试单元不超过 280 个：Rust `#[test]`、TS/JS `*.test.*` 中行首的 `test(` / `it(`、Python `def test_` 合计。
+- e2e 断言不超过 300 条：`scripts/e2e/*.mjs` 中 `.ok(` / `.eq(` / `.fail(` 的调用处，循环中的一处只算一条。
+
+新增测试前，先合并或删除已有测试腾出余量：同一判据的变体改成表驱动，能在低一层测的删掉 e2e 断言。不把多个无关行为塞进同一个测试来凑数。
 
 ## 原生引擎与下游验收
 

@@ -1,5 +1,5 @@
 // param-recipe P1.3 / P1.4 / P1.6：图参数的 store 动作。纯逻辑，不开浏览器 ——
-// 界面上的右键「纳入配方」、被绑定行的显示与编辑、运行结果逐位相同在 scripts/e2e/params-graph.mjs 里走真实 app。
+// 界面上的右键「纳入配方」与被绑定行的显示在 scripts/e2e/params-graph.mjs 里走真实 app。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -537,7 +537,7 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
   }
 });
 
-test('图参数绑定生命周期：拒绝重复/类型不符，解绑及删除保持有效值', () => {
+test('图参数绑定与规格：拒绝重复/类型不符、解绑及删除保持有效值、改名与规格字段、运行参数过滤', () => {
   verifyCases(
     [
       [
@@ -595,14 +595,6 @@ test('图参数绑定生命周期：拒绝重复/类型不符，解绑及删除�
           assert.equal('params' in doc(), false, '最后一个删了，params 键也不留');
         },
       ],
-    ],
-    reset,
-  );
-});
-
-test('图参数规格与有效值：改名、规格字段选择和运行参数过滤', () => {
-  verifyCases(
-    [
       [
         '改名与改规格：名字规则、键的位置、undefined 删字段',
         () => {

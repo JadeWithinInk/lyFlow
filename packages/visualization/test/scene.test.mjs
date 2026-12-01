@@ -60,7 +60,7 @@ test('explicit coordinates, affine overlay and nonfinite metadata', () => {
   );
   assert.throws(() => renderSvg({ ...scene, view: { bounds: [2, 0, 1, 0] } }), /bounds/);
 });
-test('geometry paths retain algorithm values without fitting', () => {
+test('geometry paths keep algorithm values; scene escaping, layer support, empty output and shared views', () => {
   assert.deepEqual(
     geometryPaths({ kind: 'Line2D', hasSegment: true, start: [2, 3], end: [7, 9] }, 10),
     [{ points: [2, 3, 0, 7, 9, 0], loop: false }],
@@ -70,8 +70,6 @@ test('geometry paths retain algorithm values without fitting', () => {
   for (let i = 0; i < circle.points.length; i += 3)
     assert.ok(Math.abs(Math.hypot(circle.points[i] - 4, circle.points[i + 1] - 7) - 3) < 1e-12);
   assert.deepEqual(geometryPaths({ kind: 'Circle2D', unit: 'px' }, 10), []);
-});
-test('scene escaping, layer support, empty output and shared views', () => {
   const all = {
     ...scene,
     title: '<script>',

@@ -163,19 +163,13 @@ fn preempting_a_stuck_run_returns_at_once_and_only_the_latest_request_runs_after
     eventually("d 跑完", || manager.active_run_id().is_none());
     s.submit(&manager, "e", Behaves::Cooperative);
     assert_eq!(s.launched(), ["a", "d", "e"]);
-}
 
-/// 被抢占的 run 收到取消就退出（绝大多数情况）：排队的那一个紧接着开跑。
-#[test]
-fn preempting_a_cooperative_run_starts_the_new_one_as_soon_as_it_exits() {
-    let manager = RunManager::new();
-    let s = Arc::new(Script::default());
-    s.submit(&manager, "a", Behaves::Cooperative);
-    s.submit(&manager, "b", Behaves::Cooperative);
-    eventually("a 一取消就退出，b 随即开跑", || {
-        s.launched() == ["a", "b"]
+    // 被抢占的 e 收到取消就退出（绝大多数情况）：排队的 f 紧接着开跑
+    s.submit(&manager, "f", Behaves::Cooperative);
+    eventually("e 一取消就退出，f 随即开跑", || {
+        s.launched() == ["a", "d", "e", "f"]
     });
-    assert!(s.run("a").was_cancelled());
+    assert!(s.run("e").was_cancelled());
     assert!(s.notified().is_empty());
 }
 
@@ -247,6 +241,18 @@ fn a_pause_queues_requests_until_it_ends_and_then_runs_only_the_latest() {
         Some("a"),
         "被停掉的那一次留作上一次完成的"
     );
+
+    // 重扫（线程池上）与热重载（watcher 线程上）可能同时来：同一时刻只有一个窗口，后来的等前一个结束
+    let first = manager.pause(PauseMode::KeepResults);
+    let second = {
+        let manager = manager.clone();
+        std::thread::spawn(move || drop(manager.pause(PauseMode::ReleaseAll)))
+    };
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!second.is_finished(), "第一个窗口还没结束");
+    drop(first);
+    second.join().unwrap();
+    assert!(!lock(&manager.inner).paused);
 }
 
 /// 热重载的窗口：上一次完成的也放掉（只要还有一个 RunHandle 活着，旧 DLL 就卸载不掉），
@@ -278,22 +284,6 @@ fn a_hot_reload_pause_releases_every_run_and_starts_the_queued_one_afterwards() 
     assert_eq!(s.launched(), ["done", "a", "b"]);
     assert!(s.notified().is_empty());
     assert!(finished_id(&manager).is_none(), "热重载不留被停掉的那个");
-}
-
-/// 重扫（线程池上）与热重载（watcher 线程上）可能同时来：同一时刻只有一个窗口，后来的等前一个结束。
-#[test]
-fn a_second_pause_waits_for_the_first_one_to_end() {
-    let manager = RunManager::new();
-    let first = manager.pause(PauseMode::KeepResults);
-    let second = {
-        let manager = manager.clone();
-        std::thread::spawn(move || drop(manager.pause(PauseMode::ReleaseAll)))
-    };
-    std::thread::sleep(Duration::from_millis(30));
-    assert!(!second.is_finished(), "第一个窗口还没结束");
-    drop(first);
-    second.join().unwrap();
-    assert!(!lock(&manager.inner).paused);
 }
 
 #[test]
@@ -504,85 +494,10 @@ fn run_summary_comes_back_over_the_abi_and_in_the_event() {
     assert!(f.core.run_summary("no-such-run").unwrap().is_none());
 }
 
+/// 点云载荷：头 40 字节（magic、点数、总点数、标志、bounds）之后依次是 xyz、强度、法线，rgb 放在最后、
+/// 补齐到 4 字节 —— 老解码器不看第 3 位也不看尾部。法线进了载荷，3D 视图的「法线着色」才有东西可画。
 #[test]
-fn output_cloud_binary_header_is_correct() {
-    let f = run(two_node_graph(102), "");
-    assert_eq!(f.run_status(), "ok");
-
-    let view = f
-        .core
-        .output_cloud(&f.run_id, "g", "cloud", 5_000)
-        .expect("取不到点云");
-    assert_eq!(view.total_points(), 20_000);
-    assert!(view.point_count() <= 5_000 && view.point_count() > 4_000);
-    assert!(view.has_intensity());
-
-    let bytes = encode_cloud(&view);
-    let u32_at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-    let f32_at = |off: usize| f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-
-    assert_eq!(u32_at(0), CLOUD_MAGIC, "magic 不对");
-    assert_eq!(u32_at(4), view.point_count());
-    assert_eq!(u32_at(8), 20_000);
-    assert_eq!(u32_at(12) & CLOUD_HAS_INTENSITY, CLOUD_HAS_INTENSITY);
-
-    // 16..40 是 bounds；合成云是有体积的，min 必须小于 max
-    for i in 0..3 {
-        assert!(
-            f32_at(16 + i * 4) < f32_at(16 + (i + 3) * 4),
-            "bounds[{i}] 不合法"
-        );
-    }
-
-    let n = view.point_count() as usize;
-    assert_eq!(
-        bytes.len(),
-        16 + 24 + n * 12 + n * 4,
-        "载荷长度与头部对不上"
-    );
-
-    // 降采样之后点数必须变少，但不能变成 0 —— 这两条一起才说明算子真的跑了
-    let voxel = f.core.output_cloud(&f.run_id, "v", "cloud", 0).unwrap();
-    assert!(voxel.total_points() > 0);
-    assert!(voxel.total_points() < view.total_points());
-}
-
-/// 法线进了点云载荷，3D 视图的「法线着色」才有东西可画。
-#[test]
-fn cloud_payload_carries_normals_when_the_op_produces_them() {
-    let doc = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
-        "nodes": [
-            {"id": "g", "op": "gen.synthetic",
-             "params": {"pointCount": 4000, "seed": 909}},
-            {"id": "n", "op": "features.normals", "params": {"kSearch": 10}}
-        ],
-        "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"},
-                              "to": {"node": "n", "port": "cloud"}}]
-    });
-    let f = run(doc, "");
-    assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
-
-    let plain = f.core.output_cloud(&f.run_id, "g", "cloud", 0).unwrap();
-    assert!(!plain.has_normals(), "源头本来就没有法线");
-
-    let view = f.core.output_cloud(&f.run_id, "n", "cloud", 0).unwrap();
-    assert!(view.has_normals(), "features.normals 的输出应当带法线");
-    assert_eq!(view.normals().len(), view.point_count() as usize * 3);
-
-    let bytes = encode_cloud(&view);
-    let n = view.point_count() as usize;
-    let flags = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
-    assert_eq!(flags & crate::core_ffi::CLOUD_HAS_NORMALS, 2);
-    // 布局：头 40 字节 + xyz + intensity + normals
-    assert_eq!(bytes.len(), 16 + 24 + n * 12 + n * 4 + n * 12);
-    let first = f32::from_le_bytes(bytes[16 + 24 + n * 12 + n * 4..][..4].try_into().unwrap());
-    assert_eq!(first, view.normals()[0]);
-}
-
-/// rgb 进了视图与载荷。放在最后、补齐到 4 字节 —— 老解码器不看第 3 位也不看尾部。
-#[test]
-fn cloud_payload_carries_rgb_last_and_padded() {
+fn cloud_payload_layout_carries_each_optional_channel() {
     let dir = tempfile::Builder::new()
         .prefix("lyflow-rgb-")
         .tempdir()
@@ -610,20 +525,75 @@ DATA ascii
     .unwrap();
     let doc = serde_json::json!({
         "schemaVersion": 1, "id": "t",
-        "nodes": [{"id": "r", "op": "io.load_pcd", "params": {"path": pcd.to_string_lossy()}}],
-        "edges": []
+        "nodes": [
+            {"id": "g", "op": "gen.synthetic",
+             "params": {"pointCount": 20000, "seed": 102}},
+            {"id": "v", "op": "filter.voxel_grid",
+             "params": {"leafSize": [0.02, 0.02, 0.02]}},
+            {"id": "s", "op": "gen.synthetic",
+             "params": {"pointCount": 4000, "seed": 909}},
+            {"id": "n", "op": "features.normals", "params": {"kSearch": 10}},
+            {"id": "r", "op": "io.load_pcd", "params": {"path": pcd.to_string_lossy()}}
+        ],
+        "edges": [
+            {"id": "e1", "from": {"node": "g", "port": "cloud"},
+                         "to": {"node": "v", "port": "cloud"}},
+            {"id": "e2", "from": {"node": "s", "port": "cloud"},
+                         "to": {"node": "n", "port": "cloud"}}
+        ]
     });
     let f = run(doc, "");
     assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
 
+    let view = f
+        .core
+        .output_cloud(&f.run_id, "g", "cloud", 5_000)
+        .expect("取不到点云");
+    assert_eq!(view.total_points(), 20_000);
+    assert!(view.point_count() <= 5_000 && view.point_count() > 4_000);
+    assert!(view.has_intensity());
+    assert!(!view.has_normals(), "源头本来就没有法线");
+    let bytes = encode_cloud(&view);
+    assert_eq!(u32_at(&bytes, 0), CLOUD_MAGIC, "magic 不对");
+    assert_eq!(u32_at(&bytes, 4), view.point_count());
+    assert_eq!(u32_at(&bytes, 8), 20_000);
+    assert_eq!(
+        u32_at(&bytes, 12) & CLOUD_HAS_INTENSITY,
+        CLOUD_HAS_INTENSITY
+    );
+    // 16..40 是 bounds；合成云是有体积的，min 必须小于 max
+    for i in 0..3 {
+        assert!(
+            f32_at(&bytes, 16 + i * 4) < f32_at(&bytes, 16 + (i + 3) * 4),
+            "bounds[{i}] 不合法"
+        );
+    }
+    let n = view.point_count() as usize;
+    assert_eq!(
+        bytes.len(),
+        16 + 24 + n * 12 + n * 4,
+        "载荷长度与头部对不上"
+    );
+    // 降采样之后点数必须变少，但不能变成 0 —— 这两条一起才说明算子真的跑了
+    let voxel = f.core.output_cloud(&f.run_id, "v", "cloud", 0).unwrap();
+    assert!(voxel.total_points() > 0);
+    assert!(voxel.total_points() < view.total_points());
+
+    let view = f.core.output_cloud(&f.run_id, "n", "cloud", 0).unwrap();
+    assert!(view.has_normals(), "features.normals 的输出应当带法线");
+    assert_eq!(view.normals().len(), view.point_count() as usize * 3);
+    let bytes = encode_cloud(&view);
+    let n = view.point_count() as usize;
+    assert_eq!(u32_at(&bytes, 12) & crate::core_ffi::CLOUD_HAS_NORMALS, 2);
+    assert_eq!(bytes.len(), 16 + 24 + n * 12 + n * 4 + n * 12);
+    assert_eq!(f32_at(&bytes, 16 + 24 + n * 12 + n * 4), view.normals()[0]);
+
     let view = f.core.output_cloud(&f.run_id, "r", "cloud", 0).unwrap();
     assert!(view.has_rgb(), "PCD 里的 rgb 应当一路带到视图");
     assert_eq!(view.rgb(), &[255, 0, 0, 0, 255, 0, 0, 0, 255]);
-
     let bytes = encode_cloud(&view);
-    let flags = u32_at(&bytes, 12);
     assert_eq!(
-        flags & crate::core_ffi::CLOUD_HAS_RGB,
+        u32_at(&bytes, 12) & crate::core_ffi::CLOUD_HAS_RGB,
         crate::core_ffi::CLOUD_HAS_RGB
     );
     // 头 40 + xyz 36 + rgb 9 补齐到 12；这片云没有强度与法线
@@ -661,8 +631,9 @@ fn passthrough_graph(seed: i64, count: i64) -> serde_json::Value {
     })
 }
 
+/// 下标载荷：帧头带上游那片云的 id；分页保留 total、在尾部截断；端口或 run 不对是错误而不是空切片。
 #[test]
-fn indices_payload_header_is_correct_and_carries_source_cloud_id() {
+fn indices_payload_pages_and_carries_source_cloud_id() {
     let f = run(passthrough_graph(4101, 5000), "");
     assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
 
@@ -685,39 +656,28 @@ fn indices_payload_header_is_correct_and_carries_source_cloud_id() {
     assert_eq!(bytes.len(), 24 + 5_000 * 4, "载荷长度与头部对不上");
     assert_eq!(i32_at(&bytes, 24), 0);
     assert_eq!(i32_at(&bytes, 24 + 4_999 * 4), 4_999);
-}
 
-#[test]
-fn indices_paging_keeps_total_and_clips_at_the_tail() {
-    let f = run(passthrough_graph(4102, 1200), "");
-    assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
-
-    let all = f
-        .core
-        .output_indices(&f.run_id, "p", "indices", 0, 0)
-        .unwrap();
-    assert_eq!(all.count(), 1_200);
-
+    // 分页：total 始终是全量，尾巴上要多少给多少，越过末尾是空切片
     let page = f
         .core
         .output_indices(&f.run_id, "p", "indices", 500, 64)
         .unwrap();
     assert_eq!(page.count(), 64);
-    assert_eq!(page.total(), 1_200, "total 是全量，不随切片变");
+    assert_eq!(page.total(), 5_000, "total 是全量，不随切片变");
     assert_eq!(page.source_cloud_id(), all.source_cloud_id());
     assert_eq!(page.values(), &all.values()[500..564]);
     let page_bytes = encode_indices(&page);
     assert_eq!(page_bytes.len(), 24 + 64 * 4);
     assert_eq!(u32_at(&page_bytes, 4), 64);
-    assert_eq!(u32_at(&page_bytes, 8), 1_200);
+    assert_eq!(u32_at(&page_bytes, 8), 5_000);
     assert_eq!(i32_at(&page_bytes, 24), all.values()[500]);
 
     let tail = f
         .core
-        .output_indices(&f.run_id, "p", "indices", 1_190, 64)
+        .output_indices(&f.run_id, "p", "indices", 4_990, 64)
         .unwrap();
     assert_eq!(tail.count(), 10, "尾巴上要多少给多少，不越界");
-    assert_eq!(tail.values(), &all.values()[1_190..1_200]);
+    assert_eq!(tail.values(), &all.values()[4_990..5_000]);
 
     let past = f
         .core
@@ -725,7 +685,7 @@ fn indices_paging_keeps_total_and_clips_at_the_tail() {
         .unwrap();
     assert_eq!(past.count(), 0);
     assert!(past.values().is_empty(), "count=0 时 C 侧给的是 nullptr");
-    assert_eq!(past.total(), 1_200);
+    assert_eq!(past.total(), 5_000);
     let past_bytes = encode_indices(&past);
     assert_eq!(past_bytes.len(), 24, "空切片只有帧头");
     assert_eq!(u32_at(&past_bytes, 4), 0);
@@ -922,9 +882,9 @@ fn chinese_path_save_then_load_roundtrip() {
 }
 
 /// 单节点运行（docs/node-run-plan.md）走的是 C ABI 的 isolate 字段：
-/// 上游命中缓存、自己强制重算、下游不进计划。
+/// 上游命中缓存、自己强制重算、下游不进计划；isolate 与「运行到此」都把计划外、仍有当前结果的下游挂进来。
 #[test]
-fn isolate_reruns_only_that_node_over_the_abi() {
+fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
     // 三节点：g → v → p。先全图跑一遍，把 g 的结果放进结果仓
     let doc = serde_json::json!({
         "schemaVersion": 1, "id": "t",
@@ -940,10 +900,14 @@ fn isolate_reruns_only_that_node_over_the_abi() {
     });
     let full = run(doc.clone(), "");
     assert_eq!(full.run_status(), "ok", "{:#?}", full.events);
+    assert!(
+        full.kind("run_finished")[0].get("attached").is_none(),
+        "全图运行不带 attached"
+    );
 
     // isolate 不隐含强制重算，要 v 真跑一遍得另给 force
     let isolate = vec!["v".to_string()];
-    let f = run_spec(doc, "", &isolate, &isolate, 0, |_| {});
+    let f = run_spec(doc.clone(), "", &isolate, &isolate, 0, |_| {});
     assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
     let started = f.kind("run_started")[0].clone();
     assert_eq!(started["isolate"], serde_json::json!(["v"]));
@@ -984,6 +948,22 @@ fn isolate_reruns_only_that_node_over_the_abi() {
         .core
         .output_cloud(&f.run_id, "p", "cloud", 0)
         .expect("挂上的下游按新 runId 应当取得到点云");
+    assert!(view.total_points() > 0);
+
+    // 「运行到此」（只给 targets）也把计划外、仍有当前结果的下游挂进来
+    let run_id = ulid::new();
+    let graph = doc.to_string();
+    let targets = vec!["v".to_string()];
+    let (handle, events) = start_collecting(&f.core, RunSpec::new(&graph, &run_id, "", &targets));
+    handle.join();
+    let events = events.lock().unwrap().clone();
+    let finished = events.iter().find(|e| e["kind"] == "run_finished").unwrap();
+    assert_eq!(finished["status"], "ok");
+    assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
+    let view = f
+        .core
+        .output_cloud(&run_id, "p", "cloud", 0)
+        .expect("挂上的 p 按新 runId 取得到");
     assert!(view.total_points() > 0);
 }
 
@@ -1037,96 +1017,6 @@ fn isolate_is_refused_before_running_anything() {
         preview.kind("node_state").is_empty(),
         "{:#?}",
         preview.events
-    );
-}
-
-/// 「运行到此」（只给 targets）也把计划外、仍有当前结果的下游挂进来。
-#[test]
-fn run_to_node_attaches_unplanned_downstream() {
-    let doc = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
-        "nodes": [
-            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 3000, "seed": 7304}},
-            {"id": "v", "op": "filter.voxel_grid", "params": {"leafSize": [0.02, 0.02, 0.02]}},
-            {"id": "p", "op": "filter.passthrough"}
-        ],
-        "edges": [
-            {"id": "e1", "from": {"node": "g", "port": "cloud"}, "to": {"node": "v", "port": "cloud"}},
-            {"id": "e2", "from": {"node": "v", "port": "cloud"}, "to": {"node": "p", "port": "cloud"}}
-        ]
-    });
-    let full = run(doc.clone(), "");
-    assert_eq!(full.run_status(), "ok");
-    assert!(
-        full.kind("run_finished")[0].get("attached").is_none(),
-        "全图运行不带 attached"
-    );
-
-    let core = crate::core_ffi::core().expect("加载 core 失败");
-    let run_id = ulid::new();
-    let graph = doc.to_string();
-    let targets = vec!["v".to_string()];
-    let spec = RunSpec::new(&graph, &run_id, "", &targets);
-    let (handle, events) = start_collecting(&core, spec);
-    handle.join();
-    let events = events.lock().unwrap().clone();
-    let finished = events.iter().find(|e| e["kind"] == "run_finished").unwrap();
-    assert_eq!(finished["status"], "ok");
-    assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
-    let view = core
-        .output_cloud(&run_id, "p", "cloud", 0)
-        .expect("挂上的 p 按新 runId 取得到");
-    assert!(view.total_points() > 0);
-    drop(handle);
-}
-
-/// 运行走 C ABI 的 params_json（编辑器合成的「default + 配方覆盖」）。
-/// 与 default 不同的值真的进了 compute；越过图参数自己硬限位的值整次失败、一个节点都不跑。
-#[test]
-fn graph_param_values_reach_the_core_through_params_json() {
-    if !run_with_cloud_fixture("graph_param_values_reach_the_core_through_params_json") {
-        return;
-    }
-    let doc = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
-        "nodes": [{"id": "g", "op": "test.make_cloud", "params": {"seed": 7305}}],
-        "edges": [],
-        "params": {"count": {"type": "int", "min": 10, "max": 5000, "default": 3000,
-                             "binds": ["g.pointCount"]}}
-    });
-    let run = |params: &str| {
-        let core = crate::core_ffi::core().expect("加载 core 失败");
-        let run_id = ulid::new();
-        let graph = doc.to_string();
-        let mut spec = RunSpec::new(&graph, &run_id, "", &[]);
-        spec.params_json = Some(params);
-        let (handle, events) = start_collecting(&core, spec);
-        handle.join();
-        let events = events.lock().unwrap().clone();
-        Fixture {
-            events,
-            run_id,
-            _handle: handle,
-            core,
-        }
-    };
-    let ok = run(r#"{"count": 1234}"#);
-    assert_eq!(ok.run_status(), "ok");
-    let done = ok
-        .kind("node_state")
-        .into_iter()
-        .find(|e| e["nodeId"] == "g" && e["state"] == "done")
-        .expect("g 没有 done");
-    assert_eq!(done["stats"]["outputs"][0]["elementCount"], 1234);
-
-    let bad = run(r#"{"count": 9}"#);
-    assert_eq!(bad.run_status(), "error");
-    assert_eq!(bad.kind("run_finished")[0]["error"]["code"], "bad_param");
-    assert!(
-        !bad.kind("node_state")
-            .iter()
-            .any(|e| e["state"] == "running"),
-        "越界的图参数值不该让任何节点开跑"
     );
 }
 

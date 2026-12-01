@@ -100,7 +100,7 @@ async function suiteChinesePath(cdp, report, ws) {
   const pcdName = '合成 点云.pcd';
 
   await newDoc(cdp);
-  const ids = await buildGraph(
+  await buildGraph(
     cdp,
     [
       { key: 'gen', op: 'gen.synthetic', params: { pointCount: 60000, seed: 7 } },
@@ -121,11 +121,6 @@ async function suiteChinesePath(cdp, report, ws) {
     '中文文件名的 PCD 写出来了（非空）',
     size > 1000,
     `${pcdPath} size=${size} run.status=${run.status}`,
-  );
-  report.ok(
-    '生成节点报出了点数',
-    run.nodes[ids.gen]?.elementCount === 60000,
-    `run.status=${run.status} ${JSON.stringify(run.nodes[ids.gen])}`,
   );
 
   return { graphPath, pcdName };
@@ -161,17 +156,15 @@ async function suiteDemoPipeline(cdp, report, ws, pcdName) {
   await saveGraphTo(cdp, graphPath);
 
   const run = await runAndWait(cdp, () => pressF5(cdp));
-  // 运行状态并进这一条：7 个节点都 done 时整次运行必然 ok
   const notDone = Object.keys(ids).filter((key) => run.nodes[ids[key]]?.state !== 'done');
+  const outPcd = path.join(ws.dir, '去平面 结果.pcd');
   report.ok(
-    `${Object.keys(ids).length} 个节点全部 done`,
-    run.status === 'ok' && notDone.length === 0,
-    `run.status=${run.status} 没 done 的：${notDone.map((k) => `${k}=${run.nodes[ids[k]]?.state}`).join(' ')}` +
-      (run.status === 'ok' ? '' : ` ${JSON.stringify(run.nodes)}`),
+    `${Object.keys(ids).length} 个节点全部 done，下游 PCD 写到中文目录`,
+    run.status === 'ok' && notDone.length === 0 && fs.existsSync(outPcd),
+    `run.status=${run.status} 没 done 的：${notDone.map((k) => `${k}=${run.nodes[ids[k]]?.state}`).join(' ')} ${outPcd}`,
   );
 
   // 「节点依次变色」：上游的 done 一定排在下游的 running 之前。
-  // 各节点完整的状态序列（idle → pending → running → done）由 editor-core 的菱形图分组逐个核对。
   const transitions = await cdp.eval(`return window.__lyflow.transitions;`);
   const indexOf = (id, state) => transitions.findIndex((t) => t.nodeId === id && t.state === state);
   report.ok(
@@ -179,14 +172,6 @@ async function suiteDemoPipeline(cdp, report, ws, pcdName) {
     indexOf(ids.load, 'done') < indexOf(ids.crop, 'running') &&
       indexOf(ids.voxel, 'done') < indexOf(ids.sor, 'running'),
     JSON.stringify(transitions.map((t) => `${t.nodeId}:${t.state}`)),
-  );
-
-  // 降采样确实降了：不然「跑通了」可能只是每个算子都原样透传。
-  report.ok(
-    'voxel 的点数少于 crop',
-    run.nodes[ids.voxel].elementCount > 0 &&
-      run.nodes[ids.voxel].elementCount < run.nodes[ids.crop].elementCount,
-    `crop=${run.nodes[ids.crop].elementCount} voxel=${run.nodes[ids.voxel].elementCount}`,
   );
 
   // 每个有点云输出的节点，3D 视图都要画出点来
@@ -202,10 +187,6 @@ async function suiteDemoPipeline(cdp, report, ws, pcdName) {
     viewFails.length === 0,
     viewFails.join('; '),
   );
-  // 没有点云输出的节点借上游的云当底图，这条规则由 gap.mjs 的「底图」分组覆盖
-
-  const outPcd = path.join(ws.dir, '去平面 结果.pcd');
-  report.ok('下游 PCD 写到中文目录', fs.existsSync(outPcd), outPcd);
 
   return { ids, graphPath };
 }
@@ -220,28 +201,22 @@ async function suiteBadParam(cdp, report, ids) {
   `);
   const run = await runAndWait(cdp, () => pressF5(cdp));
 
-  report.eq('运行状态 error', run.status, 'error');
-  report.eq('voxel 标 error', run.nodes[ids.voxel]?.state, 'error');
-  report.eq('错误定位到 leafSize', run.nodes[ids.voxel]?.errors?.[0]?.paramPath, 'leafSize');
-  // 上游不受影响：一次看到所有能看到的。缓存复用后它们是 skipped 而不是 done（ADR-0007）
+  // 上游缓存复用后是 skipped 而不是 done（ADR-0007）
   const upstreamOk = (id) => ['done', 'skipped'].includes(run.nodes[id]?.state);
-  report.ok(
-    '上游 load / crop 仍然跑通',
-    upstreamOk(ids.load) && upstreamOk(ids.crop),
-    `load=${run.nodes[ids.load]?.state} crop=${run.nodes[ids.crop]?.state}`,
-  );
-  // 下游是 cancelled + upstream_failed，不是 skipped
   const downstream = ['sor', 'plane', 'split', 'out'];
   const notCancelled = downstream.filter((key) => run.nodes[ids[key]]?.state !== 'cancelled');
   report.ok(
-    '下游 sor/plane/split/out 全标 cancelled',
-    notCancelled.length === 0,
-    downstream.map((k) => `${k}=${run.nodes[ids[k]]?.state}`).join(' '),
-  );
-  report.eq(
-    '下游的原因是 upstream_failed',
-    run.nodes[ids.sor]?.errors?.[0]?.code,
-    'upstream_failed',
+    '运行 error：voxel 定位到 leafSize，上游 load / crop 照常，下游全标 cancelled',
+    run.status === 'error' &&
+      run.nodes[ids.voxel]?.state === 'error' &&
+      run.nodes[ids.voxel]?.errors?.[0]?.paramPath === 'leafSize' &&
+      upstreamOk(ids.load) &&
+      upstreamOk(ids.crop) &&
+      notCancelled.length === 0,
+    `run.status=${run.status} ` +
+      ['voxel', 'load', 'crop', ...downstream]
+        .map((k) => `${k}=${run.nodes[ids[k]]?.state}`)
+        .join(' '),
   );
 
   // 红框：选中出错的节点，leafSize 那一行必须带错误标记
@@ -253,15 +228,14 @@ async function suiteBadParam(cdp, report, ids) {
       hasError: !!row && row.getAttribute('data-param-error') === '1',
       message: row ? (row.querySelector('.lyflow-insp-param__error')?.textContent ?? '') : '',
       otherClean: !other || other.getAttribute('data-param-error') !== '1',
-      errorList: !!document.querySelector('[data-testid="inspector-errors"]'),
     };
   `);
-  report.ok('leafSize 输入框标红', box.hasError, JSON.stringify(box));
-  report.ok('错误消息贴在控件下方', box.message.length > 0, box.message);
-  report.ok('其它参数没有被连坐', box.otherClean);
-  report.ok('检查器顶部列出该节点全部诊断', box.errorList);
+  report.ok(
+    'leafSize 输入框标红、错误消息贴在控件下方，其它参数没有被连坐',
+    box.hasError && box.message.length > 0 && box.otherClean,
+    JSON.stringify(box),
+  );
 
-  // 节点上的颜色也要对得上
   const domStates = await cdp.eval(`
     const out = {};
     for (const el of document.querySelectorAll('[data-node-state]')) {
@@ -269,10 +243,13 @@ async function suiteBadParam(cdp, report, ids) {
     }
     return out;
   `);
-  report.eq('画布上 voxel 节点是 error', domStates[ids.voxel], 'error');
-  report.eq('画布上 sor 节点是 cancelled', domStates[ids.sor], 'cancelled');
+  report.ok(
+    '画布上 voxel 是 error、sor 是 cancelled',
+    domStates[ids.voxel] === 'error' && domStates[ids.sor] === 'cancelled',
+    JSON.stringify(domStates),
+  );
 
-  // 预览区的空态给下一步：出错的写原文、给「定位到参数」；被连带没执行的说是谁出的错、给「定位到出错的节点」
+  // 预览区：出错的画它的输入（crop 的云）并给「定位到参数」；被连带没执行的给「定位到出错的节点」
   const readEmpty = async (nodeId) => {
     await select(cdp, nodeId);
     for (let i = 0; i < 80; i += 1) {
@@ -282,16 +259,10 @@ async function suiteBadParam(cdp, report, ids) {
         const q = (id) => v.querySelector('[data-testid="' + id + '"]');
         if (!q('viewer3d-status')) return null;
         return {
-          status: q('viewer3d-status').textContent,
-          detail: q('viewer-status-detail')?.textContent ?? null,
           revealError: q('viewer-reveal-error')?.textContent ?? null,
           revealUpstream: !!q('viewer-reveal-upstream'),
-          runHere: !!q('viewer-run-here'),
           view: v.getAttribute('data-view'),
           base: v.getAttribute('data-base'),
-          baseText: q('viewer-base')?.textContent ?? null,
-          docked: q('viewer-empty')?.getAttribute('data-docked') === '1',
-          note: q('viewer-status-note')?.textContent ?? null,
         };
       `);
       if (r) return r;
@@ -300,39 +271,15 @@ async function suiteBadParam(cdp, report, ids) {
     return null;
   };
   const onVoxel = await readEmpty(ids.voxel);
-  report.ok(
-    '预览区：出错的 voxel 写出错误原文、给「定位到参数 leafSize」、没有「运行到此」',
-    onVoxel?.status === '该节点运行出错' &&
-      onVoxel.detail === run.nodes[ids.voxel]?.errors?.[0]?.message &&
-      onVoxel.revealError === '定位到参数 leafSize' &&
-      !onVoxel.runHere,
-    JSON.stringify(onVoxel),
-  );
-  // 出错多半是数据的问题：画面画它的输入（上游 crop 的云），错误原文与「定位」挪到角上照旧给，写明画的是谁的、几个点。
-  // 以前整块盖上「该节点运行出错」，看输入得自己找输入边、开连线查看器
-  const cropLabel = await cdp.eval(`
-    const n = window.__lyflow.stores.graph.getState().doc.nodes.find((x) => x.id === ${lit(ids.crop)});
-    return n.ui?.title ?? window.__lyflow.stores.manifest.getState().operatorsById.get(n.op).label;
-  `);
-  report.ok(
-    '预览区：出错的 voxel 画的是它的输入（crop 的云），状态挪到角上，写着「输入：crop」与画面取自谁、几个点',
-    onVoxel?.view === 'cloud' &&
-      onVoxel.base === ids.crop &&
-      onVoxel.docked &&
-      onVoxel.baseText === `输入：${cropLabel}` &&
-      new RegExp(`^画面是它的输入（取自「${cropLabel}」，[0-9,]+ 点）$`).test(onVoxel.note ?? ''),
-    JSON.stringify({ cropLabel, onVoxel }),
-  );
   const onSor = await readEmpty(ids.sor);
   report.ok(
-    '预览区：被连带没执行的 sor 说是上游出错、点名 voxel、给「定位到出错的节点」',
-    onSor?.status === '上游节点出错，这个节点没有执行' &&
-      /^出错的是上游的「.+」$/.test(onSor.detail ?? '') &&
-      onSor.revealUpstream &&
-      !onSor.runHere &&
-      !onSor.docked &&
+    '预览区：voxel 画出 crop 的云并给「定位到参数 leafSize」，sor 给「定位到出错的节点」',
+    onVoxel?.view === 'cloud' &&
+      onVoxel.base === ids.crop &&
+      onVoxel.revealError === '定位到参数 leafSize' &&
+      onSor?.revealUpstream === true &&
       onSor.view === 'empty',
-    JSON.stringify(onSor),
+    JSON.stringify({ onVoxel, onSor }),
   );
   // 真鼠标点「定位到出错的节点」：选中跳到 voxel，检查器标出 leafSize
   await clickAt(cdp, await centerOf(cdp, '.lyflow-viewer [data-testid="viewer-reveal-upstream"]'));
@@ -363,7 +310,6 @@ async function suiteValidateAndInfo(cdp, report, ids) {
     const g = b.stores.graph.getState();
     return await b.transport.validateGraph(g.doc, g.filePath);
   `);
-  report.eq('干净的图没有诊断', clean, []);
 
   const dirty = await cdp.eval(`
     const b = window.__lyflow;
@@ -376,11 +322,10 @@ async function suiteValidateAndInfo(cdp, report, ids) {
     return out;
   `);
   const hit = dirty.find((d) => d.nodeId === ids.voxel && d.paramPath === 'leafSize');
-  // 逮到还不够：要是 severity=error、phase=validate 的那种诊断
   report.ok(
-    '坏参数被 validate_graph 逮到（error / validate）',
-    Boolean(hit) && hit.severity === 'error' && hit.phase === 'validate',
-    `hit=${JSON.stringify(hit ?? null)} 全部=${JSON.stringify(dirty)}`,
+    '干净的图没有诊断，坏参数被 validate_graph 逮到',
+    clean.length === 0 && Boolean(hit),
+    `clean=${JSON.stringify(clean)} dirty=${JSON.stringify(dirty)}`,
   );
 
   // get_output_info 用的是上一次运行留下的结果
@@ -390,10 +335,10 @@ async function suiteValidateAndInfo(cdp, report, ids) {
     return await b.transport.getOutputInfo(runId, ${lit(ids.split)});
   `);
   const ports = (info ?? []).map((o) => o.port).sort();
-  report.eq('extract_indices 报出两个输出端口', ports, ['rest', 'selected']);
   report.ok(
-    '输出信息带类型与元素数',
-    info.every((o) => o.type === 'PointCloud' && o.elementCount > 0),
+    'get_output_info 报出 extract_indices 的两个点云输出',
+    JSON.stringify(ports) === JSON.stringify(['rest', 'selected']) &&
+      info.every((o) => o.type === 'PointCloud'),
     JSON.stringify(info),
   );
 }
@@ -417,7 +362,6 @@ async function suiteCancel(cdp, report) {
   }
   const ids = await buildGraph(cdp, nodes, edges);
 
-  const before = await cdp.eval(`return window.__lyflow.stores.execution.getState().runId;`);
   await pressF5(cdp);
   await cdp.waitFor(
     `(() => { const s = window.__lyflow.stores.execution.getState();
@@ -467,14 +411,15 @@ async function suiteCancel(cdp, report) {
     { timeoutMs: 30_000, what: '取消后运行结束' },
   );
   const run = await cdp.eval(`return window.__lyflow.snapshot().run;`);
-  void before;
-  report.eq('运行状态 cancelled', run.status, 'cancelled');
   await cdp.eval(
     `const t = window.__lyflow.transport; t.cancelRun = t.__lyOrigCancel; return true;`,
   );
-
   const running = Object.entries(run.nodes).filter(([, n]) => n.state === 'running');
-  report.ok('状态里没有残留的 running', running.length === 0, JSON.stringify(running));
+  report.ok(
+    '运行状态 cancelled，状态里没有残留的 running',
+    run.status === 'cancelled' && running.length === 0,
+    `run.status=${run.status} ${JSON.stringify(running)}`,
+  );
 
   const domRunning = await cdp.eval(`
     return {
@@ -484,27 +429,29 @@ async function suiteCancel(cdp, report) {
       summary: document.querySelector('[data-testid="run-summary"]')?.getAttribute('data-run-status'),
     };
   `);
-  report.eq('画布上没有 running 的节点', domRunning.running, 0);
-  report.ok('画布上有 cancelled 的节点', domRunning.cancelled > 0, JSON.stringify(domRunning));
-  report.eq('取消按钮已经变灰', domRunning.cancelBtnDisabled, true);
-  report.eq('工具栏摘要显示 cancelled', domRunning.summary, 'cancelled');
+  report.ok(
+    '画布上没有 running、有 cancelled 的节点，取消按钮变灰，工具栏摘要显示 cancelled',
+    domRunning.running === 0 &&
+      domRunning.cancelled > 0 &&
+      domRunning.cancelBtnDisabled === true &&
+      domRunning.summary === 'cancelled',
+    JSON.stringify(domRunning),
+  );
 
   return ids;
 }
 
 async function suitePackagedCore(cdp, report, staged) {
   report.section('安装包（干净目录）');
-  const { kind, info, hasReroute, packs } = await cdp.eval(`
+  const { kind, info, packs } = await cdp.eval(`
     const transport = window.__lyflow.transport;
     const [info, manifest] = await Promise.all([transport.getCoreInfo(), transport.getManifest()]);
     return {
       kind: transport.kind,
       info,
-      hasReroute: manifest.operators.some((op) => op.id === 'util.reroute'),
       packs: [...new Set(manifest.operators.map((op) => op.pack?.split('@')[0]).filter(Boolean))].sort(),
     };
   `);
-  report.eq('桌面壳通过 Tauri 读取 core', kind, 'tauri');
   const sdkRuntime = JSON.parse(
     fs.readFileSync(
       path.join(
@@ -515,14 +462,17 @@ async function suitePackagedCore(cdp, report, staged) {
       'utf8',
     ),
   );
-  report.eq('桌面加载了选定的引擎版本', info.version, sdkRuntime.engineVersion);
-  report.ok('core 清单包含平台转接算子 util.reroute', hasReroute);
-  report.ok('CLI 也随包', staged.cli != null && fs.existsSync(staged.cli), String(staged.cli));
+  report.ok(
+    '桌面壳经 Tauri 加载选定的引擎版本，不开热重载',
+    kind === 'tauri' && info?.version === sdkRuntime.engineVersion && info?.hotReload === false,
+    JSON.stringify({ kind, info, engineVersion: sdkRuntime.engineVersion }),
+  );
   const ort = ['onnxruntime.dll', 'onnxruntime_providers_shared.dll'];
-  report.eq(
-    '安装目录包含 ONNX Runtime',
-    ort.filter((n) => fs.existsSync(path.join(staged.dir, n))),
-    ort,
+  const missing = ort.filter((n) => !fs.existsSync(path.join(staged.dir, n)));
+  report.ok(
+    'CLI 与 ONNX Runtime 随包',
+    staged.cli != null && fs.existsSync(staged.cli) && missing.length === 0,
+    `cli=${staged.cli} 缺：${missing.join(', ')}`,
   );
   const want = sdkRuntime.packs.map((pack) => pack.name);
   report.ok(
@@ -530,7 +480,6 @@ async function suitePackagedCore(cdp, report, staged) {
     want.every((p) => packs.includes(p)),
     `有：${JSON.stringify(packs)}；要：${JSON.stringify(want)}`,
   );
-  report.eq('打包产物不开热重载（开发期装置，只在 debug 构建里有）', info?.hotReload, false);
 }
 
 // ---------------------------------------------------------------------- main

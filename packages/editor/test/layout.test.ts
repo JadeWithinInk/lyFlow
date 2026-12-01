@@ -95,7 +95,7 @@ test('文档布局生命周期：缺坐标判定、初始落点与手动撤销',
 
 // 三栏分宽度：窗口窄了两侧面板让位（右栏先缩），两侧都到最窄还放不下就收起左栏，画布至少留 320。
 // 修前两侧都不缩：1024 宽的窗口打开参数面板，画布挤成 0，面板右边一截跑到窗口外
-test('视口空间约束：侧栏缩窄、左栏自动收起保住画布，菜单翻转贴边并限高', () => {
+test('视口与摆放：侧栏缩窄、左栏自动收起保住画布，菜单翻转贴边限高，revealShift 最少平移，branchSlot 新节点避让', () => {
   const palette = { width: 280, min: 180, gap: 16 };
   const panel = { width: 804, min: 360 };
   const paneCases: [
@@ -147,51 +147,7 @@ test('视口空间约束：侧栏缩窄、左栏自动收起保住画布，菜�
   for (const [name, at, size, want] of menuCases) {
     assert.deepEqual(placeMenu(at, size, vp), want, name);
   }
-});
 
-// 记在 localStorage 里的开关（检查器端口小节的开合）：只认 "1" / "0"，存储读不到、写不进都不报错
-test('开关存储：只认0/1，坏值回退且读写异常不阻断操作', async () => {
-  const { readStoredBool, writeStoredBool } = await import('../src/lib/prefs.ts');
-  const mem = new Map<string, string>();
-  const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const useStorage = (fake: Pick<Storage, 'getItem' | 'setItem'>) =>
-    Object.defineProperty(globalThis, 'localStorage', {
-      value: fake,
-      configurable: true,
-      writable: true,
-    });
-  useStorage({
-    getItem: (k: string) => mem.get(k) ?? null,
-    setItem: (k: string, v: string) => mem.set(k, String(v)),
-  });
-  try {
-    assert.equal(readStoredBool('k'), null, '没存过');
-    writeStoredBool('k', false);
-    assert.deepEqual([mem.get('k'), readStoredBool('k')], ['0', false]);
-    writeStoredBool('k', true);
-    assert.equal(readStoredBool('k'), true);
-    for (const bad of ['true', '', '2']) {
-      mem.set('k', bad);
-      assert.equal(readStoredBool('k'), null, `存的是 ${JSON.stringify(bad)}`);
-    }
-    useStorage({
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('quota');
-      },
-    });
-    assert.equal(readStoredBool('k'), null, '读不到');
-    writeStoredBool('k', true); // 写不进：不抛
-  } finally {
-    if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-  }
-});
-
-// 键盘沿连线走时画布挪多少（lib/placement 的 revealShift）：在视野里不挪；不在就只挪最少的一点；放不下就居中
-test('revealShift：节点移进视野只挪最少的一点，缩放不变；branchSlot：Tab 接出的新节点放在右边，压着谁就往下让', () => {
   const pane = { width: 800, height: 600 };
   const inset = { top: 40, right: 40, bottom: 40, left: 40 };
   const at1 = { x: 0, y: 0, zoom: 1 };
@@ -276,3 +232,46 @@ test('revealShift：节点移进视野只挪最少的一点，缩放不变；bra
     '一行端口量出来是 68',
   );
 });
+
+// 记在 localStorage 里的开关（检查器端口小节的开合）：只认 "1" / "0"，存储读不到、写不进都不报错
+test('开关存储：只认0/1，坏值回退且读写异常不阻断操作', async () => {
+  const { readStoredBool, writeStoredBool } = await import('../src/lib/prefs.ts');
+  const mem = new Map<string, string>();
+  const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const useStorage = (fake: Pick<Storage, 'getItem' | 'setItem'>) =>
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fake,
+      configurable: true,
+      writable: true,
+    });
+  useStorage({
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => mem.set(k, String(v)),
+  });
+  try {
+    assert.equal(readStoredBool('k'), null, '没存过');
+    writeStoredBool('k', false);
+    assert.deepEqual([mem.get('k'), readStoredBool('k')], ['0', false]);
+    writeStoredBool('k', true);
+    assert.equal(readStoredBool('k'), true);
+    for (const bad of ['true', '', '2']) {
+      mem.set('k', bad);
+      assert.equal(readStoredBool('k'), null, `存的是 ${JSON.stringify(bad)}`);
+    }
+    useStorage({
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    });
+    assert.equal(readStoredBool('k'), null, '读不到');
+    writeStoredBool('k', true); // 写不进：不抛
+  } finally {
+    if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+// 键盘沿连线走时画布挪多少（lib/placement 的 revealShift）：在视野里不挪；不在就只挪最少的一点；放不下就居中
