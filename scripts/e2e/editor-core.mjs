@@ -814,7 +814,7 @@ async function suiteDropToSearch(cdp, report) {
   await nextFrames(cdp);
   const voxOut = await centerOf(
     cdp,
-    `[data-testid="port-${extra.voxel}-cloud"].node-port--output .react-flow__handle`,
+    `[data-testid="port-${extra.voxel}-cloud"].lyflow-node-port--output .react-flow__handle`,
   );
   const mergeA = await centerOf(cdp, `[data-testid="port-${extra.merge}-a"] .react-flow__handle`);
   mustOk(voxOut != null && mergeA != null, '找得到体素的输出端口与合并的 a', { voxOut, mergeA });

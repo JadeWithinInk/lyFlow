@@ -345,7 +345,7 @@ async function suiteNested(cdp, report) {
   await sleep(300);
   const openedAt = await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
-    return { path: s.path.map((p) => p.lyflow-nodeId), selected: [...s.selectedNodes] };
+    return { path: s.path.map((p) => p.nodeId), selected: [...s.selectedNodes] };
   `);
   report.ok(
     '日志按内容筛出 sor 那条（节点写带层级的名字），点节点名打开到它所在的那一层、选中它',
@@ -575,7 +575,7 @@ async function suiteNested(cdp, report) {
   );
   const jumped = await cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
-    return { path: s.path.map((p) => p.lyflow-nodeId), selected: [...s.selectedNodes], open: s.finderOpen };
+    return { path: s.path.map((p) => p.nodeId), selected: [...s.selectedNodes], open: s.finderOpen };
   `);
   report.ok(
     'Ctrl+F 按名字找到两层子图里的体素（行上写着它在哪两层），回车打开到那一层、选中它、弹层关掉',
@@ -1401,7 +1401,7 @@ async function suiteInnerError(cdp, report) {
   const where = () =>
     cdp.eval(`
     const s = window.__lyflow.stores.ui.getState();
-    return { path: s.path.map((p) => p.lyflow-nodeId), selected: [...s.selectedNodes], param: s.focusedDiagnostic?.paramPath ?? null };
+    return { path: s.path.map((p) => p.nodeId), selected: [...s.selectedNodes], param: s.focusedDiagnostic?.paramPath ?? null };
   `);
   const opened = `(() => { const s = window.__lyflow.stores.ui.getState();
       return s.path.length === 1 && s.selectedNodes.has(${lit(ids.voxel)}); })()`;
