@@ -11,6 +11,8 @@
 - 编辑器打开旧图（包括从自动备份恢复）时不再自动迁移，也不再提示“迁移了 N 个（保存后生效）”：图保持原样，不标为未保存，也不多一条撤销记录。需要迁移的节点在画布上标红，检查器的“校验”栏列出手动修改说明；改好之前不能运行。
 - `lyflow migrate --write` 只写入图级契约升级的结果，不再改写旧节点。报告里的迁移诊断只作为手动修改说明，不会让命令失败；原图仍用着已删除或改名的参数、端口时照常报错。
 - 打开图的回包（Tauri 命令 `load_graph` / `read_backup`，HTTP `GET /lyflow/files/graph` 与 `/lyflow/files/backup`）不再带 `migrations`。`@lyflow/editor` 的 `LoadedGraph` 只剩 `doc`，移除导出的 `isMigration` 与类型 `MigrationAction`、`MigrationEdits`，`GraphDiagnostic` 新增可选的 `notes`。自定义 Transport 的 `loadGraph` / `readBackup` 只需返回 `{ doc }`。
+- MCP 服务（`lyflow-mcp`）的工具调用多带或拼错参数名（例如把 `jobId` 写成 `jobid`）时报 `Unrecognized key: "jobid"` 并拒收，不再丢掉多余参数后按默认值照跑；`tools/list` 里各工具的输入 schema 相应声明 `additionalProperties: false`，不带参数的 `get_environment`、`list_port_types` 也一样。`samples[]` 的样本对象仍按 eval-sample schema 允许额外字段。
+- MCP 服务改用 zod 4：参数校验失败的提示改为 zod 4 的措辞，例如 `Required at jobId` 变为 `Invalid input: expected string, received undefined at jobId`；整数参数只接受 ±(2^53−1) 以内的值；`tools/list` 的 schema 写法有少量等价变化（复用的子 schema 内联展开而不是 `$ref`、整数带 `maximum` 等）。工具名、必填项与结构化结果的字段不变。
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
 - `@lyflow/editor` 的 `EditorDialogs` 移除早已不再调用的 `confirmDiscard`。仍在对象字面量里写着它的外部宿主删掉这一项即可，运行行为不变。
 - 公共 schema 按 2.0.x core 的实际输出收紧：`run_started` 必带 `isolate` 与 `force`，`node_state.stats` 必带 `outputsAvailable`，`run_finished` 的 `attached` 与 `attachedStale` 同时出现，`run_finished.diagnostics[]` 必带 `severity` 与 `phase`；子图对外参数（`subgraphs.*.params[]`）与 manifest 片段的节点、边、端口提示改按算子参数与片段文件的同一份定义校验，拼错或多出的字段不再放过。输出值（`value`）列出各类型的字段。core 产出的事件与 manifest 不受影响；自己构造事件或 manifest 的宿主、测试桩需要补上这些字段。

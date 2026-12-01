@@ -13,7 +13,7 @@ import { runCli } from './cli.ts';
 import { ArtifactStore, artifactRefSchema } from './artifacts.ts';
 import { digest } from './hash.ts';
 import { object } from './summary.ts';
-import { ok, output, readOnly, tool } from './tool.ts';
+import { input, ok, output, readOnly, tool } from './tool.ts';
 
 async function environment(config: Config, http: LyFlowHttp): Promise<Record<string, unknown>> {
   const remote = await http.manifest();
@@ -62,10 +62,10 @@ export function registerInspectionTools(
     {
       title: '检查执行环境',
       description: '核对 HTTP/CLI 算子清单、构建身份与启用的包；不返回鉴权凭据。',
-      inputSchema: {},
+      inputSchema: input({}),
       outputSchema: output({
-        http: z.record(z.unknown()),
-        cli: z.record(z.unknown()),
+        http: z.record(z.string(), z.unknown()),
+        cli: z.record(z.string(), z.unknown()),
         compatible: z.boolean(),
         buildVerified: z.boolean(),
         warnings: z.array(z.string()),
@@ -85,23 +85,23 @@ export function registerInspectionTools(
       title: '检查图与调参入口',
       description:
         '图拓扑、core 生效参数、绑定、单位、参数角色、外部文件和算子运行能力。取值来自 lyflow params，不自行合并默认值。',
-      inputSchema: {
-        graph: z.record(z.unknown()).optional(),
+      inputSchema: input({
+        graph: z.record(z.string(), z.unknown()).optional(),
         graphPath: z.string().optional(),
         baseDir: z.string().optional(),
-        graphParams: z.record(z.unknown()).optional(),
-        set: z.record(z.unknown()).optional(),
+        graphParams: z.record(z.string(), z.unknown()).optional(),
+        set: z.record(z.string(), z.unknown()).optional(),
         recipe: z.string().optional(),
-      },
+      }),
       outputSchema: output({
-        id: z.unknown(),
+        id: z.unknown().optional(),
         graphHash: z.string(),
-        graphParams: z.record(z.unknown()),
-        nodes: z.array(z.record(z.unknown())),
+        graphParams: z.record(z.string(), z.unknown()),
+        nodes: z.array(z.record(z.string(), z.unknown())),
         edges: z.array(z.unknown()),
-        outputs: z.unknown(),
-        params: z.array(z.record(z.unknown())),
-        dependencies: z.array(z.record(z.unknown())),
+        outputs: z.unknown().optional(),
+        params: z.array(z.record(z.string(), z.unknown())),
+        dependencies: z.array(z.record(z.string(), z.unknown())),
         artifact: artifactRefSchema,
         note: z.string(),
       }),
