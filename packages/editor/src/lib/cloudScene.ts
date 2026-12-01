@@ -3,7 +3,7 @@
 // 本来就是同一台，WebGL 上下文数也不变。views = 1 时与抽出来之前逐行同一行为。
 
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 import type { Viewport } from './pick';
 import { RAMPS, writeRgbColors, type RampName } from './ramps';

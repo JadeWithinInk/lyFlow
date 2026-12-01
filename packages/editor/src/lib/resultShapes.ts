@@ -64,7 +64,7 @@ export function poseLines(
         : shape.closed
           ? new THREE.LineLoop(geometry, material)
           : new THREE.Line(geometry, material);
-      line.position.set(origin[0]!, origin[1]!, origin[2]!);
+      line.position.fromArray(origin);
       line.userData = {
         instanceId: shape.id,
         frame: poses.frame,
@@ -88,13 +88,8 @@ export function poseLines(
           new THREE.BoxGeometry(item.size[0], item.size[1], item.size[2]),
           material,
         );
-        mesh.position.set(item.position[0]!, item.position[1]!, item.position[2]!);
-        mesh.quaternion.set(
-          item.rotation![0]!,
-          item.rotation![1]!,
-          item.rotation![2]!,
-          item.rotation![3]!,
-        );
+        mesh.position.fromArray(item.position);
+        mesh.quaternion.fromArray(item.rotation!);
         mesh.userData = {
           instanceId: item.id,
           frame: poses.frame,

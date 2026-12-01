@@ -1,6 +1,7 @@
 import type { ReactFlowInstance } from '@xyflow/react';
 import { useEffect, useRef, type RefObject } from 'react';
 
+import { useLatest } from '../hooks/useLatest';
 import { levelView, rectOf, type MeasuredSizes } from '../lib/canvasLevel';
 import { viewportMs } from '../lib/motion';
 import { revealShift } from '../lib/placement';
@@ -26,6 +27,8 @@ export function useCanvasReveal({
   const revealRequest = useUiStore((s) => s.revealRequest);
   // 键盘沿连线走时那次平移的终点（动画还没走完时下一步按它算）
   const followTarget = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  // 动效开关经 ref 读：切换开关不该把上一次的请求再执行一遍
+  const motionRef = useLatest(motionOn);
   useEffect(() => {
     if (!revealRequest) return;
     if (revealRequest.follow) {
@@ -77,7 +80,10 @@ export function useCanvasReveal({
             zoom: view.zoom,
           };
           followTarget.current = target;
-          await setCenter(center.x, center.y, { zoom: view.zoom, duration: viewportMs(motionOn) });
+          await setCenter(center.x, center.y, {
+            zoom: view.zoom,
+            duration: viewportMs(motionRef.current),
+          });
           if (followTarget.current === target) followTarget.current = null;
         }
         for (let i = 0; i < 30 && !cancelled; i += 1) {
@@ -108,11 +114,11 @@ export function useCanvasReveal({
     const timer = setTimeout(() => {
       void fitView({
         nodes: [{ id: revealRequest.nodeId }],
-        duration: viewportMs(motionOn),
+        duration: viewportMs(motionRef.current),
         maxZoom: 1,
         padding: 0.6,
       });
     }, 60);
     return () => clearTimeout(timer);
-  }, [revealRequest, fitView, motionOn, getViewport, setCenter, wrapper, measured]);
+  }, [revealRequest, fitView, motionRef, getViewport, setCenter, wrapper, measured]);
 }
