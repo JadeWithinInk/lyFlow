@@ -19,7 +19,7 @@ multi-template.mjs 多模板框的分组（三模板的图：2D 视图按槽切�
 motion.mjs   动效的分组（docs/motion-plan.md：进场、删除残影、端点对齐、连线生长、流动、状态闪光、hover、关动效）
 noderun.mjs  节点运行按钮的分组（按钮位置与真鼠标、单击智能运行 / Shift 强制、hover 预告、「仅此节点」的兜底、停止与抢占、hover / 关动效 / 端点对齐、计划外节点挂结果、右键三项）
 params-graph.mjs 图参数成形的分组（完整规格的往返与 core 校验、右键「纳入配方」、子图里的逐层提升链、被绑定行上编辑、RunOptions.params、复制路径名与撤销回到保存点）
-params-panel.mjs 参数面板的分组（开关 / 拖宽 / 最大化 / 宽度记忆与双向定位、14 种类型控件与 transform / curve 往返、advanced 折叠与联动条件、搜索与过滤 chip、子图定义共享与库算子只读、ROI 缩略图进拖框、1000 参数的性能）
+params-panel.mjs 参数面板的分组（开关 / 拖宽 / 最大化 / 宽度记忆与双向定位、窄窗口自动收起算子面板、14 种类型控件与 transform / curve 往返、advanced 折叠与联动条件、搜索与过滤 chip、子图定义共享与库算子只读、ROI 缩略图进拖框、1000 参数的性能）
 params-recipes.mjs 配方的分组（新建两个配方 Ctrl+S 落盘与重开还原、编辑落点与外部修改检测、从基础重算、切配方后的缓存命中与自动运行、撤销、矩阵三态 / 只看差异 / 单元格编辑 / 多选复制 / 越界阻止运行、四类失配与按建议修复、管理动作的磁盘结果与自动备份）
 params-cli.mjs 在中文工作区打开公开的表达式示例，保存配方，比较桌面与 CLI 的命名输出、检验显式参数覆盖，并在 1280 / 1366 / 1440 宽度检查工具栏布局。可用 LYFLOW_CLI 指定配套的 CLI。
 http.mjs     e2e:http —— Node 桩服务器 + 系统 Chrome + examples/host-react

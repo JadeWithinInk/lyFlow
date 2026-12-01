@@ -53,6 +53,7 @@ import { useGraphStore } from './store/graph';
 import { useManifestStore } from './store/manifest';
 import { loadRecipesFor, restoreRecipeAutosave } from './store/recipeFiles';
 import { useUiStore } from './store/ui';
+import { keyHint } from './lib/keymap';
 import { setTransport, type Transport } from './transport';
 import { setDialogs, type EditorDialogs } from './lib/dialogs';
 import { hasRelativePathParam } from './lib/params';
@@ -115,11 +116,10 @@ function Workspace({
   const flowTabs = useFlowTabsStore((s) => s.tabs);
   const activeFlow = useFlowTabsStore((s) => s.activeId);
   const flowBusy = useFlowTabsStore((s) => s.switching);
-  const { rightCol, viewerBox, ...layout } = usePaneLayout(
-    root,
-    panel,
-    navigation !== null && lockProp !== true,
-  );
+  const paletteWanted = navigation !== null && lockProp !== true;
+  const { rightCol, viewerBox, ...layout } = usePaneLayout(root, panel, paletteWanted);
+  // 窗口太窄、侧栏自动收起：导航栏按收起显示，用户选的面板与记住的宽度不动，加宽窗口后照原样回来
+  const paletteSqueezed = paletteWanted && layout.paletteWidth === null;
 
   useEffect(() => {
     resumeWorkspaceBackups();
@@ -468,13 +468,24 @@ function Workspace({
       >
         <NavigationRail
           workspaceVisible={!topologyLocked}
-          active={navigation}
+          active={paletteSqueezed ? null : navigation}
           onSelect={(next) => {
             if (next !== null) {
               useUiStore.getState().setViewerMaximized(false);
               if (panel.maximized) useUiStore.getState().setParamPanelMaximized(false);
             }
             setNavigation(next);
+            // 窄窗口里点开侧栏：仍收着（不挤参数面板），记下要开哪个，加宽后展开
+            if (next !== null && paletteSqueezed) {
+              useUiStore
+                .getState()
+                .showToast(
+                  next === 'nodes'
+                    ? `窗口太窄，节点面板放不下，加宽窗口后自动展开；按 ${keyHint('search')} 搜索添加算子`
+                    : '窗口太窄，工作流面板放不下，加宽窗口后自动展开',
+                  'warn',
+                );
+            }
           }}
           parametersOpen={panel.open}
           logsOpen={drawer !== null}
@@ -485,8 +496,8 @@ function Workspace({
         <aside
           className="app__sidebar qs-panel"
           style={{
-            width: layout.paletteWidth,
-            display: navigation === null || topologyLocked ? 'none' : undefined,
+            width: layout.paletteWidth ?? undefined,
+            display: layout.paletteWidth === null || topologyLocked ? 'none' : undefined,
           }}
         >
           <div
@@ -523,7 +534,7 @@ function Workspace({
           )}
         </aside>
 
-        {navigation !== null && !topologyLocked && (
+        {layout.paletteWidth !== null && !topologyLocked && (
           <div
             className="app__splitter app__splitter--left"
             onPointerDown={layout.onPaletteSplitterDown}

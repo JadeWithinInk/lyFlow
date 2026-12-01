@@ -93,10 +93,10 @@ test('文档布局生命周期：缺坐标判定、初始落点与手动撤销',
   }
 });
 
-// 三栏分宽度：窗口窄了两侧面板让位（右栏先缩），画布至少留 320。
+// 三栏分宽度：窗口窄了两侧面板让位（右栏先缩），两侧都到最窄还放不下就收起左栏，画布至少留 320。
 // 修前两侧都不缩：1024 宽的窗口打开参数面板，画布挤成 0，面板右边一截跑到窗口外
-test('视口空间约束：侧栏缩窄保住画布，菜单翻转贴边并限高', () => {
-  const palette = { width: 280, min: 180 };
+test('视口空间约束：侧栏缩窄、左栏自动收起保住画布，菜单翻转贴边并限高', () => {
+  const palette = { width: 280, min: 180, gap: 16 };
   const panel = { width: 804, min: 360 };
   const paneCases: [
     string,
@@ -105,10 +105,13 @@ test('视口空间约束：侧栏缩窄保住画布，菜单翻转贴边并限�
     Parameters<typeof fitSidePanes>[2],
     ReturnType<typeof fitSidePanes>,
   ][] = [
-    ['放得下：原样', 1436, palette, { width: 380, min: 260 }, { left: 280, right: 380 }],
-    ['只缩右栏就够', 1020, palette, panel, { left: 280, right: 420 }],
-    ['右栏到最窄，再缩左栏', 896, palette, panel, { left: 216, right: 360 }],
-    ['两侧都到最窄还放不下：停在最窄，画布让', 700, palette, panel, { left: 180, right: 360 }],
+    ['放得下：原样', 1452, palette, { width: 380, min: 260 }, { left: 280, right: 380 }],
+    ['只缩右栏就够', 1036, palette, panel, { left: 280, right: 420 }],
+    ['右栏到最窄，再缩左栏', 912, palette, panel, { left: 216, right: 360 }],
+    ['两侧恰好都到最窄：左栏还在', 876, palette, panel, { left: 180, right: 360 }],
+    ['再窄 1px：左栏收起，间距一起还回来', 875, palette, panel, { left: null, right: 555 }],
+    ['收起左栏后仍放不下：右栏停在最窄，画布让', 600, palette, panel, { left: null, right: 360 }],
+    ['左栏本来收着：右栏独占', 1000, null, panel, { left: null, right: 680 }],
     ['还没量到宽度：原样', 0, palette, panel, { left: 280, right: 804 }],
   ];
   for (const [name, total, left, right, want] of paneCases) {
