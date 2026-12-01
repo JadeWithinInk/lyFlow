@@ -2,6 +2,7 @@
 
 ## 2.0.6
 
+- 编辑器窗口窄到放不下“左侧面板 + 画布 + 参数面板”时（例如桌面窗口最小宽度 900 且参数面板开着），左侧的节点 / 工作流面板自动收起，画布保留至少 320 px，参数面板完整留在窗口内；加宽窗口后按原来的面板和宽度展开。收起期间点击导航栏的“节点”或“工作流”会提示加宽窗口，仍可按 Tab 搜索添加算子。
 - Rust 宿主（`lyflow-app` 的 `host` feature）实现 `SceneProvider` 时直接实现 `scene_inputs`，返回 `SceneInputs { clouds, profiles }`；只注入点云的旧方法 `inputs` 已移除，原来实现 `inputs` 的宿主把返回值包进 `SceneInputs { clouds, ..SceneInputs::default() }`。
 - `lyflow` 各子命令只接受自己用得到的选项。给了别的子命令的选项（例如 `lyflow validate g.json --samples s.jsonl`）现在报“lyflow validate 不支持选项 --samples”并以退出码 4 结束，不再静默忽略。
 - Rust 宿主（`lyflow-client`）启动运行改用 `RunHandle::start_with(core, spec, |event_json| …)` 和 `Core::run_with_frame(spec, frame, bindings, |event_json| …)`：传一个闭包接收每条事件的 JSON 文本，不再需要 `unsafe` 和 `extern "C"` 回调。原来带裸函数指针和 `user` 指针的 `unsafe RunHandle::start` / `run_with_frame` 已移除。
