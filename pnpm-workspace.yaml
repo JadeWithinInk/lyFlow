@@ -18,11 +18,11 @@ catalog:
   '@types/three': ^0.187.0
   '@vitejs/plugin-react': ^5.2.0
   '@xyflow/react': ^12.11.6
-  prettier: 3.6.2
+  prettier: 3.10.1
   qing-steel: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
   react: ^19.3.1
   react-dom: ^19.3.1
   three: ^0.187.0
   typescript: ^6.0.3
   vite: ^7.3.8
-  zustand: ^5.0.2
+  zustand: ^5.1.0
