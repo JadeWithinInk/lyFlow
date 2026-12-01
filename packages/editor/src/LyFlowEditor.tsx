@@ -475,8 +475,9 @@ function Workspace({
               if (panel.maximized) useUiStore.getState().setParamPanelMaximized(false);
             }
             setNavigation(next);
-            // 窄窗口里点开侧栏：仍收着（不挤参数面板），记下要开哪个，加宽后展开
-            if (next !== null && paletteSqueezed) {
+            // 窄窗口里点开侧栏：仍收着（不挤参数面板），记下要开哪个，加宽后展开。
+            // 按此刻的宽度判断，不看 paletteSqueezed：侧栏原先关着时它还是 false
+            if (next !== null && lockProp !== true && !layout.paletteFits()) {
               useUiStore
                 .getState()
                 .showToast(

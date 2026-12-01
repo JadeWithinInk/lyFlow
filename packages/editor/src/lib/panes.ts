@@ -13,6 +13,16 @@ interface LeftPane extends SidePane {
   gap: number;
 }
 
+/** 两侧都缩到最窄时，左栏还放不放得下（放不下就整个收起）。total 是这一行能分给三栏的宽。 */
+export function leftPaneFits(
+  total: number,
+  left: Pick<LeftPane, 'min' | 'gap'>,
+  right: Pick<SidePane, 'min'>,
+  canvasMin: number,
+): boolean {
+  return left.gap + left.min + right.min + canvasMin <= total;
+}
+
 /** 窗口（或宿主给的容器）窄到放不下「两侧面板 + 最窄的画布」时，两侧面板让位：右栏先缩到它的最窄，
  *  不够再缩左栏；两侧都到最窄还放不下，左栏整个收起（返回的 left 为 null），地方给画布和右栏。
  *  left 为 null 表示用户本来就收着左栏。只算显示出来的宽度 —— 记住的宽度与左栏的开关都不动，
@@ -25,7 +35,7 @@ export function fitSidePanes(
   canvasMin: number,
 ): { left: number | null; right: number } {
   if (!(total > 0)) return { left: left?.width ?? null, right: right.width };
-  if (left && left.gap + left.min + right.min + canvasMin <= total) {
+  if (left && leftPaneFits(total, left, right, canvasMin)) {
     const over = left.width + right.width + canvasMin - (total - left.gap);
     const fromRight = clamp(over, 0, right.width - right.min);
     const fromLeft = clamp(over - fromRight, 0, left.width - left.min);

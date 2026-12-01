@@ -601,6 +601,44 @@ async function suiteLayout(cdp, report) {
     `侧栏 ${d.sidebar.w} vs ${sidebarWide}；参数面板 ${d.right.w} vs ${width1}`,
   );
 
+  // 侧栏先被用户关上、再窄到 900 时点开：同样仍收着并提示（不能因为关着时没算作「自动收起」就不提示）。拉回来按点的那个展开
+  await cdp.eval(`document.querySelector('[data-testid="${navWide}"]').click(); return true;`);
+  await nextFrames(cdp);
+  mustOk((await dom()).navOpen === null, '宽窗口里先关上侧栏');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 900,
+    height: vh,
+    deviceScaleFactor: 0,
+    mobile: false,
+  });
+  await cdp.waitFor(`window.innerWidth === 900`, { what: '视口再窄到 900', timeoutMs: 5_000 });
+  await nextFrames(cdp);
+  await cdp.eval(`window.__lyflow.stores.ui.getState().hideToast(); return true;`);
+  await cdp.eval(`document.querySelector('[data-testid="${navWide}"]').click(); return true;`);
+  await nextFrames(cdp);
+  const reopened = await dom();
+  const reopenHint = await cdp.eval(
+    `return window.__lyflow.stores.ui.getState().toast?.text ?? null;`,
+  );
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await cdp.waitFor(`window.innerWidth === ${vw0}`, { what: '视口宽度再复原', timeoutMs: 5_000 });
+  await nextFrames(cdp);
+  d = await dom();
+  report.ok(
+    '侧栏关着时窄窗口里点开：仍收着并提示，拉回来按点的那个展开',
+    reopened.sidebar.w === 0 &&
+      typeof reopenHint === 'string' &&
+      /窗口太窄/.test(reopenHint) &&
+      d.navOpen === navWide &&
+      Math.abs(d.sidebar.w - sidebarWide) <= 2,
+    JSON.stringify({
+      sidebar: reopened.sidebar.w,
+      hint: reopenHint,
+      after: d.navOpen,
+      w: d.sidebar.w,
+    }),
+  );
+
   // 最大化 → 画布收起；还原 → 画布回来，宽度不变
   await cdp.eval(`document.querySelector('[data-testid="pp-maximize"]').click(); return true;`);
   await cdp

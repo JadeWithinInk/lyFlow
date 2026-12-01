@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from 'react';
 
-import { fitSidePanes } from '../lib/panes';
+import { fitSidePanes, leftPaneFits } from '../lib/panes';
 import { readStoredNumber, writeStoredNumber } from '../lib/prefs';
 import { rootOf } from '../lib/root';
 import { useDragFraction } from './useDragFraction';
@@ -127,6 +127,8 @@ function useRowWidth(container: RefObject<HTMLElement | null>, wanted: number): 
 interface PaneLayout {
   /** null = 不显示：用户收着，或窗口太窄自动收起。 */
   paletteWidth: number | null;
+  /** 按此刻的宽度量：现在打开左栏放不放得下。与左栏眼下开没开无关。 */
+  paletteFits: () => boolean;
   rightWidth: number;
   onPaletteSplitterDown: (event: React.PointerEvent) => void;
   onRightSplitterDown: (event: React.PointerEvent) => void;
@@ -186,6 +188,19 @@ export function usePaneLayout(
   );
   // 窗口窄了两侧先让（右栏先缩），还不够就收起算子面板，画布至少留 kMinCanvasWidth；拖分栏时的上限也按让过之后的宽算
   const fitted = fitSidePanes(rowWidth - kChromeWidth, leftWanted, rightWanted, kMinCanvasWidth);
+  const rightMin = rightWanted.min;
+  const paletteFits = useCallback(() => {
+    const total = (root.current?.getBoundingClientRect().width ?? 0) - kChromeWidth;
+    return (
+      !(total > 0) ||
+      leftPaneFits(
+        total,
+        { min: kPaletteMin, gap: kPaletteGap },
+        { min: rightMin },
+        kMinCanvasWidth,
+      )
+    );
+  }, [root, rightMin]);
   useInsertionEffect(() => {
     widths.current = {
       palette: fitted.left === null ? 0 : fitted.left + kPaletteGap,
@@ -218,6 +233,7 @@ export function usePaneLayout(
 
   return {
     paletteWidth: fitted.left,
+    paletteFits,
     rightWidth: fitted.right,
     onPaletteSplitterDown: palettePane.onPointerDown,
     onRightSplitterDown: panel.open ? panelPane.onPointerDown : rightPane.onPointerDown,
