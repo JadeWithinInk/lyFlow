@@ -19,6 +19,7 @@ import {
 import {
   bad,
   CLI_MISSING,
+  input,
   ok,
   output,
   readOnly,
@@ -91,11 +92,11 @@ export function registerBatchTools(
         '失败清单每项带那次运行的 summaryStatus 与 outputs 三态（ADR-0022），' +
         '分得清「这一维本来就没有」和「本该有、崩了」。' +
         '样本集可以给 samplesPath，也可以用 samplesDir + bindPair + pattern 让它自己配对与打 tag。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string().describe('图文件路径，CLI 直接读它'),
         ...cliSamples,
         params: z
-          .array(z.record(z.unknown()))
+          .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe('显式参数组列表，例如 [{"n_fit.distThresh":0.1}]'),
         graphParams: graphInput.graphParams,
@@ -150,7 +151,7 @@ export function registerBatchTools(
             '默认 false：每行 eval_row 带一份 run summary（ADR-0022）。体积是逐行的，' +
               '一维 bundle 就 6 KB，51 帧 × 8 组参数 2.5 MB —— 要逐样本的三态判定时才打开',
           ),
-      },
+      }),
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),
@@ -159,7 +160,7 @@ export function registerBatchTools(
         cancelled: z.boolean(),
         argv: z.array(z.string()).optional(),
         compact: z.boolean(),
-        summaries: z.array(z.record(z.unknown())),
+        summaries: z.array(z.record(z.string(), z.unknown())),
         rowsPath: z.string(),
         csvPath: z.string().optional(),
         failureCount: z.number(),
@@ -206,11 +207,11 @@ export function registerBatchTools(
         '报 d(指标)/d(位移)。std 小不等于测对了缝 —— 调参之前先跑这个。' +
         '逐样本的 perturb_sample 全量落盘在 samplesPath，诊断「哪几帧不响应」要读它。' +
         '扰动要插在被 camera 参数选中的那一路相机之后；camera=both 时两路各跑一次。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string(),
         after: z.string().describe('<节点>:<端口>，在它后面插扰动算子'),
         region: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .describe(
             '几何选区，{"kind":"halfspace","point":[..],"normal":[..]} 或 kind=box；point / min / max 都是米。' +
               'halfspace 可加 pointFrom:{x:{path,scale,offset}} 让刀口逐帧跟着锚点（先在未扰动的图上读值，' +
@@ -237,13 +238,13 @@ export function registerBatchTools(
           .describe(
             '同时跑几次（CLI --jobs，默认 1）。行的顺序与内容不变，只是更快；内存大约是 jobs 倍',
           ),
-      },
+      }),
       outputSchema: output({
         exitCode: z.number(),
         timedOut: z.boolean(),
         cancelled: z.boolean().optional(),
         argv: z.array(z.string()),
-        summaries: z.array(z.record(z.unknown())),
+        summaries: z.array(z.record(z.string(), z.unknown())),
         sampleCount: z.number(),
         samplesPath: z.string(),
         rowsPath: z.string(),
@@ -305,17 +306,17 @@ export function registerBatchTools(
         '起本地 lyflow eval --list-metrics：用第一个样本把图跑一次，列出能交给 eval / perturb 的 metric 的' +
         '全部标量路径（outputs.* / nodes.<节点>.* / run.durationMs）。路径只有跑过才知道，所以它会真的跑一次。' +
         '样本集入参与 eval 相同；不给样本集就按图本身跑。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string().describe('图文件路径，CLI 直接读它'),
         ...cliSamples,
         set: z.array(z.string()).optional().describe('<节点>.<参数>=<json>，作用于这次运行'),
         recipe: RECIPE_FIELD,
         baseDir: z.string().optional(),
         graphParams: graphInput.graphParams,
-      },
+      }),
       outputSchema: output({
         exitCode: z.number(),
-        sample: z.unknown(),
+        sample: z.unknown().optional(),
         count: z.number(),
         paths: z.array(z.string()),
       }),

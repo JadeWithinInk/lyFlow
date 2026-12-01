@@ -80,7 +80,7 @@ const PAST = 'window.__lyflow.stores.graph.getState().past.length';
 const SELECTED = 'window.__lyflow.stores.ui.getState().selectedNodes';
 // 搜索弹层开着、拿到焦点、查询已清空（弹层重开时先按上次的查询画一遍，再在 effect 里清空）
 const SEARCH_READY =
-  "document.activeElement?.classList.contains('search-popup__input') === true && document.activeElement.value === '' && !!document.querySelector('.search-popup__row')";
+  "document.activeElement?.classList.contains('lyflow-search-popup__input') === true && document.activeElement.value === '' && !!document.querySelector('.lyflow-search-popup__row')";
 const NODE_MENU = 'document.querySelector(\'[data-testid="node-context-menu"]\')';
 
 /** 这些节点都画出来了：React Flow 量出尺寸之前节点是 visibility: hidden。 */
@@ -117,7 +117,7 @@ async function steadyCenter(cdp, selector, what) {
 /** 往搜索弹层里打字，等结果列表换成这次查询的、第一行是高亮行（回车选的就是它）。
  *  firstOp 给了就等第一行正是这个算子：列表会先渲染一版再按排序换一版，只看「变了」会落在前一版上。 */
 async function typeQuery(cdp, text, firstOp = null) {
-  const rows = `[...document.querySelectorAll('.search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId).join(',')`;
+  const rows = `[...document.querySelectorAll('.lyflow-search-popup__row')].map((r) => r.dataset.opId ?? r.dataset.snippetId).join(',')`;
   await settle(cdp, SEARCH_READY, '搜索弹层就绪');
   await nextFrames(cdp);
   const before = await cdp.eval(`return ${rows};`);
@@ -125,11 +125,11 @@ async function typeQuery(cdp, text, firstOp = null) {
   const listed =
     firstOp === null
       ? `${rows} !== ${lit(before)}`
-      : `document.querySelector('.search-popup__row')?.dataset.opId === ${lit(firstOp)}`;
+      : `document.querySelector('.lyflow-search-popup__row')?.dataset.opId === ${lit(firstOp)}`;
   await settle(
     cdp,
-    `document.querySelector('.search-popup__input')?.value === ${lit(text)} && ${listed} &&
-    document.querySelector('.search-popup__row')?.classList.contains('is-active') === true`,
+    `document.querySelector('.lyflow-search-popup__input')?.value === ${lit(text)} && ${listed} &&
+    document.querySelector('.lyflow-search-popup__row')?.classList.contains('lyflow-is-active') === true`,
     `搜索「${text}」的结果列表更新`,
   );
   await nextFrames(cdp);
@@ -153,9 +153,9 @@ async function suiteCache(cdp, report) {
   await replan(cdp);
   const staleView = await cdp.eval(`
     return {
-      stale: document.querySelectorAll('.node.is-stale').length,
+      stale: document.querySelectorAll('.lyflow-node.lyflow-is-stale').length,
       gen: document.querySelector('[data-testid="node-${ids.gen}"]')?.getAttribute('data-stale') ?? null,
-      toolbar: !!document.querySelector('.toolbar__stat--stale'),
+      toolbar: !!document.querySelector('.lyflow-toolbar__stat--stale'),
     };
   `);
   const rerun = await runAndWait(cdp, () => pressF5(cdp));
@@ -298,9 +298,9 @@ async function suiteBypassReroute(cdp, report) {
   await clickAt(cdp, insertItem);
   await settle(cdp, SEARCH_READY, '「插入算子…」打开搜索弹层');
   const offered = await cdp.eval(`
-    const r = document.querySelector('.search-popup__row');
-    return { note: r?.querySelector('.search-popup__port')?.textContent ?? null,
-             placeholder: document.querySelector('.search-popup__input')?.placeholder ?? null };
+    const r = document.querySelector('.lyflow-search-popup__row');
+    return { note: r?.querySelector('.lyflow-search-popup__port')?.textContent ?? null,
+             placeholder: document.querySelector('.lyflow-search-popup__input')?.placeholder ?? null };
   `);
   await typeQuery(cdp, 'voxel', 'filter.voxel_grid');
   await edited(cdp, () => pressKey(cdp, 'Enter', 13), '回车把体素插到线上');
@@ -340,7 +340,7 @@ async function suiteBypassReroute(cdp, report) {
   const voxId = await cdp.eval(
     `return window.__lyflow.snapshot().doc.nodes.find((n) => n.op === 'filter.voxel_grid')?.id ?? null;`,
   );
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .node__head`));
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .lyflow-node__head`));
   await settle(cdp, `${SELECTED}.has(${lit(voxId)})`, '真点选中了体素');
   const pastHeal = await pastNow();
   await edited(cdp, () => pressKey(cdp, 'Delete', 46, ['ctrl']), 'Ctrl+Delete 删掉体素');
@@ -353,7 +353,7 @@ async function suiteBypassReroute(cdp, report) {
   );
 
   // 节点右键「换成别的算子…」：搜索里不列它自己、占位字写着换谁；选随机采样之后进出两条线照旧、id 不变，一条撤销
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .node__head`), {
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${voxId}"] .lyflow-node__head`), {
     button: 'right',
   });
   await settle(
@@ -366,8 +366,8 @@ async function suiteBypassReroute(cdp, report) {
   await clickAt(cdp, replaceItem);
   await settle(cdp, SEARCH_READY, '「换成别的算子…」打开搜索弹层');
   const replacing = await cdp.eval(`
-    return { self: !!document.querySelector('.search-popup__row[data-op-id="filter.voxel_grid"]'),
-             named: /换成/.test(document.querySelector('.search-popup__input')?.placeholder ?? '') };
+    return { self: !!document.querySelector('.lyflow-search-popup__row[data-op-id="filter.voxel_grid"]'),
+             named: /换成/.test(document.querySelector('.lyflow-search-popup__input')?.placeholder ?? '') };
   `);
   const pastReplace = await pastNow();
   await typeQuery(cdp, '随机采样', 'filter.random_sample');
@@ -425,12 +425,12 @@ async function suiteBypassReroute(cdp, report) {
     return id !== null && id !== ${lit(prev)} && document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') === id; })()`,
       '回车加的新节点选中并拿到焦点',
     );
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${genId}"] .node__head`));
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${genId}"] .lyflow-node__head`));
   await settle(cdp, `${SELECTED}.has(${lit(genId)})`, '真点选中了 gen');
   await pressKey(cdp, 'Tab', 9);
   await settle(cdp, SEARCH_READY, 'Tab 打开搜索弹层');
   const branchNote = await cdp.eval(
-    `return document.querySelector('.search-popup__input')?.placeholder ?? null;`,
+    `return document.querySelector('.lyflow-search-popup__input')?.placeholder ?? null;`,
   );
   await typeQuery(cdp, '随机采样', 'filter.random_sample');
   await pressKey(cdp, 'Enter', 13);
@@ -696,7 +696,7 @@ async function suiteInsertOnEdge(cdp, report) {
     const to = { x: b.x, y: b.y + b.h / 2 };
     const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
     const center = { x: me.x + me.w / 2, y: me.y + me.h / 2 };
-    const head = el(${lit(ids.free)}).querySelector('.node__head').getBoundingClientRect();
+    const head = el(${lit(ids.free)}).querySelector('.lyflow-node__head').getBoundingClientRect();
     const grab = { x: Math.round(head.left + head.width / 2), y: Math.round(head.top + head.height / 2) };
     return {
       grab,
@@ -755,11 +755,11 @@ async function suiteDropToSearch(cdp, report) {
     `return window.__lyflow.stores.graph.getState().past.length;`,
   );
   await dragMouse(cdp, source, { x: source.x + 320, y: source.y + 160 }, { steps: 14 });
-  await settle(cdp, `!!document.querySelector('.search-popup')`, '松手在空白处弹出搜索面板');
+  await settle(cdp, `!!document.querySelector('.lyflow-search-popup')`, '松手在空白处弹出搜索面板');
   const popup = await cdp.eval(`return window.__lyflow.stores.ui.getState().searchPopup;`);
 
   await cdp.eval(`
-    const input = document.querySelector('.search-popup__input');
+    const input = document.querySelector('.lyflow-search-popup__input');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(input, 'voxel');
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -767,7 +767,7 @@ async function suiteDropToSearch(cdp, report) {
   `);
   await nextFrames(cdp);
   await cdp.eval(`
-    const row = document.querySelector('.search-popup__row');
+    const row = document.querySelector('.lyflow-search-popup__row');
     if (row) row.click();
     return true;
   `);
@@ -902,7 +902,7 @@ async function suiteLayout(cdp, report) {
   });
 
   // 拖一下：落点必须吸到 8 的倍数上
-  const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
+  const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .lyflow-node__head`);
   mustOk(Boolean(head), '拿到了要拖的节点', JSON.stringify(head));
   await edited(
     cdp,
@@ -955,7 +955,7 @@ async function suiteEditing(cdp, report) {
   await clickAt(cdp, addAt);
   const addOpened = await settle(
     cdp,
-    `!!document.querySelector('.search-popup__input')`,
+    `!!document.querySelector('.lyflow-search-popup__input')`,
     '空画布的添加按钮打开算子搜索',
   );
   await pressEscape(cdp);
@@ -988,7 +988,7 @@ async function suiteEditing(cdp, report) {
 
   const head = await steadyCenter(
     cdp,
-    `[data-testid="node-${ids.voxel}"] .node__head`,
+    `[data-testid="node-${ids.voxel}"] .lyflow-node__head`,
     '展开后的体素标题停稳、点得着',
   );
   mustOk(Boolean(head), '展开后的体素标题点得着');
@@ -1106,9 +1106,9 @@ async function suiteEditing(cdp, report) {
     const hit = (sel) => { const e = document.querySelector(sel); if (!e) return 'missing'; const b = e.getBoundingClientRect();
       const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
       return top?.closest('.react-flow__nodesselection-rect') ? 'selection-rect' : (top?.closest(g) ? 'node' : String(top?.className ?? null)); };
-    return { head: hit(g + ' .node__head'), port: hit(g + ' .react-flow__handle.source') };
+    return { head: hit(g + ' .lyflow-node__head'), port: hit(g + ' .react-flow__handle.source') };
   `);
-  const genHeadSel = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`);
+  const genHeadSel = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`);
   const b0 = { gen: await posOf(ids.gen), voxel: await posOf(ids.voxel), past: await pastLen() };
   await edited(
     cdp,
@@ -1181,7 +1181,7 @@ async function suiteEditing(cdp, report) {
     Math.abs(v1.y - v0.y - 40) <= 2 &&
     JSON.stringify({ gen: await posOf(ids.gen), voxel: await posOf(ids.voxel) }) ===
       JSON.stringify(panPositions);
-  const genHead = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`);
+  const genHead = await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`);
   const beforeRight = { viewport: await vpAt(), node: await posOf(ids.gen) };
   await dragMouse(
     cdp,
@@ -1200,19 +1200,19 @@ async function suiteEditing(cdp, report) {
   await pressEscape(cdp);
 
   // 右键菜单：Esc 收起；在菜单外面（检查器上）按下鼠标也收起。以前 Esc 不管它，只有点画布才收
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), {
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`), {
     button: 'right',
   });
   const menuShown = await settle(cdp, `!!${NODE_MENU}`, '右键单击节点弹出节点菜单');
   await pressEscape(cdp);
   await settle(cdp, `!${NODE_MENU}`, 'Esc 收起节点菜单');
   const menuAfterEsc = await anyMenu();
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), {
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`), {
     button: 'right',
   });
   await settle(cdp, `!!${NODE_MENU}`, '右键单击节点弹出节点菜单');
   const inspCorner = await cdp.eval(
-    `const r = document.querySelector('.insp').getBoundingClientRect(); return { x: Math.round(r.left + 6), y: Math.round(r.top + 6) };`,
+    `const r = document.querySelector('.lyflow-insp').getBoundingClientRect(); return { x: Math.round(r.left + 6), y: Math.round(r.top + 6) };`,
   );
   await clickAt(cdp, inspCorner);
   await settle(cdp, `!${NODE_MENU}`, '在检查器上点一下收起节点菜单');
@@ -1224,7 +1224,7 @@ async function suiteEditing(cdp, report) {
   );
   await placeAtScreen(cdp, { [ids.gen]: { x: 80, y: flowBox.h - 70 } });
   await nextFrames(cdp);
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`), {
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`), {
     button: 'right',
   });
   await settle(cdp, `!!${NODE_MENU}`, '画布下沿的节点上右键弹出菜单');
@@ -1300,7 +1300,7 @@ async function suiteEditing(cdp, report) {
   await pressCtrl(cdp, 'c');
   await settle(cdp, clipHasNodes, 'Ctrl+C 写进剪贴板');
   const inspAt = await cdp.eval(`
-    const r = document.querySelector('.insp')?.getBoundingClientRect();
+    const r = document.querySelector('.lyflow-insp')?.getBoundingClientRect();
     return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 40) } : null;
   `);
   mustOk(inspAt != null, '检查器在屏幕上', inspAt);
@@ -1347,11 +1347,11 @@ async function suiteEditing(cdp, report) {
   await pressKey(cdp, 'Tab', 9);
   const tabSearch = await settle(
     cdp,
-    `!!document.querySelector('.search-popup')`,
+    `!!document.querySelector('.lyflow-search-popup')`,
     '空白处 Tab 打开搜索',
   );
   await pressEscape(cdp);
-  await settle(cdp, `!document.querySelector('.search-popup')`, 'Esc 收起搜索');
+  await settle(cdp, `!document.querySelector('.lyflow-search-popup')`, 'Esc 收起搜索');
   await cdp.eval(`document.querySelector('[data-testid="library-toggle"]').focus(); return true;`);
   await pressKey(cdp, ' ', 32);
   await settle(
@@ -1360,7 +1360,7 @@ async function suiteEditing(cdp, report) {
     'Space 按下工具栏按钮',
   );
   const spaceButton = await cdp.eval(
-    `return { menu: !!document.querySelector('[data-testid="library-menu"]'), search: !!document.querySelector('.search-popup') };`,
+    `return { menu: !!document.querySelector('[data-testid="library-menu"]'), search: !!document.querySelector('.lyflow-search-popup') };`,
   );
   await cdp.eval(`document.querySelector('[data-testid="library-toggle"]').click(); return true;`);
   await cdp.eval(`
@@ -1443,8 +1443,8 @@ async function checkWindowChrome(cdp, report) {
   const chrome = await cdp.eval(`
     return {
       decorated: await window.__TAURI_INTERNALS__.invoke('plugin:window|is_decorated', { label: 'main' }),
-      buttons: document.querySelectorAll('.flow-tabs--titlebar .window-controls button').length,
-      height: document.querySelector('.flow-tabs--titlebar')?.getBoundingClientRect().height,
+      buttons: document.querySelectorAll('.lyflow-flow-tabs--titlebar .window-controls button').length,
+      height: document.querySelector('.lyflow-flow-tabs--titlebar')?.getBoundingClientRect().height,
     };
   `);
   const maximized = () =>
@@ -1495,9 +1495,12 @@ async function checkWindowChrome(cdp, report) {
     await window.__TAURI_INTERNALS__.invoke('plugin:window|unminimize', { label: 'main' });
     await window.__TAURI_INTERNALS__.invoke('plugin:window|set_focus', { label: 'main' });
   `);
-  await cdp.waitFor(`document.querySelector('.flow-tabs').dataset.windowFocused === 'true'`, {
-    what: '恢复窗口后焦点状态同步',
-  });
+  await cdp.waitFor(
+    `document.querySelector('.lyflow-flow-tabs').dataset.windowFocused === 'true'`,
+    {
+      what: '恢复窗口后焦点状态同步',
+    },
+  );
   report.ok(
     '自定义标题栏去掉系统装饰、带三个窗口按钮；按钮最大化、双击标题栏还原、按钮最小化原生窗口',
     chrome.decorated === false &&
@@ -2034,7 +2037,7 @@ async function suiteViewerBody(cdp, report) {
     setter.call(sel, 'height');
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     await new Promise(r => setTimeout(r, 250));
-    return document.querySelector('.viewer').getAttribute('data-shading');
+    return document.querySelector('.lyflow-viewer').getAttribute('data-shading');
   `);
 
   const ramped = await cdp.eval(`
@@ -2068,22 +2071,22 @@ async function suiteViewerBody(cdp, report) {
   await cdp.eval(`document.querySelector('[data-testid="viewer-pin"]').click(); return true;`);
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-pinned') === '1'`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-pinned') === '1'`,
     '点钉住',
   );
-  const pinned = await domOf(cdp, '.viewer', "el.getAttribute('data-pinned')");
+  const pinned = await domOf(cdp, '.lyflow-viewer', "el.getAttribute('data-pinned')");
   await select(cdp, ids.voxel);
   // 反向断言：选了别的节点之后等一会儿，确认视图没切过去
   await sleep(600);
-  const stayed = await domOf(cdp, '.viewer', "el.getAttribute('data-node')");
+  const stayed = await domOf(cdp, '.lyflow-viewer', "el.getAttribute('data-node')");
   await cdp.eval(`document.querySelector('[data-testid="viewer-pin"]').click(); return true;`);
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`,
     '取消钉住后视图跟到 voxel',
     10_000,
   );
-  const followed = await domOf(cdp, '.viewer', "el.getAttribute('data-node')");
+  const followed = await domOf(cdp, '.lyflow-viewer', "el.getAttribute('data-node')");
   report.ok(
     '点钉住后选别的节点视图不切换；取消钉住后立刻跟随选中',
     pinned === '1' && stayed === ids.gen && followed === ids.voxel,
@@ -2153,7 +2156,7 @@ async function suiteViewerBody(cdp, report) {
   await setVal('viewer-port', 'rest');
   await cdp
     .waitFor(
-      `document.querySelector('.viewer .viewer__count')?.textContent.replace(/\D/g, '').endsWith(${lit(String(nRest))})`,
+      `document.querySelector('.lyflow-viewer .lyflow-viewer__count')?.textContent.replace(/\D/g, '').endsWith(${lit(String(nRest))})`,
       { timeoutMs: 10_000, what: '预览换成 rest 的点云' },
     )
     .catch(() => {});
@@ -2166,7 +2169,7 @@ async function suiteViewerBody(cdp, report) {
   await settle(
     cdp,
     `document.querySelector('[data-testid="viewer-port"]')?.value === 'selected' &&
-    !!document.querySelector('.viewer .viewer__count')?.textContent.replace(/\\D/g, '').endsWith(${lit(String(nSel))})`,
+    !!document.querySelector('.lyflow-viewer .lyflow-viewer__count')?.textContent.replace(/\\D/g, '').endsWith(${lit(String(nSel))})`,
     '预览换成 selected 的点云',
     10_000,
   );
@@ -2192,13 +2195,13 @@ async function suiteViewerBody(cdp, report) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(sp.pick)} &&
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(sp.pick)} &&
     document.querySelector('[data-testid="viewer-port"]')?.value === 'rest'`,
     '主视图钉住 pick、看 rest',
     10_000,
   );
   const mainView = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { node: v.getAttribute('data-node'), port: document.querySelector('[data-testid="viewer-port"]')?.value ?? null };
   `);
   report.ok(
@@ -2223,8 +2226,8 @@ async function suiteViewerBody(cdp, report) {
 /** 预览上的测量标记，一次读全。 */
 function readMeasure(cdp) {
   return cdp.eval(`
-    const v = document.querySelector('.viewer');
-    const rows = [...document.querySelectorAll('[data-testid="measure-readout"] .measure-readout__row')]
+    const v = document.querySelector('.lyflow-viewer');
+    const rows = [...document.querySelectorAll('[data-testid="measure-readout"] .lyflow-measure-readout__row')]
       .map((r) => r.getAttribute('data-key'));
     const num3 = (s) => (s ? s.split(',').map(Number) : null);
     return {
@@ -2260,7 +2263,7 @@ async function suiteMeasure(cdp, report) {
   await pressKey(cdp, 'm', 77);
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-measuring') === '1' && !!document.querySelector('[data-testid="measure-readout"]')`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-measuring') === '1' && !!document.querySelector('[data-testid="measure-readout"]')`,
     '按 M 开测量工具',
   );
   const on = await readMeasure(cdp);
@@ -2303,7 +2306,7 @@ async function suiteMeasure(cdp, report) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMode("2d"); return true;`);
   await settle(
     cdp,
-    `!!document.querySelector('[data-testid="measure-readout"] .measure-readout__row[data-key="distXY"]')`,
+    `!!document.querySelector('[data-testid="measure-readout"] .lyflow-measure-readout__row[data-key="distXY"]')`,
     '2D 剖面下读数多一行',
   );
   // 预览最大化：真点预览栏的 □，画布与两侧面板收起、预览占满工作区，WebGL 跟着变大；2D 的转心与两个测量点不动；
@@ -2312,10 +2315,10 @@ async function suiteMeasure(cdp, report) {
     cdp.eval(`
     const r = (sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b ? { w: Math.round(b.width), h: Math.round(b.height) } : null; };
     const canvas = document.querySelector('[data-testid="viewer3d-canvas"] canvas');
-    return { body: r('.app__body'), right: r('[data-testid="right-pane"]'), canvas: r('.app__canvas'), view: r('[data-testid="viewer3d-canvas"]'),
+    return { body: r('.lyflow__body'), right: r('[data-testid="right-pane"]'), canvas: r('.lyflow__canvas'), view: r('[data-testid="viewer3d-canvas"]'),
              buf: canvas?.width ?? 0, target: canvas?.dataset.target ?? null,
              nodes: window.__lyflow.stores.graph.getState().doc.nodes.length,
-             max: !!document.querySelector('.app__body.is-viewer-max') };
+             max: !!document.querySelector('.lyflow__body.lyflow-is-viewer-max') };
   `);
   // 等相机阻尼停下再当基准。按渲染帧数等，不按时间 —— 窗口被挡住时帧会被节流，隔一段时间读两次相同不代表停了
   await settle(
@@ -2334,7 +2337,7 @@ async function suiteMeasure(cdp, report) {
   );
   const beforeMax = await layoutNow();
   await clickAt(cdp, await centerOf(cdp, '[data-testid="viewer-maximize"]'));
-  await cdp.waitFor(`!!document.querySelector('.app__body.is-viewer-max')`, {
+  await cdp.waitFor(`!!document.querySelector('.lyflow__body.lyflow-is-viewer-max')`, {
     timeoutMs: 3000,
     what: '预览最大化',
   });
@@ -2353,7 +2356,7 @@ async function suiteMeasure(cdp, report) {
   await pressEscape(cdp);
   await settle(
     cdp,
-    `!document.querySelector('.app__body.is-viewer-max') && ${bufferFits}`,
+    `!document.querySelector('.lyflow__body.lyflow-is-viewer-max') && ${bufferFits}`,
     'Esc 还原、WebGL 缓冲跟着变回去',
   );
   await nextFrames(cdp);
@@ -2372,21 +2375,21 @@ async function suiteMeasure(cdp, report) {
     Math.abs(restored.canvas.w - beforeMax.canvas.w) <= 2 &&
     restored.buf === beforeMax.buf;
   // 焦点在画布的节点上（真点一下）按 Shift+Space：最大化，选中不丢（React Flow 会把 Shift+空格当成多选里的取消选中）；Esc 还原
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .node__head`));
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${ids.gen}"] .lyflow-node__head`));
   await settle(cdp, `${SELECTED}.has(${lit(ids.gen)})`, '真点选中 gen');
   await pressKey(cdp, ' ', 32, ['shift']);
   // 相机阻尼：最大化后让 2D 拖动留下的阻尼尾巴走完，后面的视角断言要拿转心当基准（没有可等的信号）
   await sleep(300);
   const byKey = await cdp.eval(`
-    return { max: !!document.querySelector('.app__body.is-viewer-max'),
+    return { max: !!document.querySelector('.lyflow__body.lyflow-is-viewer-max'),
              selected: [...window.__lyflow.stores.ui.getState().selectedNodes],
-             viewer: document.querySelector('.viewer')?.getAttribute('data-node') ?? null };
+             viewer: document.querySelector('.lyflow-viewer')?.getAttribute('data-node') ?? null };
   `);
   await pressEscape(cdp);
   // 相机阻尼：还原后让阻尼尾巴走完，后面的视角断言要拿转心当基准（没有可等的信号）
   await sleep(300);
   const afterEsc = await cdp.eval(
-    `return { max: !!document.querySelector('.app__body.is-viewer-max'), selected: [...window.__lyflow.stores.ui.getState().selectedNodes] };`,
+    `return { max: !!document.querySelector('.lyflow__body.lyflow-is-viewer-max'), selected: [...window.__lyflow.stores.ui.getState().selectedNodes] };`,
   );
   report.ok(
     '预览最大化：真点按钮占满工作区、WebGL 跟着变大、2D 转心与测量点不动、Delete 不删看不见的节点，Esc 还原原来的宽度；焦点在节点上按 Shift+Space 最大化、Esc 还原，选中与预览都不丢',
@@ -2467,21 +2470,24 @@ async function suiteMeasure(cdp, report) {
     cam0 = again;
   }
   const run0 = await cdp.eval(
-    `return document.querySelector('.viewer')?.getAttribute('data-run') ?? null;`,
+    `return document.querySelector('.lyflow-viewer')?.getAttribute('data-run') ?? null;`,
   );
   await cdp.eval(
     `window.__lyflow.stores.graph.getState().setParam(${lit(ids.gen)}, 'seed', 6); return true;`,
   );
   await runAndWait(cdp, () => pressF5(cdp));
   await cdp
-    .waitFor(`document.querySelector('.viewer')?.getAttribute('data-measure-stale') === '1'`, {
-      timeoutMs: 15_000,
-      what: '重跑后测量标成过期',
-    })
+    .waitFor(
+      `document.querySelector('.lyflow-viewer')?.getAttribute('data-measure-stale') === '1'`,
+      {
+        timeoutMs: 15_000,
+        what: '重跑后测量标成过期',
+      },
+    )
     .catch(() => {});
   const stale = await readMeasure(cdp);
   await cdp.waitFor(
-    `(document.querySelector('.viewer')?.getAttribute('data-run') ?? '') !== ${lit(run0 ?? '')}`,
+    `(document.querySelector('.lyflow-viewer')?.getAttribute('data-run') ?? '') !== ${lit(run0 ?? '')}`,
     { timeoutMs: 15_000, what: '预览换成了重跑的那片云' },
   );
   // 反向断言：新云画上之后等一会儿，确认相机没有重新取景
@@ -2490,7 +2496,7 @@ async function suiteMeasure(cdp, report) {
 
   await select(cdp, ids.voxel);
   await cdp.waitFor(
-    `document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(ids.voxel)}`,
     { timeoutMs: 15_000, what: '预览切到 voxel' },
   );
   // 反向断言：换节点之后等一会儿，确认相机没有重新取景
@@ -2506,7 +2512,7 @@ async function suiteMeasure(cdp, report) {
   await pressKey(cdp, 'm', 77);
   await settle(
     cdp,
-    `document.querySelector('.viewer')?.getAttribute('data-measuring') === '0' && !document.querySelector('[data-testid="measure-readout"]')`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-measuring') === '0' && !document.querySelector('[data-testid="measure-readout"]')`,
     '再按 M 关掉测量工具',
   );
   const off = await readMeasure(cdp);
@@ -2554,7 +2560,7 @@ async function suiteRunToSelected(cdp, report) {
     [picked.voxel]: { x: Math.round(pane.w * 0.48), y: 120 },
     [picked.tail]: { x: Math.round(pane.w * 0.48), y: 320 },
   });
-  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${picked.gen}"] .node__head`));
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${picked.gen}"] .lyflow-node__head`));
   const control = {
     key: 'Control',
     code: 'ControlLeft',
@@ -2563,9 +2569,13 @@ async function suiteRunToSelected(cdp, report) {
   };
   await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...control, modifiers: 2 });
   try {
-    await clickAt(cdp, await centerOf(cdp, `[data-testid="node-${picked.voxel}"] .node__head`), {
-      modifiers: 2,
-    });
+    await clickAt(
+      cdp,
+      await centerOf(cdp, `[data-testid="node-${picked.voxel}"] .lyflow-node__head`),
+      {
+        modifiers: 2,
+      },
+    );
   } finally {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...control, modifiers: 0 });
   }

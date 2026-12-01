@@ -19,7 +19,7 @@ multi-template.mjs 多模板框的分组（三模板的图：2D 视图按槽切�
 motion.mjs   动效的分组（docs/motion-plan.md：开着动效时进场与生长会播，prefers-reduced-motion 下全不出现）
 noderun.mjs  节点运行按钮的分组（单击智能运行 / Shift 强制 / 缓存命中、置灰按钮吞掉拖动与双击、「仅此节点」的兜底、停止与抢占、卡住的算子上的抢占与重扫、右键菜单）
 params-graph.mjs 图参数成形的分组（右键「纳入配方」、子图里的逐层提升、复制路径名、撤销回到保存点）
-params-panel.mjs 参数面板的分组（开关 / 拖宽 / 窄窗口 / 最大化与双向定位、键盘与真鼠标改值及撤销、advanced 折叠与联动条件、搜索、子图定义共享、ROI 进拖框）
+params-panel.mjs 参数面板的分组（开关 / 拖宽 / 窄窗口自动收起侧栏 / 最大化与双向定位、键盘与真鼠标改值及撤销、advanced 折叠与联动条件、搜索、子图定义共享、ROI 进拖框）
 params-recipes.mjs 配方的分组（新建两个配方 Ctrl+S 落盘与重开还原、外部修改对话框、切配方后过时与自动运行、失配时运行被拦下、管理页重命名与删除）
 params-cli.mjs 在中文工作区打开公开的表达式示例，保存配方，比较桌面与 CLI 的命名输出、检验显式参数覆盖，并在 1280 宽度检查工具栏布局。可用 LYFLOW_CLI 指定配套的 CLI。
 http.mjs     e2e:http —— Node 桩服务器 + 系统 Chrome + examples/host-react
@@ -167,7 +167,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   `runStatus` 在按下 F5 的那一刻还是上一次的 `'ok'`，只等「不是 running」会
   立刻返回上一次的快照，于是断言全部对着旧结果做。症状是「画布上明明是红的，
   快照里却是 done」。
-- **读 3D 视图点数之前先等 `.viewer[data-node=<id>]` 切过去**
+- **读 3D 视图点数之前先等 `.lyflow-viewer[data-node=<id>]` 切过去**
   （`selectAndReadViewer`），否则读到的是上一个节点残留的计数，得到一个
   「点数 > 0」的假绿。
 - **`cdp.eval` 的 `awaitPromise` 默认开着。** 忘了开拿到的是 `{}`
@@ -195,7 +195,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   机器快慢不一，`noderun.mjs` 的 `suiteStopAndPreempt` 先按三百万点跑一遍，不到 600 ms 就按实测耗时放大点数
   （最多到 `gen.synthetic` 的上限），最后要求至少 300 ms。等「按钮进入 running」要在页面里逐帧看（`waitButton`），从 Node 侧轮询会错过。
 - **同名的输入、输出端口 testid 相同**（voxel 的 `cloud` 进 `cloud` 出都是 `port-<id>-cloud`）。按侧别挑要加
-  `.node-port--input` / `.node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
+  `.lyflow-node-port--input` / `.lyflow-node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
 - **在 Inspector 的输入框里「打字」**：用原生 value setter + `input` 事件 + `blur()`（NumberInput 失焦才提交），
   直接改 `value` 属性 React 看不见。复制路径名断言前把 `navigator.clipboard.writeText` 换成记录器 ——
   WebView2 里剪贴板未必授权，菜单自己的兜底路径（execCommand）读不回来。
@@ -205,7 +205,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
 - **dev 模式的热重载要 `LYFLOW_WATCH_DLL`**。调试构建只在它指向一个存在的 DLL 时才开热重载。
   `launchApp` 起 `tauri dev` 时把它设成所用 SDK 的 `bin/lyflow_core.dll`（已设的不动）；`LYFLOW_E2E_ATTACH=1` 连的实例要自己带着它启动。
 - **参数面板的行是虚拟化的**（`params-panel.mjs`）：只有视口附近的行在 DOM 里。操作某一行之前先 `reveal`（把列表一屏一屏往下翻，
-  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.prow` 的键收齐（`listedKeys`）。
+  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.lyflow-prow` 的键收齐（`listedKeys`）。
 - **`placeAtScreen` 的坐标是相对画布容器的**，不是窗口坐标 —— 参数面板开着时画布只剩几百像素宽，传窗口坐标会把节点摆到面板底下，
   真鼠标点下去点中的是面板的行。
 - **不带移动的一次点击，React Flow 的选中会慢一拍**：它点选节点时只改内部的 nodeLookup、不发 store 更新，`onSelectionChange`

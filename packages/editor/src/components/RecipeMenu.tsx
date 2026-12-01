@@ -46,10 +46,10 @@ export function RecipeMenu() {
   };
 
   return (
-    <div className="recipe-menu" ref={box}>
+    <div className="lyflow-recipe-menu" ref={box}>
       <button
         type="button"
-        className={`recipe-menu__toggle${current ? ' is-recipe' : ''}`}
+        className={`lyflow-recipe-menu__toggle${current ? ' lyflow-is-recipe' : ''}`}
         data-testid="recipe-toggle"
         data-current={current ?? ''}
         data-dirty={dirty ? '1' : '0'}
@@ -61,13 +61,13 @@ export function RecipeMenu() {
         }
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="recipe-menu__label">配方</span>
-        <span className="recipe-menu__name" data-testid="recipe-current">
+        <span className="lyflow-recipe-menu__label">配方</span>
+        <span className="lyflow-recipe-menu__name" data-testid="recipe-current">
           {current ?? BASE_LABEL}
         </span>
         {blocking > 0 && (
           <span
-            className="recipe-badge recipe-badge--bad"
+            className="lyflow-recipe-badge lyflow-recipe-badge--bad"
             title={`${blocking} 处失配：这个配方不能运行`}
           >
             {blocking}
@@ -75,27 +75,27 @@ export function RecipeMenu() {
         )}
         {dirty && (
           <span
-            className="recipe-menu__dirty"
+            className="lyflow-recipe-menu__dirty"
             data-testid="recipe-dirty"
             title="配方有没存的改动"
           />
         )}
-        <span className="recipe-menu__chev">▾</span>
+        <span className="lyflow-recipe-menu__chev">▾</span>
       </button>
       {open && (
-        <div className="qs-popover recipe-menu__list" data-testid="recipe-menu" role="menu">
+        <div className="qs-popover lyflow-recipe-menu__list" data-testid="recipe-menu" role="menu">
           <button
             type="button"
             role="menuitemradio"
             aria-checked={current === null}
-            className={`recipe-menu__item${current === null ? ' is-current' : ''}`}
+            className={`lyflow-recipe-menu__item${current === null ? ' lyflow-is-current' : ''}`}
             data-testid="recipe-option"
             data-name=""
             onClick={() => pick(null)}
           >
-            <span className="recipe-menu__check">{current === null ? '●' : ''}</span>
-            <span className="recipe-menu__itemname">{BASE_LABEL}</span>
-            <span className="recipe-menu__hint">只用默认值</span>
+            <span className="lyflow-recipe-menu__check">{current === null ? '●' : ''}</span>
+            <span className="lyflow-recipe-menu__itemname">{BASE_LABEL}</span>
+            <span className="lyflow-recipe-menu__hint">只用默认值</span>
           </button>
           {set.recipes.map((r) => {
             const report = reports.get(r.name);
@@ -106,33 +106,38 @@ export function RecipeMenu() {
                 type="button"
                 role="menuitemradio"
                 aria-checked={current === r.name}
-                className={`recipe-menu__item${current === r.name ? ' is-current' : ''}`}
+                className={`lyflow-recipe-menu__item${current === r.name ? ' lyflow-is-current' : ''}`}
                 data-testid="recipe-option"
                 data-name={r.name}
                 onClick={() => pick(r.name)}
               >
-                <span className="recipe-menu__check">{current === r.name ? '●' : ''}</span>
-                <span className="recipe-menu__itemname">{r.name}</span>
+                <span className="lyflow-recipe-menu__check">{current === r.name ? '●' : ''}</span>
+                <span className="lyflow-recipe-menu__itemname">{r.name}</span>
                 {set.defaultName === r.name && (
-                  <span className="recipe-menu__star" title="默认配方：打开图时选它">
+                  <span className="lyflow-recipe-menu__star" title="默认配方：打开图时选它">
                     ★
                   </span>
                 )}
-                {unsaved && <span className="recipe-menu__dirty" title="没存的改动" />}
-                <span className="recipe-menu__hint">{Object.keys(r.values).length} 个值</span>
+                {unsaved && <span className="lyflow-recipe-menu__dirty" title="没存的改动" />}
+                <span className="lyflow-recipe-menu__hint">
+                  {Object.keys(r.values).length} 个值
+                </span>
                 {(report?.blocking ?? 0) > 0 && (
-                  <span className="recipe-badge recipe-badge--bad" title="失配数：这个配方不能运行">
+                  <span
+                    className="lyflow-recipe-badge lyflow-recipe-badge--bad"
+                    title="失配数：这个配方不能运行"
+                  >
                     {report!.blocking}
                   </span>
                 )}
               </button>
             );
           })}
-          {status === 'loading' && <p className="recipe-menu__note">正在读配方目录…</p>}
-          <div className="recipe-menu__sep" />
+          {status === 'loading' && <p className="lyflow-recipe-menu__note">正在读配方目录…</p>}
+          <div className="lyflow-recipe-menu__sep" />
           <button
             type="button"
-            className="recipe-menu__item recipe-menu__action"
+            className="lyflow-recipe-menu__item lyflow-recipe-menu__action"
             data-testid="recipe-new"
             disabled={!usable}
             title={usable ? '新建一个配方（空的，或复制当前配方）' : '先保存图'}
@@ -145,7 +150,7 @@ export function RecipeMenu() {
           </button>
           <button
             type="button"
-            className="recipe-menu__item recipe-menu__action"
+            className="lyflow-recipe-menu__item lyflow-recipe-menu__action"
             data-testid="recipe-manage"
             onClick={() => {
               setOpen(false);

@@ -45,6 +45,14 @@ peerDependencies —— **必须与宿主共用同一份实例**，否则包里�
 "qing-steel": "https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz"
 ```
 
+编辑器不加载 qing-steel 的样式，由宿主在入口处引入一次，放在导入编辑器之前：
+
+```ts
+import 'qing-steel/tokens.css';
+import 'qing-steel/components.css';
+import { LyFlowEditor } from '@lyflow/editor';
+```
+
 Vite 宿主把它们写进 `resolve.dedupe`：
 
 ```ts
@@ -61,7 +69,7 @@ resolve: { dedupe: SINGLETONS }
 
 包按 **TypeScript 源码**发布（`exports` 指向 `src/index.ts`），所以宿主要用一个
 能编译 TS/TSX 的打包器（Vite、Next、Rspack 都行）。宿主的 `tsc` 会连编辑器源码一起查，所以
-`pnpm --filter @lyflow/editor typecheck` 用 React 18 与 19 两套类型各查一遍（`tsconfig.react19.json`）。
+`pnpm --filter @lyflow/editor typecheck` 用 React 18 与 19 两套类型各查一遍（`tsconfig.react18.json`）。
 
 ## Props
 
@@ -184,7 +192,9 @@ const dialogs: EditorDialogs = {
 <LyFlowEditor transport={t} theme={{ "--primary": "#7FD4F0", "--primary-container": "#004E63" }} />
 ```
 
-CSS 由组件自己 `import`，宿主不用单独引样式文件。
+编辑器自己的 CSS 由组件 `import`，宿主不用单独引入；qing-steel 的 `tokens.css` 与 `components.css` 由宿主引入（见上面的安装说明）。宿主在 qing-steel 之后改过的 token 对编辑器同样生效。
+
+编辑器自己的类名都带前缀：根元素是 `.lyflow`，根的子元素是 `.lyflow__*`（如 `.lyflow__body`），其余是 `.lyflow-*`（如 `.lyflow-toolbar`、`.lyflow-is-active`）。宿主自己的 `.toolbar`、`.tag` 这类类名与编辑器互不影响。qing-steel 的 `qs-*` 与 React Flow 的 `react-flow__*` 类名不变；编辑器对 React Flow 的覆盖限定在 `.lyflow` 以内。宿主要改编辑器的样式时，按这些类名写选择器。
 
 ## 工作流标签与导航
 
@@ -419,9 +429,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   中心距离只作为擦边时的余量。
 - **含端口的元素不许位移、缩放，hover 也不行**。React Flow 在节点挂载、
   尺寸变化、`updateNodeInternals` 时用 `getBoundingClientRect` 量端口相对节点的位置；作用在
-  `.node`、`.node__body`、`.node-port` 上的 transform 只要赶上一次量测，连线端点就**永久**错位，
+  `.lyflow-node`、`.lyflow-node__body`、`.lyflow-node-port` 上的 transform 只要赶上一次量测，连线端点就**永久**错位，
   直到下一次量测。所以节点进场只动 `opacity`、hover「抬起」只加阴影；允许 transform 的只有
-  不含端口的 `.node__head`（错误抖动）、端口圆点的 `::before`、删除残影。
+  不含端口的 `.lyflow-node__head`（错误抖动）、端口圆点的 `::before`、删除残影。
 - **圆点本身也不能缩放 —— 「以圆心缩放不改变量测」是错的**。React Flow 取端口的
   `x/y` 用 `getBoundingClientRect`（含 transform），宽高却用 `offsetWidth/Height`（不含），连线端点在圆点
   **外缘**（源在右缘、目标在左缘）而不在圆心。圆点放大 1.35 倍的那一刻要是赶上量测（比如 hover 着端口时
@@ -467,6 +477,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   3D 视图还在那一列顶上，收成一条「预览」标题栏（ROI 行「拖框」会展开它）—— Viewer3D 始终是同一个实例，切换不重建
   WebGL。面板宽度与 Inspector 宽度各记各的，面板那份记在 `localStorage["lyflow.paramPanel.width"]`。最大化把画布压成
   0 宽（不卸载：节点尺寸与端口量测都还在）。面板关着时 Inspector 顶上的图参数简表照旧。
+  窗口窄了两侧先让位（右栏先缩到最窄，再缩左栏）；两侧都到最窄画布仍不足 320 时左侧侧栏自动收起（`lib/panes.ts` 的
+  `fitSidePanes`），只改显示：用户选的侧栏面板与记住的宽度不动，加宽窗口后照原样展开。收起期间点导航栏的「节点」/「工作流」
+  不挤参数面板，仍收着并提示加宽窗口，算子照样可用 Tab 搜索添加。
   预览也能最大化（预览栏的 □ 或 `Shift+Space`，Esc 还原；ui store 的 `viewerMaximized`）：画布、算子面板、检查器 / 参数面板
   同样只是藏起来；画布看不见时动画布的快捷键（删除、复制、搜索……）不响，定位到节点、打开参数面板、换图、整理布局先还原。
 - **数据模型在 `lib/paramPanel.ts`**（纯函数、有单测）：行的全集 = 图参数 + 当前层每个节点的**可见**参数 + 子图实例展开进

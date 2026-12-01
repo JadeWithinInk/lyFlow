@@ -169,7 +169,7 @@ async function listedKeys(cdp) {
     list.scrollTop = 0;
     await frame();
     for (let i = 0; i < 400; i += 1) {
-      for (const el of list.querySelectorAll('.prow')) {
+      for (const el of list.querySelectorAll('.lyflow-prow')) {
         const gp = el.getAttribute('data-graph-param');
         const id = el.getAttribute('data-testid');
         keys.add(id.startsWith('pp-gp-') ? 'gp:' + gp : id.slice('prow-'.length));
@@ -215,11 +215,14 @@ async function suiteLayout(cdp, report) {
         const b = el.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height), x: Math.round(b.left) }; };
       return {
         panel: !!document.querySelector('[data-testid="param-panel"]'),
-        inspector: !!document.querySelector('.app__inspector'),
+        inspector: !!document.querySelector('.lyflow__inspector'),
         pressed: document.querySelector('[data-testid="nav-parameters"]')?.getAttribute('aria-pressed'),
         right: r('[data-testid="right-pane"]'),
-        canvas: r('.app__canvas'),
-        sidebar: r('.app__sidebar'),
+        canvas: r('.lyflow__canvas'),
+        sidebar: r('.lyflow__sidebar'),
+        navOpen:
+          document.querySelector('[data-testid="navigation-rail"] [aria-expanded="true"]')?.dataset
+            .testid ?? null,
       };
     `);
 
@@ -263,41 +266,70 @@ async function suiteLayout(cdp, report) {
     `${width0} → ${width1}（画布可让 ${room}）`,
   );
 
-  // 窗口窄了（1920 屏半屏贴靠是 960，桌面窗口最小 900）：两侧面板让位，画布留够 320、面板不出窗口；拉回来还是拖过的宽度
-  // 左侧节点 / 工作流面板开着时 900 宽放不下画布 320，先收起，量完再按原样展开
-  const navOpen = await cdp.eval(
-    `const b = document.querySelector('[data-testid="nav-nodes"][aria-expanded="true"], [data-testid="nav-flows"][aria-expanded="true"]');
-     b?.click(); return b?.getAttribute('data-testid') ?? null;`,
-  );
-  await nextFrames(cdp);
+  // 窗口窄了（1920 屏半屏贴靠是 960，桌面窗口最小 900）：两侧到最窄还放不下，左侧侧栏（节点 / 工作流面板）自动收起，画布留够 320、
+  // 参数面板不出窗口；这时点导航栏打开侧栏仍收着并提示。拉回来侧栏照原样回来，两侧还是记住的宽度
+  if (d.navOpen === null) {
+    await cdp.eval(`document.querySelector('[data-testid="nav-nodes"]').click(); return true;`);
+    await nextFrames(cdp);
+    d = await dom();
+  }
+  const sidebarWide = d.sidebar?.w ?? 0;
+  const navWide = d.navOpen;
+  mustOk(sidebarWide > 0 && navWide !== null, '窄窗口之前侧栏开着', d);
   const { w: vw0, h: vh } = await cdp.eval(
     `return { w: window.innerWidth, h: window.innerHeight };`,
   );
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 900,
-    height: vh,
-    deviceScaleFactor: 0,
-    mobile: false,
-  });
-  await cdp.waitFor(`window.innerWidth === 900`, { what: '视口窄到 900', timeoutMs: 5_000 });
-  await nextFrames(cdp);
-  const narrow = await dom();
-  const vw = await cdp.eval(`return window.innerWidth;`);
-  await cdp.send('Emulation.clearDeviceMetricsOverride');
-  await cdp.waitFor(`window.innerWidth === ${vw0}`, { what: '视口宽度复原', timeoutMs: 5_000 });
-  await nextFrames(cdp);
-  d = await dom();
-  report.ok(
-    '窗口窄到 900：画布留够 320、参数面板整个在窗口里；拉回来还是拖过的宽度',
-    narrow.canvas.w >= 318 &&
-      narrow.right.x + narrow.right.w <= vw + 1 &&
-      Math.abs(d.right.w - width1) <= 2,
-    `窄：画布 ${narrow.canvas.w}px，面板 ${narrow.right.x}..${narrow.right.x + narrow.right.w} / 窗口 ${vw}；拉回来面板 ${d.right.w} vs ${width1}`,
-  );
-  if (navOpen) {
-    await cdp.eval(`document.querySelector('[data-testid="${navOpen}"]').click(); return true;`);
+  /** 窄到 900，点一下导航栏想打开侧栏，记下那一刻的布局与提示，再拉回原宽。 */
+  const narrowAndClick = async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 900,
+      height: vh,
+      deviceScaleFactor: 0,
+      mobile: false,
+    });
+    await cdp.waitFor(`window.innerWidth === 900`, { what: '视口窄到 900', timeoutMs: 5_000 });
     await nextFrames(cdp);
-  }
+    const narrow = await dom();
+    await cdp.eval(`window.__lyflow.stores.ui.getState().hideToast(); return true;`);
+    await cdp.eval(`document.querySelector('[data-testid="${navWide}"]').click(); return true;`);
+    await nextFrames(cdp);
+    const clicked = await dom();
+    const hint = await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`);
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.waitFor(`window.innerWidth === ${vw0}`, { what: '视口宽度复原', timeoutMs: 5_000 });
+    await nextFrames(cdp);
+    return { narrow, clicked, hint, back: await dom() };
+  };
+  const open = await narrowAndClick();
+  report.ok(
+    '窗口窄到 900：侧栏自动收起，画布留够 320、参数面板整个在窗口里；点开侧栏仍收着、提示加宽窗口',
+    open.narrow.sidebar.w === 0 &&
+      open.narrow.navOpen === null &&
+      open.narrow.canvas.w >= 318 &&
+      open.narrow.right.x + open.narrow.right.w <= 901 &&
+      open.clicked.sidebar.w === 0 &&
+      open.clicked.right.w === open.narrow.right.w &&
+      /窗口太窄/.test(open.hint ?? ''),
+    JSON.stringify({ narrow: open.narrow, clicked: open.clicked, hint: open.hint }),
+  );
+
+  // 侧栏先被用户关上、再窄到 900 时点开：同样仍收着并提示（关着时没算作「自动收起」也要提示）。拉回来按点的那个展开
+  await cdp.eval(`document.querySelector('[data-testid="${navWide}"]').click(); return true;`);
+  await nextFrames(cdp);
+  mustOk((await dom()).navOpen === null, '宽窗口里先关上侧栏');
+  const closedFirst = await narrowAndClick();
+  d = closedFirst.back;
+  report.ok(
+    '拉回来侧栏照原样展开、两侧还是记住的宽度；侧栏先关上再窄时点开，同样仍收着并提示',
+    open.back.navOpen === navWide &&
+      Math.abs(open.back.sidebar.w - sidebarWide) <= 2 &&
+      Math.abs(open.back.right.w - width1) <= 2 &&
+      closedFirst.clicked.sidebar.w === 0 &&
+      /窗口太窄/.test(closedFirst.hint ?? '') &&
+      d.navOpen === navWide &&
+      Math.abs(d.sidebar.w - sidebarWide) <= 2,
+    JSON.stringify({ back: open.back, closedFirst }),
+  );
 
   // 最大化 → 画布收起、面板占满；还原 → 画布回来，宽度不变
   await cdp.eval(`document.querySelector('[data-testid="pp-maximize"]').click(); return true;`);
@@ -339,7 +371,7 @@ async function suiteLayout(cdp, report) {
   // 画布被面板挤得很窄：先把 s1 摆进画布左上角再点（placeAtScreen 的坐标相对画布容器，见 page.mjs）
   await placeAtScreen(cdp, { [ids.s1]: { x: 30, y: 80 } });
   const nodeBox = await cdp.eval(`
-    const el = document.querySelector('[data-testid="node-${ids.s1}"] .node__head') ?? document.querySelector('[data-testid="node-${ids.s1}"]');
+    const el = document.querySelector('[data-testid="node-${ids.s1}"] .lyflow-node__head') ?? document.querySelector('[data-testid="node-${ids.s1}"]');
     const b = el.getBoundingClientRect();
     const x = Math.round(b.left + Math.min(30, b.width / 3)), y = Math.round(b.top + b.height / 2);
     const top = document.elementFromPoint(x, y);
@@ -377,7 +409,7 @@ async function suiteLayout(cdp, report) {
   // 动画：画布居中 s5 是一段平移动画，等它播完再量位置
   await sleep(700);
   const centered = await cdp.eval(`
-    const c = document.querySelector('.app__canvas').getBoundingClientRect();
+    const c = document.querySelector('.lyflow__canvas').getBoundingClientRect();
     const n = document.querySelector('[data-testid="node-${ids.s5}"]').getBoundingClientRect();
     return { selected: [...window.__lyflow.stores.ui.getState().selectedNodes],
              dx: Math.round(n.left + n.width / 2 - (c.left + c.width / 2)),
@@ -410,7 +442,7 @@ async function suiteAllTypes(cdp, report) {
   const pastNow = () => cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
 
   // 数字框：真键盘打 42 回车提交；再打 77 按 Esc，值不变、不记撤销，框里回到 42
-  const numSel = `${rowSel(`${ids.show}.iterations`)} input.ctl--num`;
+  const numSel = `${rowSel(`${ids.show}.iterations`)} input.lyflow-ctl--num`;
   await reveal(cdp, rowSel(`${ids.show}.iterations`));
   mustOk(await focusAndType(cdp, numSel, '42'), '找到 iterations 的数字框');
   await pressKey(cdp, 'Enter', 13);
@@ -686,8 +718,8 @@ async function suiteRoi(cdp, report) {
   await cdp
     .waitFor(
       `(() => {
-      const v = document.querySelector('.viewer');
-      return !document.querySelector('.app__viewer')?.classList.contains('is-collapsed') && v?.getAttribute('data-camera') === '2d' &&
+      const v = document.querySelector('.lyflow-viewer');
+      return !document.querySelector('.lyflow__viewer')?.classList.contains('lyflow-is-collapsed') && v?.getAttribute('data-camera') === '2d' &&
         v.getAttribute('data-node') === ${lit(ids.show)} && Number(v.getAttribute('data-roi-edit')) === 1 &&
         window.__lyflow.stores.ui.getState().selectedNodes.has(${lit(ids.show)});
     })()`,
@@ -695,8 +727,8 @@ async function suiteRoi(cdp, report) {
     )
     .catch(() => {});
   const entered = await cdp.eval(`
-    const v = document.querySelector('.viewer');
-    return { collapsed: document.querySelector('.app__viewer').classList.contains('is-collapsed'),
+    const v = document.querySelector('.lyflow-viewer');
+    return { collapsed: document.querySelector('.lyflow__viewer').classList.contains('lyflow-is-collapsed'),
              camera: v.getAttribute('data-camera'), node: v.getAttribute('data-node'),
              editing: Number(v.getAttribute('data-roi-edit')),
              selected: [...window.__lyflow.stores.ui.getState().selectedNodes] };
@@ -711,8 +743,8 @@ async function suiteRoi(cdp, report) {
   // 视图要先把这个节点的云取回来（首次取要经 IPC 拿几千个点），框的位置才稳定
   await cdp
     .waitFor(
-      `document.querySelector('.viewer')?.getAttribute('data-view') === 'cloud' &&
-              document.querySelector('.viewer')?.getAttribute('data-node') === ${lit(ids.show)}`,
+      `document.querySelector('.lyflow-viewer')?.getAttribute('data-view') === 'cloud' &&
+              document.querySelector('.lyflow-viewer')?.getAttribute('data-node') === ${lit(ids.show)}`,
       { what: '3D 视图显示出这个节点的云', timeoutMs: 20_000 },
     )
     .catch(() => {});

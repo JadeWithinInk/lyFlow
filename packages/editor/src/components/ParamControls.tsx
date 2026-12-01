@@ -80,7 +80,7 @@ function NumberControl({ param, value, disabled, onChange, nodeId, onChangeEach 
     sMin !== undefined && sMax !== undefined && Number.isFinite(sMin) && Number.isFinite(sMax);
 
   return (
-    <div className="ctl-row">
+    <div className="lyflow-ctl-row">
       <NumberInput
         value={num}
         disabled={disabled}
@@ -116,7 +116,7 @@ function NumberControl({ param, value, disabled, onChange, nodeId, onChangeEach 
           onDrag={(v) => onChange(integer ? Math.round(v) : v)}
         />
       )}
-      {param.unit && <span className="ctl-unit">{param.unit}</span>}
+      {param.unit && <span className="lyflow-ctl-unit">{param.unit}</span>}
     </div>
   );
 }
@@ -140,11 +140,11 @@ function VectorControl({ param, value, disabled, onChange, nodeId, onChangeEach 
   };
 
   return (
-    <div className="ctl-row ctl-row--vec">
-      <div className="ctl-vec">
+    <div className="lyflow-ctl-row lyflow-ctl-row--vec">
+      <div className="lyflow-ctl-vec">
         {Array.from({ length: size }, (_, i) => (
-          <label key={i} className="ctl-vec__item">
-            <span className="ctl-vec__axis">{labels[i] ?? DEFAULT_COMPONENTS[i]}</span>
+          <label key={i} className="lyflow-ctl-vec__item">
+            <span className="lyflow-ctl-vec__axis">{labels[i] ?? DEFAULT_COMPONENTS[i]}</span>
             <NumberInput
               value={vec[i] ?? 0}
               disabled={disabled}
@@ -186,14 +186,14 @@ function VectorControl({ param, value, disabled, onChange, nodeId, onChangeEach 
       </div>
       <button
         type="button"
-        className={`ctl-lock${locked ? ' is-on' : ''}`}
+        className={`lyflow-ctl-lock${locked ? ' lyflow-is-on' : ''}`}
         disabled={disabled}
         title={locked ? '已锁定：改一个分量，其余跟随' : '锁定分量联动'}
         onClick={() => setLocked((v) => !v)}
       >
         {locked ? '🔗' : '⛓'}
       </button>
-      {param.unit && <span className="ctl-unit">{param.unit}</span>}
+      {param.unit && <span className="lyflow-ctl-unit">{param.unit}</span>}
     </div>
   );
 }
@@ -202,7 +202,7 @@ function VectorControl({ param, value, disabled, onChange, nodeId, onChangeEach 
 
 function BoolControl({ value, disabled, onChange }: ControlProps) {
   return (
-    <label className="ctl-check">
+    <label className="lyflow-ctl-check">
       <input
         type="checkbox"
         disabled={disabled}
@@ -217,9 +217,9 @@ function EnumControl({ param, value, disabled, onChange }: ControlProps) {
   const options: EnumOption[] = param.options ?? [];
   const current = options.find((o) => o.value === value);
   return (
-    <div className="ctl-row">
+    <div className="lyflow-ctl-row">
       <select
-        className="ctl ctl--select"
+        className="lyflow-ctl lyflow-ctl--select"
         disabled={disabled}
         value={asText(value ?? '')}
         onChange={(e) => {
@@ -235,7 +235,7 @@ function EnumControl({ param, value, disabled, onChange }: ControlProps) {
           </option>
         ))}
       </select>
-      {current?.doc && <span className="ctl-hint">{current.doc}</span>}
+      {current?.doc && <span className="lyflow-ctl-hint">{current.doc}</span>}
     </div>
   );
 }
@@ -244,7 +244,7 @@ function FlagsControl({ param, value, disabled, onChange }: ControlProps) {
   const options: EnumOption[] = param.options ?? [];
   const bits = typeof value === 'number' ? value : 0;
   return (
-    <div className="ctl-flags">
+    <div className="lyflow-ctl-flags">
       {options.map((o) => {
         // 老的 manifest 把位写成了字符串（"4"），按数认，否则按位与永远是 0
         const bit = typeof o.value === 'number' ? o.value : Number(o.value) || 0;
@@ -253,7 +253,7 @@ function FlagsControl({ param, value, disabled, onChange }: ControlProps) {
           <button
             key={String(o.value)}
             type="button"
-            className={`ctl-chip${on ? ' is-on' : ''}`}
+            className={`lyflow-ctl-chip${on ? ' lyflow-is-on' : ''}`}
             disabled={disabled}
             title={o.doc}
             onClick={() => onChange(on ? bits & ~bit : bits | bit)}
@@ -296,11 +296,11 @@ function TextishControl({
   };
 
   if (param.type === 'text') {
-    return <textarea className="ctl ctl--text" rows={param.rows ?? 3} {...shared} />;
+    return <textarea className="lyflow-ctl lyflow-ctl--text" rows={param.rows ?? 3} {...shared} />;
   }
   return (
     <input
-      className="ctl ctl--str"
+      className="lyflow-ctl lyflow-ctl--str"
       type="text"
       placeholder={param.placeholder}
       {...shared}
@@ -353,7 +353,7 @@ function PathControl({ param, value, disabled, onChange }: ControlProps) {
   };
 
   return (
-    <div className="ctl-row">
+    <div className="lyflow-ctl-row">
       <TextishControl
         param={{ ...param, type: 'string' }}
         value={value}
@@ -362,7 +362,12 @@ function PathControl({ param, value, disabled, onChange }: ControlProps) {
         normalize={cleanPathText}
       />
       {pickPath && (
-        <button type="button" className="ctl-btn" disabled={disabled} onClick={() => void pick()}>
+        <button
+          type="button"
+          className="lyflow-ctl-btn"
+          disabled={disabled}
+          onClick={() => void pick()}
+        >
           浏览…
         </button>
       )}
@@ -410,11 +415,11 @@ function ColorControl({ param, value, disabled, onChange, nodeId }: ControlProps
   }, [finish]);
 
   return (
-    <div className="ctl-row ctl-color">
+    <div className="lyflow-ctl-row lyflow-ctl-color">
       {/* 色块本身就是取色器；旁边写出十六进制，面板里扫一眼就对得上数 */}
       <input
         ref={input}
-        className="ctl ctl--color"
+        className="lyflow-ctl lyflow-ctl--color"
         type="color"
         disabled={disabled}
         value={hex}
@@ -433,10 +438,10 @@ function ColorControl({ param, value, disabled, onChange, nodeId }: ControlProps
           onChange(alpha !== null ? [...rgb, alpha] : rgb);
         }}
       />
-      <code className="ctl-color__hex">{hex}</code>
+      <code className="lyflow-ctl-color__hex">{hex}</code>
       {alpha !== null && (
-        <label className="ctl-vec__item" title="不透明度 0–1">
-          <span className="ctl-vec__axis">A</span>
+        <label className="lyflow-ctl-vec__item" title="不透明度 0–1">
+          <span className="lyflow-ctl-vec__axis">A</span>
           <NumberInput
             value={alpha}
             disabled={disabled}
@@ -606,7 +611,7 @@ function ParamMenu({
   return (
     <div
       ref={ref}
-      className="qs-popover ctxmenu param-menu"
+      className="qs-popover lyflow-ctxmenu lyflow-param-menu"
       data-testid="param-menu"
       style={placement}
       onContextMenu={(e) => e.preventDefault()}
@@ -757,7 +762,7 @@ export function ParamControl(props: ControlProps) {
   // 右键挂到整行（Inspector 的 .insp-param、参数面板的 .prow）上而不是控件上：标签那一片也要能
   // 唤出菜单，而那一行由外面渲染，这里只能顺着 DOM 往上找。
   useEffect(() => {
-    const host = wrap.current?.closest('.insp-param, .prow') ?? wrap.current;
+    const host = wrap.current?.closest('.lyflow-insp-param, .lyflow-prow') ?? wrap.current;
     if (!host) return;
     const onCtx = (e: Event) => {
       e.preventDefault();
@@ -771,7 +776,7 @@ export function ParamControl(props: ControlProps) {
   const close = useCallback(() => setMenu(null), []);
 
   return (
-    <div className="ctl-wrap" ref={wrap}>
+    <div className="lyflow-ctl-wrap" ref={wrap}>
       <ParamWidget {...props} nodeId={previewId} />
       {menu && (
         <ParamMenu

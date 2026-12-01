@@ -139,16 +139,16 @@ export function NodeFinder() {
 
   return (
     <>
-      <div className="search-backdrop" onClick={close} />
+      <div className="lyflow-search-backdrop" onClick={close} />
       <div
-        className="qs-popover search-popup finder"
+        className="qs-popover lyflow-search-popup lyflow-finder"
         data-testid="node-finder"
         style={{ left, top: 64, width: POPUP_WIDTH, maxHeight: POPUP_HEIGHT }}
         onKeyDown={onKeyDown}
       >
         <input
           ref={inputRef}
-          className="search-popup__input"
+          className="lyflow-search-popup__input"
           data-testid="node-finder-input"
           type="text"
           value={query}
@@ -156,9 +156,9 @@ export function NodeFinder() {
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div className="search-popup__list" ref={listRef}>
+        <div className="lyflow-search-popup__list" ref={listRef}>
           {rows.length === 0 ? (
-            <p className="search-popup__empty">
+            <p className="lyflow-search-popup__empty">
               {entries.length === 0 ? '图里还没有节点' : '没有匹配的节点'}
             </p>
           ) : (
@@ -171,36 +171,41 @@ export function NodeFinder() {
                   type="button"
                   data-id={entry.id}
                   data-testid="node-finder-row"
-                  className={`search-popup__row${i === active ? ' is-active' : ''}`}
+                  className={`lyflow-search-popup__row${i === active ? ' lyflow-is-active' : ''}`}
                   onMouseMove={hoverRow(i)}
                   onClick={() => pick(i)}
                 >
-                  <span className="search-popup__label">{entry.title}</span>
+                  <span className="lyflow-search-popup__label">{entry.title}</span>
                   {entry.parents.length > 0 && (
-                    <span className="finder__where">在 {entry.parents.join(' › ')}</span>
+                    <span className="lyflow-finder__where">在 {entry.parents.join(' › ')}</span>
                   )}
-                  {failed && <span className="finder__err">出错</span>}
-                  {entry.muted && <span className="finder__muted">静音</span>}
+                  {failed && <span className="lyflow-finder__err">出错</span>}
+                  {entry.muted && <span className="lyflow-finder__muted">静音</span>}
                   {(() => {
                     const tone = toneOf(judged.get(entry.id));
                     return tone === 'ng' || tone === 'margin' ? (
-                      <span className={`finder__tone finder__tone--${tone}`} data-tone={tone}>
+                      <span
+                        className={`lyflow-finder__tone lyflow-finder__tone--${tone}`}
+                        data-tone={tone}
+                      >
                         {tone === 'ng' ? 'NG' : '边界'}
                       </span>
                     ) : null;
                   })()}
                   {hit.fieldIndex > 0 && (
-                    <span className="search-popup__why">{NODE_FIELD_LABELS[hit.fieldIndex]}</span>
+                    <span className="lyflow-search-popup__why">
+                      {NODE_FIELD_LABELS[hit.fieldIndex]}
+                    </span>
                   )}
                   {entry.opLabel !== entry.title && (
-                    <span className="search-popup__cat">{entry.opLabel}</span>
+                    <span className="lyflow-search-popup__cat">{entry.opLabel}</span>
                   )}
                 </button>
               );
             })
           )}
           {hits.length > rows.length && (
-            <p className="search-popup__empty">
+            <p className="lyflow-search-popup__empty">
               还有 {hits.length - rows.length} 个，继续输入缩小范围（Alt+Enter
               选上这一层命中的全部）
             </p>

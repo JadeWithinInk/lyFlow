@@ -165,7 +165,7 @@ async function suiteToolbarWidth(cdp, report, ws) {
   `);
   await cdp.eval(`await window.__lyflow.plan(); return true;`);
   await cdp.waitFor(
-    `!!document.querySelector('[data-testid="recompute-hint"]') && !!document.querySelector('.toolbar__stat--stale') &&
+    `!!document.querySelector('[data-testid="recompute-hint"]') && !!document.querySelector('.lyflow-toolbar__stat--stale') &&
       !!document.querySelector('[data-testid="recipe-dirty"]')`,
     { what: '工具栏出现将重算、已过时、配方没存', timeoutMs: 10_000 },
   );
@@ -187,10 +187,10 @@ async function suiteToolbarWidth(cdp, report, ws) {
     });
     await nextFrames(cdp);
     const m = await cdp.eval(`
-      const tb = document.querySelector('.toolbar');
-      const name = document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] .flow-tab__title');
-      const run = document.querySelector('.toolbar__group--run');
-      const menu = document.querySelector('.recipe-menu');
+      const tb = document.querySelector('.lyflow-toolbar');
+      const name = document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"] .lyflow-flow-tab__title');
+      const run = document.querySelector('.lyflow-toolbar__group--run');
+      const menu = document.querySelector('.lyflow-recipe-menu');
       const probe = document.createElement('span');
       const cs = getComputedStyle(name);
       probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:' + cs.font;
@@ -206,7 +206,7 @@ async function suiteToolbarWidth(cdp, report, ws) {
         runClipped: run.scrollWidth - run.clientWidth,
         menuRight: Math.round(menu.getBoundingClientRect().right),
         recompute: document.querySelector('[data-testid="recompute-hint"]')?.textContent ?? null,
-        stale: !!document.querySelector('.toolbar__stat--stale'),
+        stale: !!document.querySelector('.lyflow-toolbar__stat--stale'),
         dirty: !!document.querySelector('[data-testid="recipe-dirty"]'),
       };
     `);

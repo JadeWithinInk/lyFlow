@@ -104,13 +104,13 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
 
   return (
     <div
-      className="ctl-curve"
+      className="lyflow-ctl-curve"
       data-testid={`curve-${param.name}`}
       data-points={curve.points.length}
     >
       <svg
         ref={svgRef}
-        className={`ctl-curve__canvas${disabled ? ' is-disabled' : ''}`}
+        className={`lyflow-ctl-curve__canvas${disabled ? ' lyflow-is-disabled' : ''}`}
         data-testid={`curve-canvas-${param.name}`}
         data-range={`${range[0]},${range[1]}`}
         data-pad={PAD}
@@ -121,7 +121,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
         }}
       >
         <rect
-          className="ctl-curve__frame"
+          className="lyflow-ctl-curve__frame"
           x={PAD}
           y={PAD}
           width={width - 2 * PAD}
@@ -130,7 +130,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
         {[0.25, 0.5, 0.75].map((g) => (
           <line
             key={`gx${g}`}
-            className="ctl-curve__grid"
+            className="lyflow-ctl-curve__grid"
             x1={sx(g)}
             x2={sx(g)}
             y1={PAD}
@@ -140,18 +140,18 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
         {[0.25, 0.5, 0.75].map((g) => (
           <line
             key={`gy${g}`}
-            className="ctl-curve__grid"
+            className="lyflow-ctl-curve__grid"
             x1={PAD}
             x2={width - PAD}
             y1={PAD + g * (HEIGHT - 2 * PAD)}
             y2={PAD + g * (HEIGHT - 2 * PAD)}
           />
         ))}
-        <path className="ctl-curve__line" d={path} />
+        <path className="lyflow-ctl-curve__line" d={path} />
         {curve.points.map(([x, y], i) => (
           <circle
             key={i}
-            className={`ctl-curve__pt${selected === i ? ' is-selected' : ''}`}
+            className={`lyflow-ctl-curve__pt${selected === i ? ' lyflow-is-selected' : ''}`}
             data-testid={`curve-pt-${param.name}-${i}`}
             data-x={x}
             data-y={y}
@@ -176,9 +176,9 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
           </circle>
         ))}
       </svg>
-      <div className="ctl-curve__bar">
+      <div className="lyflow-ctl-curve__bar">
         <select
-          className="ctl ctl--select ctl-curve__interp"
+          className="lyflow-ctl lyflow-ctl--select lyflow-ctl-curve__interp"
           data-testid={`curve-interp-${param.name}`}
           disabled={disabled}
           value={interp ?? 'linear'}
@@ -189,7 +189,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
         </select>
         <button
           type="button"
-          className="ctl-btn"
+          className="lyflow-ctl-btn"
           data-testid={`curve-add-${param.name}`}
           disabled={disabled}
           title="在最宽的一段中间加一个控制点；也可以在曲线区域里双击"
@@ -203,8 +203,8 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
           + 控制点
         </button>
       </div>
-      <div className="ctl-curve__list" data-testid={`curve-list-${param.name}`}>
-        <div className="ctl-curve__row ctl-curve__row--head" aria-hidden>
+      <div className="lyflow-ctl-curve__list" data-testid={`curve-list-${param.name}`}>
+        <div className="lyflow-ctl-curve__row lyflow-ctl-curve__row--head" aria-hidden>
           <span />
           <span>x（0–1）</span>
           <span>y{param.unit ? `（${param.unit}）` : ''}</span>
@@ -213,11 +213,11 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
         {curve.points.map(([x, y], i) => (
           <div
             key={i}
-            className={`ctl-curve__row${selected === i ? ' is-selected' : ''}`}
+            className={`lyflow-ctl-curve__row${selected === i ? ' lyflow-is-selected' : ''}`}
             data-testid={`curve-row-${param.name}-${i}`}
             onFocus={() => setSelected(i)}
           >
-            <span className="ctl-vec__axis">{i + 1}</span>
+            <span className="lyflow-ctl-vec__axis">{i + 1}</span>
             <NumberInput
               value={x}
               disabled={disabled}
@@ -242,7 +242,7 @@ export function CurveControl({ param, value, disabled, onChange, nodeId }: Contr
             />
             <button
               type="button"
-              className="ctl-btn"
+              className="lyflow-ctl-btn"
               disabled={disabled || curve.points.length <= 2}
               title="删掉这个控制点（至少留两个）"
               onClick={() => {

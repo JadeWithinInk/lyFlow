@@ -1,6 +1,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 
+// 设计系统由宿主引入一次，排在编辑器样式之前（编辑器不重复加载，宿主改过的 token 才不会被盖掉）
+import 'qing-steel/tokens.css';
+import 'qing-steel/components.css';
 import { LyFlowEditor, TauriTransport, StaticTransport, type Transport } from '@lyflow/editor';
 
 import { installBrowserGuard } from './browserGuard';

@@ -30,7 +30,7 @@ export function Toast() {
   if (!toast) return null;
   return (
     <div
-      className={`qs-snackbar ${toast.kind} toast toast--${toast.kind}`}
+      className={`qs-snackbar ${toast.kind} lyflow-toast lyflow-toast--${toast.kind}`}
       data-testid="toast"
       role="status"
       onMouseEnter={() => setHovered(true)}

@@ -89,9 +89,9 @@ function PortHandle({ nodeId, port, side, index, anyType }: PortHandleProps) {
 
   return (
     <div
-      className={`node-port node-port--${side}${verdict ? ` node-port--${verdict}` : ''}${
-        auto ? ` node-port--auto-${auto}` : ''
-      }${edgeEnd ? ' node-port--edge-end' : ''}`}
+      className={`lyflow-node-port lyflow-node-port--${side}${verdict ? ` lyflow-node-port--${verdict}` : ''}${
+        auto ? ` lyflow-node-port--auto-${auto}` : ''
+      }${edgeEnd ? ' lyflow-node-port--edge-end' : ''}`}
       style={{ ['--i' as string]: index }}
       data-port-verdict={verdict || undefined}
       data-auto-hint={auto || undefined}
@@ -103,18 +103,18 @@ function PortHandle({ nodeId, port, side, index, anyType }: PortHandleProps) {
         id={port.name}
         type={isInput ? 'target' : 'source'}
         position={isInput ? Position.Left : Position.Right}
-        className="node-port__handle"
+        className="lyflow-node-port__handle"
         // --lyflow-port-color 给 hover 光晕用（H4）：box-shadow 要用端口自己的类型色
         style={{ background: color, borderColor: color, ['--lyflow-port-color' as string]: color }}
       />
       <span
-        className="node-port__label"
+        className="lyflow-node-port__label"
         title={`${type}${port.doc ? ' — ' + port.doc : ''}${marks ? ` (${marks})` : ''}`}
       >
         {port.label || port.name}
-        {optional && <em className="node-port__opt">?</em>}
-        {acceptsError && <em className="node-port__mark node-port__mark--err">!</em>}
-        {lazy && <em className="node-port__mark node-port__mark--lazy">~</em>}
+        {optional && <em className="lyflow-node-port__opt">?</em>}
+        {acceptsError && <em className="lyflow-node-port__mark lyflow-node-port__mark--err">!</em>}
+        {lazy && <em className="lyflow-node-port__mark lyflow-node-port__mark--lazy">~</em>}
       </span>
     </div>
   );
@@ -143,7 +143,7 @@ function TitleEditor({ id, title, label }: { id: string; title: string | null; l
   return (
     <input
       ref={input}
-      className="node__rename"
+      className="lyflow-node__rename"
       data-testid={`node-rename-${id}`}
       value={text}
       spellCheck={false}
@@ -205,12 +205,12 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
   if (!op) {
     return (
       <div
-        className={`node node--missing${selected ? ' is-selected' : ''}`}
+        className={`lyflow-node lyflow-node--missing${selected ? ' lyflow-is-selected' : ''}`}
         data-node-state="missing"
         data-testid={`node-${id}`}
       >
-        <div className="node__head">算子缺失</div>
-        <div className="node__missing-body">
+        <div className="lyflow-node__head">算子缺失</div>
+        <div className="lyflow-node__missing-body">
           <code>{opId}</code>
           <span>当前 core 未注册</span>
           {opId.startsWith('py.') && <PythonLibraryGuide />}
@@ -233,17 +233,17 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
   // 只被惰性端口依赖、这次没被 demand（ADR-0016）。画成半透明，与「命中缓存」区分开。
   const notDemanded = exec?.stats?.reason === 'not_demanded';
   const classes = [
-    'node',
-    selected ? 'is-selected' : '',
-    state !== 'idle' ? `node--${state}` : '',
+    'lyflow-node',
+    selected ? 'lyflow-is-selected' : '',
+    state !== 'idle' ? `lyflow-node--${state}` : '',
     // stale 是虚线框，不是换颜色：颜色已经被状态占满了，再加一种就没人分得清
-    stale ? 'is-stale' : '',
+    stale ? 'lyflow-is-stale' : '',
     // 静音整体半透明加斜纹，一眼看得出这个节点这次不算
-    bypass ? 'is-bypassed' : '',
-    notDemanded ? 'is-not-demanded' : '',
-    subgraphId || library ? 'node--sub' : '',
-    invalid.length > 0 ? 'is-invalid' : '',
-    edgeEnd ? 'is-edge-end' : '',
+    bypass ? 'lyflow-is-bypassed' : '',
+    notDemanded ? 'lyflow-is-not-demanded' : '',
+    subgraphId || library ? 'lyflow-node--sub' : '',
+    invalid.length > 0 ? 'lyflow-is-invalid' : '',
+    edgeEnd ? 'lyflow-is-edge-end' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -278,10 +278,10 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
       data-testid={`node-${id}`}
     >
       {/* 光晕层：进场与状态闪光都画在它身上，不去动 .node 自己的 box-shadow（那是选中/状态的） */}
-      <span ref={fx} className="node__fx" aria-hidden="true" />
+      <span ref={fx} className="lyflow-node__fx" aria-hidden="true" />
       <div
         ref={head}
-        className="node__head"
+        className="lyflow-node__head"
         title={errorText ?? op.doc}
         onDoubleClick={(e) => {
           e.stopPropagation();
@@ -291,11 +291,11 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
         {renaming ? (
           <TitleEditor id={id} title={title} label={op.label} />
         ) : (
-          <span className="node__title">{title ?? op.label}</span>
+          <span className="lyflow-node__title">{title ?? op.label}</span>
         )}
         {(subgraphId || library) && (
           <span
-            className="node__badge node__badge--sub"
+            className="lyflow-node__badge lyflow-node__badge--sub"
             data-testid={`node-subbadge-${id}`}
             title={subgraphId ? '子图：双击进入' : '库算子：右键可展开为内联子图'}
           >
@@ -303,20 +303,20 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
           </span>
         )}
         {bypass && (
-          <span className="node__badge node__badge--mute" title="已静音 (Ctrl+M)">
+          <span className="lyflow-node__badge lyflow-node__badge--mute" title="已静音 (Ctrl+M)">
             M
           </span>
         )}
         {/* 运行此节点（docs/node-run-plan.md U1 / 修订一 V3）：排在徽标之后，折叠了也在；缺失算子的节点没有 */}
         <NodeRunButton id={id} exec={exec} invalid={invalid.length > 0} />
         {state === 'running' && exec?.progress != null && (
-          <span className="node__progress" style={{ ['--p' as string]: exec.progress }} />
+          <span className="lyflow-node__progress" style={{ ['--p' as string]: exec.progress }} />
         )}
       </div>
 
       {!collapsed && (
-        <div className="node__body" style={{ ['--rows' as string]: rows }}>
-          <div className="node__col node__col--in">
+        <div className="lyflow-node__body" style={{ ['--rows' as string]: rows }}>
+          <div className="lyflow-node__col lyflow-node__col--in">
             {op.inputs.map((p, i) => (
               <PortHandle
                 key={p.name}
@@ -328,7 +328,7 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
               />
             ))}
           </div>
-          <div className="node__col node__col--out">
+          <div className="lyflow-node__col lyflow-node__col--out">
             {op.outputs.map((p, i) => (
               <PortHandle
                 key={p.name}
@@ -346,25 +346,27 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
       {/* 编辑期诊断：第一条贴在节点上，全部在 title 里；参数上的红框在 Inspector。 */}
       {invalid.length > 0 && (
         <div
-          className="node__invalid"
+          className="lyflow-node__invalid"
           data-testid={`node-invalid-${id}`}
           data-codes={invalid.map((d) => d.code).join(',')}
           data-params={invalid.map((d) => d.paramPath ?? '').join(',')}
           title={invalid.map((d) => d.message).join('\n')}
         >
-          <span className="node__invalid-mark">!</span>
-          <span className="node__invalid-text">{invalid[0]!.message}</span>
-          {invalid.length > 1 && <span className="node__invalid-more">+{invalid.length - 1}</span>}
+          <span className="lyflow-node__invalid-mark">!</span>
+          <span className="lyflow-node__invalid-text">{invalid[0]!.message}</span>
+          {invalid.length > 1 && (
+            <span className="lyflow-node__invalid-more">+{invalid.length - 1}</span>
+          )}
         </div>
       )}
 
       {/* 状态条：点数与耗时。没跑过时整行不渲染，节点保持原来的高度。 */}
       {state !== 'idle' && (
-        <div className="node__stats" data-testid={`node-stats-${id}`}>
-          <span className={`node__dot node__dot--${state}`} />
+        <div className="lyflow-node__stats" data-testid={`node-stats-${id}`}>
+          <span className={`lyflow-node__dot lyflow-node__dot--${state}`} />
           {state === 'skipped' && (
             <span
-              className="node__skip"
+              className="lyflow-node__skip"
               data-testid={`node-skip-${id}`}
               data-outputs-available={outputsAvailable ? '1' : '0'}
               title={skipReason}
@@ -374,24 +376,26 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
           )}
           {readings.length > 0 ? (
             // 量测节点：写读数与判定，不写元素数（永远是「1」）
-            <span className="node__readings" data-testid={`node-readings-${id}`}>
+            <span className="lyflow-node__readings" data-testid={`node-readings-${id}`}>
               {readings.slice(0, MAX_NODE_READINGS).map((r) => (
                 <span
                   key={r.port}
-                  className="node__reading"
+                  className="lyflow-node__reading"
                   data-port={r.port}
                   data-tone={r.tone ?? undefined}
                   title={r.title}
                 >
-                  <span className="node__reading-value">{r.text}</span>
+                  <span className="lyflow-node__reading-value">{r.text}</span>
                   {r.verdict && (
-                    <span className={`insp-out__verdict is-${r.verdict}`}>{r.verdict}</span>
+                    <span className={`lyflow-insp-out__verdict lyflow-is-${r.verdict}`}>
+                      {r.verdict}
+                    </span>
                   )}
                 </span>
               ))}
               {readings.length > MAX_NODE_READINGS && (
                 <span
-                  className="node__reading-more"
+                  className="lyflow-node__reading-more"
                   title={readings
                     .slice(MAX_NODE_READINGS)
                     .map((r) => r.title)
@@ -404,7 +408,7 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
           ) : (
             exec?.stats?.elementCount != null && (
               <span
-                className="node__count"
+                className="lyflow-node__count"
                 title={
                   exec.stats.outputs?.[0]?.type === 'PointCloud'
                     ? `输出点数：${exec.stats.elementCount.toLocaleString('zh-CN')} 点`
@@ -416,17 +420,17 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
             )
           )}
           {exec?.children && (
-            <span className="node__count" data-testid={`node-children-${id}`}>
+            <span className="lyflow-node__count" data-testid={`node-children-${id}`}>
               {exec.children.finished}/{exec.children.total}
             </span>
           )}
           {exec?.durationMs != null && (
-            <span className="node__time">{formatDuration(exec.durationMs)}</span>
+            <span className="lyflow-node__time">{formatDuration(exec.durationMs)}</span>
           )}
           {errorText && errorWho ? (
             <button
               type="button"
-              className="node__err node__err--link nodrag"
+              className="lyflow-node__err lyflow-node__err--link nodrag"
               data-testid={`node-err-${id}`}
               title={`${errorWho}：${errorText} —— 点此打开到它`}
               onClick={(e) => {
@@ -438,7 +442,7 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
             </button>
           ) : (
             errorText && (
-              <span className="node__err" title={errorText}>
+              <span className="lyflow-node__err" title={errorText}>
                 {errorText}
               </span>
             )
@@ -449,14 +453,14 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
       {/* 折叠时只显示标题与**已连线**的端口，其余收起来（交互清单 P1 #25）。
           端口本身必须还在，否则已有连线会掉。 */}
       {collapsed && (
-        <div className="node__collapsed" data-testid={`node-collapsed-${id}`}>
+        <div className="lyflow-node__collapsed" data-testid={`node-collapsed-${id}`}>
           {op.inputs.map((p) => (
             <Handle
               key={`in-${p.name}`}
               id={p.name}
               type="target"
               position={Position.Left}
-              className="node-port__handle node-port__handle--collapsed"
+              className="lyflow-node-port__handle lyflow-node-port__handle--collapsed"
             />
           ))}
           {op.outputs.map((p) => (
@@ -465,7 +469,7 @@ function OperatorNodeImpl({ id, data, selected }: NodeProps) {
               id={p.name}
               type="source"
               position={Position.Right}
-              className="node-port__handle node-port__handle--collapsed"
+              className="lyflow-node-port__handle lyflow-node-port__handle--collapsed"
             />
           ))}
         </div>

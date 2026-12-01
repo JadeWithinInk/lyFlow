@@ -63,8 +63,7 @@ export function layoutGraph(doc: GraphDoc, options: LayoutOptions = {}): LayoutM
   const moves: LayoutMove[] = [];
   for (const n of nodes) {
     const laid = g.node(n.id) as
-      | { x: number; y: number; width: number; height: number }
-      | undefined;
+      { x: number; y: number; width: number; height: number } | undefined;
     if (!laid) continue;
     // dagre 给的是中心点，React Flow 要左上角
     moves.push({

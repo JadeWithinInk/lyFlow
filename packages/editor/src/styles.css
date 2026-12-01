@@ -1,10 +1,8 @@
-@import 'qing-steel/tokens.css';
-@import 'qing-steel/components.css';
 @import './styles.motion.css';
 
 /* 定义在编辑器根元素上而不是 :root：宿主页面的其余部分不该被我们改色。
    宿主想换皮就在更外层或 `theme` prop 里覆盖同名变量。 */
-.app {
+.lyflow {
   --lyflow-bg-0: var(--surface);
   --lyflow-bg-1: var(--surface-low);
   --lyflow-bg-2: var(--surface-mid);
@@ -26,33 +24,33 @@
   color-scheme: dark;
 }
 
-.app,
-.app * {
+.lyflow,
+.lyflow * {
   box-sizing: border-box;
 }
 
-.app code {
+.lyflow code {
   font-family: var(--lyflow-mono);
   font-size: 0.92em;
 }
 
-.app :where(button, input, select, textarea, summary):focus-visible {
+.lyflow :where(button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
-.app :where(input, select, textarea) {
+.lyflow :where(input, select, textarea) {
   accent-color: var(--primary);
 }
 
-.app * {
+.lyflow * {
   scrollbar-width: thin;
   scrollbar-color: var(--surface-highest) transparent;
 }
 
 /* ---------------------------------------------------------------- layout */
 
-.app {
+.lyflow {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -67,12 +65,12 @@
   color-scheme: dark;
 }
 
-.app:focus,
-.app:focus-visible {
+.lyflow:focus,
+.lyflow:focus-visible {
   outline: none;
 }
 
-.app__body {
+.lyflow__body {
   display: flex;
   flex: 1;
   min-height: 0;
@@ -80,7 +78,7 @@
   gap: var(--space-8);
 }
 
-.app__sidebar {
+.lyflow__sidebar {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -89,18 +87,18 @@
   overflow: hidden;
 }
 
-.app__sidebar-content {
+.lyflow__sidebar-content {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
 
-.app[data-flow-busy='1'] :is(.toolbar, .app__body) {
+.lyflow[data-flow-busy='1'] :is(.lyflow-toolbar, .lyflow__body) {
   pointer-events: none;
 }
 
-.app__canvas {
+.lyflow__canvas {
   flex: 1;
   min-width: 0;
   position: relative;
@@ -110,7 +108,7 @@
 }
 
 /* 右侧一整列：3D 视图在上、参数在下。可拖宽。 */
-.app__right {
+.lyflow__right {
   flex-shrink: 0;
   min-width: 260px;
   display: flex;
@@ -120,7 +118,7 @@
   overflow: hidden;
 }
 
-.app__viewer {
+.lyflow__viewer {
   flex: 0 0 44%;
   min-height: 160px;
   display: flex;
@@ -129,18 +127,18 @@
 }
 
 /* 对比时两栏各只有一半宽，再加一张差异表：视图长高（compare-plan §1.2） */
-.app__viewer:has(> .viewer[data-compare='1']) {
+.lyflow__viewer:has(> .lyflow-viewer[data-compare='1']) {
   flex-basis: 60%;
 }
 
-.app__inspector {
+.lyflow__inspector {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
 }
 
 /* 分栏把手。4px 太细不好抓，所以视觉 1px、命中区 7px。 */
-.app__splitter {
+.lyflow__splitter {
   flex: 0 0 7px;
   margin-right: -3px;
   cursor: col-resize;
@@ -149,24 +147,24 @@
   z-index: 5;
 }
 
-.app__splitter::after {
+.lyflow__splitter::after {
   content: '';
   position: absolute;
   inset: 0 3px;
   background: transparent;
 }
 
-.app__splitter:hover::after {
+.lyflow__splitter:hover::after {
   background: var(--lyflow-accent);
 }
 
 /* 算子面板右缘的那一条：压在面板的边框上，不再多占宽度 */
-.app__splitter--left {
+.lyflow__splitter--left {
   margin-left: -4px;
   margin-right: -3px;
 }
 
-.app__splitter--left::after {
+.lyflow__splitter--left::after {
   background: transparent;
 }
 
@@ -182,7 +180,7 @@
 }
 
 /* 上下拖的把手：右栏里预览与检查器之间。命中区 7px，看上去就是预览原来那条下边框，悬停时变色 */
-.app__hsplit {
+.lyflow__hsplit {
   flex: 0 0 7px;
   margin: -4px 0 -3px;
   cursor: row-resize;
@@ -190,35 +188,35 @@
   z-index: 5;
 }
 
-.app__hsplit:hover::after {
+.lyflow__hsplit:hover::after {
   content: '';
   position: absolute;
   inset: 3px 0;
   background: var(--lyflow-accent);
 }
 
-.lyflow-is-resizing .app__canvas,
-.lyflow-is-resizing .app__viewer {
+.lyflow-is-resizing .lyflow__canvas,
+.lyflow-is-resizing .lyflow__viewer {
   pointer-events: none;
 }
 
-.app__hint,
-.app__error {
+.lyflow__hint,
+.lyflow__error {
   padding: 16px;
   color: var(--lyflow-fg-2);
 }
 
-.app__error {
+.lyflow__error {
   color: var(--ng);
 }
 
-.app__error p {
+.lyflow__error p {
   color: var(--lyflow-fg-1);
   font-size: 12px;
   word-break: break-word;
 }
 
-.app__error button {
+.lyflow__error button {
   margin-top: 8px;
   padding: 4px 12px;
   background: var(--lyflow-bg-3);
@@ -228,25 +226,25 @@
   cursor: pointer;
 }
 
-.app__error button:hover {
+.lyflow__error button:hover {
   border-color: var(--lyflow-accent);
 }
 
 /* --------------------------------------------------------------- palette */
 
-.palette {
+.lyflow-palette {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
 }
 
-.palette__search {
+.lyflow-palette__search {
   padding: 10px;
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.palette__search input {
+.lyflow-palette__search input {
   width: 100%;
   padding: 7px 10px;
   background: var(--lyflow-bg-0);
@@ -257,21 +255,21 @@
   outline: none;
 }
 
-.palette__search input:focus {
+.lyflow-palette__search input:focus {
   border-color: var(--lyflow-accent-dim);
 }
 
-.palette__search input::placeholder {
+.lyflow-palette__search input::placeholder {
   color: var(--lyflow-fg-2);
 }
 
-.palette__list {
+.lyflow-palette__list {
   flex: 1;
   overflow-y: auto;
   padding: 6px 0 12px;
 }
 
-.palette__empty {
+.lyflow-palette__empty {
   padding: 16px;
   color: var(--lyflow-fg-2);
   text-align: center;
@@ -279,7 +277,7 @@
 
 /* ------------------------------------------------------------ node tree */
 
-.tree-branch__head {
+.lyflow-tree-branch__head {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -295,28 +293,28 @@
   cursor: pointer;
 }
 
-.tree-branch__head:hover {
+.lyflow-tree-branch__head:hover {
   color: var(--lyflow-fg-0);
 }
 
-.tree-branch__caret {
+.lyflow-tree-branch__caret {
   display: inline-block;
   color: var(--lyflow-fg-2);
   font-size: 10px;
 }
 
-.tree-branch__caret.is-open {
+.lyflow-tree-branch__caret.lyflow-is-open {
   transform: rotate(90deg);
 }
 
-.tree-branch__count {
+.lyflow-tree-branch__count {
   margin-left: auto;
   color: var(--lyflow-fg-2);
   font-family: var(--lyflow-mono);
   font-size: 11px;
 }
 
-.op-row {
+.lyflow-op-row {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -331,26 +329,26 @@
   cursor: pointer;
 }
 
-.op-row:hover {
+.lyflow-op-row:hover {
   background: var(--lyflow-bg-2);
 }
 
-.op-row.is-active {
+.lyflow-op-row.lyflow-is-active {
   background: var(--lyflow-bg-3);
   border-left-color: var(--lyflow-accent);
 }
 
-.op-row__label {
+.lyflow-op-row__label {
   flex-shrink: 0;
 }
 
-.op-row__label mark {
+.lyflow-op-row__label mark {
   background: none;
   color: var(--lyflow-accent);
   font-weight: 600;
 }
 
-.op-row__id {
+.lyflow-op-row__id {
   color: var(--lyflow-fg-2);
   font-family: var(--lyflow-mono);
   font-size: 11px;
@@ -359,7 +357,7 @@
   white-space: nowrap;
 }
 
-.op-row__why {
+.lyflow-op-row__why {
   margin-left: auto;
   flex-shrink: 0;
   padding: 0 5px;
@@ -371,18 +369,18 @@
 
 /* ---------------------------------------------------------------- detail */
 
-.detail {
+.lyflow-detail {
   padding: 24px 28px 48px;
   max-width: 760px;
 }
 
-.detail__head h2 {
+.lyflow-detail__head h2 {
   margin: 0 0 6px;
   font-size: 20px;
   font-weight: 600;
 }
 
-.detail__meta {
+.lyflow-detail__meta {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -390,32 +388,32 @@
   color: var(--lyflow-fg-2);
 }
 
-.detail__meta code {
+.lyflow-detail__meta code {
   color: var(--lyflow-fg-1);
 }
 
-.detail__category {
+.lyflow-detail__category {
   font-size: 12px;
 }
 
-.detail__doc {
+.lyflow-detail__doc {
   margin: 12px 0 0;
   color: var(--lyflow-fg-1);
   max-width: 60ch;
 }
 
-.detail__caps {
+.lyflow-detail__caps {
   display: flex;
   gap: 6px;
   margin-top: 12px;
   flex-wrap: wrap;
 }
 
-.detail__section {
+.lyflow-detail__section {
   margin-top: 30px;
 }
 
-.detail__section h3 {
+.lyflow-detail__section h3 {
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -429,7 +427,7 @@
   color: var(--lyflow-fg-1);
 }
 
-.detail__section h4 {
+.lyflow-detail__section h4 {
   margin: 0 0 6px;
   font-size: 11px;
   font-weight: 500;
@@ -438,13 +436,13 @@
   color: var(--lyflow-fg-2);
 }
 
-.detail__ports {
+.lyflow-detail__ports {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 24px;
 }
 
-.detail__none {
+.lyflow-detail__none {
   margin: 0;
   color: var(--lyflow-fg-2);
   font-style: italic;
@@ -452,14 +450,14 @@
 
 /* ----------------------------------------------------------------- ports */
 
-.port-list,
-.param-list {
+.lyflow-port-list,
+.lyflow-param-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.port {
+.lyflow-port {
   display: flex;
   align-items: baseline;
   gap: 7px;
@@ -467,7 +465,7 @@
   padding: 5px 0;
 }
 
-.port__dot {
+.lyflow-port__dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -475,11 +473,11 @@
   align-self: center;
 }
 
-.port__type {
+.lyflow-port__type {
   font-size: 11px;
 }
 
-.port__optional {
+.lyflow-port__optional {
   padding: 0 5px;
   border-radius: 3px;
   background: var(--lyflow-bg-3);
@@ -487,7 +485,7 @@
   font-size: 10px;
 }
 
-.port__doc {
+.lyflow-port__doc {
   flex-basis: 100%;
   padding-left: 16px;
   color: var(--lyflow-fg-2);
@@ -495,29 +493,29 @@
 }
 
 /* Inspector 的端口小节挤在参数表单上方，行距收紧一些（M6 §3）。 */
-.port--compact {
+.lyflow-port--compact {
   padding: 3px 0;
 }
 
-.port__contract {
+.lyflow-port__contract {
   flex-basis: 100%;
   padding-left: 16px;
   color: var(--lyflow-accent-dim, var(--lyflow-fg-2));
   font-size: 11px;
 }
 
-.port__example {
+.lyflow-port__example {
   flex-basis: 100%;
   padding-left: 16px;
 }
 
-.port__example summary {
+.lyflow-port__example summary {
   color: var(--lyflow-fg-2);
   font-size: 11px;
   cursor: pointer;
 }
 
-.port__example pre {
+.lyflow-port__example pre {
   margin: 4px 0 0;
   padding: 6px 8px;
   background: var(--lyflow-bg-0);
@@ -529,37 +527,37 @@
 
 /* ---------------------------------------------------------------- params */
 
-.param {
+.lyflow-param {
   padding: 12px 0;
   border-bottom: 1px solid var(--lyflow-border);
 }
 
-.param:last-child {
+.lyflow-param:last-child {
   border-bottom: 0;
 }
 
-.param__head {
+.lyflow-param__head {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 
-.param__name {
+.lyflow-param__name {
   font-weight: 500;
 }
 
-.param__type {
+.lyflow-param__type {
   color: var(--lyflow-fg-2);
   font-size: 11px;
 }
 
-.param__doc {
+.lyflow-param__doc {
   margin: 4px 0 0;
   color: var(--lyflow-fg-1);
   max-width: 62ch;
 }
 
-.param__facts {
+.lyflow-param__facts {
   display: grid;
   grid-template-columns: 68px 1fr;
   gap: 3px 12px;
@@ -567,33 +565,33 @@
   font-size: 12px;
 }
 
-.param__facts dt {
+.lyflow-param__facts dt {
   color: var(--lyflow-fg-2);
 }
 
-.param__facts dd {
+.lyflow-param__facts dd {
   margin: 0;
   color: var(--lyflow-fg-1);
 }
 
-.param__unit {
+.lyflow-param__unit {
   margin-left: 5px;
   color: var(--lyflow-fg-2);
 }
 
-.param__options {
+.lyflow-param__options {
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
 }
 
-.param__condition {
+.lyflow-param__condition {
   color: var(--lyflow-warn);
 }
 
 /* ------------------------------------------------------------------ tags */
 
-.tag {
+.lyflow-tag {
   display: inline-block;
   padding: 1px 7px;
   border: 1px solid var(--lyflow-border-strong);
@@ -603,25 +601,25 @@
   white-space: nowrap;
 }
 
-.tag--muted {
+.lyflow-tag--muted {
   border-color: var(--lyflow-border);
   color: var(--lyflow-fg-2);
 }
 
-.tag--version {
+.lyflow-tag--version {
   border-color: var(--lyflow-accent-dim);
   color: var(--lyflow-accent);
   font-family: var(--lyflow-mono);
 }
 
-.tag--warn {
+.lyflow-tag--warn {
   border-color: var(--lyflow-warn);
   color: var(--lyflow-warn);
 }
 
 /* ------------------------------------------------------------- statusbar */
 
-.statusbar {
+.lyflow-statusbar {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -634,26 +632,26 @@
   font-family: var(--lyflow-mono);
 }
 
-.statusbar__milestone {
+.lyflow-statusbar__milestone {
   color: var(--lyflow-fg-1);
 }
 
-.statusbar__spacer {
+.lyflow-statusbar__spacer {
   flex: 1;
 }
 
-.statusbar__transport {
+.lyflow-statusbar__transport {
   padding: 1px 7px;
   border-radius: 3px;
   cursor: help;
 }
 
-.statusbar__transport--tauri {
+.lyflow-statusbar__transport--tauri {
   background: color-mix(in srgb, var(--primary) 15%, transparent);
   color: var(--lyflow-accent);
 }
 
-.statusbar__transport--static {
+.lyflow-statusbar__transport--static {
   background: color-mix(in srgb, var(--warn) 15%, transparent);
   color: var(--lyflow-warn);
 }

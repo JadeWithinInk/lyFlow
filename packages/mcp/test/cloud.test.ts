@@ -300,9 +300,8 @@ test('图像载荷（LYIM）解出来并按段取齐；u16 拉伸到 8 位或按
 });
 
 test('可视化快照身份、字段引用与指标不猜值', async () => {
-  const { inputIdentity, pointer, captureSchema, displayNumber } = await import(
-    '../src/visualizations.ts'
-  );
+  const { inputIdentity, pointer, captureSchema, displayNumber } =
+    await import('../src/visualizations.ts');
   const { rowMetric } = await import('../src/evaluations.ts');
   const snapshot = {
     schemaVersion: 1,

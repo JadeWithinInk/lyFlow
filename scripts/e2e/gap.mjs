@@ -42,12 +42,12 @@ function feedOutputs(cdp, nodeId, seq) {
   `);
 }
 
-/** 等 `.viewer` 上某个属性变成期望值，返回它最后读到的值。 */
+/** 等 `.lyflow-viewer` 上某个属性变成期望值，返回它最后读到的值。 */
 async function waitAttr(cdp, name, want, tries = 50) {
   let got = null;
   for (let i = 0; i < tries; i += 1) {
     got = await cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       return v ? v.getAttribute(${lit(name)}) : null;
     `);
     if (String(got) === String(want)) break;
@@ -129,7 +129,7 @@ async function suiteMeasurementOutputs(cdp, report) {
   let overlay = 0;
   for (let i = 0; i < 50; i += 1) {
     overlay = await cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       return v ? Number(v.getAttribute('data-overlay') || 0) : -1;
     `);
     if (overlay === 4) break;

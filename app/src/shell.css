@@ -1,4 +1,4 @@
-/* 壳自己的页面级重置。编辑器包只管 `.app` 以内，页面高度与底色归壳。 */
+/* 壳自己的页面级重置。编辑器包只管 `.lyflow` 以内，页面高度与底色归壳。 */
 
 html,
 body,
@@ -53,12 +53,12 @@ body {
   stroke: currentColor;
   stroke-width: 1;
 }
-.flow-tabs--titlebar[data-window-focused='false'] .window-controls button {
+.lyflow-flow-tabs--titlebar[data-window-focused='false'] .window-controls button {
   color: var(--on-surface-disabled);
 }
-.flow-tabs--titlebar[data-window-focused='false'] .window-controls button:hover {
+.lyflow-flow-tabs--titlebar[data-window-focused='false'] .window-controls button:hover {
   color: var(--on-surface);
 }
-.flow-tabs--titlebar[data-window-focused='false'] .window-controls__close:hover {
+.lyflow-flow-tabs--titlebar[data-window-focused='false'] .window-controls__close:hover {
   color: var(--on-ng);
 }

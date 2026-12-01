@@ -12,7 +12,7 @@ import { drawOverlays } from './overlay.ts';
 import { recipeItems, recipeParams, type RecipeRow } from './recipe.ts';
 import { coreSummary, parseDiagnostics, summarizeOutputs, summarizeRun } from './run.ts';
 import { assessment, projectValue } from './summary.ts';
-import { bad, image, ok, output, readOnly, tool, writes } from './tool.ts';
+import { bad, image, input, ok, output, readOnly, tool, writes } from './tool.ts';
 import type { OutputInfo } from './types.ts';
 import { captureSchema, visualizationCapability } from './visualizations.ts';
 
@@ -32,7 +32,7 @@ export function registerRunTools(
     {
       title: '校验图',
       description: '图合法时返回空数组，否则原样返回诊断。跑之前先校验。',
-      inputSchema: graphInput,
+      inputSchema: input(graphInput),
       outputSchema: output({ diagnostics: z.array(z.unknown()), ok: z.boolean() }),
       annotations: readOnly,
     },
@@ -54,11 +54,11 @@ export function registerRunTools(
     {
       title: '编译计划',
       description: '每个节点的 cacheKey、缓存命中、层级。校验没过时返回的是诊断数组。',
-      inputSchema: {
+      inputSchema: input({
         ...graphInput,
         targets: z.array(z.string()).optional().describe('只编译到这些节点的上游闭包'),
-      },
-      outputSchema: output({ plan: z.unknown() }),
+      }),
+      outputSchema: output({ plan: z.unknown().optional() }),
       annotations: readOnly,
     },
     tool(async (args) => {
@@ -91,14 +91,14 @@ export function registerRunTools(
         '给了 recipe 就按那个配方跑（与 lyflow run --recipe 同一个结果），返回里多一个 recipe。' +
         '不要自己从 nodes 重建成败判定 —— 那正是这个工具存在的理由。' +
         '返回 snapshotId；看图用 view_outputs，统计用 summarize_output。',
-      inputSchema: {
+      inputSchema: input({
         ...graphInput,
         capture: captureSchema
           .optional()
           .describe('保存当次运行可视输出，默认 all；metrics 不保留点云/图像'),
         targets: z.array(z.string()).optional().describe('只跑到这些节点'),
         set: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe('发送前改节点参数，键是 "<节点>.<参数>"，语义与 CLI --set 相同'),
         recipe: RECIPE_FIELD,
@@ -121,23 +121,23 @@ export function registerRunTools(
           .positive()
           .optional()
           .describe(`等 run_finished 的上限，默认 ${DEFAULT_RUN_TIMEOUT_MS}`),
-      },
+      }),
       outputSchema: output({
         runId: z.string().nullable(),
         status: z.string(),
         runStatus: z.string(),
         durationMs: z.number().nullable().optional(),
-        outputs: z.unknown(),
-        nodes: z.unknown(),
+        outputs: z.unknown().optional(),
+        nodes: z.unknown().optional(),
         diagnostics: z.array(z.unknown()),
         snapshotId: z.string().nullable().optional(),
         snapshotStatus: z.enum(['pending', 'ready', 'unavailable']).optional(),
         executionStatus: z.string().optional(),
-        assessments: z.record(z.unknown()).optional(),
-        decisions: z.record(z.unknown()).optional(),
+        assessments: z.record(z.string(), z.unknown()).optional(),
+        decisions: z.record(z.string(), z.unknown()).optional(),
         contractViolations: z.array(z.unknown()).optional(),
         artifact: artifactRefSchema.optional(),
-        recipe: z.record(z.unknown()).optional(),
+        recipe: z.record(z.string(), z.unknown()).optional(),
       }),
       annotations: writes({ destructive: false, idempotent: false }),
     },
@@ -277,13 +277,13 @@ export function registerRunTools(
     {
       title: '看一个节点的输出端口',
       description: '某次运行里该节点每个输出端口的类型、元素数、字节数与非点云的值。',
-      inputSchema: {
+      inputSchema: input({
         runId: z.string(),
         nodeId: z.string(),
-      },
+      }),
       outputSchema: output({
         snapshotId: z.string().nullable(),
-        outputs: z.array(z.record(z.unknown())),
+        outputs: z.array(z.record(z.string(), z.unknown())),
       }),
       annotations: readOnly,
     },
@@ -324,7 +324,7 @@ export function registerRunTools(
         '点云给点数、包围盒、每通道 min/max/mean 与前几个点；张量给形状、统计量与前几个值；' +
         '下标给个数、指向哪片云与前几个下标；图像给尺寸、通道、位深与逐通道 min/max/mean；' +
         'Record/Bundle 可选字段、分页并给全量分布与 artifact。统计在 MCP 进程里算，不搬点云给调用方。',
-      inputSchema: {
+      inputSchema: input({
         runId: z.string(),
         nodeId: z.string(),
         port: z.string(),
@@ -344,7 +344,7 @@ export function registerRunTools(
           .max(100)
           .optional()
           .describe('复杂值每个数组的分页大小，默认 8'),
-      },
+      }),
       outputSchema: output({
         runId: z.string(),
         nodeId: z.string(),
@@ -403,12 +403,12 @@ export function registerRunTools(
         '二值化分得对不对、框落在哪里、推理的掩膜长什么样。' +
         'u16 / f32 按这张图的有限值范围拉伸到 8 位（元信息里写明范围）。只收 Image 端口；' +
         '张量先在图里接 tensor.to_image。',
-      inputSchema: {
+      inputSchema: input({
         runId: z.string(),
         nodeId: z.string(),
         port: z.string(),
         overlays: z
-          .array(z.object({ nodeId: z.string(), port: z.string() }))
+          .array(z.strictObject({ nodeId: z.string(), port: z.string() }))
           .max(16)
           .optional()
           .describe('本次 run 的 overlay2d 输出，画在原图像素坐标中'),
@@ -428,7 +428,7 @@ export function registerRunTools(
           .max(4096)
           .optional()
           .describe(`PNG 的长边上限（像素），默认 ${DEFAULT_IMAGE_EDGE}`),
-      },
+      }),
       outputSchema: output({
         runId: z.string(),
         nodeId: z.string(),

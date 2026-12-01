@@ -342,7 +342,7 @@ export async function setViewport(cdp, v) {
 /** 画布本身的位置与大小。摆位前先问一句，免得把节点放到右侧面板底下。 */
 export async function canvasBox(cdp) {
   return cdp.eval(`
-    const r = document.querySelector('.canvas').getBoundingClientRect();
+    const r = document.querySelector('.lyflow-canvas').getBoundingClientRect();
     return { x: Math.round(r.left), y: Math.round(r.top),
              w: Math.round(r.width), h: Math.round(r.height) };
   `);
@@ -352,7 +352,7 @@ export async function canvasBox(cdp) {
  *  导航栏在最大化时照常显示（点它就退出最大化），所以不拿右栏去比整个窗口的宽。 */
 export async function rightPaneFill(cdp) {
   return cdp.eval(`
-    const body = document.querySelector('.app__body');
+    const body = document.querySelector('.lyflow__body');
     const pane = document.querySelector('[data-testid="right-pane"]');
     const b = body.getBoundingClientRect();
     const r = pane.getBoundingClientRect();
@@ -439,10 +439,10 @@ export async function replan(cdp) {
 /** 把 Inspector 里收起的高级组全部展开（高级组默认收起，与参数面板同一规则）。 */
 export async function openInspectorAdvanced(cdp) {
   await cdp.eval(`
-    for (const b of document.querySelectorAll('.insp__group--advanced[data-open="0"] > .insp__group-toggle')) b.click();
+    for (const b of document.querySelectorAll('.lyflow-insp__group--advanced[data-open="0"] > .lyflow-insp__group-toggle')) b.click();
     return true;
   `);
-  await cdp.waitFor(`!document.querySelector('.insp__group--advanced[data-open="0"]')`, {
+  await cdp.waitFor(`!document.querySelector('.lyflow-insp__group--advanced[data-open="0"]')`, {
     timeoutMs: 3000,
     what: 'Inspector 的高级组展开',
   });
@@ -455,12 +455,12 @@ export async function selectAndReadViewer(cdp, nodeId, timeoutMs = 30_000) {
   let info = null;
   while (Date.now() < deadline) {
     info = await cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       if (!v || v.getAttribute('data-node') !== ${lit(nodeId)}) return null;
       if (v.getAttribute('data-view') === 'loading') return null;
       // 重跑中屏幕上还是上一片云（data-busy）：等新的画出来再读
       if (v.getAttribute('data-busy') === '1') return null;
-      const count = v.querySelector('.viewer__count');
+      const count = v.querySelector('.lyflow-viewer__count');
       const status = v.querySelector('[data-testid="viewer3d-status"]');
       const base = v.querySelector('[data-testid="viewer-base"]');
       return {
@@ -469,7 +469,7 @@ export async function selectAndReadViewer(cdp, nodeId, timeoutMs = 30_000) {
         status: status ? status.textContent : null,
         base: v.getAttribute('data-base'),
         baseText: base ? base.textContent : null,
-        hasCanvas: !!v.querySelector('.viewer__canvas canvas'),
+        hasCanvas: !!v.querySelector('.lyflow-viewer__canvas canvas'),
       };
     `);
     if (info) break;
@@ -492,7 +492,7 @@ export async function selectAndReadViewer(cdp, nodeId, timeoutMs = 30_000) {
 /** 视图上两个只读的包围盒：底图云的与叠画几何的。各是六个数 [minXYZ, maxXYZ]，读不到是 null。 */
 export async function viewerBounds(cdp) {
   const read = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     if (!v) return null;
     return { cloud: v.getAttribute('data-cloud-bounds'),
              overlay: v.getAttribute('data-overlay-bounds') };

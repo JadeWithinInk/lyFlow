@@ -9,7 +9,7 @@ export function ViewerGroupBar({
   cloud: CloudPayload | null;
 }) {
   return (
-    <div className="viewer__bar" data-testid="viewer-group-controls">
+    <div className="lyflow-viewer__bar" data-testid="viewer-group-controls">
       <select
         aria-label="点云分组来源"
         value={groups.pick}

@@ -65,7 +65,7 @@ const moveMouse = (cdp, p) =>
   cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, buttons: 0 });
 
 /** 画布上没有节点、残影，也没有进场 / 生长 / 闪光标记。 */
-const CANVAS_EMPTY = `!document.querySelector('.react-flow__node, .canvas__ghost, [data-entering], [data-growing], [data-flash]')`;
+const CANVAS_EMPTY = `!document.querySelector('.react-flow__node, .lyflow-canvas__ghost, [data-entering], [data-growing], [data-flash]')`;
 
 /** 画布上的一次性动效都播完了：进场 / 生长 / 闪光标记与残影撤了、布局过渡停了、有限的动画（含 CSS 过渡）播完了。
  *  running 的呼吸光、连线流动、进度环是无限循环，不等。先过两帧，让刚提交的状态变化把动效挂上。 */
@@ -73,7 +73,7 @@ async function settleMotion(cdp, what = '画布上的动效播完') {
   await nextFrames(cdp);
   await cdp.waitFor(
     `(() => {
-      if (document.querySelector('[data-entering], [data-growing], [data-flash], .canvas__ghost, .canvas[data-layout-moving]')) return false;
+      if (document.querySelector('[data-entering], [data-growing], [data-flash], .lyflow-canvas__ghost, .lyflow-canvas[data-layout-moving]')) return false;
       const root = document.querySelector('.react-flow');
       return !!root && !root.getAnimations({ subtree: true })
         .some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
@@ -102,7 +102,7 @@ const editPair = (cdp) =>
     await window.__lyMotion.frames(2);
     g().deleteNodes([b]);
     await window.__lyMotion.frames(1);
-    const ghosts = document.querySelectorAll('.canvas__ghost').length;
+    const ghosts = document.querySelectorAll('.lyflow-canvas__ghost').length;
     await new Promise((r) => setTimeout(r, 300));
     return { a, opacity, ghosts };
   `);
@@ -135,13 +135,13 @@ async function suiteReducedMotion(cdp, report) {
   });
   try {
     await cdp
-      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'off'`, {
+      .waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'off'`, {
         timeoutMs: 5000,
         what: '编辑器认出关动效',
       })
       .catch(() => {});
     const root = await cdp.eval(
-      `const a = document.querySelector('.app'); return { motion: a.getAttribute('data-motion'), off: a.classList.contains('lyflow-motion-off') };`,
+      `const a = document.querySelector('.lyflow'); return { motion: a.getAttribute('data-motion'), off: a.classList.contains('lyflow-motion-off') };`,
     );
     const off = await recordEdit(cdp);
     report.ok(
@@ -157,13 +157,15 @@ async function suiteReducedMotion(cdp, report) {
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
     await cdp
-      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'on'`, {
+      .waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'on'`, {
         timeoutMs: 5000,
         what: '撤掉模拟后动效恢复',
       })
       .catch(() => {});
   }
-  const back = await cdp.eval(`return document.querySelector('.app').getAttribute('data-motion');`);
+  const back = await cdp.eval(
+    `return document.querySelector('.lyflow').getAttribute('data-motion');`,
+  );
   report.eq('撤掉模拟之后动效恢复', back, 'on');
 }
 

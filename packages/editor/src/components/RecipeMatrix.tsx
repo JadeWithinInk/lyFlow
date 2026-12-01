@@ -168,8 +168,8 @@ export function RecipeMatrix() {
 
   if (rows.length === 0) {
     return (
-      <div className="ppanel__body mx" data-testid="recipe-matrix">
-        <p className="pp-empty">
+      <div className="lyflow-ppanel__body lyflow-mx" data-testid="recipe-matrix">
+        <p className="lyflow-pp-empty">
           还没有图参数：在「按节点」页点参数行右端的书签「纳入配方」，它们才会出现在这里。
         </p>
       </div>
@@ -179,52 +179,52 @@ export function RecipeMatrix() {
   const hiddenCount = hidden.size;
   let lastGroup: string | null = null;
   return (
-    <div className="ppanel__body mx" data-testid="recipe-matrix">
-      <div className="mx-bar">
+    <div className="lyflow-ppanel__body lyflow-mx" data-testid="recipe-matrix">
+      <div className="lyflow-mx-bar">
         <button
           type="button"
-          className={`ctl-chip pp-chip${onlyDiff ? ' is-on' : ''}`}
+          className={`lyflow-ctl-chip lyflow-pp-chip${onlyDiff ? ' lyflow-is-on' : ''}`}
           data-testid="mx-diff"
           aria-pressed={onlyDiff}
           onClick={() => setOnlyDiff(true)}
         >
-          只显示差异 <span className="pp-count">{diffCount}</span>
+          只显示差异 <span className="lyflow-pp-count">{diffCount}</span>
         </button>
         <button
           type="button"
-          className={`ctl-chip pp-chip${!onlyDiff ? ' is-on' : ''}`}
+          className={`lyflow-ctl-chip lyflow-pp-chip${!onlyDiff ? ' lyflow-is-on' : ''}`}
           data-testid="mx-all"
           aria-pressed={!onlyDiff}
           onClick={() => setOnlyDiff(false)}
         >
-          全部 <span className="pp-count">{rows.length}</span>
+          全部 <span className="lyflow-pp-count">{rows.length}</span>
         </button>
         {hiddenCount > 0 && (
           <button
             type="button"
-            className="ctl-chip pp-chip"
+            className="lyflow-ctl-chip lyflow-pp-chip"
             data-testid="mx-unhide"
             onClick={() => setHidden(new Set())}
           >
             显示隐藏的 {hiddenCount} 列
           </button>
         )}
-        <span className="ppanel__spacer" />
-        {!usable && <span className="insp__hint">图还没存过盘：先保存图才能建配方</span>}
+        <span className="lyflow-ppanel__spacer" />
+        {!usable && <span className="lyflow-insp__hint">图还没存过盘：先保存图才能建配方</span>}
         {usable && set.recipes.length === 0 && (
           <button
             type="button"
-            className="qs-btn sm tonal lf-btn"
+            className="qs-btn sm tonal lyflow-btn"
             data-testid="mx-new"
             onClick={() => void newRecipeInteractive(null)}
           >
             + 新建配方
           </button>
         )}
-        <div className="mx-copy">
+        <div className="lyflow-mx-copy">
           <button
             type="button"
-            className="qs-btn sm tonal lf-btn lf-btn--primary"
+            className="qs-btn sm tonal lyflow-btn lyflow-btn--primary"
             data-testid="mx-copy"
             data-count={selected.size}
             disabled={selected.size === 0 || set.recipes.length === 0}
@@ -233,12 +233,15 @@ export function RecipeMatrix() {
             复制选中 {selected.size} 格 → 配方 ▾
           </button>
           {copyOpen && (
-            <div className="qs-popover recipe-menu__list mx-copy__menu" data-testid="mx-copy-menu">
+            <div
+              className="qs-popover lyflow-recipe-menu__list lyflow-mx-copy__menu"
+              data-testid="mx-copy-menu"
+            >
               {set.recipes.map((r) => (
                 <button
                   key={r.id}
                   type="button"
-                  className="recipe-menu__item"
+                  className="lyflow-recipe-menu__item"
                   data-testid={`mx-copy-to-${r.name}`}
                   onClick={() => copyTo(r.name)}
                 >
@@ -249,24 +252,24 @@ export function RecipeMatrix() {
           )}
         </div>
       </div>
-      <div className="mx-scroll">
-        <table className="mx-table" data-testid="mx-table">
+      <div className="lyflow-mx-scroll">
+        <table className="lyflow-mx-table" data-testid="mx-table">
           <thead>
             <tr>
-              <th className="mx-th mx-th--param">参数</th>
+              <th className="lyflow-mx-th lyflow-mx-th--param">参数</th>
               {columns.map((c) => {
                 const entry = entries.get(c);
                 const bad = entry ? (reports.get(c)?.blocking ?? 0) : 0;
                 return (
                   <th
                     key={c}
-                    className={`mx-th${c === current || (c === BASE && current === null) ? ' is-current' : ''}`}
+                    className={`lyflow-mx-th${c === current || (c === BASE && current === null) ? ' lyflow-is-current' : ''}`}
                     data-testid={`mx-col-${c === BASE ? 'base' : c}`}
                     data-col={c}
                   >
                     <button
                       type="button"
-                      className="mx-th__name"
+                      className="lyflow-mx-th__name"
                       title={
                         c === BASE
                           ? '基础：图参数的默认值（点一下切到基础）'
@@ -275,16 +278,16 @@ export function RecipeMatrix() {
                       onClick={() => selectRecipe(c === BASE ? null : c)}
                     >
                       {(c === current || (c === BASE && current === null)) && (
-                        <span className="mx-th__dot">●</span>
+                        <span className="lyflow-mx-th__dot">●</span>
                       )}
                       {c === BASE ? BASE_LABEL : c}
                       {entry && set.defaultName === c && (
-                        <span className="recipe-menu__star">★</span>
+                        <span className="lyflow-recipe-menu__star">★</span>
                       )}
                     </button>
                     {bad > 0 && (
                       <span
-                        className="recipe-badge recipe-badge--bad"
+                        className="lyflow-recipe-badge lyflow-recipe-badge--bad"
                         title="失配数：这个配方不能运行"
                       >
                         {bad}
@@ -293,7 +296,7 @@ export function RecipeMatrix() {
                     {c !== BASE && (
                       <button
                         type="button"
-                        className="mx-th__hide"
+                        className="lyflow-mx-th__hide"
                         data-testid={`mx-hide-${c}`}
                         title="隐藏这一列"
                         onClick={() => setHidden(new Set([...hidden, c]))}
@@ -310,17 +313,21 @@ export function RecipeMatrix() {
             {shown.map((row, ri) => {
               const head =
                 row.group !== lastGroup ? (
-                  <tr key={`g:${row.group}:${ri}`} className="mx-group">
+                  <tr key={`g:${row.group}:${ri}`} className="lyflow-mx-group">
                     <td colSpan={columns.length + 1}>{row.group || '未分组'}</td>
                   </tr>
                 ) : null;
               lastGroup = row.group;
               return [
                 head,
-                <tr key={row.name} className="mx-row" data-param={row.name}>
-                  <th className="mx-td mx-td--param" scope="row" title={row.gp.doc ?? row.name}>
-                    <span className="mx-param__label">{row.gp.label || row.name}</span>
-                    <code className="mx-param__name">{row.name}</code>
+                <tr key={row.name} className="lyflow-mx-row" data-param={row.name}>
+                  <th
+                    className="lyflow-mx-td lyflow-mx-td--param"
+                    scope="row"
+                    title={row.gp.doc ?? row.name}
+                  >
+                    <span className="lyflow-mx-param__label">{row.gp.label || row.name}</span>
+                    <code className="lyflow-mx-param__name">{row.name}</code>
                   </th>
                   {columns.map((c, ci) => {
                     const cell = stateOf(row, c);
@@ -329,7 +336,7 @@ export function RecipeMatrix() {
                     return (
                       <td
                         key={c}
-                        className={`mx-td mx-cell is-${cell.state}${selected.has(key) ? ' is-selected' : ''}`}
+                        className={`lyflow-mx-td lyflow-mx-cell lyflow-is-${cell.state}${selected.has(key) ? ' lyflow-is-selected' : ''}`}
                         data-testid={`mx-cell-${row.name}-${c === BASE ? 'base' : c}`}
                         data-param={row.name}
                         data-col={c === BASE ? '' : c}
@@ -366,7 +373,7 @@ export function RecipeMatrix() {
                             onClose={() => setEditing(null)}
                           />
                         ) : (
-                          <span className="mx-cell__text">
+                          <span className="lyflow-mx-cell__text">
                             {formatValue(cell.value, row.spec ?? undefined)}
                           </span>
                         )}
@@ -379,10 +386,10 @@ export function RecipeMatrix() {
           </tbody>
         </table>
       </div>
-      <p className="mx-legend">
-        <span className="mx-legend__item is-inherit">灰字</span> 沿用基础（不存）
-        <span className="mx-legend__item is-override">橙</span> 配方存的值
-        <span className="mx-legend__item is-invalid">红</span>{' '}
+      <p className="lyflow-mx-legend">
+        <span className="lyflow-mx-legend__item lyflow-is-inherit">灰字</span> 沿用基础（不存）
+        <span className="lyflow-mx-legend__item lyflow-is-override">橙</span> 配方存的值
+        <span className="lyflow-mx-legend__item lyflow-is-invalid">红</span>{' '}
         越界或非法（悬停看原因；这个配方不能运行）
       </p>
     </div>
@@ -425,7 +432,11 @@ function CellEditor({
   return (
     <div
       ref={box}
-      className={inline ? 'mx-edit mx-edit--inline' : 'qs-popover mx-edit mx-edit--pop'}
+      className={
+        inline
+          ? 'lyflow-mx-edit lyflow-mx-edit--inline'
+          : 'qs-popover lyflow-mx-edit lyflow-mx-edit--pop'
+      }
       data-testid="mx-editor"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -446,11 +457,11 @@ function CellEditor({
         previewGraphParam={previewGraphParam}
       />
       {!inline && (
-        <div className="mx-edit__buttons">
+        <div className="lyflow-mx-edit__buttons">
           {onReset && (
             <button
               type="button"
-              className="prow__textbtn"
+              className="lyflow-prow__textbtn"
               data-testid="mx-edit-reset"
               onClick={() => {
                 onReset();
@@ -462,7 +473,7 @@ function CellEditor({
           )}
           <button
             type="button"
-            className="qs-btn sm tonal lf-btn"
+            className="qs-btn sm tonal lyflow-btn"
             data-testid="mx-edit-done"
             onClick={() => setTimeout(onClose, 0)}
           >

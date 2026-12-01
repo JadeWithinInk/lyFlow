@@ -69,7 +69,7 @@ async function suiteHost(cdp, report) {
     return {
       host: window.__lyflowHost ?? null,
       hookOk: el ? el.getAttribute('data-hook-ok') : null,
-      editors: document.querySelectorAll('[data-lyflow-editor="1"]').length,
+      editors: document.querySelectorAll('.lyflow').length,
       transport: snap.transport,
       operatorCount: snap.operatorCount,
     };
@@ -82,6 +82,71 @@ async function suiteHost(cdp, report) {
       probe.transport === 'http' &&
       probe.operatorCount >= 16,
     JSON.stringify(probe),
+  );
+
+  // 样式隔离：宿主元素用编辑器旧的通用类名（app、toolbar、tag…）也不吃编辑器的规则，宿主的同名类规则进不了编辑器；
+  // qing-steel 由宿主引入一次，编辑器不再加载第二份，宿主紧跟其后改的 token 在编辑器里生效
+  const iso = await cdp.eval(`
+    const style = document.createElement('style');
+    style.textContent = '.app, .app__body, .toolbar, .tag, .node, .palette { outline: 3px solid rgb(4, 5, 6) }';
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="app app__body toolbar tag node palette" data-p="named">x</div><div data-p="plain">x</div>';
+    document.querySelector('.host__bar').append(box);
+    const keys = ['display', 'padding', 'borderTopWidth', 'backgroundColor', 'color', 'fontFamily', 'fontSize', 'borderRadius', 'boxShadow'];
+    const pick = (sel) => { const cs = getComputedStyle(box.querySelector(sel)); return keys.map((k) => cs[k]).join(' / '); };
+    const named = pick('[data-p="named"]');
+    const plain = pick('[data-p="plain"]');
+    const leaks = [];
+    let checked = 0;
+    const tokenSheets = [];
+    const strip = (s) => s.replace(/::?(before|after|placeholder|selection|backdrop|marker|-webkit-[\\w-]+)/g, '')
+      .replace(/:(hover|active|focus-visible|focus-within|focus)/g, '');
+    const walk = (sheet, rules, editor) => {
+      for (const r of rules) {
+        if (r instanceof CSSImportRule) walk(sheet, r.styleSheet?.cssRules ?? [], editor);
+        else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText).matches) walk(sheet, r.cssRules, editor); }
+        else if (r instanceof CSSStyleRule) {
+          if (r.style.getPropertyValue('--font-sans')) tokenSheets.push(sheet.ownerNode);
+          if (!editor) continue;
+          checked += 1;
+          let hits = [];
+          try { hits = [...document.querySelectorAll(strip(r.selectorText))]; } catch { continue; }
+          if (hits.some((el) => !el.closest('.lyflow'))) leaks.push(r.selectorText);
+        }
+      }
+    };
+    for (const s of document.styleSheets) {
+      walk(s, s.cssRules, (s.ownerNode?.getAttribute('data-vite-dev-id') ?? '').replace(/\\\\/g, '/').includes('/packages/editor/src/'));
+    }
+    document.head.append(style);
+    const hostIntoEditor = [...document.querySelectorAll('.lyflow, .lyflow *')]
+      .filter((el) => getComputedStyle(el).outlineColor === 'rgb(4, 5, 6)').length;
+    const hostOwn = getComputedStyle(box.querySelector('[data-p="named"]')).outlineColor;
+    style.remove();
+    box.remove();
+    const theme = document.createElement('style');
+    theme.textContent = ':root { --r-md: 3px }';
+    tokenSheets[0]?.after(theme);
+    const root = getComputedStyle(document.querySelector('.lyflow'));
+    const token = { rmd: root.getPropertyValue('--r-md').trim(), radius: root.getPropertyValue('--lyflow-radius').trim() };
+    theme.remove();
+    return { named, plain, leaks, checked, hostIntoEditor, hostOwn, tokenCopies: tokenSheets.length, token };
+  `);
+  report.eq('宿主元素带编辑器旧的通用类名，计算样式与不带类名的一致', iso.named, iso.plain);
+  report.ok(
+    '编辑器的样式规则不匹配编辑器根以外的元素',
+    iso.checked > 0 && iso.leaks.length === 0,
+    JSON.stringify({ checked: iso.checked, leaks: iso.leaks }),
+  );
+  report.ok(
+    '宿主的同名类规则只作用于宿主自己的元素，进不了编辑器',
+    iso.hostOwn === 'rgb(4, 5, 6)' && iso.hostIntoEditor === 0,
+    JSON.stringify({ hostOwn: iso.hostOwn, hostIntoEditor: iso.hostIntoEditor }),
+  );
+  report.ok(
+    'qing-steel 的 token 只加载一份，宿主紧跟其后改的 token 在编辑器里生效',
+    iso.tokenCopies === 1 && iso.token.rmd === '3px' && iso.token.radius === '3px',
+    JSON.stringify({ copies: iso.tokenCopies, token: iso.token }),
   );
 }
 
@@ -164,7 +229,7 @@ async function suiteBuildAndShortcut(cdp, report) {
   );
 
   // 焦点在编辑器根元素上，F5 才是编辑器的（A2-3）
-  await cdp.eval(`document.querySelector('[data-lyflow-editor="1"]').focus(); return true;`);
+  await cdp.eval(`document.querySelector('.lyflow').focus(); return true;`);
   const run = await runAndWait(cdp, async () => {
     await cdp.send('Input.dispatchKeyEvent', {
       type: 'rawKeyDown',

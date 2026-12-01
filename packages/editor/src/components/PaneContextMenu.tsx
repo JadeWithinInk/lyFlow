@@ -46,7 +46,7 @@ export function PaneContextMenu({
   return (
     <div
       ref={box}
-      className="qs-popover ctxmenu"
+      className="qs-popover lyflow-ctxmenu"
       style={style}
       data-testid="pane-context-menu"
       onClick={(e) => e.stopPropagation()}
@@ -59,13 +59,13 @@ export function PaneContextMenu({
             () => onAddOperator({ x: menu.x, y: menu.y }),
             'search',
           )}
-          <hr className="ctxmenu__sep" />
+          <hr className="lyflow-ctxmenu__sep" />
         </>
       )}
       {item('pane-ctx-select-all', '全选', onSelectAll, 'selectAll')}
       {onLayout && item('pane-ctx-layout', '整理布局', onLayout, 'layout')}
       {item('pane-ctx-fit', '适配视图', onFitView, 'fitView')}
-      <hr className="ctxmenu__sep" />
+      <hr className="lyflow-ctxmenu__sep" />
       {item('pane-ctx-help', '快捷键与鼠标用法', onHelp, 'help')}
     </div>
   );

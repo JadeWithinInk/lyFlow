@@ -269,7 +269,7 @@ export function Viewer3D({
   return (
     <div
       ref={viewerRoot}
-      className="viewer"
+      className="lyflow-viewer"
       data-view-presets={stageContent === 'cloud' && cameraMode === '3d' ? '1' : undefined}
       // 验收脚本靠这两个属性判断「视图已经切到这个节点了」，
       // 而不是去猜多久之后 React 会渲染完（scripts/e2e）。
@@ -307,16 +307,16 @@ export function Viewer3D({
       data-split={compareOn ? split : undefined}
       {...measureAttrs(measureOn, measure)}
     >
-      <div className="viewer__bar">
-        <span className="viewer__title">预览</span>
+      <div className="lyflow-viewer__bar">
+        <span className="lyflow-viewer__title">预览</span>
         {isPreview && (
-          <span className="viewer__preview" data-testid="viewer-preview-badge">
+          <span className="lyflow-viewer__preview" data-testid="viewer-preview-badge">
             预览 {Math.round(previewMaxPoints / 10000)} 万点
           </span>
         )}
         {display.base && (
           <span
-            className="viewer__base"
+            className="lyflow-viewer__base"
             data-testid="viewer-base"
             data-node={display.base.localId}
             title={
@@ -334,7 +334,7 @@ export function Viewer3D({
         {!compareOn && content === 'cloud' && activeKey && source.cloudPorts.length > 1 && (
           // 多个点云输出（提取下标的 selected / rest……）：选看哪一个。以前固定第一个，rest 怎么都看不到
           <select
-            className="viewer__select"
+            className="lyflow-viewer__select"
             data-testid="viewer-port"
             // 选过就显示选的那个：没跑过、出错时 display.port 是空的，框不该跳回第一个
             value={
@@ -359,7 +359,7 @@ export function Viewer3D({
         {!compareOn && content === 'cloud' && extent && (
           // 包围盒尺寸：看一眼就知道这片云多大、单位对不对（全量云的，不随显示点数抽样变）
           <span
-            className="viewer__extent"
+            className="lyflow-viewer__extent"
             data-testid="viewer-extent"
             data-size={extent.size.map(round3).join(',')}
             title={`包围盒尺寸${display.base ? `（底图 ${display.base.label}）` : ''}\n${extent.title}`}
@@ -369,7 +369,7 @@ export function Viewer3D({
         )}
         {content === 'cloud' && gridText && (
           <span
-            className="viewer__grid"
+            className="lyflow-viewer__grid"
             data-testid="viewer-grid"
             title="网格一格多大（跟着云取 1 / 2 / 5 × 10ⁿ，铺在云的最低处）"
           >
@@ -377,13 +377,13 @@ export function Viewer3D({
           </span>
         )}
         {cloud && (
-          <span className="viewer__count" title="显示点数 / 总点数">
+          <span className="lyflow-viewer__count" title="显示点数 / 总点数">
             {cloud.pointCount.toLocaleString()} / {cloud.totalPoints.toLocaleString()} 点
           </span>
         )}
         {cloud?.profile && (
           <span
-            className="viewer__count"
+            className="lyflow-viewer__count"
             data-testid="viewer-profile-metadata"
             title={`来源 ${cloud.profile.descriptor.sourceId}；显示坐标为米，保留全部采样槽`}
           >
@@ -392,9 +392,9 @@ export function Viewer3D({
             {cloud.profile.descriptor.sampleOrder} · {cloud.profile.descriptor.frame}
           </span>
         )}
-        <span className="viewer__spacer" />
+        <span className="lyflow-viewer__spacer" />
         <select
-          className="viewer__select"
+          className="lyflow-viewer__select"
           data-testid="viewer-camera"
           value={content === 'value' || content === 'image' ? content : cameraMode}
           onChange={(e) => {
@@ -432,7 +432,7 @@ export function Viewer3D({
         {content === 'cloud' && (
           <>
             <select
-              className="viewer__select"
+              className="lyflow-viewer__select"
               value={maxPoints}
               onChange={(e) => setPrefs({ maxPoints: Number(e.target.value) })}
               title="最多显示多少点（抽样在 C++ 侧做）"
@@ -444,7 +444,7 @@ export function Viewer3D({
               ))}
             </select>
             <input
-              className="viewer__size"
+              className="lyflow-viewer__size"
               type="range"
               min={0.5}
               max={6}
@@ -455,7 +455,7 @@ export function Viewer3D({
             />
             <button
               type="button"
-              className="viewer__fit"
+              className="lyflow-viewer__fit"
               onClick={fitAll}
               disabled={!cloud && overlayCount === 0 && backdrop.count === 0}
               title="缩放到全部（底图云 + 叠画几何）"
@@ -466,7 +466,7 @@ export function Viewer3D({
         )}
         <button
           type="button"
-          className="viewer__fit viewer__max"
+          className="lyflow-viewer__fit lyflow-viewer__max"
           data-testid="viewer-maximize"
           aria-pressed={viewerMax}
           onClick={() => setViewerMax(!viewerMax)}
@@ -480,26 +480,26 @@ export function Viewer3D({
         </button>
       </div>
 
-      <div className="viewer__bar viewer__bar--tools">
+      <div className="lyflow-viewer__bar lyflow-viewer__bar--tools">
         {content === 'cloud' && (
           <ViewerShadingBar shading={shading} ramp={ramp} view={shadingView} setPrefs={setPrefs} />
         )}
-        <span className="viewer__spacer" />
+        <span className="lyflow-viewer__spacer" />
         {stageContent === 'cloud' && (
           <ViewPresetButtons
-            className="viewer__btn"
+            className="lyflow-viewer__btn"
             disabled={cameraMode !== '3d'}
             onPick={pickPreset}
           />
         )}
         {pinnedId && (
-          <span className="viewer__pinned" title={`已钉住 ${pinnedId}`}>
+          <span className="lyflow-viewer__pinned" title={`已钉住 ${pinnedId}`}>
             📌 {pinnedLabel}
           </span>
         )}
         <button
           type="button"
-          className="viewer__btn"
+          className="lyflow-viewer__btn"
           data-testid="viewer-pin"
           data-pinned={pinnedId ? '1' : '0'}
           onClick={() => setPinnedId(pinnedId ? null : selectedId)}
@@ -510,7 +510,7 @@ export function Viewer3D({
         </button>
         <button
           type="button"
-          className="viewer__btn"
+          className="lyflow-viewer__btn"
           data-testid="viewer-compare"
           data-on={compareOn ? '1' : '0'}
           onClick={() => useCompareStore.getState().toggle()}
@@ -526,7 +526,7 @@ export function Viewer3D({
         {stageContent === 'cloud' && (
           <button
             type="button"
-            className="viewer__btn"
+            className="lyflow-viewer__btn"
             data-testid="viewer-measure"
             data-on={measureOn ? '1' : '0'}
             onClick={() => setMeasuring(!measuring)}
@@ -545,7 +545,7 @@ export function Viewer3D({
         {stageContent === 'cloud' && (
           <button
             type="button"
-            className="viewer__btn"
+            className="lyflow-viewer__btn"
             data-testid="viewer-export"
             onClick={() => void exportPng()}
             title="把当前画面存成 PNG"
@@ -570,8 +570,8 @@ export function Viewer3D({
       {!compareOn && content === 'cloud' && poses.length > 0 && (
         <ViewerPoseBar pose={pose} cloud={cloud} overlayShapes={overlayShapes} />
       )}
-      <div className="viewer__stage">
-        <div className="viewer__canvas" ref={hostRef} data-testid="viewer3d-canvas" />
+      <div className="lyflow-viewer__stage">
+        <div className="lyflow-viewer__canvas" ref={hostRef} data-testid="viewer3d-canvas" />
         {compareOn && (
           <CompareStage
             split={split}

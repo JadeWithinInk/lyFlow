@@ -113,7 +113,7 @@ async function dropFromPalette(cdp, rowSelector, at) {
     const dt = new DataTransfer();
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
     const target = document.elementFromPoint(${at.x}, ${at.y});
-    if (!target || !target.closest('.canvas')) return 'not-canvas:' + (target ? target.className : 'null');
+    if (!target || !target.closest('.lyflow-canvas')) return 'not-canvas:' + (target ? target.className : 'null');
     const opts = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: ${at.x}, clientY: ${at.y} };
     target.dispatchEvent(new DragEvent('dragenter', opts));
     const over = new DragEvent('dragover', opts);
@@ -126,7 +126,7 @@ async function dropFromPalette(cdp, rowSelector, at) {
 
 async function canvasRect(cdp) {
   return cdp.eval(`
-    const r = document.querySelector('.canvas').getBoundingClientRect();
+    const r = document.querySelector('.lyflow-canvas').getBoundingClientRect();
     return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
   `);
 }
@@ -170,7 +170,7 @@ export async function setCamera(cdp, mode) {
     return true;
   `);
   await cdp.waitFor(
-    `document.querySelector('.viewer')?.getAttribute('data-camera') === ${lit(mode)}`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-camera') === ${lit(mode)}`,
     {
       timeoutMs: 5000,
       what: `相机切到 ${mode}`,
@@ -203,10 +203,10 @@ export async function roiGeometry(cdp) {
       return center(el);
     };
     const boxes = {};
-    for (const el of layer.querySelectorAll('.roi-box')) {
+    for (const el of layer.querySelectorAll('.lyflow-roi-box')) {
       const name = el.getAttribute('data-testid').replace('roi-box-', '');
       const handles = {};
-      for (const h of el.querySelectorAll('.roi-box__handle')) {
+      for (const h of el.querySelectorAll('.lyflow-roi-box__handle')) {
         const c = center(h);
         handles[h.getAttribute('data-testid').split('-').pop()] =
           { ...c, hittable: document.elementFromPoint(c.x, c.y) === h };
@@ -216,7 +216,7 @@ export async function roiGeometry(cdp) {
         handles,
         value: el.getAttribute('data-roi').split(',').map(Number),
         unset: el.getAttribute('data-unset') === '1',
-        label: el.querySelector('.roi-box__label')?.textContent ?? '',
+        label: el.querySelector('.lyflow-roi-box__label')?.textContent ?? '',
         color: getComputedStyle(el).borderTopColor,
       };
     }
@@ -258,8 +258,8 @@ export async function waitValidated(cdp, nodeId, wantInvalid, timeoutMs = 5000) 
       const d = window.__lyflow.stores.validation.getState().byNode.get(${lit(nodeId)}) ?? [];
       return {
         invalid: el ? el.getAttribute('data-invalid') : null,
-        text: el?.querySelector('.node__invalid-text')?.textContent ?? null,
-        params: el?.querySelector('.node__invalid')?.getAttribute('data-params') ?? null,
+        text: el?.querySelector('.lyflow-node__invalid-text')?.textContent ?? null,
+        params: el?.querySelector('.lyflow-node__invalid')?.getAttribute('data-params') ?? null,
         diags: d.filter((x) => x.severity === 'error').map((x) => ({ code: x.code, paramPath: x.paramPath, message: x.message })),
       };
     `);
@@ -311,16 +311,20 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   const canvas = await canvasRect(cdp);
 
   // 1. 拖入读剖面：图里什么都没有，没有可连的
-  const droppedRead = await dropFromPalette(cdp, '.palette [data-op-id="gap.read_scan"]', {
+  const droppedRead = await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.read_scan"]', {
     x: canvas.x + 60,
     y: canvas.y + 80,
   });
   mustOk(droppedRead === 'ok', '拖入 gap.read_scan', droppedRead);
   // 2. 拖入模板定位：scan 唯一候选，自动连上
-  const droppedLocate = await dropFromPalette(cdp, '.palette [data-op-id="gap.locate_template"]', {
-    x: canvas.x + 290,
-    y: canvas.y + 80,
-  });
+  const droppedLocate = await dropFromPalette(
+    cdp,
+    '.lyflow-palette [data-op-id="gap.locate_template"]',
+    {
+      x: canvas.x + 290,
+      y: canvas.y + 80,
+    },
+  );
   mustOk(droppedLocate === 'ok', '拖入 gap.locate_template', droppedLocate);
   let doc = await docOf(cdp);
   const read = nodeByOp(doc, 'gap.read_scan')[0]?.id;
@@ -382,7 +386,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   await setCamera(cdp, '2d');
   const ready = await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               return v && Number(v.getAttribute('data-backdrop')) > 0 && Number(v.getAttribute('data-roi-edit')) === 4
                 && document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map'); })()`,
       { timeoutMs: 20_000, what: '模板底图与四个可拖框' },
@@ -497,14 +501,14 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   // 最终画布：样本云与变换后的框（只读）也叠上了
   await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               return window.__lyflow.stores.execution.getState().runStatus !== 'running'
                 && Number(v?.getAttribute('data-overlay')) >= 4 && v?.getAttribute('data-view') === 'cloud'; })()`,
       { timeoutMs: 5000, what: '样本云上叠着变换后的框' },
     )
     .catch(() => {});
   const view = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { overlay: Number(v.getAttribute('data-overlay')), view: v.getAttribute('data-view'),
              node: v.getAttribute('data-node') };
   `);
@@ -515,10 +519,10 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   );
   // 截图前整理一下布局，再适配视图
   await cdp.eval(`
-    [...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === '整理')?.click();
+    [...document.querySelectorAll('.lyflow-toolbar button')].find((b) => b.textContent.trim() === '整理')?.click();
     return true;
   `);
-  await cdp.waitFor(`!document.querySelector('.canvas[data-layout-moving]')`, {
+  await cdp.waitFor(`!document.querySelector('.lyflow-canvas[data-layout-moving]')`, {
     timeoutMs: 5000,
     what: '整理布局的过渡结束',
   });
@@ -583,7 +587,7 @@ async function suiteBundlePeek(cdp, report) {
   const cloud = await cdp
     .waitFor(
       `(() => { const el = document.querySelector('[data-peek-id="${win.id}"]');
-              const count = el?.querySelector('.peek-cloud__count')?.textContent;
+              const count = el?.querySelector('.lyflow-peek-cloud__count')?.textContent;
               return el && el.querySelector('[data-testid="peek-cloud-canvas"] canvas') && count
                 ? { view: el.getAttribute('data-view'), field: el.getAttribute('data-field'), count } : null; })()`,
       { timeoutMs: 15_000, what: 'merged 的点云' },
@@ -621,7 +625,7 @@ async function suiteDragWrongSide(cdp, report) {
   const inspector = await cdp.eval(`
     const row = document.querySelector('[data-testid="param-template1DatumRoi"]');
     return { error: row?.getAttribute('data-param-error') ?? null,
-             message: row?.querySelector('.insp-param__error')?.textContent ?? null };
+             message: row?.querySelector('.lyflow-insp-param__error')?.textContent ?? null };
   `);
   // 一整段拖动是一条撤销
   await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
@@ -658,12 +662,12 @@ async function suiteImageMainView(cdp, report) {
     await select(cdp, nodeId);
     for (let i = 0; i < 80; i += 1) {
       const got = await cdp.eval(`
-        const v = document.querySelector('.viewer');
+        const v = document.querySelector('.lyflow-viewer');
         const p = v && v.getAttribute('data-node') === ${lit(nodeId)}
           ? v.querySelector('[data-testid="viewer-image-pane"]') : null;
         const img = p ? p.querySelector('[data-testid="viewer-image"]') : null;
         if (!p || !img || Number(img.getAttribute('data-w')) === 0) return null;
-        const box = p.querySelector('.roi-box');
+        const box = p.querySelector('.lyflow-roi-box');
         const r = box ? box.getBoundingClientRect() : null;
         return {
           view: v.getAttribute('data-view'),

@@ -21,16 +21,16 @@
     "singletons.d.ts"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.react19.json && tsc --noEmit -p test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.react18.json && tsc --noEmit -p test",
     "build": "tsc --noEmit",
     "test": "node --import ./test/resolve-ts.ts --test \"test/*.test.ts\"",
     "pack:release": "node scripts/pack.mjs"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.1",
+    "@dagrejs/dagre": "^3.1.3",
     "@lyflow/contract": "workspace:*",
     "@lyflow/visualization": "workspace:*",
-    "immer": "^11.1.18",
+    "immer": "^11.2.10",
     "motion": "^12.43.0"
   },
   "peerDependencies": {
@@ -46,9 +46,9 @@
     "@tauri-apps/api": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@types/react-19": "npm:@types/react@^19.1.0",
+    "@types/react-18": "npm:@types/react@^18.3.12",
     "@types/react-dom": "catalog:",
-    "@types/react-dom-19": "npm:@types/react-dom@^19.1.0",
+    "@types/react-dom-18": "npm:@types/react-dom@^18.3.1",
     "@types/three": "catalog:",
     "@xyflow/react": "catalog:",
     "qing-steel": "catalog:",

@@ -1,4 +1,4 @@
-// 编辑器的三栏（算子面板 | 画布 | 右栏）与右栏里预览的高度：拖分栏、记住宽度、窗口窄了两侧让位（lib/panes.ts）。
+// 编辑器的三栏（算子面板 | 画布 | 右栏）与右栏里预览的高度：拖分栏、记住宽度、窗口窄了两侧让位、再窄左栏自动收起（lib/panes.ts）。
 // 原来都写在 Workspace 里，和打开、保存、执行事件那些搅在一起。
 
 import {
@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from 'react';
 
-import { fitSidePanes } from '../lib/panes';
+import { fitSidePanes, leftPaneFits } from '../lib/panes';
 import { readStoredNumber, writeStoredNumber } from '../lib/prefs';
 import { rootOf } from '../lib/root';
 import { useDragFraction } from './useDragFraction';
@@ -20,8 +20,10 @@ import { useLatest } from './useLatest';
 import { clamp } from '../lib/math';
 
 const kMinCanvasWidth = 320;
-/** 工作区内边距、四处间距与分栏把手共占的宽。 */
-const kSplittersWidth = 60;
+/** 工作区内边距、导航栏、间距与分栏把手共占的宽（不含算子面板）。 */
+const kChromeWidth = 124;
+/** 算子面板显示时多出来的间距。 */
+const kPaletteGap = 16;
 const kPaletteMin = 180;
 const kInspectorMin = 260;
 const kPanelMin = 360;
@@ -81,7 +83,7 @@ function useDragSplit(
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
       const pane = container.current?.querySelector(
-        side === 'left' ? '.app__sidebar' : '.app__right',
+        side === 'left' ? '.lyflow__sidebar' : '.lyflow__right',
       );
       dragging.current = {
         x: event.clientX,
@@ -123,7 +125,10 @@ function useRowWidth(container: RefObject<HTMLElement | null>, wanted: number): 
 }
 
 interface PaneLayout {
-  paletteWidth: number;
+  /** null = 不显示：用户收着，或窗口太窄自动收起。 */
+  paletteWidth: number | null;
+  /** 按此刻的宽度量：现在打开左栏放不放得下。与左栏眼下开没开无关。 */
+  paletteFits: () => boolean;
   rightWidth: number;
   onPaletteSplitterDown: (event: React.PointerEvent) => void;
   onRightSplitterDown: (event: React.PointerEvent) => void;
@@ -146,16 +151,15 @@ export function usePaneLayout(
   panel: { open: boolean; viewerOpen: boolean },
   paletteVisible = true,
 ): PaneLayout {
-  // 三栏互相限制：拖哪一栏都给另外两栏（画布至少 kMinCanvasWidth）留够地方。宽度在拖的那一刻从 ref 取
+  // 三栏互相限制：拖哪一栏都给另外两栏（画布至少 kMinCanvasWidth）留够地方。宽度（含算子面板的间距）在拖的那一刻从 ref 取
   const widths = useRef({ palette: 0, right: 0 });
-  const reservedWidth = kSplittersWidth + (paletteVisible ? 80 : 64);
   const reserveForPalette = useCallback(
-    () => widths.current.right + kMinCanvasWidth + reservedWidth,
-    [reservedWidth],
+    () => widths.current.right + kMinCanvasWidth + kChromeWidth + kPaletteGap,
+    [],
   );
   const reserveForRight = useCallback(
-    () => widths.current.palette + kMinCanvasWidth + reservedWidth,
-    [reservedWidth],
+    () => widths.current.palette + kMinCanvasWidth + kChromeWidth,
+    [],
   );
   const palettePane = useDragSplit(
     280,
@@ -170,19 +174,38 @@ export function usePaneLayout(
   // 参数面板（param-recipe P2.1）另有一份宽度：它比 Inspector 宽得多，两者来回切时各记各的
   const panelPane = useDragSplit(640, kPanelMin, 1800, root, reserveForRight, PANEL_WIDTH_KEY);
   const leftWanted = paletteVisible
-    ? { width: palettePane.width, min: kPaletteMin }
-    : { width: 0, min: 0 };
+    ? { width: palettePane.width, min: kPaletteMin, gap: kPaletteGap }
+    : null;
   const rightWanted = panel.open
     ? { width: panelPane.width, min: kPanelMin }
     : { width: rightPane.width, min: kInspectorMin };
   const rowWidth = useRowWidth(
     root,
-    leftWanted.width + rightWanted.width + kMinCanvasWidth + reservedWidth,
+    (leftWanted ? leftWanted.width + leftWanted.gap : 0) +
+      rightWanted.width +
+      kMinCanvasWidth +
+      kChromeWidth,
   );
-  // 窗口窄了两侧先让（右栏先缩），画布至少留 kMinCanvasWidth；拖分栏时的上限也按让过之后的宽算
-  const fitted = fitSidePanes(rowWidth - reservedWidth, leftWanted, rightWanted, kMinCanvasWidth);
+  // 窗口窄了两侧先让（右栏先缩），还不够就收起算子面板，画布至少留 kMinCanvasWidth；拖分栏时的上限也按让过之后的宽算
+  const fitted = fitSidePanes(rowWidth - kChromeWidth, leftWanted, rightWanted, kMinCanvasWidth);
+  const rightMin = rightWanted.min;
+  const paletteFits = useCallback(() => {
+    const total = (root.current?.getBoundingClientRect().width ?? 0) - kChromeWidth;
+    return (
+      !(total > 0) ||
+      leftPaneFits(
+        total,
+        { min: kPaletteMin, gap: kPaletteGap },
+        { min: rightMin },
+        kMinCanvasWidth,
+      )
+    );
+  }, [root, rightMin]);
   useInsertionEffect(() => {
-    widths.current = { palette: fitted.left, right: fitted.right };
+    widths.current = {
+      palette: fitted.left === null ? 0 : fitted.left + kPaletteGap,
+      right: fitted.right,
+    };
   });
 
   // 右栏里预览与下面（检查器 / 参数面板）之间可以上下拖，两种模式各记各的比例（参数面板开着时下面要的地方多）
@@ -210,6 +233,7 @@ export function usePaneLayout(
 
   return {
     paletteWidth: fitted.left,
+    paletteFits,
     rightWidth: fitted.right,
     onPaletteSplitterDown: palettePane.onPointerDown,
     onRightSplitterDown: panel.open ? panelPane.onPointerDown : rightPane.onPointerDown,

@@ -1,4 +1,4 @@
-.app .workspace-heading {
+.lyflow .lyflow-workspace-heading {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -8,20 +8,20 @@
   color: var(--on-surface);
 }
 
-.app .workspace-heading h2 {
+.lyflow .lyflow-workspace-heading h2 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
 
-.app .workspace-heading__icon {
+.lyflow .lyflow-workspace-heading__icon {
   display: inline-flex;
   width: 20px;
   height: 20px;
   color: var(--primary);
 }
 
-.app .workspace-heading__count {
+.lyflow .lyflow-workspace-heading__count {
   margin-left: auto;
   padding: 2px 8px;
   border-radius: var(--r-full);
@@ -31,13 +31,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.app .palette__search {
+.lyflow .lyflow-palette__search {
   position: relative;
   padding: 0 var(--space-12) var(--space-12);
   border: 0;
 }
 
-.app .palette__search input {
+.lyflow .lyflow-palette__search input {
   height: var(--ctl-h);
   padding: 0 var(--space-12) 0 36px;
   border-color: transparent;
@@ -46,11 +46,11 @@
   color: var(--on-surface);
 }
 
-.app .palette__search input:focus {
+.lyflow .lyflow-palette__search input:focus {
   border-color: var(--primary);
 }
 
-.app .palette__search-icon {
+.lyflow .lyflow-palette__search-icon {
   position: absolute;
   top: 9px;
   left: 24px;
@@ -60,12 +60,12 @@
   pointer-events: none;
 }
 
-.app .palette__list {
+.lyflow .lyflow-palette__list {
   padding: 0 var(--space-8) var(--space-12);
   scrollbar-width: thin;
 }
 
-.app .tree-branch__head {
+.lyflow .lyflow-tree-branch__head {
   min-height: 32px;
   padding: 6px 8px 6px calc(8px + var(--depth) * 12px);
   border-radius: var(--r-md);
@@ -73,18 +73,18 @@
   letter-spacing: 0;
 }
 
-.app .tree-branch__head:hover {
+.lyflow .lyflow-tree-branch__head:hover {
   background: var(--state-hover);
 }
 
-.app .tree-branch__count {
+.lyflow .lyflow-tree-branch__count {
   padding: 0 5px;
   border-radius: var(--r-full);
   color: var(--on-surface-variant);
   font-size: 10px;
 }
 
-.app .op-row {
+.lyflow .lyflow-op-row {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -98,7 +98,7 @@
   color: var(--on-surface);
 }
 
-.app .op-row__label {
+.lyflow .lyflow-op-row__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,33 +107,33 @@
   line-height: 18px;
 }
 
-.app .op-row__id {
+.lyflow .lyflow-op-row__id {
   grid-column: 1;
   grid-row: 2;
   font-size: 10px;
   line-height: 15px;
 }
 
-.app .op-row__why {
+.lyflow .lyflow-op-row__why {
   grid-column: 2;
   grid-row: 1 / 3;
 }
 
-.app .op-row:hover {
+.lyflow .lyflow-op-row:hover {
   background: var(--state-hover);
 }
 
-.app .op-row.is-active {
+.lyflow .lyflow-op-row.lyflow-is-active {
   background: var(--primary-container);
   color: var(--on-primary-container);
 }
 
-.app .op-row.is-active .op-row__id {
+.lyflow .lyflow-op-row.lyflow-is-active .lyflow-op-row__id {
   color: var(--on-primary-container);
   opacity: 0.75;
 }
 
-.app .palette__tip {
+.lyflow .lyflow-palette__tip {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -145,46 +145,46 @@
   font-size: 10px;
 }
 
-.app .palette__tip > span {
+.lyflow .lyflow-palette__tip > span {
   color: var(--primary);
   font-size: 15px;
 }
 
-.app .canvas__empty {
+.lyflow .lyflow-canvas__empty {
   gap: var(--space-12);
   padding: var(--space-24);
   color: var(--on-surface-variant);
   font-size: 12px;
 }
 
-.app .canvas__empty-illustration {
+.lyflow .lyflow-canvas__empty-illustration {
   width: 180px;
   height: 92px;
   margin-bottom: var(--space-8);
 }
 
-.app .canvas__empty-eyebrow {
+.lyflow .lyflow-canvas__empty-eyebrow {
   color: var(--primary);
   font: var(--text-label);
   letter-spacing: 0.12em;
 }
 
-.app .canvas__empty-title {
+.lyflow .lyflow-canvas__empty-title {
   color: var(--on-surface);
   font: var(--text-headline);
 }
 
-.app .canvas__empty-actions {
+.lyflow .lyflow-canvas__empty-actions {
   margin: var(--space-8) 0 var(--space-4);
   pointer-events: auto;
 }
 
-.app .canvas__empty-actions button {
+.lyflow .lyflow-canvas__empty-actions button {
   gap: var(--space-8);
   font-size: 12px;
 }
 
-.app .canvas__empty kbd {
+.lyflow .lyflow-canvas__empty kbd {
   border: 0;
   border-radius: var(--r-xs);
   background: var(--surface-high);
@@ -192,13 +192,13 @@
   font: 11px/18px var(--font-mono);
 }
 
-.app .canvas__empty-actions kbd {
+.lyflow .lyflow-canvas__empty-actions kbd {
   margin-left: 4px;
   background: var(--state-hover);
   color: inherit;
 }
 
-.app .canvas__recent {
+.lyflow .lyflow-canvas__recent {
   width: min(100%, 420px);
   min-width: 0;
   gap: var(--space-4);
@@ -208,12 +208,12 @@
   text-align: left;
 }
 
-.app .canvas__recent-title {
+.lyflow .lyflow-canvas__recent-title {
   margin-bottom: var(--space-4);
   font: var(--text-label);
 }
 
-.app .canvas__recent button {
+.lyflow .lyflow-canvas__recent button {
   align-items: center;
   min-height: var(--ctl-h);
   padding: 8px 12px;
@@ -222,11 +222,11 @@
   font-size: 12px;
 }
 
-.app .canvas__recent button:hover {
+.lyflow .lyflow-canvas__recent button:hover {
   background: var(--state-hover);
 }
 
-.app .canvas__recent .recent__dir {
+.lyflow .lyflow-canvas__recent .lyflow-recent__dir {
   max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,7 +234,7 @@
   font-size: 10px;
 }
 
-.app .workspace-heading--inspector {
+.lyflow .lyflow-workspace-heading--inspector {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -242,7 +242,7 @@
   background: var(--surface-low);
 }
 
-.app .insp--empty {
+.lyflow .lyflow-insp--empty {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -251,7 +251,7 @@
   text-align: center;
 }
 
-.app .insp__empty-icon {
+.lyflow .lyflow-insp__empty-icon {
   display: grid;
   place-items: center;
   width: 48px;
@@ -261,30 +261,30 @@
   color: var(--primary);
 }
 
-.app .insp__empty-icon svg {
+.lyflow .lyflow-insp__empty-icon svg {
   width: 26px;
   height: 26px;
 }
 
-.app .insp--empty h3 {
+.lyflow .lyflow-insp--empty h3 {
   margin: 0;
   color: var(--on-surface);
   font-size: 14px;
   font-weight: 500;
 }
 
-.app .insp--empty p {
+.lyflow .lyflow-insp--empty p {
   margin: 0;
   color: var(--on-surface-variant);
   font-size: 12px;
 }
 
-.app .insp--empty .insp__empty-shortcut {
+.lyflow .lyflow-insp--empty .lyflow-insp__empty-shortcut {
   margin-top: var(--space-8);
   font-size: 11px;
 }
 
-.app .insp__empty-shortcut kbd {
+.lyflow .lyflow-insp__empty-shortcut kbd {
   margin-left: var(--space-4);
   padding: 2px 5px;
   border-radius: var(--r-xs);
@@ -293,17 +293,17 @@
 }
 
 @media (max-height: 640px) {
-  .app .canvas__empty-illustration {
+  .lyflow .lyflow-canvas__empty-illustration {
     width: 120px;
     height: 62px;
     margin: 0;
   }
 
-  .app .canvas__empty {
+  .lyflow .lyflow-canvas__empty {
     gap: 8px;
   }
 
-  .app .canvas__recent {
+  .lyflow .lyflow-canvas__recent {
     margin-top: 8px;
   }
 }

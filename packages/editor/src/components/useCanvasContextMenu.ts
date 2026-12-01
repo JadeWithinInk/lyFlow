@@ -65,7 +65,7 @@ export function useCanvasContextMenu({ wrapper }: { wrapper: RefObject<HTMLDivEl
     if (!menuOpen) return;
     const owner = wrapper.current?.ownerDocument ?? document;
     const outside = (target: EventTarget | null) =>
-      !(target instanceof Element && target.closest('.ctxmenu'));
+      !(target instanceof Element && target.closest('.lyflow-ctxmenu'));
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();

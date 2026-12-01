@@ -18,8 +18,8 @@ const PEEK_FLASH_MS = 200;
 function flashPeek(root: HTMLElement | null, id: string): void {
   const el = root?.querySelector(`[data-peek-id="${id}"]`);
   if (!el) return;
-  el.classList.add('is-flash');
-  setTimeout(() => el.classList.remove('is-flash'), PEEK_FLASH_MS);
+  el.classList.add('lyflow-is-flash');
+  setTimeout(() => el.classList.remove('lyflow-is-flash'), PEEK_FLASH_MS);
 }
 
 export function useCanvasDoubleClick({

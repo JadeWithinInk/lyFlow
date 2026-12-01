@@ -147,7 +147,7 @@ export function NodeContextMenu({
   return (
     <div
       ref={box}
-      className="qs-popover ctxmenu"
+      className="qs-popover lyflow-ctxmenu"
       style={placement}
       data-testid="node-context-menu"
       onClick={(e) => e.stopPropagation()}
@@ -298,7 +298,7 @@ export function NodeContextMenu({
       </button>
       <button
         type="button"
-        className="ctxmenu__danger"
+        className="lyflow-ctxmenu__danger"
         data-testid="ctx-delete"
         disabled={locked}
         onClick={() => {
@@ -308,7 +308,7 @@ export function NodeContextMenu({
       >
         删除 <kbd>{keyHint('delete')}</kbd>
       </button>
-      <hr className="ctxmenu__sep" />
+      <hr className="lyflow-ctxmenu__sep" />
       <button
         type="button"
         data-testid="run-to-node"

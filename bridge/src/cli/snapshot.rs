@@ -25,7 +25,7 @@ fn identity(path: &Path) -> Result<Value, String> {
         hash.update(&buf[..n]);
         bytes += n as u64;
     }
-    Ok(json!({"path":path, "bytes":bytes, "sha256":format!("{:x}", hash.finalize())}))
+    Ok(json!({"path":path, "bytes":bytes, "sha256":crate::hex::lower(hash.finalize())}))
 }
 
 fn collect_directory(dir: &Path, paths: &mut Vec<PathBuf>, depth: usize) -> Result<(), String> {

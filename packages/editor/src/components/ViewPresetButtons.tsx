@@ -23,7 +23,7 @@ export function ViewPresetButtons({
   className: string;
 }) {
   return (
-    <span className="view-presets" role="group" aria-label="标准视角">
+    <span className="lyflow-view-presets" role="group" aria-label="标准视角">
       {PRESETS.map((p) => (
         <button
           key={p.view}

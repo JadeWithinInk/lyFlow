@@ -2,6 +2,7 @@
 
 ## 2.0.6
 
+- 编辑器窗口窄到放不下“左侧面板 + 画布 + 参数面板”时（例如桌面窗口最小宽度 900 且参数面板开着），左侧的节点 / 工作流面板自动收起，画布保留至少 320 px，参数面板完整留在窗口内；加宽窗口后按原来的面板和宽度展开。收起期间点击导航栏的“节点”或“工作流”会提示加宽窗口，仍可按 Tab 搜索添加算子。
 - Rust 宿主（`lyflow-app` 的 `host` feature）实现 `SceneProvider` 时直接实现 `scene_inputs`，返回 `SceneInputs { clouds, profiles }`；只注入点云的旧方法 `inputs` 已移除，原来实现 `inputs` 的宿主把返回值包进 `SceneInputs { clouds, ..SceneInputs::default() }`。
 - `lyflow` 各子命令只接受自己用得到的选项。给了别的子命令的选项（例如 `lyflow validate g.json --samples s.jsonl`）现在报“lyflow validate 不支持选项 --samples”并以退出码 4 结束，不再静默忽略。
 - Rust 宿主（`lyflow-client`）启动运行改用 `RunHandle::start_with(core, spec, |event_json| …)` 和 `Core::run_with_frame(spec, frame, bindings, |event_json| …)`：传一个闭包接收每条事件的 JSON 文本，不再需要 `unsafe` 和 `extern "C"` 回调。原来带裸函数指针和 `user` 指针的 `unsafe RunHandle::start` / `run_with_frame` 已移除。
@@ -11,7 +12,11 @@
 - 编辑器打开旧图（包括从自动备份恢复）时不再自动迁移，也不再提示“迁移了 N 个（保存后生效）”：图保持原样，不标为未保存，也不多一条撤销记录。需要迁移的节点在画布上标红，检查器的“校验”栏列出手动修改说明；改好之前不能运行。
 - `lyflow migrate --write` 只写入图级契约升级的结果，不再改写旧节点。报告里的迁移诊断只作为手动修改说明，不会让命令失败；原图仍用着已删除或改名的参数、端口时照常报错。
 - 打开图的回包（Tauri 命令 `load_graph` / `read_backup`，HTTP `GET /lyflow/files/graph` 与 `/lyflow/files/backup`）不再带 `migrations`。`@lyflow/editor` 的 `LoadedGraph` 只剩 `doc`，移除导出的 `isMigration` 与类型 `MigrationAction`、`MigrationEdits`，`GraphDiagnostic` 新增可选的 `notes`。自定义 Transport 的 `loadGraph` / `readBackup` 只需返回 `{ doc }`。
+- MCP 服务（`lyflow-mcp`）的工具调用多带或拼错参数名（例如把 `jobId` 写成 `jobid`）时报 `Unrecognized key: "jobid"` 并拒收，不再丢掉多余参数后按默认值照跑；`tools/list` 里各工具的输入 schema 相应声明 `additionalProperties: false`，不带参数的 `get_environment`、`list_port_types` 也一样。`samples[]` 的样本对象仍按 eval-sample schema 允许额外字段。
+- MCP 服务改用 zod 4：参数校验失败的提示改为 zod 4 的措辞，例如 `Required at jobId` 变为 `Invalid input: expected string, received undefined at jobId`；整数参数只接受 ±(2^53−1) 以内的值；`tools/list` 的 schema 写法有少量等价变化（复用的子 schema 内联展开而不是 `$ref`、整数带 `maximum` 等）。工具名、必填项与结构化结果的字段不变。
 - 引擎 2.0.6：`gap.seam_circles` / `gap.fit_gap_circles` 每侧新增 `leftSource` / `rightSource`（`fit` 或 `reference_end`）与 `leftReferenceAlong` / `rightReferenceAlong`。`reference_end` 时该侧不拟合，按参考线靠缝端点放固定半径圆，配合 `flow.fallback` 在单侧圆角缺点时给出带补位标记的间隙读数。缺省行为不变。
+- `@lyflow/editor` 的类名统一加前缀，不再与宿主页面的同名类互相影响：根元素 `.app` 改为 `.lyflow`，`.app__body` 这类改为 `.lyflow__body`，其余如 `.toolbar`、`.tag`、`.is-active`、`.lf-btn`、`.lf-modal` 改为 `.lyflow-toolbar`、`.lyflow-tag`、`.lyflow-is-active`、`.lyflow-btn`、`.lyflow-dialog`；`qs-*`、`react-flow__*` 不变，编辑器对 React Flow 的覆盖只作用在 `.lyflow` 以内。根元素不再带 `data-lyflow-editor` 属性，改用 `.lyflow` 选中。按旧类名改编辑器样式的宿主需要换成新类名。
+- `@lyflow/editor` 不再自己加载 qing-steel 样式。宿主在入口处、导入编辑器之前引入一次 `qing-steel/tokens.css` 与 `qing-steel/components.css`，不引入时编辑器没有主题与控件样式。宿主在 qing-steel 之后改过的 token 不会再被编辑器重复加载的那份盖掉。
 - `@lyflow/editor` 的 `EditorDialogs` 移除早已不再调用的 `confirmDiscard`。仍在对象字面量里写着它的外部宿主删掉这一项即可，运行行为不变。
 - 公共 schema 按 2.0.x core 的实际输出收紧：`run_started` 必带 `isolate` 与 `force`，`node_state.stats` 必带 `outputsAvailable`，`run_finished` 的 `attached` 与 `attachedStale` 同时出现，`run_finished.diagnostics[]` 必带 `severity` 与 `phase`；子图对外参数（`subgraphs.*.params[]`）与 manifest 片段的节点、边、端口提示改按算子参数与片段文件的同一份定义校验，拼错或多出的字段不再放过。输出值（`value`）列出各类型的字段。core 产出的事件与 manifest 不受影响；自己构造事件或 manifest 的宿主、测试桩需要补上这些字段。
 - `@lyflow/editor` 导出的契约类型（GraphDoc、OperatorDesc、ExecutionEvent 及其组成部分）改由 schema 生成，与 schema 逐字段一致：`GraphDoc.schemaVersion` 是字面量 `1`，`groups` 有了具体类型；子图定义的 `inputs`、`outputs`、`params` 与子图输入的 `to` 按 schema 是可选的；`ParamSpec` 带可选的 `type` 与 `default`；`OutputValue.min` / `max` 包含 Image 的逐通道数组，`descriptor` 需要用 `parseProfileDescriptor` 解析；`RunSummary.contractViolations` 有了元素类型；`RunDiagnostic` 只含 schema 里的字段。`Param`、`SubParam` 改为类型别名，`interface X extends Param` 仍可用。新增导出 `GraphGroup`、`ManifestSnippet`、`SnippetEdge`、`SnippetPorts`、`TransformValue`、`CurveValue`、`ContractViolation`、`StatValue`。

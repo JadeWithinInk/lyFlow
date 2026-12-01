@@ -31,15 +31,7 @@ import { PythonLibrary } from './PythonLibrary';
 import { errorMessage } from '../lib/errors';
 
 type ToolbarIconName =
-  | 'save'
-  | 'undo'
-  | 'redo'
-  | 'library'
-  | 'help'
-  | 'play'
-  | 'stop'
-  | 'refresh'
-  | 'chevron';
+  'save' | 'undo' | 'redo' | 'library' | 'help' | 'play' | 'stop' | 'refresh' | 'chevron';
 
 function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   const paths: Record<ToolbarIconName, React.ReactNode> = {
@@ -128,7 +120,7 @@ function SaveMenu({
   };
   return (
     <div
-      className="toolbar__group toolbar__save toolbar__recent"
+      className="lyflow-toolbar__group lyflow-toolbar__save lyflow-toolbar__recent"
       ref={box}
       role="group"
       aria-label="保存操作"
@@ -166,7 +158,7 @@ function SaveMenu({
       </button>
       {open && (
         <div
-          className="toolbar__recentmenu toolbar__save-menu qs-popover"
+          className="lyflow-toolbar__recentmenu lyflow-toolbar__save-menu qs-popover"
           id={menuId}
           ref={menu}
           role="menu"
@@ -269,7 +261,7 @@ function HistoryMenu() {
   }, [open]);
 
   return (
-    <div className="toolbar__recent" ref={box}>
+    <div className="lyflow-toolbar__recent" ref={box}>
       <button
         ref={toggle}
         type="button"
@@ -285,7 +277,7 @@ function HistoryMenu() {
       </button>
       {open && (
         <div
-          className="toolbar__recentmenu history-menu qs-popover"
+          className="lyflow-toolbar__recentmenu lyflow-history-menu qs-popover"
           data-testid="history-menu"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
@@ -301,7 +293,7 @@ function HistoryMenu() {
               key={past.length + r.steps}
               ref={r.kind === 'current' ? current : undefined}
               type="button"
-              className={`history-menu__row is-${r.kind}`}
+              className={`lyflow-history-menu__row lyflow-is-${r.kind}`}
               data-testid="history-row"
               data-kind={r.kind}
               data-steps={r.steps}
@@ -314,8 +306,8 @@ function HistoryMenu() {
                 if (r.steps !== 0) jumpHistory(r.steps, r.label);
               }}
             >
-              <span className="history-menu__label">{r.label}</span>
-              {r.saved && <span className="history-menu__saved">● 已保存</span>}
+              <span className="lyflow-history-menu__label">{r.label}</span>
+              {r.saved && <span className="lyflow-history-menu__saved">● 已保存</span>}
             </button>
           ))}
         </div>
@@ -332,7 +324,7 @@ function Recompute() {
   for (const node of plan.values()) if (!node.cached) n += 1;
   return (
     <span
-      className="toolbar__recompute"
+      className="lyflow-toolbar__recompute"
       data-testid="recompute-hint"
       data-count={n}
       title="其余节点会直接复用缓存结果"
@@ -350,7 +342,7 @@ function PreviewControls() {
   return (
     <>
       <label
-        className="toolbar__toggle"
+        className="lyflow-toolbar__toggle"
         title="改完参数就补一次正式运行：拖完松手、敲回车、选下拉框、勾选、↺ 重置、粘贴值、恢复、撤销都算（只补跑过的节点）。关掉时拖动只看抽稀的预览，按 F5 才正式跑"
       >
         <input
@@ -362,7 +354,7 @@ function PreviewControls() {
         自动运行
       </label>
       <select
-        className="toolbar__select"
+        className="lyflow-toolbar__select"
         data-testid="preview-points"
         value={maxPoints}
         title="预览时源算子抽稀到多少点"
@@ -373,7 +365,10 @@ function PreviewControls() {
         <option value={1_000_000}>预览 100 万</option>
       </select>
       {previewing && (
-        <span className="toolbar__stat toolbar__stat--preview" data-testid="previewing">
+        <span
+          className="lyflow-toolbar__stat lyflow-toolbar__stat--preview"
+          data-testid="previewing"
+        >
           预览中
         </span>
       )}
@@ -459,7 +454,7 @@ function LibraryMenu() {
 
   const editable = settings?.editable === true;
   return (
-    <div className="toolbar__recent" ref={box}>
+    <div className="lyflow-toolbar__recent" ref={box}>
       <button
         type="button"
         className="qs-btn text sm"
@@ -473,8 +468,11 @@ function LibraryMenu() {
         <ToolbarIcon name="chevron" />
       </button>
       {open && (
-        <div className="toolbar__recentmenu library-menu qs-popover" data-testid="library-menu">
-          <div className="library-menu__tabs" role="group" aria-label="库类型">
+        <div
+          className="lyflow-toolbar__recentmenu lyflow-library-menu qs-popover"
+          data-testid="library-menu"
+        >
+          <div className="lyflow-library-menu__tabs" role="group" aria-label="库类型">
             <button
               type="button"
               aria-pressed={tab === 'native'}
@@ -498,13 +496,13 @@ function LibraryMenu() {
             <PythonLibrary />
           ) : (
             <>
-              <div className="library-menu__title">库算子目录</div>
+              <div className="lyflow-library-menu__title">库算子目录</div>
               {settings && (
-                <ul className="library-menu__dirs">
+                <ul className="lyflow-library-menu__dirs">
                   {settings.defaultDir && (
                     <li data-testid="library-dir" data-kind="default" title={settings.defaultDir}>
-                      <span className="library-menu__path">{settings.defaultDir}</span>
-                      <span className="library-menu__tag">默认 ·「保存到库」写这里</span>
+                      <span className="lyflow-library-menu__path">{settings.defaultDir}</span>
+                      <span className="lyflow-library-menu__tag">默认 ·「保存到库」写这里</span>
                     </li>
                   )}
                   {settings.extraDirs.map((d) => (
@@ -514,11 +512,11 @@ function LibraryMenu() {
                       data-kind={editable ? 'extra' : 'host'}
                       title={d}
                     >
-                      <span className="library-menu__path">{d}</span>
+                      <span className="lyflow-library-menu__path">{d}</span>
                       {editable && (
                         <button
                           type="button"
-                          className="library-menu__remove"
+                          className="lyflow-library-menu__remove"
                           data-testid="library-remove"
                           disabled={busy || pythonBusy}
                           title="从库目录里去掉（目录本身不删）"
@@ -531,17 +529,17 @@ function LibraryMenu() {
                   ))}
                   {settings.envDirs.map((d) => (
                     <li key={`env:${d}`} data-testid="library-dir" data-kind="env" title={d}>
-                      <span className="library-menu__path">{d}</span>
-                      <span className="library-menu__tag">环境变量 LYFLOW_LIBRARY_DIRS</span>
+                      <span className="lyflow-library-menu__path">{d}</span>
+                      <span className="lyflow-library-menu__tag">环境变量 LYFLOW_LIBRARY_DIRS</span>
                     </li>
                   ))}
                 </ul>
               )}
               {settings && !editable && (
-                <div className="library-menu__note">目录由宿主配置，在这里改不了</div>
+                <div className="lyflow-library-menu__note">目录由宿主配置，在这里改不了</div>
               )}
               {editable && (
-                <div className="library-menu__add">
+                <div className="lyflow-library-menu__add">
                   <input
                     data-testid="library-dir-input"
                     placeholder="粘贴一个目录路径，回车添加"
@@ -572,7 +570,7 @@ function LibraryMenu() {
                   )}
                 </div>
               )}
-              <div className="library-menu__foot">
+              <div className="lyflow-library-menu__foot">
                 <span data-testid="library-count">
                   {status
                     ? status.problems.length === 0
@@ -591,7 +589,7 @@ function LibraryMenu() {
                 </button>
               </div>
               {editable && (
-                <div className="library-menu__note">
+                <div className="lyflow-library-menu__note">
                   新加的目录下次启动才会自动盯着文件变化；在那之前改了库文件点「重扫」
                 </div>
               )}
@@ -616,7 +614,7 @@ function RunClock({ startedAt }: { startedAt: number }) {
     const t = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(t);
   }, []);
-  return <span className="toolbar__elapsed">{formatDuration(now - startedAt)}</span>;
+  return <span className="lyflow-toolbar__elapsed">{formatDuration(now - startedAt)}</span>;
 }
 
 function RunControls({
@@ -642,10 +640,10 @@ function RunControls({
   const running = runStatus === 'running';
 
   return (
-    <div className="toolbar__group toolbar__group--run">
+    <div className="lyflow-toolbar__group lyflow-toolbar__group--run">
       <button
         type="button"
-        className="toolbar__run qs-btn"
+        className="lyflow-toolbar__run qs-btn"
         data-testid="run-button"
         data-mode={runMode}
         onClick={rerun ? onRerun : onRun}
@@ -659,7 +657,7 @@ function RunControls({
       </button>
       <button
         type="button"
-        className="toolbar__cancel qs-btn icon"
+        className="lyflow-toolbar__cancel qs-btn icon"
         aria-label={cancelMode === 'cancelling' ? '取消中' : '取消'}
         data-testid="cancel-button"
         data-cancelling={cancelMode === 'cancelling' ? '1' : undefined}
@@ -674,21 +672,23 @@ function RunControls({
 
       {running && startedAt != null && <RunClock startedAt={startedAt} />}
       {!running && durationMs != null && (
-        <span className="toolbar__elapsed">{formatDuration(durationMs)}</span>
+        <span className="lyflow-toolbar__elapsed">{formatDuration(durationMs)}</span>
       )}
 
       {runStatus !== 'idle' && (
         <span
-          className={`toolbar__summary toolbar__summary--${runStatus}`}
+          className={`lyflow-toolbar__summary lyflow-toolbar__summary--${runStatus}`}
           data-testid="run-summary"
           data-run-status={runStatus}
         >
           {/* 「done 7 / error 1」—— 一眼看出这次跑成什么样，不用去数节点颜色 */}
-          <span className="toolbar__stat toolbar__stat--done">done {summary.done}</span>
+          <span className="lyflow-toolbar__stat lyflow-toolbar__stat--done">
+            done {summary.done}
+          </span>
           {summary.error > 0 && (
             <button
               type="button"
-              className="toolbar__stat toolbar__stat--error toolbar__stat--link"
+              className="lyflow-toolbar__stat lyflow-toolbar__stat--error lyflow-toolbar__stat--link"
               data-testid="run-summary-error"
               title={`定位到第一个出错的节点（在子图里也打开进去）。${keyHint('nextError')} / ${keyHint('prevError')} 在出错的节点之间跳`}
               onClick={() => revealError(0)}
@@ -697,7 +697,7 @@ function RunControls({
             </button>
           )}
           {summary.cancelled > 0 && (
-            <span className="toolbar__stat toolbar__stat--cancelled">
+            <span className="lyflow-toolbar__stat lyflow-toolbar__stat--cancelled">
               cancelled {summary.cancelled}
             </span>
           )}
@@ -707,7 +707,7 @@ function RunControls({
       )}
       <Recompute />
       {error && (
-        <span className="toolbar__runerror" title={error}>
+        <span className="lyflow-toolbar__runerror" title={error}>
           {error}
         </span>
       )}
@@ -752,7 +752,7 @@ function VerdictTallyChips() {
       {tally.ng > 0 && (
         <button
           type="button"
-          className="toolbar__stat toolbar__stat--ng toolbar__stat--link"
+          className="lyflow-toolbar__stat lyflow-toolbar__stat--ng lyflow-toolbar__stat--link"
           data-testid="run-tally-ng"
           title={`不合格：${ng.join('、')} —— 点一下列出来（回车打开到它）`}
           onClick={() => open('is:ng ')}
@@ -763,7 +763,7 @@ function VerdictTallyChips() {
       {tally.margin > 0 && (
         <button
           type="button"
-          className="toolbar__stat toolbar__stat--margin toolbar__stat--link"
+          className="lyflow-toolbar__stat lyflow-toolbar__stat--margin lyflow-toolbar__stat--link"
           data-testid="run-tally-margin"
           title="接近边界 —— 点一下列出来"
           onClick={() => open('is:margin ')}
@@ -773,7 +773,7 @@ function VerdictTallyChips() {
       )}
       {tally.ok > 0 && (
         <span
-          className="toolbar__stat toolbar__stat--ok"
+          className="lyflow-toolbar__stat lyflow-toolbar__stat--ok"
           data-testid="run-tally-ok"
           title="量测判定合格的个数"
         >
@@ -782,7 +782,7 @@ function VerdictTallyChips() {
       )}
       {tally.unmeasured > 0 && (
         <span
-          className="toolbar__stat toolbar__stat--cancelled"
+          className="lyflow-toolbar__stat lyflow-toolbar__stat--cancelled"
           data-testid="run-tally-unmeasured"
           title="没测出来的量测输出"
         >
@@ -800,14 +800,18 @@ export function Toolbar({ onSave, onSaveAs, onRename, onRun, onRerun, onCancel }
   const nextUndo = useGraphStore((s) => s.past[s.past.length - 1]?.label);
   const nextRedo = useGraphStore((s) => s.future[s.future.length - 1]?.label);
   return (
-    <header className="toolbar" aria-label="工作流工具栏">
-      <div className="toolbar__top qs-top">
+    <header className="lyflow-toolbar" aria-label="工作流工具栏">
+      <div className="lyflow-toolbar__top qs-top">
         <SaveMenu onSave={onSave} onSaveAs={onSaveAs} onRename={onRename} />
-        <span className="toolbar__divider" aria-hidden="true" />
+        <span className="lyflow-toolbar__divider" aria-hidden="true" />
         <RecipeMenu />
       </div>
-      <div className="toolbar__actions">
-        <div className="toolbar__group toolbar__history" role="group" aria-label="编辑历史">
+      <div className="lyflow-toolbar__actions">
+        <div
+          className="lyflow-toolbar__group lyflow-toolbar__history"
+          role="group"
+          aria-label="编辑历史"
+        >
           <button
             className="qs-btn icon sm"
             type="button"
@@ -830,8 +834,12 @@ export function Toolbar({ onSave, onSaveAs, onRename, onRun, onRerun, onCancel }
           </button>
           <HistoryMenu />
         </div>
-        <span className="toolbar__divider" aria-hidden="true" />
-        <div className="toolbar__group toolbar__tools" role="group" aria-label="工作区视图">
+        <span className="lyflow-toolbar__divider" aria-hidden="true" />
+        <div
+          className="lyflow-toolbar__group lyflow-toolbar__tools"
+          role="group"
+          aria-label="工作区视图"
+        >
           <LibraryMenu />
           <button
             className="qs-btn icon sm"
@@ -844,7 +852,7 @@ export function Toolbar({ onSave, onSaveAs, onRename, onRun, onRerun, onCancel }
             <ToolbarIcon name="help" />
           </button>
         </div>
-        <div className="toolbar__group toolbar__group--preview">
+        <div className="lyflow-toolbar__group lyflow-toolbar__group--preview">
           <PreviewControls />
         </div>
         <RunControls onRun={onRun} onRerun={onRerun} onCancel={onCancel} />
@@ -860,7 +868,10 @@ function StaleChip() {
   const pending = usePendingChanges();
   if (!pending) {
     return (
-      <span className="toolbar__stat toolbar__stat--stale" title="运行之后图被改过，结果已过时">
+      <span
+        className="lyflow-toolbar__stat lyflow-toolbar__stat--stale"
+        title="运行之后图被改过，结果已过时"
+      >
         已过时
       </span>
     );
@@ -868,7 +879,7 @@ function StaleChip() {
   return (
     <button
       type="button"
-      className="toolbar__stat toolbar__stat--stale toolbar__stat--link"
+      className="lyflow-toolbar__stat lyflow-toolbar__stat--stale lyflow-toolbar__stat--link"
       data-testid="run-pending-chip"
       title={`运行之后改了 ${pending.count} 处、还没跑：${diffText(pending.diff, Infinity)}。点开调参页逐条看、改回`}
       onClick={() => {

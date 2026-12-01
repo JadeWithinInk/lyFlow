@@ -110,9 +110,9 @@ function EmptyHint({
     };
   }, [showRecent]);
   return (
-    <div className="canvas__empty" data-testid="canvas-empty-hint">
+    <div className="lyflow-canvas__empty" data-testid="canvas-empty-hint">
       <svg
-        className="canvas__empty-illustration"
+        className="lyflow-canvas__empty-illustration"
         viewBox="0 0 180 92"
         fill="none"
         aria-hidden="true"
@@ -122,9 +122,13 @@ function EmptyHint({
           stroke="var(--primary-container)"
           strokeWidth="2"
         />
-        <path className="canvas__empty-flow" d="M56 46h20c16 0 12-24 28-24h20" pathLength="1" />
         <path
-          className="canvas__empty-flow canvas__empty-flow--lower"
+          className="lyflow-canvas__empty-flow"
+          d="M56 46h20c16 0 12-24 28-24h20"
+          pathLength="1"
+        />
+        <path
+          className="lyflow-canvas__empty-flow lyflow-canvas__empty-flow--lower"
           d="M56 46h20c16 0 12 24 28 24h20"
           pathLength="1"
         />
@@ -140,15 +144,15 @@ function EmptyHint({
         <circle cx="56" cy="46" r="4" fill="var(--primary)" />
         <circle cx="124" cy="22" r="4" fill="var(--primary)" />
         <circle cx="124" cy="70" r="4" fill="var(--secondary)" />
-        <circle className="canvas__empty-pulse" cx="56" cy="46" r="6" />
+        <circle className="lyflow-canvas__empty-pulse" cx="56" cy="46" r="6" />
         <circle
-          className="canvas__empty-pulse canvas__empty-pulse--target"
+          className="lyflow-canvas__empty-pulse lyflow-canvas__empty-pulse--target"
           cx="124"
           cy="22"
           r="6"
         />
         <circle
-          className="canvas__empty-pulse canvas__empty-pulse--target canvas__empty-pulse--lower"
+          className="lyflow-canvas__empty-pulse lyflow-canvas__empty-pulse--target lyflow-canvas__empty-pulse--lower"
           cx="124"
           cy="70"
           r="6"
@@ -160,17 +164,19 @@ function EmptyHint({
           strokeLinecap="round"
         />
       </svg>
-      <p className="canvas__empty-eyebrow">{inSubgraph ? '子图工作区' : 'LYFLOW 工作区'}</p>
-      <p className="canvas__empty-title">{inSubgraph ? '这个子图还是空的' : '从一个算子开始'}</p>
+      <p className="lyflow-canvas__empty-eyebrow">{inSubgraph ? '子图工作区' : 'LYFLOW 工作区'}</p>
+      <p className="lyflow-canvas__empty-title">
+        {inSubgraph ? '这个子图还是空的' : '从一个算子开始'}
+      </p>
       <p>从左侧拖入算子，连接节点，构建你的视觉处理流程。</p>
-      <div className="canvas__empty-actions" onDoubleClick={(e) => e.stopPropagation()}>
+      <div className="lyflow-canvas__empty-actions" onDoubleClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           className="qs-btn tonal"
           data-testid="canvas-add-operator"
           onClick={(e) => {
             e.stopPropagation();
-            const rect = e.currentTarget.closest('.app__canvas')?.getBoundingClientRect();
+            const rect = e.currentTarget.closest('.lyflow__canvas')?.getBoundingClientRect();
             if (!rect) return;
             const screen = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
             useUiStore.getState().openSearch({ screen, flow: screenToFlowPosition(screen) });
@@ -191,11 +197,11 @@ function EmptyHint({
       {showRecent && recent.length > 0 && (
         // 只有这一块接鼠标：别处的双击照样落到画布上开算子搜索
         <div
-          className="canvas__recent"
+          className="lyflow-canvas__recent"
           data-testid="empty-recent"
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          <p className="canvas__recent-title">最近打开</p>
+          <p className="lyflow-canvas__recent-title">最近打开</p>
           {recent.map((r) => (
             <button
               key={r.path}
@@ -205,7 +211,7 @@ function EmptyHint({
               onClick={() => onOpenRecent?.(r.path)}
             >
               {baseName(r.path)}
-              <span className="recent__dir">{parentName(r.path)}</span>
+              <span className="lyflow-recent__dir">{parentName(r.path)}</span>
             </button>
           ))}
         </div>
@@ -221,13 +227,13 @@ function Breadcrumb() {
   const leaveTo = useUiStore((s) => s.leaveTo);
   if (path.length === 0) return null;
   return (
-    <nav className="breadcrumb" data-testid="breadcrumb" data-depth={path.length}>
+    <nav className="lyflow-breadcrumb" data-testid="breadcrumb" data-depth={path.length}>
       <button type="button" data-testid="breadcrumb-root" onClick={() => leaveTo(0)}>
         顶层
       </button>
       {path.map((seg, i) => (
-        <span key={`${seg.nodeId}-${i}`} className="breadcrumb__seg">
-          <span className="breadcrumb__sep">/</span>
+        <span key={`${seg.nodeId}-${i}`} className="lyflow-breadcrumb__seg">
+          <span className="lyflow-breadcrumb__sep">/</span>
           <button
             type="button"
             data-testid={`breadcrumb-${i}`}
@@ -238,7 +244,7 @@ function Breadcrumb() {
           </button>
         </span>
       ))}
-      <span className="breadcrumb__hint">Esc 退出上一层</span>
+      <span className="lyflow-breadcrumb__hint">Esc 退出上一层</span>
     </nav>
   );
 }
@@ -268,7 +274,7 @@ function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: (
   };
 
   return (
-    <div className="modal" data-testid="library-dialog" onClick={(e) => e.stopPropagation()}>
+    <div className="lyflow-modal" data-testid="library-dialog" onClick={(e) => e.stopPropagation()}>
       <h4>保存到库</h4>
       <label>
         算子 id
@@ -288,10 +294,10 @@ function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: (
           onChange={(e) => setCategory(e.target.value)}
         />
       </label>
-      <p className="modal__hint">
+      <p className="lyflow-modal__hint">
         会写成 <code>{id}.lyflow-op.json</code>，在面板的 <code>Library/{category}</code> 下出现。
       </p>
-      <div className="modal__row">
+      <div className="lyflow-modal__row">
         <button type="button" onClick={onClose}>
           取消
         </button>
@@ -489,7 +495,7 @@ export function GraphCanvas({
 
   return (
     <div
-      className="canvas"
+      className="lyflow-canvas"
       ref={wrapper}
       onDoubleClick={onDoubleClick}
       onContextMenu={onCanvasContextMenu}
@@ -573,7 +579,7 @@ export function GraphCanvas({
           size={1}
           color="var(--lyflow-border)"
         />
-        <div className="canvas__gesture-hint" data-testid="canvas-gesture-hint">
+        <div className="lyflow-canvas__gesture-hint" data-testid="canvas-gesture-hint">
           左键拖动画布{' '}
           <span>
             按住 <kbd>Ctrl</kbd> 拖动框选
@@ -598,11 +604,15 @@ export function GraphCanvas({
         {/* 参考线自绘：React Flow 没有这个能力，而它是「摆得整齐」的全部来源。
             ViewportPortal 让这几条线活在画布坐标系里，跟着平移缩放走。 */}
         <ViewportPortal>
-          <div className="canvas__guides" data-testid="align-guides" data-count={guides.length}>
+          <div
+            className="lyflow-canvas__guides"
+            data-testid="align-guides"
+            data-count={guides.length}
+          >
             {guides.map((g, i) => (
               <div
                 key={`${g.axis}${i}`}
-                className={`canvas__guide canvas__guide--${g.axis}`}
+                className={`lyflow-canvas__guide lyflow-canvas__guide--${g.axis}`}
                 data-axis={g.axis}
                 data-at={g.at}
                 style={
@@ -614,7 +624,7 @@ export function GraphCanvas({
             ))}
           </div>
           {/* 删除残影（N3）。React 不往里放任何子节点，全由 useCanvasMotion 命令式地挂/摘 */}
-          <div className="canvas__ghosts" ref={ghostLayer} />
+          <div className="lyflow-canvas__ghosts" ref={ghostLayer} />
         </ViewportPortal>
       </ReactFlow>
 

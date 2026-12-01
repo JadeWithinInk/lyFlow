@@ -53,19 +53,19 @@ export function PythonLibrary() {
   const draftProblem = pythonConfigProblem(state.draft);
   return (
     <section
-      className="python-library"
+      className="lyflow-python-library"
       aria-label="Python 节点管理"
       aria-busy={disabled}
       data-testid="python-library"
     >
       {state.loading && <p role="status">正在读取 Python 配置…</p>}
       {state.error && (
-        <p className="python-library__error" role="alert" data-testid="python-error">
+        <p className="lyflow-python-library__error" role="alert" data-testid="python-error">
           {state.error}
         </p>
       )}
       {!state.loading && !state.settings?.supported ? (
-        <div className="python-library__unavailable" data-testid="python-unavailable">
+        <div className="lyflow-python-library__unavailable" data-testid="python-unavailable">
           <p>当前宿主未提供 Python 节点管理。请使用支持此功能的桌面应用或 HTTP 后端。</p>
           <button type="button" onClick={() => void state.load()} disabled={disabled}>
             重新读取
@@ -75,14 +75,14 @@ export function PythonLibrary() {
         state.settings && (
           <>
             {!editable && (
-              <p className="python-library__note" data-testid="python-readonly">
+              <p className="lyflow-python-library__note" data-testid="python-readonly">
                 Python 配置由宿主管理，此处只读。
               </p>
             )}
             <fieldset disabled={!editable || disabled}>
-              <label className="python-library__field">
+              <label className="lyflow-python-library__field">
                 <span>Python 解释器</span>
-                <span className="python-library__row">
+                <span className="lyflow-python-library__row">
                   <input
                     value={state.draft.executable}
                     placeholder="选择 Python 环境中的 python.exe"
@@ -100,7 +100,7 @@ export function PythonLibrary() {
                   )}
                 </span>
               </label>
-              <label className="python-library__field">
+              <label className="lyflow-python-library__field">
                 <span>执行超时（秒）</span>
                 <input
                   type="number"
@@ -119,9 +119,9 @@ export function PythonLibrary() {
                   }
                 />
               </label>
-              <div className="python-library__field">
+              <div className="lyflow-python-library__field">
                 <span>节点包（.py 文件或包目录）</span>
-                <ul className="python-library__paths">
+                <ul className="lyflow-python-library__paths">
                   {state.draft.packagePaths.map((item) => (
                     <li key={item} data-testid="python-package-path">
                       <span title={item}>{item}</span>
@@ -142,7 +142,7 @@ export function PythonLibrary() {
                     </li>
                   ))}
                 </ul>
-                <span className="python-library__row">
+                <span className="lyflow-python-library__row">
                   <input
                     value={path}
                     aria-label="节点包路径"
@@ -166,7 +166,7 @@ export function PythonLibrary() {
                   </button>
                 </span>
                 {pickPath && (
-                  <span className="python-library__row">
+                  <span className="lyflow-python-library__row">
                     <button
                       type="button"
                       data-testid="python-browse-file"
@@ -185,15 +185,15 @@ export function PythonLibrary() {
                 )}
               </div>
             </fieldset>
-            <p className="python-library__note">
+            <p className="lyflow-python-library__note">
               使用已安装 NumPy 的 Python 环境。保存后导入节点包；修改包文件后手动刷新。
             </p>
             {state.dirty && draftProblem && (
-              <p className="python-library__error" role="alert">
+              <p className="lyflow-python-library__error" role="alert">
                 {draftProblem}
               </p>
             )}
-            <div className="python-library__row python-library__actions">
+            <div className="lyflow-python-library__row lyflow-python-library__actions">
               <button
                 type="button"
                 data-testid="python-check"
@@ -210,10 +210,14 @@ export function PythonLibrary() {
               >
                 刷新节点包
               </button>
-              {state.dirty && <span className="python-library__note">配置尚未保存</span>}
+              {state.dirty && <span className="lyflow-python-library__note">配置尚未保存</span>}
             </div>
             {status && (
-              <div className="python-library__status" role="status" data-testid="python-status">
+              <div
+                className="lyflow-python-library__status"
+                role="status"
+                data-testid="python-status"
+              >
                 <strong>
                   {status.ready ? '环境就绪' : status.configured ? '环境未就绪' : '尚未配置'}
                 </strong>
@@ -223,7 +227,7 @@ export function PythonLibrary() {
               </div>
             )}
             {status && status.problems.length > 0 && (
-              <div className="python-library__problems" data-testid="python-problems">
+              <div className="lyflow-python-library__problems" data-testid="python-problems">
                 {status.problems.map((problem, index) => (
                   <details key={`${problem.path}:${index}`}>
                     <summary>
@@ -245,7 +249,7 @@ export function PythonLibraryGuide() {
   return (
     <button
       type="button"
-      className="python-library__guide nodrag nopan"
+      className="lyflow-python-library__guide nodrag nopan"
       data-testid="open-python-library"
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}

@@ -8,12 +8,12 @@ import type { OutputStat } from '../types/execution';
 export function ValuePane({ outputs }: { outputs: readonly OutputStat[] | undefined }) {
   const shown = (outputs ?? []).filter((o) => !o.port.includes('.'));
   return (
-    <div className="viewer__values" data-testid="viewer-values">
+    <div className="lyflow-viewer__values" data-testid="viewer-values">
       {shown.map((o) => (
-        <section key={o.port} className="viewer__value" data-port={o.port}>
-          <header className="viewer__value-head">
+        <section key={o.port} className="lyflow-viewer__value" data-port={o.port}>
+          <header className="lyflow-viewer__value-head">
             <span>{o.port}</span>
-            <span className="viewer__value-type">{o.type}</span>
+            <span className="lyflow-viewer__value-type">{o.type}</span>
           </header>
           <ValueView stat={o} />
         </section>

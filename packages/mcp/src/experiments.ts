@@ -16,7 +16,7 @@ import { patchArgv } from './argv.ts';
 import { runCli } from './cli.ts';
 import { checkStructure, readGraphDoc } from './graph.ts';
 import { digest } from './hash.ts';
-import { ok, output, readOnly, tool, writes } from './tool.ts';
+import { input, ok, output, readOnly, tool, writes } from './tool.ts';
 import { artifactRefSchema } from './artifacts.ts';
 
 const decisionTruth = z.object({ output: z.string().min(1), ok: z.boolean() }).passthrough();
@@ -33,19 +33,23 @@ const pixelPoint = z.tuple([z.number(), z.number()]);
 export const sampleSchema = z
   .object({
     id: z.string().min(1).describe('数据集中唯一的帧 id'),
-    set: z.record(z.unknown()).nullable().optional().describe('未绑定节点参数覆盖，如 n_load.path'),
+    set: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .optional()
+      .describe('未绑定节点参数覆盖，如 n_load.path'),
     graphParams: z
-      .record(z.unknown())
+      .record(z.string(), z.unknown())
       .optional()
       .describe('逐帧顶层参数，如模板、stations、标定文件'),
     tags: z
-      .record(z.union([z.string(), z.number(), z.boolean()]))
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
       .nullable()
       .optional()
       .describe('workpiece/batch 等分组标签，多帧同一工件不得跨集合'),
     scene: z.never().optional(),
     truth: z
-      .object({
+      .strictObject({
         pose: decisionTruth.optional(),
         verdict: decisionTruth.optional(),
         measurements: z.array(measurementTruth).optional(),
@@ -75,27 +79,26 @@ export const sampleSchema = z
           .passthrough()
           .optional(),
       })
-      .strict()
       .optional()
       .describe('缺省表示未标注；路径/单位/区间语义由 CLI 验证和评分'),
   })
   .passthrough();
 
-export const splitSchema = z.object({
+export const splitSchema = z.strictObject({
   groupTag: z.string().min(1),
   seed: z.string().default('lyflow-v1'),
   train: z.number().min(0).max(1).default(0.6),
   validation: z.number().min(0).max(1).default(0.2),
   holdout: z.number().min(0).max(1).default(0.2),
 });
-const objectiveSchema = z.object({
+const objectiveSchema = z.strictObject({
   metric: z.string(),
   direction: z.enum(['minimize', 'maximize']),
   stat: z.enum(['mean', 'p50', 'p95', 'min', 'max']).default('mean'),
   weight: z.number().positive().default(1),
 });
 const constraintSchema = z
-  .object({
+  .strictObject({
     metric: z.string(),
     min: z.number().optional(),
     max: z.number().optional(),
@@ -512,22 +515,22 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '读取评估记录',
       description:
         '查询冻结身份、指标、缺失原因与分页样本；每行 replay 可直接交给 run_graph 重现失败。',
-      inputSchema: {
+      inputSchema: input({
         evaluationId: z.string(),
         offset: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(0).max(100).optional(),
         failuresOnly: z.boolean().optional(),
         sample: z.string().optional(),
         paramSet: z.number().int().nonnegative().optional(),
-      },
+      }),
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),
-        rows: z.array(z.record(z.unknown())),
+        rows: z.array(z.record(z.string(), z.unknown())),
         total: z.number(),
         offset: z.number(),
         truncated: z.boolean(),
-        snapshot: z.record(z.unknown()),
+        snapshot: z.record(z.string(), z.unknown()),
         snapshotArtifact: artifactRefSchema,
       }),
       annotations: readOnly,
@@ -542,7 +545,7 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '比较基线与候选',
       description:
         '同构建、同输入、同分组、同缓存策略、同验收规格才比较。给约束、指标方向和尺度权重，返回改善/退化样本及证据。默认用 validation。',
-      inputSchema: {
+      inputSchema: input({
         baselineId: z.string(),
         candidateId: z.string(),
         baselineParamSet: z.number().int().nonnegative().default(0),
@@ -550,21 +553,21 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         objectives: z.array(objectiveSchema).min(1),
         constraints: z.array(constraintSchema).default([]),
         group: z.string().optional(),
-      },
+      }),
       outputSchema: output({
         baselineId: z.string(),
         candidateId: z.string(),
         baselineParamSet: z.number(),
         candidateParamSet: z.number(),
         group: z.string(),
-        baseline: z.record(z.unknown()),
-        candidate: z.record(z.unknown()),
+        baseline: z.record(z.string(), z.unknown()),
+        candidate: z.record(z.string(), z.unknown()),
         improved: z.number(),
         degraded: z.number(),
         unchanged: z.number(),
         unpaired: z.number(),
         comparable: z.boolean(),
-        examples: z.array(z.record(z.unknown())),
+        examples: z.array(z.record(z.string(), z.unknown())),
         artifact: artifactRefSchema,
       }),
       annotations: readOnly,
@@ -590,12 +593,12 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '导出评估过的候选',
       description:
         '导出候选图或顶层参数配方与 provenance sidecar，保留 evaluationId、输入与构建哈希。新文件写入，不覆盖已有文件。recipe 不能包含节点覆盖。',
-      inputSchema: {
+      inputSchema: input({
         evaluationId: z.string(),
         paramSet: z.number().int().nonnegative().default(0),
         format: z.enum(['graph', 'recipe']).default('graph'),
         out: z.string().optional(),
-      },
+      }),
       outputSchema: output({
         out: z.string(),
         provenancePath: z.string(),
@@ -709,16 +712,16 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '启动有预算的调参',
       description:
         '按工件分组冻结 train/validation/holdout，在 train 上做单因素敏感度或网格搜索。默认只动 detection；acceptance/input 始终锁定。预算到期保留部分记录。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string(),
         baseDir: z.string().optional(),
         samplesPath: z.string().optional(),
         samples: z.array(sampleSchema).optional(),
         recipe: z.string().optional(),
-        graphParams: z.record(z.unknown()).optional(),
+        graphParams: z.record(z.string(), z.unknown()).optional(),
         set: z.array(z.string()).optional(),
         split: splitSchema,
-        space: z.record(z.array(z.unknown()).min(1)),
+        space: z.record(z.string(), z.array(z.unknown()).min(1)),
         mode: z.enum(['one_factor', 'grid']).default('one_factor'),
         allowedRoles: z.array(z.enum(['detection', 'geometry'])).default(['detection']),
         lockedParams: z.array(z.string()).default([]),
@@ -727,7 +730,7 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         maxRuns: z.number().int().min(1).max(100000).default(1000),
         timeoutMs: z.number().int().min(100).max(3600000).default(600000),
         jobs: z.number().int().min(1).max(16).default(1),
-      },
+      }),
       outputSchema: output({
         jobId: z.string(),
         evaluationId: z.string(),
@@ -824,15 +827,15 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '查询调参任务',
       description:
         '返回状态、预算消耗、约束合格的训练集候选与单因素敏感度；验证集与留出集仍需单独 eval。',
-      inputSchema: { jobId: z.string() },
+      inputSchema: input({ jobId: z.string() }),
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),
-        candidates: z.array(z.record(z.unknown())).optional(),
+        candidates: z.array(z.record(z.string(), z.unknown())).optional(),
         candidateCount: z.number().optional(),
-        ranking: z.array(z.record(z.unknown())).optional(),
-        sensitivity: z.array(z.record(z.unknown())).optional(),
-        validationArgs: z.record(z.unknown()).nullable().optional(),
+        ranking: z.array(z.record(z.string(), z.unknown())).optional(),
+        sensitivity: z.array(z.record(z.string(), z.unknown())).optional(),
+        validationArgs: z.record(z.string(), z.unknown()).nullable().optional(),
       }),
       annotations: readOnly,
     },
@@ -924,7 +927,7 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
     {
       title: '取消后台任务',
       description: '终止 CLI 子进程，已经落盘的行保留；查询状态确认收尾。',
-      inputSchema: { jobId: z.string() },
+      inputSchema: input({ jobId: z.string() }),
       outputSchema: output({
         jobId: z.string(),
         cancellationRequested: z.boolean(),
@@ -949,11 +952,11 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       title: '续跑冻结任务',
       description:
         '核对冻结输入与构建，跳过已完成行。预算耗尽时显式追加 additionalRuns / additionalMs；使用原来的候选和分组。',
-      inputSchema: {
+      inputSchema: input({
         jobId: z.string(),
         additionalRuns: z.number().int().positive().max(100000).optional(),
         additionalMs: z.number().int().positive().max(3600000).optional(),
-      },
+      }),
       outputSchema: output({
         jobId: z.string(),
         status: z.literal('running'),

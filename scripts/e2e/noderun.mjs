@@ -442,7 +442,7 @@ async function suiteStopAndPreempt(cdp, report) {
   const stopAt = await cdp.eval(`
     const s = window.__lyflow.stores.execution.getState();
     return { runId: s.runId, status: s.runStatus, targets: s.targets,
-             stop: !!document.querySelector(${lit(btnSel(ids.slow) + ' .node-run__stop')}) };
+             stop: !!document.querySelector(${lit(btnSel(ids.slow) + ' .lyflow-node-run__stop')}) };
   `);
   report.ok(
     '点了之后按钮 running、带 ■（data-run-own=1）、title 是「停止」，跑的是按钮发起的 targets=[slow] 那一次',

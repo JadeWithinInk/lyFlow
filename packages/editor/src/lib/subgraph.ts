@@ -680,7 +680,7 @@ export function mergeSubgraphs(
       (id) => Object.hasOwn(have, id) && !sameDefinition(have[id]!, incoming[id]!),
     ),
   );
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const [id, def] of Object.entries(incoming)) {
       if (differs.has(id) || !Object.hasOwn(have, id)) continue;

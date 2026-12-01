@@ -50,7 +50,9 @@ const VIEW_TITLE: Record<PeekView, string> = {
 
 function boundsOf(el: HTMLElement | null) {
   // 预览最大化时画布是 0 宽：按它夹的话窗口只能贴在左边、一截在屏幕外
-  const canvas = el?.closest(useUiStore.getState().viewerMaximized ? '.app__body' : '.canvas');
+  const canvas = el?.closest(
+    useUiStore.getState().viewerMaximized ? '.lyflow__body' : '.lyflow-canvas',
+  );
   if (!canvas) return null;
   const r = canvas.getBoundingClientRect();
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
@@ -242,7 +244,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
   return (
     <div
       ref={rootRef}
-      className="peek qs-popover"
+      className="lyflow-peek qs-popover"
       data-testid="edge-peek"
       data-peek-id={win.id}
       data-edge-id={win.edgeId}
@@ -263,23 +265,23 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
       onContextMenu={(e) => e.stopPropagation()}
     >
       <header
-        className="peek__title"
+        className="lyflow-peek__title"
         data-testid="peek-title"
         onPointerDown={onTitlePointerDown}
         onPointerMove={onTitlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
-        <span className="peek__name" title={`${win.from.node}.${win.from.port}`}>
+        <span className="lyflow-peek__name" title={`${win.from.node}.${win.from.port}`}>
           {src.label}
         </span>
-        <span className="peek__sep">·</span>
-        <span className="peek__port">
+        <span className="lyflow-peek__sep">·</span>
+        <span className="lyflow-peek__port">
           {win.from.port}
-          {src.field && <span className="peek__field">.{src.field}</span>}
+          {src.field && <span className="lyflow-peek__field">.{src.field}</span>}
         </span>
         <span
-          className="peek__type"
+          className="lyflow-peek__type"
           style={{ borderColor: typeColor, color: typeColor }}
           title={src.type ?? '类型未知'}
         >
@@ -287,7 +289,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         </span>
         {win.locked && (
           <span
-            className="peek__locked"
+            className="lyflow-peek__locked"
             data-testid="peek-locked-tag"
             data-run={win.locked.runId}
             title={`快照锁定在 run ${win.locked.runId}，不跟随新的运行`}
@@ -295,10 +297,10 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
             已锁定 · {shortRun(win.locked.runId)}
           </span>
         )}
-        <span className="peek__spacer" />
+        <span className="lyflow-peek__spacer" />
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-lock"
           data-on={win.locked ? '1' : '0'}
           title={win.locked ? '解除快照锁定' : '锁定当前快照'}
@@ -308,7 +310,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         </button>
         <button
           type="button"
-          className="peek__btn"
+          className="lyflow-peek__btn"
           data-testid="peek-close"
           title="关闭"
           onClick={() => close(win.id)}
@@ -317,11 +319,11 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         </button>
       </header>
 
-      <div className="peek__tools">
+      <div className="lyflow-peek__tools">
         {src.field && (
           <button
             type="button"
-            className="peek__tool"
+            className="lyflow-peek__tool"
             data-testid="peek-field-back"
             title={`回到 ${src.bundle?.label ?? src.bundle?.kind ?? 'Bundle'} 的字段表`}
             onClick={() => setField(win.id, null)}
@@ -330,12 +332,12 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
           </button>
         )}
         {views.length > 1 && (
-          <div className="peek__views" role="group" aria-label="视图">
+          <div className="lyflow-peek__views" role="group" aria-label="视图">
             {views.map((v) => (
               <button
                 key={v}
                 type="button"
-                className="peek__view"
+                className="lyflow-peek__view"
                 data-testid={`peek-view-${v}`}
                 data-active={win.view === v ? '1' : '0'}
                 title={VIEW_TITLE[v]}
@@ -346,15 +348,25 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
             ))}
           </div>
         )}
-        <button type="button" className="peek__tool" data-testid="peek-copy" onClick={copyJson}>
+        <button
+          type="button"
+          className="lyflow-peek__tool"
+          data-testid="peek-copy"
+          onClick={copyJson}
+        >
           复制 JSON
         </button>
-        <button type="button" className="peek__tool" data-testid="peek-goto" onClick={gotoSource}>
+        <button
+          type="button"
+          className="lyflow-peek__tool"
+          data-testid="peek-goto"
+          onClick={gotoSource}
+        >
           跳到源节点
         </button>
         <button
           type="button"
-          className="peek__tool"
+          className="lyflow-peek__tool"
           data-testid="peek-open-main"
           title="在右侧主 3D 视图里钉住这个节点"
           onClick={openInMain}
@@ -363,7 +375,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         </button>
         <button
           type="button"
-          className="peek__tool"
+          className="lyflow-peek__tool"
           data-testid="peek-export-png"
           disabled={!canvasView(win.view)}
           title={
@@ -377,18 +389,18 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         </button>
       </div>
 
-      <div className="peek__body" data-busy={held ? '1' : undefined}>
+      <div className="lyflow-peek__body" data-busy={held ? '1' : undefined}>
         {held && (
-          <span className="peek__busy" data-testid="peek-busy">
+          <span className="lyflow-peek__busy" data-testid="peek-busy">
             正在计算…
           </span>
         )}
         {lockedNoData ? (
-          <p className="peek__status" data-testid="peek-status">
+          <p className="lyflow-peek__status" data-testid="peek-status">
             这一份快照没有数据
           </p>
         ) : src.status !== null ? (
-          <p className="peek__status" data-testid="peek-status">
+          <p className="lyflow-peek__status" data-testid="peek-status">
             {src.status}
           </p>
         ) : win.view === 'cloud3d' || win.view === 'cloud2d' ? (
@@ -404,7 +416,7 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
         ) : src.stat ? (
           <ValueView stat={src.stat} />
         ) : (
-          <p className="peek__status" data-testid="peek-status">
+          <p className="lyflow-peek__status" data-testid="peek-status">
             该节点尚未产出结果
           </p>
         )}

@@ -54,7 +54,7 @@ export function ResultScene({ value }: { value: OutputValue }) {
   };
   return (
     <section
-      className="result-scene"
+      className="lyflow-result-scene"
       data-testid="result-scene"
       tabIndex={0}
       onKeyDown={(event) => {
@@ -64,23 +64,23 @@ export function ResultScene({ value }: { value: OutputValue }) {
         }
       }}
     >
-      <div className="viewer__bar">
+      <div className="lyflow-viewer__bar">
         <span>
           {scene.frame.id} · {scene.frame.unit}
         </span>
         <button
-          className="viewer__btn"
+          className="lyflow-viewer__btn"
           type="button"
           aria-label="缩小结构化结果"
           onClick={() => setZoom((value) => Math.max(0.25, value / 1.25))}
         >
           −
         </button>
-        <button className="viewer__btn" type="button" onClick={() => setZoom(1)}>
+        <button className="lyflow-viewer__btn" type="button" onClick={() => setZoom(1)}>
           {Math.round(zoom * 100)}%
         </button>
         <button
-          className="viewer__btn"
+          className="lyflow-viewer__btn"
           type="button"
           aria-label="放大结构化结果"
           onClick={() => setZoom((value) => Math.min(4, value * 1.25))}
@@ -119,19 +119,21 @@ export function ResultScene({ value }: { value: OutputValue }) {
             </label>
           </>
         )}
-        <a className="viewer__btn" href={url} download="result-scene.svg">
+        <a className="lyflow-viewer__btn" href={url} download="result-scene.svg">
           SVG
         </a>
-        <button className="viewer__btn" type="button" onClick={() => void png()}>
+        <button className="lyflow-viewer__btn" type="button" onClick={() => void png()}>
           PNG
         </button>
       </div>
-      <div className="result-scene__viewport">
-        <img
-          src={url}
-          style={{ width: `${zoom * 100}%` }}
-          alt={`结构化结果 ${scene.frame.id}，单位 ${scene.frame.unit}`}
-        />
+      <div className="lyflow-result-scene__viewport">
+        {url ? (
+          <img
+            src={url}
+            style={{ width: `${zoom * 100}%` }}
+            alt={`结构化结果 ${scene.frame.id}，单位 ${scene.frame.unit}`}
+          />
+        ) : null}
       </div>
     </section>
   );

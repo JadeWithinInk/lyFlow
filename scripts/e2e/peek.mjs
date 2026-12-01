@@ -129,7 +129,7 @@ function readPeek(cdp, peekId) {
       const td = tr.querySelector('td');
       rows[tr.getAttribute('data-field')] = td ? td.textContent : '';
     }
-    const head = q('[data-testid="peek-indices"] .peek-indices__head');
+    const head = q('[data-testid="peek-indices"] .lyflow-peek-indices__head');
     const tensor = q('[data-testid="peek-tensor"]');
     const tcanvas = q('[data-testid="peek-tensor-canvas"]');
     const base = q('[data-testid="peek-base"]');
@@ -148,10 +148,10 @@ function readPeek(cdp, peekId) {
       status: text('[data-testid="peek-status"]'),
       cloudStatus: text('[data-testid="peek-cloud-status"]'),
       cloudCanvas: !!q('[data-testid="peek-cloud-canvas"] canvas'),
-      countText: text('.peek-cloud__count'),
+      countText: text('.lyflow-peek-cloud__count'),
       base: base ? base.getAttribute('data-node') : null,
       baseText: base ? base.textContent : null,
-      views: [...el.querySelectorAll('.peek__view')].map((b) => b.getAttribute('data-testid')),
+      views: [...el.querySelectorAll('.lyflow-peek__view')].map((b) => b.getAttribute('data-testid')),
       rows,
       indicesTotal: head ? Number(head.getAttribute('data-total')) : null,
       indicesSource: head ? head.getAttribute('data-source-cloud') : null,

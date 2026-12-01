@@ -102,7 +102,7 @@ async function suiteNativeResults(cdp, report, ws) {
   await cdp.waitFor("document.querySelector('[data-testid=viewer-pose-controls]') !== null");
   report.eq(
     '原生 Pose3D 节点：3D 视图带叠加',
-    await cdp.eval("return document.querySelector('.viewer').dataset.overlay;"),
+    await cdp.eval("return document.querySelector('.lyflow-viewer').dataset.overlay;"),
     '1',
   );
 
@@ -140,7 +140,7 @@ async function suiteNativeResults(cdp, report, ws) {
   await cdp.waitFor("document.querySelector('[aria-label=点云组身份]')?.options.length===3");
   await change(cdp, '[aria-label=点云组身份]', '乙');
   const picked = await cdp
-    .waitFor("document.querySelector('.viewer__count')?.textContent.startsWith('1 / 3')")
+    .waitFor("document.querySelector('.lyflow-viewer__count')?.textContent.startsWith('1 / 3')")
     .then(
       () => true,
       () => false,
@@ -148,7 +148,7 @@ async function suiteNativeResults(cdp, report, ws) {
   report.ok(
     '选中点云组「乙」后 3D 视图只画这一组',
     picked,
-    await cdp.eval("return document.querySelector('.viewer__count')?.textContent ?? null;"),
+    await cdp.eval("return document.querySelector('.lyflow-viewer__count')?.textContent ?? null;"),
   );
 
   await fixture(cdp, 'scene');

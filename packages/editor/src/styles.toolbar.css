@@ -1,4 +1,4 @@
-.toolbar {
+.lyflow-toolbar {
   display: flex;
   align-items: center;
   height: 56px;
@@ -9,61 +9,61 @@
   white-space: nowrap;
 }
 
-.toolbar__top.qs-top {
+.lyflow-toolbar__top.qs-top {
   display: contents;
 }
 
-.toolbar__divider {
+.lyflow-toolbar__divider {
   flex: none;
   width: 1px;
   height: 20px;
   background: var(--outline-variant);
 }
 
-.toolbar__actions {
+.lyflow-toolbar__actions {
   display: contents;
 }
 
-.toolbar__group {
+.lyflow-toolbar__group {
   display: flex;
   align-items: center;
   flex: none;
   gap: 4px;
 }
 
-.toolbar__save {
+.lyflow-toolbar__save {
   gap: 1px;
 }
-.toolbar__save > .qs-btn:first-child {
+.lyflow-toolbar__save > .qs-btn:first-child {
   border-top-right-radius: var(--r-xs);
   border-bottom-right-radius: var(--r-xs);
 }
-.toolbar__save > .qs-btn:nth-child(2) {
+.lyflow-toolbar__save > .qs-btn:nth-child(2) {
   border-top-left-radius: var(--r-xs);
   border-bottom-left-radius: var(--r-xs);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
 }
-.toolbar__save-menu kbd {
+.lyflow-toolbar__save-menu kbd {
   margin-left: auto;
   color: var(--on-surface-variant);
   font: 11px var(--font-mono);
 }
-.toolbar .qs-btn.icon.sm {
+.lyflow-toolbar .qs-btn.icon.sm {
   width: var(--ctl-h-sm);
 }
-.toolbar__tools > .qs-btn {
+.lyflow-toolbar__tools > .qs-btn {
   --btn-fg: var(--on-surface-variant);
 }
-.toolbar__tools > .qs-btn.tonal {
+.lyflow-toolbar__tools > .qs-btn.tonal {
   --btn-fg: var(--on-secondary-container);
 }
-.toolbar__group--preview {
+.lyflow-toolbar__group--preview {
   margin-left: auto;
   gap: 10px;
 }
 
-.toolbar__toggle {
+.lyflow-toolbar__toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -72,14 +72,14 @@
   cursor: pointer;
 }
 
-.toolbar__toggle input {
+.lyflow-toolbar__toggle input {
   width: 15px;
   height: 15px;
   margin: 0;
   accent-color: var(--primary);
 }
 
-.toolbar__select {
+.lyflow-toolbar__select {
   height: var(--ctl-h-sm);
   max-width: 128px;
   padding: 0 10px;
@@ -90,67 +90,67 @@
   font: var(--text-label);
 }
 
-.toolbar__group--run {
+.lyflow-toolbar__group--run {
   flex: 0 1 auto;
   gap: 8px;
   min-width: 156px;
   overflow: hidden;
 }
 
-.toolbar__run {
+.lyflow-toolbar__run {
   flex: none;
   min-width: 104px;
   justify-content: center;
 }
-.toolbar__cancel {
+.lyflow-toolbar__cancel {
   flex: none;
 }
-.toolbar__run kbd {
+.lyflow-toolbar__run kbd {
   font: 11px/1 var(--font-mono);
   opacity: 0.65;
 }
-.toolbar__elapsed {
+.lyflow-toolbar__elapsed {
   color: var(--on-surface-variant);
   font: var(--text-label);
   font-variant-numeric: tabular-nums;
 }
-.toolbar__summary {
+.lyflow-toolbar__summary {
   display: inline-flex;
   gap: 8px;
   align-items: center;
   font: var(--text-label);
 }
-.toolbar__recompute,
-.toolbar__runerror {
+.lyflow-toolbar__recompute,
+.lyflow-toolbar__runerror {
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   font: var(--text-label);
 }
-.toolbar__recompute {
+.lyflow-toolbar__recompute {
   color: var(--on-surface-variant);
 }
-.toolbar__stat--done,
-.toolbar__stat--ok,
-.toolbar__recompute[data-count='0'] {
+.lyflow-toolbar__stat--done,
+.lyflow-toolbar__stat--ok,
+.lyflow-toolbar__recompute[data-count='0'] {
   color: var(--ok);
 }
-.toolbar__stat--error,
-.toolbar__stat--ng,
-.toolbar__runerror {
+.lyflow-toolbar__stat--error,
+.lyflow-toolbar__stat--ng,
+.lyflow-toolbar__runerror {
   color: var(--ng);
 }
-.toolbar__stat--margin,
-.toolbar__stat--cancelled {
+.lyflow-toolbar__stat--margin,
+.lyflow-toolbar__stat--cancelled {
   color: var(--warn);
 }
-.toolbar__stat--stale {
+.lyflow-toolbar__stat--stale {
   color: var(--on-surface-variant);
 }
-.toolbar__stat--preview {
+.lyflow-toolbar__stat--preview {
   color: var(--primary);
 }
-.toolbar__stat--link {
+.lyflow-toolbar__stat--link {
   padding: 0;
   border: 0;
   background: transparent;
@@ -159,14 +159,14 @@
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
-.toolbar__stat--link:hover {
+.lyflow-toolbar__stat--link:hover {
   text-decoration-style: solid;
 }
 
-.toolbar__recent {
+.lyflow-toolbar__recent {
   position: relative;
 }
-.toolbar__recentmenu.qs-popover {
+.lyflow-toolbar__recentmenu.qs-popover {
   position: absolute;
   z-index: 40;
   top: calc(100% + 8px);
@@ -177,7 +177,7 @@
   white-space: normal;
 }
 
-.toolbar__recentmenu button {
+.lyflow-toolbar__recentmenu button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -193,59 +193,59 @@
   cursor: pointer;
 }
 
-.toolbar__recentmenu button:hover {
+.lyflow-toolbar__recentmenu button:hover {
   background: var(--state-hover);
 }
-.toolbar__recentmenu button:disabled {
+.lyflow-toolbar__recentmenu button:disabled {
   color: var(--on-surface-disabled);
   cursor: default;
 }
-.toolbar__recentmenu button:focus-visible {
+.lyflow-toolbar__recentmenu button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
-.history-menu {
+.lyflow-history-menu {
   width: 380px;
   max-height: min(60vh, 520px);
   overflow-y: auto;
 }
-.history-menu__label {
+.lyflow-history-menu__label {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.history-menu__row.is-future {
+.lyflow-history-menu__row.lyflow-is-future {
   color: var(--on-surface-variant);
 }
-.history-menu__row.is-current {
+.lyflow-history-menu__row.lyflow-is-current {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
 }
-.history-menu__row[aria-disabled='true'] {
+.lyflow-history-menu__row[aria-disabled='true'] {
   cursor: default;
 }
-.history-menu__saved {
+.lyflow-history-menu__saved {
   flex: none;
   color: var(--primary);
   font-size: 11px;
 }
-.library-menu {
+.lyflow-library-menu {
   width: 440px;
   font: var(--text-label);
 }
-.library-menu__title {
+.lyflow-library-menu__title {
   padding: 6px 8px 10px;
   color: var(--on-surface);
   font-weight: 600;
 }
-.library-menu__dirs {
+.lyflow-library-menu__dirs {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.library-menu__dirs li {
+.lyflow-library-menu__dirs li {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -253,10 +253,10 @@
   padding: 8px;
   border-radius: var(--r-md);
 }
-.library-menu__dirs li:hover {
+.lyflow-library-menu__dirs li:hover {
   background: var(--state-hover);
 }
-.library-menu__path {
+.lyflow-library-menu__path {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -265,24 +265,24 @@
   font-family: var(--font-mono);
   color: var(--on-surface);
 }
-.library-menu__tag {
+.lyflow-library-menu__tag {
   color: var(--on-surface-variant);
 }
-.toolbar__recentmenu .library-menu__remove {
+.lyflow-toolbar__recentmenu .lyflow-library-menu__remove {
   width: 24px;
   min-height: 24px;
   padding: 0;
   justify-content: center;
   color: var(--on-surface-variant);
 }
-.library-menu__add,
-.library-menu__foot {
+.lyflow-library-menu__add,
+.lyflow-library-menu__foot {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-top: 8px;
 }
-.library-menu__add input {
+.lyflow-library-menu__add input {
   flex: 1;
   width: 0;
   min-width: 0;
@@ -294,19 +294,19 @@
   color: var(--on-surface);
   font: var(--text-label);
 }
-.toolbar__recentmenu .library-menu__add button,
-.toolbar__recentmenu .library-menu__foot button {
+.lyflow-toolbar__recentmenu .lyflow-library-menu__add button,
+.lyflow-toolbar__recentmenu .lyflow-library-menu__foot button {
   flex: none;
   width: auto;
   border-radius: var(--r-full);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
 }
-.library-menu__foot span {
+.lyflow-library-menu__foot span {
   flex: 1;
   color: var(--on-surface-variant);
 }
-.library-menu__note {
+.lyflow-library-menu__note {
   margin-top: 8px;
   padding: 0 8px;
   color: var(--on-surface-variant);
@@ -314,62 +314,62 @@
 }
 
 @media (max-width: 1440px) {
-  .toolbar .recipe-menu__toggle {
+  .lyflow-toolbar .lyflow-recipe-menu__toggle {
     max-width: 150px;
   }
-  .toolbar__tools .qs-btn > span {
+  .lyflow-toolbar__tools .qs-btn > span {
     display: none;
   }
-  .toolbar__tools .qs-btn:not(.icon) {
+  .lyflow-toolbar__tools .qs-btn:not(.icon) {
     padding-inline: 10px;
   }
-  .toolbar__actions {
+  .lyflow-toolbar__actions {
     gap: 8px;
   }
-  .toolbar__tools .qs-btn {
+  .lyflow-toolbar__tools .qs-btn {
     padding-inline: 10px;
   }
-  .toolbar__group--run > .toolbar__summary {
+  .lyflow-toolbar__group--run > .lyflow-toolbar__summary {
     max-width: 260px;
     overflow: hidden;
   }
-  .toolbar__group--run > .toolbar__runerror,
-  .toolbar__group--run > .toolbar__recompute {
+  .lyflow-toolbar__group--run > .lyflow-toolbar__runerror,
+  .lyflow-toolbar__group--run > .lyflow-toolbar__recompute {
     display: none;
   }
 }
 
 @media (max-width: 1100px) {
-  .toolbar__top.qs-top,
-  .toolbar__actions {
+  .lyflow-toolbar__top.qs-top,
+  .lyflow-toolbar__actions {
     padding-inline: 12px;
     gap: 8px;
   }
-  .toolbar__group--run > .toolbar__summary {
+  .lyflow-toolbar__group--run > .lyflow-toolbar__summary {
     display: none;
   }
-  .toolbar__group--preview {
+  .lyflow-toolbar__group--preview {
     gap: 6px;
   }
-  .toolbar__select {
+  .lyflow-toolbar__select {
     max-width: 105px;
     padding-inline: 6px;
   }
-  .toolbar__group--run > .toolbar__elapsed {
+  .lyflow-toolbar__group--run > .lyflow-toolbar__elapsed {
     display: none;
   }
 }
 
 @media (max-width: 1000px) {
-  .toolbar {
+  .lyflow-toolbar {
     height: auto;
     min-height: 56px;
     flex-wrap: wrap;
   }
-  .toolbar__group--preview {
+  .lyflow-toolbar__group--preview {
     margin-left: auto;
   }
-  .toolbar__group--run {
+  .lyflow-toolbar__group--run {
     margin-left: 0;
   }
 }

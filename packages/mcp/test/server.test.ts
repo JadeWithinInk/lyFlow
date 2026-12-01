@@ -75,7 +75,7 @@ test('loadConfig：LYFLOW_HTTP_BASE 必填、缺了说清楚；其余配置项�
   );
 });
 
-test('工具面、输入 schema 必填项与 annotations 对得上；结构化结果过 SDK 两端的 outputSchema 校验', async (t) => {
+test('工具面、输入 schema 必填项与 annotations 对得上，多余参数被拒收；结构化结果过 SDK 两端的 outputSchema 校验', async (t) => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-mcp-out-'));
   t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
   const client = await connect({
@@ -140,6 +140,15 @@ test('工具面、输入 schema 必填项与 annotations 对得上；结构化�
     }
     assert.equal(t.outputSchema?.type, 'object', t.name);
     assert.notEqual(t.outputSchema?.['additionalProperties'], false, t.name);
+    const outRequired = t.outputSchema?.required ?? [];
+    for (const [key, schema] of Object.entries(t.outputSchema?.properties ?? {})) {
+      if (Object.keys(schema).length === 0)
+        assert.ok(!outRequired.includes(key), `${t.name}.${key} 不限类型却是必填`);
+    }
+    assert.equal(t.inputSchema['additionalProperties'], false, t.name);
+    const typo = await client.callTool({ name: t.name, arguments: { jobid: 'x' } });
+    assert.equal(typo.isError, true, t.name);
+    assert.match(text(typo), /Unrecognized key: "jobid"/, t.name);
   }
   assert.equal(client.getServerVersion()?.version, pkg.version);
 

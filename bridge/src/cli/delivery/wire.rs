@@ -228,7 +228,7 @@ pub(super) fn publish(
     use std::io::Seek;
     file.rewind()
         .map_err(|e| error("archive", e.to_string(), false))?;
-    let digest = format!("{:x}", hash.finalize());
+    let digest = crate::hex::lower(hash.finalize());
     let header = json!({"type":"lyflow.Publish.v1","schemaVersion":1,"topic":topic,"frameId":frame_id,"metadata":metadata,"payloadFormat":"lyflow.FrameArchive.v1","payloadBytes":bytes.to_string(),"payloadSha256":digest});
     let header_bytes =
         serde_json::to_vec(&header).map_err(|e| error("metadata", e.to_string(), false))?;
@@ -279,7 +279,7 @@ pub(super) fn publish(
         write(&mut stream, &buffer[..n], deadline, &cancelled, &mut sent)?;
         transferred += n as u64;
     }
-    if format!("{:x}", sent_hash.finalize()) != digest {
+    if crate::hex::lower(sent_hash.finalize()) != digest {
         return Err(error(
             "archive_changed",
             "archive bytes changed during publication",
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(value["payloadBytes"], "7");
         assert_eq!(
             value["payloadSha256"],
-            format!("{:x}", Sha256::digest(&payload))
+            crate::hex::lower(Sha256::digest(&payload))
         );
         value
     }
