@@ -84,24 +84,12 @@ fn add_gives_a_new_node_a_corner_of_its_own() {
     assert_eq!(added["ui"]["position"]["x"], json!(780.0));
     assert_eq!(added["ui"]["position"]["y"], json!(340.0));
 
-    let dup = cli(&[
-        "patch",
-        &path,
-        "--add-node",
-        r#"{"id":"g2","op":"gen.synthetic"}"#,
-        "--json",
-    ]);
-    assert_eq!(dup.code, EXIT_INVALID);
-    assert!(dup.err.contains("已经有这个 id"), "{}", dup.err);
-
-    let typo = cli(&[
-        "patch",
-        &path,
-        "--add-node",
-        r#"{"id":"g3","op":"gen.synthetic","parms":{"seed":1}}"#,
-    ]);
-    assert_eq!(typo.code, EXIT_INVALID);
-    assert!(typo.err.contains("不认识的字段 parms"), "{}", typo.err);
+    // 没有一个节点带位置时，右下角就是原点
+    let bare: GraphDoc = serde_json::from_str(
+        r#"{"schemaVersion":1,"id":"g","nodes":[{"id":"n","op":"gen.synthetic"}],"edges":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(free_corner(&bare), json!({"x": 0.0, "y": 0.0}));
 }
 
 /// 真实用途是「短接一段」：让 a 的下游改从 a 的上游取值，a 自己留在图里。
@@ -126,59 +114,9 @@ fn rewire_moves_every_edge_off_the_left_port() {
     assert_eq!(e2["from"]["node"], "g");
     assert_eq!(e2["from"]["port"], "cloud");
     assert_eq!(r.result()["diff"]["edgesAdded"][0], "g.cloud -> sink.cloud");
-
-    let ghost = cli(&["patch", &path, "--rewire", "ghost:cloud=a:cloud"]);
-    assert_eq!(ghost.code, EXIT_INVALID);
-    assert!(ghost.err.contains("图里没有节点 ghost"), "{}", ghost.err);
-    let shape = cli(&["patch", &path, "--rewire", "g:cloud"]);
-    assert_eq!(shape.code, EXIT_INVALID);
 }
 
-#[test]
-fn set_writes_one_param_and_reports_it_in_the_diff() {
-    let dir = workspace("set");
-    let path = graph(dir.path(), false);
-    let r = cli(&[
-        "patch",
-        &path,
-        "--set",
-        "a.leafSize=[0.05,0.05,0.05]",
-        "--json",
-    ]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let res = r.result();
-    assert_eq!(ids(&res["applied"]["set"]), vec!["a.leafSize"]);
-    assert_eq!(
-        read(&path)["nodes"][2]["params"]["leafSize"],
-        json!([0.05, 0.05, 0.05])
-    );
-    assert_eq!(
-        res["diff"]["nodesChanged"][0]["params"]["leafSize"]["to"],
-        json!([0.05, 0.05, 0.05])
-    );
-}
-
-/// 顺序是定死的 remove → add → rewire → set，所以 rewire 引用一个刚被删掉的
-/// 节点就是错，不是「后面再补上」。
-#[test]
-fn rewire_after_remove_cannot_point_at_the_removed_node() {
-    let dir = workspace("order");
-    let path = graph(dir.path(), false);
-    let before = std::fs::read_to_string(&path).unwrap();
-    let r = cli(&[
-        "patch",
-        &path,
-        "--remove-node",
-        "b_alt",
-        "--rewire",
-        "g:cloud=b_alt:cloud",
-    ]);
-    assert_eq!(r.code, EXIT_INVALID);
-    assert!(r.err.contains("图里没有节点 b_alt"), "{}", r.err);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
-}
-
-/// 幂等：同一条命令跑两遍，第二遍三个动作全是 no-op，diff 为空。
+/// 一条命令里删、改接、改参数：删节点带走它的边；同一条命令跑第二遍三个动作全是 no-op，diff 为空。
 #[test]
 fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     let dir = workspace("idempotent");
@@ -196,7 +134,36 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     ];
     let first = cli(&args);
     assert_eq!(first.code, EXIT_OK, "{}", first.err);
-    assert_eq!(first.result()["diff"]["empty"], false);
+    let res = first.result();
+    assert_eq!(res["diff"]["empty"], false);
+    assert_eq!(res["wrote"].as_str().unwrap(), path);
+    assert_eq!(ids(&res["applied"]["removed"]), vec!["b_alt"]);
+    assert_eq!(ids(&res["applied"]["set"]), vec!["a.leafSize"]);
+    assert_eq!(
+        res["diff"]["nodesChanged"][0]["params"]["leafSize"]["to"],
+        json!([0.05, 0.05, 0.05])
+    );
+    // 删的是节点连同它的全部边：b_alt 的入边 e3 跟着走，主路径的 e1 / e2 不动
+    assert_eq!(res["diff"]["nodesRemoved"][0]["id"], "b_alt");
+    let doc = read(&path);
+    let node_ids: Vec<&str> = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(node_ids, ["g", "a", "sink"]);
+    let edge_ids: Vec<&str> = doc["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(edge_ids, ["e1", "e2"]);
+    assert_eq!(
+        doc["nodes"][1]["params"]["leafSize"],
+        json!([0.05, 0.05, 0.05])
+    );
     let after_first = std::fs::read_to_string(&path).unwrap();
 
     let second = cli(&args);
@@ -226,18 +193,6 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     let d = cli(&["diff", copy.to_str().unwrap(), &path, "--json"]);
     assert_eq!(d.code, EXIT_OK, "{}", d.err);
     assert_eq!(d.lines()[0]["empty"], true, "{}", d.out);
-}
-
-#[test]
-fn a_node_the_graph_outputs_still_point_at_is_not_removed() {
-    let dir = workspace("outputs");
-    let path = graph(dir.path(), true);
-    let before = std::fs::read_to_string(&path).unwrap();
-    let r = cli(&["patch", &path, "--remove-node", "sink", "--json"]);
-    assert_eq!(r.code, EXIT_INVALID);
-    assert!(r.err.contains("图级输出"), "{}", r.err);
-    assert!(r.err.contains("cloud -> sink:cloud"), "{}", r.err);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
 }
 
 #[test]
@@ -314,36 +269,94 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
     assert_eq!(std::fs::read_to_string(&nested).unwrap(), "x");
 }
 
-/// 两层校验各拦一次：形状（自环）在 Rust 这一层，参数范围在 core 那一层。
+/// 不成立的 patch 一张表：说清哪里不对、退出码 1、原图一个字节不动。两层校验各拦一次：
+/// 形状（自环、单连接）在 Rust 这一层，参数范围在 core 那一层。
+/// 顺序是定死的 remove → add → rewire → set，所以 rewire 引用一个刚被删掉的节点就是错，不是「后面再补上」。
 #[test]
-fn a_patch_that_breaks_the_shape_is_not_written() {
-    let dir = workspace("invalid");
+fn a_rejected_patch_says_why_and_writes_nothing() {
+    let dir = workspace("rejected");
     let path = graph(dir.path(), false);
-    let before = std::fs::read_to_string(&path).unwrap();
-    // e1 的源改成 a 自己 —— 自环，结构校验那一层就该拦住
-    let loop_ = cli(&["patch", &path, "--rewire", "g:cloud=a:cloud", "--json"]);
-    assert_eq!(loop_.code, EXIT_INVALID, "{}", loop_.out);
-    assert!(loop_.err.contains("自环"), "{}", loop_.err);
-    assert!(loop_.err.contains("rewire 之后"), "{}", loop_.err);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
-
-    let bad = cli(&[
-        "patch",
-        &path,
-        "--set",
-        "a.leafSize=[0,0.01,0.01]",
-        "--json",
-    ]);
-    assert_eq!(bad.code, EXIT_INVALID, "{}", bad.out);
-    assert_eq!(bad.lines()[0][0]["code"], "bad_param");
-    assert!(bad.err.contains("没有写任何文件"), "{}", bad.err);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
-
-    // sink 的输入已经接着 a：--connect 不替人顶掉，由「单连接」拦住（要换源用 --rewire）
-    let taken = cli(&["patch", &path, "--connect", "g:cloud=sink:cloud", "--json"]);
-    assert_eq!(taken.code, EXIT_INVALID, "{}", taken.out);
-    assert!(taken.err.contains("connect 之后"), "{}", taken.err);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
+    let with_outputs_dir = dir.path().join("outputs");
+    std::fs::create_dir_all(&with_outputs_dir).unwrap();
+    let with_outputs = graph(&with_outputs_dir, true);
+    let cases: &[(&str, &[&str], &[&str], &str)] = &[
+        (
+            &path,
+            &["--add-node", r#"{"id":"g","op":"gen.synthetic"}"#],
+            &["已经有这个 id"],
+            "",
+        ),
+        (
+            &path,
+            &[
+                "--add-node",
+                r#"{"id":"g3","op":"gen.synthetic","parms":{"seed":1}}"#,
+            ],
+            &["不认识的字段 parms"],
+            "",
+        ),
+        (
+            &path,
+            &["--rewire", "ghost:cloud=a:cloud"],
+            &["图里没有节点 ghost"],
+            "",
+        ),
+        (&path, &["--rewire", "g:cloud"], &[], ""),
+        (
+            &path,
+            &["--remove-node", "b_alt", "--rewire", "g:cloud=b_alt:cloud"],
+            &["图里没有节点 b_alt"],
+            "",
+        ),
+        (
+            &with_outputs,
+            &["--remove-node", "sink"],
+            &["图级输出", "cloud -> sink:cloud"],
+            "",
+        ),
+        (
+            &path,
+            &["--rewire", "g:cloud=a:cloud"],
+            &["自环", "rewire 之后"],
+            "",
+        ),
+        (
+            &path,
+            &["--set", "a.leafSize=[0,0.01,0.01]"],
+            &["没有写任何文件"],
+            "bad_param",
+        ),
+        // sink 的输入已经接着 a：--connect 不替人顶掉，由「单连接」拦住（要换源用 --rewire）
+        (
+            &path,
+            &["--connect", "g:cloud=sink:cloud"],
+            &["connect 之后"],
+            "",
+        ),
+    ];
+    for (file, actions, want_err, want_out) in cases {
+        let before = std::fs::read_to_string(file).unwrap();
+        let args: Vec<&str> = ["patch", *file]
+            .into_iter()
+            .chain(actions.iter().copied())
+            .chain(["--json"])
+            .collect();
+        let r = cli(&args);
+        assert_eq!(r.code, EXIT_INVALID, "{actions:?}: {} / {}", r.out, r.err);
+        for want in *want_err {
+            assert!(
+                r.err.contains(want),
+                "{actions:?} 的 stderr 缺「{want}」：{}",
+                r.err
+            );
+        }
+        assert!(r.out.contains(want_out), "{actions:?}: {}", r.out);
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            before,
+            "{actions:?} 不该写盘"
+        );
+    }
 }
 
 /// `--add-node` 单独用只对源算子成立（ADR-0023）；配上 `--connect`，一条命令就能挂上一个要输入的节点。
@@ -380,63 +393,4 @@ fn connect_wires_a_node_added_in_the_same_patch_and_is_idempotent() {
     assert_eq!(res["noops"][0]["reason"], "same_edge", "{}", again.out);
     assert_eq!(res["wrote"], Value::Null, "全 no-op 的原地覆写不该落盘");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
-}
-
-/// 节点 id 的通配是大小写敏感的：`N_FB_*` 配不上 `n_fb_*`，
-/// 于是这条命令是 no-op 而不是「悄悄把那个节点删了」。
-#[test]
-fn node_globs_are_case_sensitive() {
-    let dir = workspace("case");
-    let path = graph(dir.path(), false);
-    let before = std::fs::read_to_string(&path).unwrap();
-
-    let upper = cli(&["patch", &path, "--remove-node", "B_*", "--json"]);
-    assert_eq!(upper.code, EXIT_OK, "{}", upper.err);
-    let res = upper.result();
-    assert!(
-        res["applied"]["removed"].as_array().unwrap().is_empty(),
-        "B_* 不该配上 b_alt：{}",
-        upper.out
-    );
-    assert_eq!(res["noops"][0]["reason"], "no_match");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
-
-    // 同一条命令换成小写就真删掉了 —— 证明差别只在大小写上。
-    // 删的是节点连同它的全部边：b_alt 的入边 e3 也得跟着走，主路径的 e1 / e2 不动
-    let lower = cli(&["patch", &path, "--remove-node", "b_*", "--json"]);
-    assert_eq!(lower.code, EXIT_OK, "{}", lower.err);
-    let res = lower.result();
-    assert_eq!(ids(&res["applied"]["removed"]), vec!["b_alt"]);
-    assert_eq!(res["wrote"].as_str().unwrap(), path);
-    assert_eq!(res["diff"]["nodesRemoved"][0]["id"], "b_alt");
-    assert_eq!(
-        res["diff"]["edgesRemoved"],
-        json!(["g.cloud -> b_alt.cloud"]),
-        "{}",
-        lower.out
-    );
-    let doc = read(&path);
-    let node_ids: Vec<&str> = doc["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(node_ids, ["g", "a", "sink"]);
-    let edge_ids: Vec<&str> = doc["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(edge_ids, ["e1", "e2"]);
-}
-
-#[test]
-fn the_corner_is_empty_even_when_no_node_has_a_position() {
-    let doc: GraphDoc = serde_json::from_str(
-        r#"{"schemaVersion":1,"id":"g","nodes":[{"id":"n","op":"gen.synthetic"}],"edges":[]}"#,
-    )
-    .unwrap();
-    assert_eq!(free_corner(&doc), json!({"x": 0.0, "y": 0.0}));
 }

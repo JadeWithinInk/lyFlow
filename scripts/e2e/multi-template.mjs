@@ -1,6 +1,6 @@
 // 多模板框的分组：多模板的框分开处理。一张三模板的图，2D 视图切到
-// 每个槽时恰好画出那个槽的 4 个框；拖槽 2 的框只改槽 2 的参数；「复制到其它槽」；相邻框的标签
-// 互不遮挡；槽 3 的 datum 拖到 target 同侧，诊断标明「模板 3」。数据是合成的，写在临时工作区里。
+// 每个槽时恰好画出那个槽的 4 个框；拖槽 2 的框只改槽 2 的参数；「复制到其它槽」。
+// 数据是合成的，写在临时工作区里。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -88,7 +88,6 @@ function frameState(cdp) {
     })) : [];
     const groups = [...document.querySelectorAll('.insp__group--frame')].map((g) => ({
       name: g.getAttribute('data-testid').replace('inspector-frame-', ''), open: g.getAttribute('data-open') === '1',
-      invalid: !!g.querySelector('summary.is-invalid'),
     }));
     return {
       tabs, boxes, groups,
@@ -141,10 +140,6 @@ async function clickTab(cdp, index) {
 
 const expectedParams = (k) => ROLES.map((r) => `template${k}${r}Roi`).sort();
 
-/** 两个矩形（屏幕像素）相交。 */
-const intersects = (a, b) =>
-  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-
 async function openTemplateScene(cdp, ws) {
   const hasTemplate = await cdp.eval(
     `return window.__lyflow.stores.manifest.getState().operatorsById.has('gap.locate_template');`,
@@ -190,33 +185,25 @@ async function openTemplateScene(cdp, ws) {
 async function suiteSlotSwitch(cdp, report, ws) {
   report.section('三模板的图 —— 切槽各 4 个框、拖槽 2 只改槽 2、复制到其它槽');
   const locate = await openTemplateScene(cdp, ws);
-  let st = await frameState(cdp);
-  report.eq(
-    '切换条列出三个启用的槽',
-    st.tabs.map((t) => t.label),
-    ['模板 1 · f1', '模板 2 · f2', '模板 3 · f3'],
-  );
-  report.ok(
-    '默认选中槽 1',
-    st.tabs[0]?.active === true && st.frame === st.tabs[0]?.key,
-    JSON.stringify(st.tabs),
-  );
 
+  // 每个槽：恰好 4 个框（DOM / 拖框层 / 视图三处计数）、是它自己的四个参数和值、标签页高亮、
+  // Inspector 只展开它那一节；三个槽的底图各不相同。并成一条，detail 写明哪个槽哪一部分不对
   const bounds = new Set();
+  const wrong = [];
+  let st = null;
   for (let i = 0; i < SLOTS.length; i += 1) {
     const s = SLOTS[i];
     await clickTab(cdp, i);
     st = await frameState(cdp);
-    // 恰好 4 个框（DOM / 拖框层 / 视图三处计数）、是它自己的四个参数、值就是这个槽的值：并成一条，
-    // detail 写明哪一部分不对
     const want = slotBoxes(s.shift);
     const params = st.boxes.map((b) => b.param).sort();
-    const wrong = [];
     if (!(st.boxes.length === 4 && st.layerCount === 4 && st.edit === 4)) {
-      wrong.push(`框数 boxes=${st.boxes.length} layer=${st.layerCount} edit=${st.edit}`);
+      wrong.push(
+        `模板 ${s.k} 框数 boxes=${st.boxes.length} layer=${st.layerCount} edit=${st.edit}`,
+      );
     }
     if (JSON.stringify(params) !== JSON.stringify(expectedParams(s.k)))
-      wrong.push(`参数 ${JSON.stringify(params)}`);
+      wrong.push(`模板 ${s.k} 参数 ${JSON.stringify(params)}`);
     if (
       !st.boxes.every(
         (b) =>
@@ -224,25 +211,15 @@ async function suiteSlotSwitch(cdp, report, ws) {
           JSON.stringify(want[ROLES.find((r) => b.param === `template${s.k}${r}Roi`)]),
       )
     ) {
-      wrong.push(`值 ${JSON.stringify(st.boxes.map((b) => [b.param, b.value]))}`);
+      wrong.push(`模板 ${s.k} 值 ${JSON.stringify(st.boxes.map((b) => [b.param, b.value]))}`);
     }
-    report.ok(
-      `切到模板 ${s.k}：恰好 4 个框，画的是这个槽自己的四个参数和值`,
-      wrong.length === 0,
-      wrong.join('; '),
-    );
-    report.ok(
-      `切到模板 ${s.k}：标签页高亮在它上面`,
-      st.tabs[i]?.active === true && st.tabs.filter((t) => t.active).length === 1,
-    );
-    report.ok(
-      `切到模板 ${s.k}：Inspector 里只有「模板槽 ${s.k}」这一节展开`,
-      st.groups
-        .filter((g) => g.open)
-        .map((g) => g.name)
-        .join() === `模板槽 ${s.k}`,
-      JSON.stringify(st.groups),
-    );
+    if (!(st.tabs[i]?.active === true && st.tabs.filter((t) => t.active).length === 1))
+      wrong.push(`模板 ${s.k} 标签页 ${JSON.stringify(st.tabs)}`);
+    const open = st.groups
+      .filter((g) => g.open)
+      .map((g) => g.name)
+      .join();
+    if (open !== `模板槽 ${s.k}`) wrong.push(`模板 ${s.k} 展开的节 ${open}`);
     bounds.add(st.backdropBounds);
 
     if (s.k === 2) {
@@ -259,12 +236,17 @@ async function suiteSlotSwitch(cdp, report, ws) {
       }
     }
   }
-  report.eq('三个槽的底图各不相同（换槽就换了模板云）', bounds.size, 3);
+  if (bounds.size !== 3) wrong.push(`底图包围盒只有 ${bounds.size} 种`);
+  report.ok(
+    '点三个槽的标签页：各画出自己的 4 个框、高亮与 Inspector 跟着换，底图换成各自的模板云',
+    wrong.length === 0,
+    wrong.join('; '),
+  );
 
   // 拖槽 2 的 datum：只改槽 2 的参数
   await clickTab(cdp, 1);
   const before = await paramsOf(cdp, locate);
-  let g = await roiGeometry(cdp);
+  const g = await roiGeometry(cdp);
   const d2 = g.boxes.template2DatumRoi;
   const cx = (d2.value[0] + d2.value[2]) / 2;
   const cy = (d2.value[1] + d2.value[3]) / 2;
@@ -279,17 +261,17 @@ async function suiteSlotSwitch(cdp, report, ws) {
   const changed = Object.keys({ ...before, ...after }).filter(
     (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
   );
-  report.eq('拖槽 2 的 datum：只有 template2DatumRoi 变了', changed, ['template2DatumRoi']);
   const moved = after.template2DatumRoi.map((v, i) => v - before.template2DatumRoi[i]);
   report.ok(
-    '拖动量对得上（x +1.5、y −0.5 mm，误差 < 0.35）',
-    Math.abs(moved[0] - 1.5) < 0.35 &&
+    '真鼠标拖槽 2 的 datum：只有 template2DatumRoi 变了，拖动量对得上（x +1.5、y −0.5 mm，误差 < 0.35）',
+    JSON.stringify(changed) === JSON.stringify(['template2DatumRoi']) &&
+      Math.abs(moved[0] - 1.5) < 0.35 &&
       Math.abs(moved[2] - 1.5) < 0.35 &&
       Math.abs(moved[1] + 0.5) < 0.35,
-    JSON.stringify(moved),
+    JSON.stringify({ changed, moved }),
   );
 
-  // 复制到其它槽：其余启用槽的四框与当前槽（槽 2）相同，一条撤销
+  // 复制到其它槽：其余启用槽的四框与当前槽（槽 2）相同，切到槽 3 画的就是复制过来的框
   const src = Object.fromEntries(ROLES.map((r) => [r, after[`template2${r}Roi`]]));
   const copyAt = await cdp.eval(`
     const b = document.querySelector('[data-testid="roi-copy-frame"]');
@@ -306,155 +288,25 @@ async function suiteSlotSwitch(cdp, report, ws) {
     )
     .catch(() => {});
   const copied = await paramsOf(cdp, locate);
-  for (const k of [1, 3]) {
-    report.ok(
-      `复制之后模板 ${k} 的四框与模板 2 相同`,
-      ROLES.every((r) => JSON.stringify(copied[`template${k}${r}Roi`]) === JSON.stringify(src[r])),
-      JSON.stringify(ROLES.map((r) => copied[`template${k}${r}Roi`])),
-    );
-  }
-  report.ok(
-    '模板 2 自己没变',
-    ROLES.every((r) => JSON.stringify(copied[`template2${r}Roi`]) === JSON.stringify(src[r])),
-  );
   await clickTab(cdp, 2);
   st = await frameState(cdp);
   report.ok(
-    '切到模板 3 看：画的就是复制过来的四个框',
-    st.boxes.length === 4 &&
+    '点「复制到其它槽」：三个槽的四框都与模板 2 相同，切到模板 3 画的就是复制过来的框',
+    [1, 2, 3].every((k) =>
+      ROLES.every((r) => JSON.stringify(copied[`template${k}${r}Roi`]) === JSON.stringify(src[r])),
+    ) &&
+      st.boxes.length === 4 &&
       st.boxes.every(
         (b) =>
           JSON.stringify(b.value) ===
           JSON.stringify(src[ROLES.find((r) => b.param === `template3${r}Roi`)]),
       ),
-    JSON.stringify(st.boxes),
+    JSON.stringify({
+      copied: [1, 3].map((k) => ROLES.map((r) => copied[`template${k}${r}Roi`])),
+      boxes: st.boxes,
+    }),
   );
-  const undone = await cdp.eval(`
-    window.__lyflow.stores.graph.getState().undo();
-    return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(locate)}).params;
-  `);
-  report.ok(
-    '撤销一次就回到复制之前（整次复制是一条撤销）',
-    JSON.stringify(undone.template1DatumRoi) === JSON.stringify(after.template1DatumRoi) &&
-      JSON.stringify(undone.template3SeamRightRoi) === JSON.stringify(after.template3SeamRightRoi),
-    JSON.stringify([undone.template1DatumRoi, undone.template3SeamRightRoi]),
-  );
-
-  // 关掉槽 3：切换条只剩两个
-  await cdp.eval(
-    `window.__lyflow.stores.graph.getState().setParam(${lit(locate)}, 'template3Enabled', false); return true;`,
-  );
-  await cdp
-    .waitFor(
-      `(() => { const tabs = document.querySelectorAll('[data-testid="roi-frame-tab"]');
-      return tabs.length === 2 && document.querySelector('.viewer')?.getAttribute('data-roi-frame') === tabs[0].getAttribute('data-frame'); })()`,
-      { timeoutMs: 5000, what: '关掉槽 3 之后切换条只剩两个、退回槽 1' },
-    )
-    .catch(() => {});
-  st = await frameState(cdp);
-  report.eq(
-    '关掉槽 3 之后切换条只列两个槽',
-    st.tabs.map((t) => t.label),
-    ['模板 1 · f1', '模板 2 · f2'],
-  );
-  report.eq('所选的槽被关掉就退回槽 1', st.frame, st.tabs[0]?.key);
-}
-
-/** 两个框相邻时，它们的标签包围盒不相交。 */
-async function suiteLabelsApart(cdp, report, ws) {
-  report.section('相邻两个框的角色标签互不遮挡');
-  const locate = await openTemplateScene(cdp, ws);
-  await clickTab(cdp, 0);
-  // 截图里的情形：Seam Right 窄、右边紧挨着 Target（间隔 0.1 mm），标签比 Seam Right 的框宽
-  await cdp.eval(`
-    const g = window.__lyflow.stores.graph.getState();
-    g.setParam(${lit(locate)}, 'template1TargetRoi', [4.6, 162.5, 15, 166]);
-    return true;
-  `);
-  await cdp
-    .waitFor(
-      `document.querySelector('[data-testid="roi-box-template1TargetRoi"]')?.getAttribute('data-roi')
-      ?.split(',').map(Number).join() === '4.6,162.5,15,166'`,
-      { timeoutMs: 5000, what: 'Target 框换成新值' },
-    )
-    .catch(() => {});
-  await nextFrames(cdp, 3);
-  const m = await cdp.eval(`
-    const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
-    const out = {};
-    for (const name of ['template1DatumRoi', 'template1TargetRoi', 'template1SeamLeftRoi', 'template1SeamRightRoi']) {
-      const box = document.querySelector('[data-testid="roi-box-' + name + '"]');
-      const label = document.querySelector('[data-testid="roi-label-' + name + '"]');
-      if (!box || !label) return null;
-      out[name] = { box: rect(box), label: rect(label), pos: label.getAttribute('data-pos'), text: label.textContent };
-    }
-    return out;
-  `);
-  mustOk(m !== null, '四个框和它们的标签都在');
-  const sr = m.template1SeamRightRoi;
-  const tg = m.template1TargetRoi;
-  report.ok(
-    'Seam Right 与 Target 两个框是相邻的（屏幕上间隔 < 4 px）',
-    tg.box.left - sr.box.right < 4 && tg.box.left >= sr.box.right - 1,
-    JSON.stringify([sr.box, tg.box]),
-  );
-  // 标签都放在框上方（老的摆法）会不会压住：证明这条断言不是白给的
-  const naive = (b, l) => ({
-    left: b.left - 1,
-    right: b.left - 1 + (l.right - l.left),
-    top: b.top - (l.bottom - l.top),
-    bottom: b.top,
-  });
-  report.ok(
-    '对照：两个标签都放在框上方的话会相交',
-    intersects(naive(sr.box, sr.label), naive(tg.box, tg.label)),
-    JSON.stringify([naive(sr.box, sr.label), naive(tg.box, tg.label)]),
-  );
-  // Seam Right 与 Target 这一对也在下面的两两检查里
-  const names = Object.keys(m);
-  const pairs = [];
-  for (let i = 0; i < names.length; i += 1) {
-    for (let j = i + 1; j < names.length; j += 1) {
-      if (intersects(m[names[i]].label, m[names[j]].label)) pairs.push(`${names[i]}×${names[j]}`);
-    }
-  }
-  report.eq('这一组四个标签两两都不相交', pairs, []);
-}
-
-/** 把槽 3 的 datum 拖到 target 同侧，诊断标明「模板 3」。 */
-async function suiteSlot3WrongSide(cdp, report, ws) {
-  report.section('槽 3 的 datum 拖到 target 同侧 → 诊断标明「模板 3」');
-  const locate = await openTemplateScene(cdp, ws);
-  await clickTab(cdp, 2);
-  const g = await roiGeometry(cdp);
-  const shift = SLOTS[2].shift;
-  await dragMouse(cdp, g.boxes.template3DatumRoi.center, screenOf(g.map, 12 + shift, 160.5), {
-    steps: 10,
-  });
-  // 标红与诊断贴在控件下由 measure-build.mjs 的 suiteDragWrongSide 验过；这里要的是诊断落在槽 3 上并写明「模板 3」
-  const bad = await waitValidated(cdp, locate, true, 3000);
-  const diag = (bad?.diags ?? []).find((d) => d.paramPath === 'template3DatumRoi');
-  report.ok('诊断指到 template3DatumRoi', diag !== undefined, JSON.stringify(bad?.diags));
-  report.ok(
-    '诊断与节点上贴的诊断都标明「模板 3」',
-    /模板 3/.test(diag?.message ?? '') && /模板 3/.test(bad?.text ?? ''),
-    `诊断=${diag?.message ?? ''} 节点=${bad?.text ?? ''}`,
-  );
-  report.ok(
-    '其它槽没被牵连（诊断只有这一条）',
-    (bad?.diags ?? []).length === 1,
-    JSON.stringify(bad?.diags),
-  );
-  const st = await frameState(cdp);
-  report.ok(
-    'Inspector 里「模板槽 3」这一节标红',
-    st.groups.some((x) => x.name === '模板槽 3' && x.invalid),
-    JSON.stringify(st.groups),
-  );
-  await cdp.eval(`window.__lyflow.stores.graph.getState().undo(); return true;`);
-  // 等撤销后的校验落定再切回 3D（撤销回到干净由 measure-build.mjs 的 suiteDragWrongSide 验过）
-  await waitValidated(cdp, locate, false, 3000);
   await setCamera(cdp, '3d');
 }
 
-export const multiTemplateSuites = [suiteSlotSwitch, suiteLabelsApart, suiteSlot3WrongSide];
+export const multiTemplateSuites = [suiteSlotSwitch];

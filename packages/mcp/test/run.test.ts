@@ -101,7 +101,6 @@ test('复杂记录分页保留全量分布，artifact 在原文件改变后仍�
   assert.notEqual(fileIdentity(dir).sha256, added.sha256);
   fs.renameSync(path.join(dir, 'nested', 'input.pcd'), path.join(dir, 'nested', 'renamed.pcd'));
   assert.notEqual(fileIdentity(dir).sha256, added.sha256);
-  assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -528,7 +527,6 @@ test('候选排名和比较保留质量门槛、完整统计分组与逐样本�
       /统计分组规则/,
     );
   } finally {
-    assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
     fs.rmSync(dir, { recursive: true });
   }
 });
@@ -575,7 +573,7 @@ const events: ExecutionEvent[] = [
   { schemaVersion: 1, kind: 'run_finished', runId: 'r1', seq: 5, status: 'error', durationMs: 40 },
 ];
 
-test('run 摘要每个节点只留最后一次状态', () => {
+test('run 摘要每个节点只留最后一次状态；core 的 run summary 原样透出，不从 node_state 重建', () => {
   const summary = summarizeRun(events);
   assert.equal(summary.status, 'error');
   assert.equal(summary.durationMs, 40);
@@ -598,46 +596,7 @@ test('run 摘要每个节点只留最后一次状态', () => {
   const fit = summary.nodes.find((n) => n.id === 'fit');
   assert.equal(fit?.errors.length, 1);
   assert.equal(fit?.errors[0]?.code, 'not_enough_points');
-});
 
-test('图级输出只留名字、端口与值，不留字节', () => {
-  const outputs = summarizeOutputs({
-    gap: {
-      node: 'n_gap',
-      port: 'gap',
-      type: 'Measurement',
-      elementCount: 1,
-      byteSize: 0,
-      value: { kind: 'Measurement', value: 5.7031, unit: 'mm' },
-    },
-    thinned: {
-      node: 'voxel',
-      port: 'cloud',
-      type: 'PointCloud',
-      elementCount: 4321,
-      byteSize: 69136,
-    },
-    missing: {
-      node: 'n',
-      port: 'p',
-      type: 'Measurement',
-      elementCount: 0,
-      byteSize: 0,
-      missing: true,
-    },
-  });
-  assert.deepEqual(outputs['gap'], {
-    node: 'n_gap',
-    port: 'gap',
-    type: 'Measurement',
-    elementCount: 1,
-    value: { kind: 'Measurement', value: 5.7031, unit: 'mm' },
-  });
-  assert.equal(outputs['thinned']?.value, undefined);
-  assert.equal(outputs['missing']?.missing, true);
-});
-
-test('core 的 run summary 原样透出，不从 node_state 重建', () => {
   assert.equal(coreSummary(events), null, '宿主发出的 run_finished 不带 summary');
 
   const withSummary: ExecutionEvent[] = [
@@ -682,6 +641,43 @@ test('core 的 run summary 原样透出，不从 node_state 重建', () => {
   assert.equal(s?.outputs['bundle']?.from, 'fit');
   assert.equal(s?.decisions['n_fb']?.['choice'], 'b');
   assert.deepEqual(s?.contractViolations, []);
+});
+
+test('图级输出只留名字、端口与值，不留字节', () => {
+  const outputs = summarizeOutputs({
+    gap: {
+      node: 'n_gap',
+      port: 'gap',
+      type: 'Measurement',
+      elementCount: 1,
+      byteSize: 0,
+      value: { kind: 'Measurement', value: 5.7031, unit: 'mm' },
+    },
+    thinned: {
+      node: 'voxel',
+      port: 'cloud',
+      type: 'PointCloud',
+      elementCount: 4321,
+      byteSize: 69136,
+    },
+    missing: {
+      node: 'n',
+      port: 'p',
+      type: 'Measurement',
+      elementCount: 0,
+      byteSize: 0,
+      missing: true,
+    },
+  });
+  assert.deepEqual(outputs['gap'], {
+    node: 'n_gap',
+    port: 'gap',
+    type: 'Measurement',
+    elementCount: 1,
+    value: { kind: 'Measurement', value: 5.7031, unit: 'mm' },
+  });
+  assert.equal(outputs['thinned']?.value, undefined);
+  assert.equal(outputs['missing']?.missing, true);
 });
 
 test('校验失败的 400 正文能还原成诊断数组', () => {

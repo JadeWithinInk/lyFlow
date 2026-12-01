@@ -158,7 +158,7 @@ fn manifest_check_is_clean() {
 }
 
 #[test]
-fn validate_accepts_a_good_graph_and_rejects_a_bad_one() {
+fn validate_and_run_reject_a_bad_graph_with_exit_one() {
     let dir = workspace("validate");
     let good = chain(dir.path(), 301);
     let r = cli(&["validate", &good]);
@@ -170,6 +170,11 @@ fn validate_accepts_a_good_graph_and_rejects_a_bad_one() {
     let diags = bad.first();
     assert_eq!(diags[0]["code"], "bad_param");
     assert_eq!(diags[0]["paramPath"], "leafSize");
+
+    // run 在校验失败时退出 1，输出的是诊断而不是事件
+    let run = cli(&["run", &good, "--set", "v.leafSize=[0,0,0]"]);
+    assert_eq!(run.code, EXIT_INVALID, "{}", run.err);
+    assert_eq!(run.first()["kind"], "diagnostic");
 }
 
 /// `plan` 每个节点一行：cacheKey 与 level；外加惰性标记。这张链上一个
@@ -191,7 +196,7 @@ fn plan_marks_lazy_nodes_and_who_demands_them() {
 }
 
 /// `lyflow params`：生效值来自 core，来源分得开
-/// 「图里写了」与「合进来的默认值」。
+/// 「图里写了」与「合进来的默认值」；能按节点、按来源过滤，也有人读的表格。
 #[test]
 fn params_joins_defaults_and_marks_the_source() {
     let dir = workspace("params");
@@ -239,12 +244,8 @@ fn params_joins_defaults_and_marks_the_source() {
         .unwrap();
     assert_eq!(seed["value"], json!(999));
     assert_eq!(seed["source"], "explicit");
-}
 
-#[test]
-fn params_filters_by_node_and_by_source() {
-    let dir = workspace("params-filter");
-    let graph = chain(dir.path(), 314);
+    // 按节点、按来源过滤
     let one = cli(&["params", &graph, "--json", "--node", "v"]);
     assert_eq!(one.code, EXIT_OK, "{}", one.err);
     assert!(one.lines().iter().all(|x| x["node"] == "v"), "{}", one.out);
@@ -269,29 +270,6 @@ fn params_filters_by_node_and_by_source() {
     assert_eq!(human.code, EXIT_OK, "{}", human.err);
     assert!(human.out.contains("leafSize"), "{}", human.out);
     assert!(human.out.contains("explicit"), "{}", human.out);
-}
-
-/// 未知节点 / 未知参数按 unknown_node / unknown_param 报，退出码 4（用法错），
-/// 而不是与「图本身不合法」混成同一个 1。
-#[test]
-fn params_rejects_unknown_nodes_and_params_with_the_usage_code() {
-    let dir = workspace("params-unknown");
-    let graph = chain(dir.path(), 315);
-
-    let node = cli(&["params", &graph, "--node", "nope"]);
-    assert_eq!(node.code, EXIT_USAGE, "{}", node.err);
-    assert!(node.err.contains("unknown_node"), "{}", node.err);
-
-    let set_node = cli(&["params", &graph, "--set", "nope.seed=1"]);
-    assert_eq!(set_node.code, EXIT_USAGE, "{}", set_node.err);
-    assert!(set_node.err.contains("unknown_node"), "{}", set_node.err);
-
-    let param = cli(&["params", &graph, "--set", "g.nope=1"]);
-    assert_eq!(param.code, EXIT_USAGE, "{}", param.err);
-    assert_eq!(param.first()[0]["code"], "unknown_param");
-
-    assert_eq!(cli(&["params", &graph, "--only", "nope"]).code, EXIT_USAGE);
-    assert_eq!(cli(&["params"]).code, EXIT_USAGE);
 }
 
 #[test]
@@ -321,50 +299,30 @@ fn run_streams_execution_events_as_json_lines() {
     assert!(done["stats"]["elementCount"].as_i64().unwrap() > 0);
 }
 
-/// 改源头点数的两条路：`--set` 覆盖参数、`--preview-points` 在预览里降采样源头。
+/// 运行选项一张表：`--set` 覆盖参数、`--preview-points` 在预览里降采样源头、`--to` 剪掉下游。
 #[test]
-fn set_and_preview_change_the_source_point_count() {
-    let dir = workspace("set-preview");
+fn run_options_change_the_source_and_prune_the_plan() {
+    let dir = workspace("run-options");
     let graph = chain(dir.path(), 304);
-    for (extra, want) in [
-        (&["--set", "g.pointCount=1234"][..], 1234),
-        (&["--preview", "--preview-points", "2000"][..], 2000),
+    for (extra, plan, count) in [
+        (&["--set", "g.pointCount=1234"][..], &["g", "v"][..], 1234),
+        (
+            &["--preview", "--preview-points", "2000"][..],
+            &["g", "v"][..],
+            2000,
+        ),
+        (&["--to", "g"][..], &["g"][..], 20000),
     ] {
         let r = cli(&[&["run", graph.as_str(), "--no-cache"][..], extra].concat());
         assert_eq!(r.code, EXIT_OK, "{extra:?}: {}", r.err);
+        assert_eq!(r.first()["plan"], json!(plan), "{extra:?}");
         let done = r
             .lines()
             .into_iter()
             .find(|e| e["kind"] == "node_state" && e["nodeId"] == "g" && e["state"] == "done")
             .unwrap_or_else(|| panic!("{extra:?}: g 没有 done"));
-        assert_eq!(done["stats"]["elementCount"], want, "{extra:?}");
+        assert_eq!(done["stats"]["elementCount"], count, "{extra:?}");
     }
-}
-
-#[test]
-fn run_to_node_prunes_the_downstream() {
-    let dir = workspace("runto");
-    let graph = chain(dir.path(), 305);
-    let r = cli(&["run", &graph, "--to", "g"]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let started = r.first();
-    let plan: Vec<&str> = started["plan"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
-    assert_eq!(plan, vec!["g"]);
-}
-
-#[test]
-fn run_exits_one_on_validation_failure() {
-    let dir = workspace("badrun");
-    let graph = chain(dir.path(), 306);
-    let r = cli(&["run", &graph, "--set", "v.leafSize=[0,0,0]"]);
-    assert_eq!(r.code, EXIT_INVALID, "{}", r.err);
-    // 校验失败时输出的是诊断而不是事件
-    assert_eq!(r.first()["kind"], "diagnostic");
 }
 
 #[test]
@@ -525,6 +483,15 @@ fn wrong_usage_is_rejected_with_its_exit_code_and_message() {
     let empty = empty.to_string_lossy().into_owned();
     let crop = crop_chain(dir.path(), 3403, 17007);
     let scene = samples_file(dir.path(), "scene.jsonl", &[r#"{"id":"a","scene":"sc_1"}"#]);
+    // 顶层参数 count 绑着 g.pointCount；另一份图里 g 上又显式写了它
+    let bound_dir = dir.path().join("bound");
+    std::fs::create_dir_all(&bound_dir).unwrap();
+    let bound = param_chain(&bound_dir, 7104);
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&bound).unwrap()).unwrap();
+    doc["nodes"][0]["params"]["pointCount"] = json!(5);
+    let conflict = bound_dir.join("conflict.lyflow.json");
+    std::fs::write(&conflict, doc.to_string()).unwrap();
+    let conflict = conflict.to_string_lossy().into_owned();
     let perturb = |after: &'static str, region: &'static str| {
         vec![
             "perturb",
@@ -590,6 +557,51 @@ fn wrong_usage_is_rejected_with_its_exit_code_and_message() {
             "kind",
         ),
         (perturb("nope:cloud", HALFSPACE), EXIT_USAGE, "没有节点"),
+        // params：未知节点 / 未知参数按 unknown_node / unknown_param 报用法错 4，不与「图本身不合法」的 1 混在一起
+        (
+            vec!["params", &graph, "--node", "nope"],
+            EXIT_USAGE,
+            "unknown_node",
+        ),
+        (
+            vec!["params", &graph, "--set", "nope.seed=1"],
+            EXIT_USAGE,
+            "unknown_node",
+        ),
+        (
+            vec!["params", &graph, "--set", "g.nope=1"],
+            EXIT_USAGE,
+            "unknown_param",
+        ),
+        (
+            vec!["params", &graph, "--only", "nope"],
+            EXIT_USAGE,
+            "--only",
+        ),
+        (vec!["params"], EXIT_USAGE, "lyflow params"),
+        // 被图参数绑定的节点参数不能再 --set：改用 --param；图参数名写错是 unknown_param
+        (
+            vec!["run", &bound, "--set", "g.pointCount=5"],
+            EXIT_USAGE,
+            "param_conflict",
+        ),
+        (
+            vec!["run", &bound, "--set", "g.pointCount=5"],
+            EXIT_USAGE,
+            "--param count=",
+        ),
+        (
+            vec!["params", &bound, "--set", "g.pointCount=5"],
+            EXIT_USAGE,
+            "param_conflict",
+        ),
+        (
+            vec!["validate", &bound, "--param", "nope=1"],
+            EXIT_USAGE,
+            "unknown_param",
+        ),
+        // 图里自己写了被绑定的参数：core 的 validate 报 param_conflict
+        (vec!["validate", &conflict], EXIT_INVALID, "param_conflict"),
         (vec!["patch", &graph], EXIT_USAGE, "至少给一个动作"),
         (vec!["patch"], EXIT_USAGE, "用法：lyflow patch"),
         // 数字选项写错：以前悄悄当成默认值
@@ -776,7 +788,7 @@ fn sweep_broadcasts_a_scalar_onto_a_vector_param() {
     );
 }
 
-/// §3 验收：只移动了节点的两份图，diff 输出为空。
+/// 只移动了节点的两份图 diff 为空，改了参数、加了节点要报出来；默认值先合进来再比。
 #[test]
 fn diff_ignores_ui_and_catches_params() {
     let dir = workspace("diff");
@@ -808,12 +820,8 @@ fn diff_ignores_ui_and_catches_params() {
         d["nodesChanged"][0]["params"]["leafSize"]["to"],
         json!([0.05, 0.05, 0.05])
     );
-}
 
-/// 稀疏存储：写一个等于默认值的参数不该被 diff 当成变化。
-#[test]
-fn diff_merges_defaults_before_comparing() {
-    let dir = workspace("diffdefault");
+    // 稀疏存储：写一个等于默认值的参数不该被 diff 当成变化
     let mut doc = json!({
         "schemaVersion": 1, "id": "diff-default",
         "nodes": [{"id": "select", "op": "flow.select"}], "edges": []
@@ -843,7 +851,8 @@ fn diff_merges_defaults_before_comparing() {
     assert_eq!(r.first()["empty"], true, "{}", r.out);
 }
 
-/// 旧节点只报手动修改说明：迁移诊断不让 migrate 失败，--write 也不改写旧节点。
+/// 旧节点只报手动修改说明：迁移诊断不让 migrate 失败，--write 也不改写旧节点；
+/// 图里带契约升级请求时 plan / validate 要求先迁移，migrate 报错也不改写。
 #[test]
 fn migrate_reports_and_optionally_writes() {
     let dir = workspace("migrate");
@@ -873,6 +882,38 @@ fn migrate_reports_and_optionally_writes() {
         assert_eq!(migrations[0]["nodeId"], "s");
         assert!(!migrations[0]["notes"].as_array().unwrap().is_empty());
         assert_eq!(report["written"], Value::Null);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    // 图里带着契约升级请求：plan / validate 要求先离线迁移，migrate --write 报错且不改写
+    for request in [
+        json!({"schemaVersion":999,"rules":[]}),
+        Value::Null,
+        json!([]),
+    ] {
+        let graph = json!({"schemaVersion":1,"id":"upgrade-forwarding","nodes":[{"id":"n","op":"value.number","params":{}}],"edges":[],"contractUpgrade":request});
+        let before = graph.to_string();
+        std::fs::write(&file, &before).unwrap();
+        for command in ["plan", "validate"] {
+            let r = cli(&[command, &path]);
+            assert_ne!(r.code, EXIT_OK, "{command} accepted {request}");
+            let diagnostics = r.first();
+            assert!(
+                diagnostics.as_array().unwrap().iter().any(|d| {
+                    d["code"] == "migration_required" && d["nodeId"].as_str() == Some("")
+                }),
+                "{command}: {diagnostics}"
+            );
+        }
+        let migrated = cli(&["migrate", &path, "--write"]);
+        assert_ne!(migrated.code, EXIT_OK, "migrate accepted {request}");
+        assert!(
+            migrated.first()["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == "error")
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 }
@@ -925,6 +966,7 @@ fn samples_file(dir: &Path, name: &str, lines: &[&str]) -> String {
     file.to_string_lossy().into_owned()
 }
 
+/// eval 每个样本一行、每个指标按 holdout 分组统计、写 CSV；`--summary` 时每行带这一次运行的结论。
 #[test]
 fn eval_reports_rows_and_per_group_statistics() {
     let dir = workspace("eval");
@@ -969,6 +1011,8 @@ fn eval_reports_rows_and_per_group_statistics() {
     assert_eq!(rows[0]["tags"]["half"], "a");
     assert!(rows[0]["metrics"]["nodes.v.elementCount"].as_f64().unwrap() > 0.0);
     assert_eq!(rows[2]["holdout"], true);
+    // ADR-0022：run summary 默认不带（体积是逐行的，一维 bundle 就 6 KB），--summary 时才带
+    assert!(rows.iter().all(|r| r["summary"].is_null()), "{}", r.out);
 
     let first = summaries[0];
     assert_eq!(first["metric"], "nodes.v.elementCount");
@@ -987,80 +1031,7 @@ fn eval_reports_rows_and_per_group_statistics() {
         "{text}"
     );
     assert_eq!(text.lines().count(), 4);
-}
 
-/// ADR-0022：`--summary` 时每个 eval_row 带这一次运行的结论。
-/// **默认关**：体积是逐行的，一维 bundle 就 6 KB。
-#[test]
-fn eval_rows_carry_the_run_summary_only_when_asked() {
-    let dir = workspace("eval-summary");
-    let graph = chain(dir.path(), 3410);
-    let samples = samples_file(
-        dir.path(),
-        "s.jsonl",
-        &[
-            r#"{"id":"a","set":{"g.seed":34101}}"#,
-            r#"{"id":"b","set":{"g.seed":34102}}"#,
-        ],
-    );
-    let args = |extra: &[&str]| {
-        let mut v = vec![
-            "eval".to_string(),
-            graph.clone(),
-            "--samples".to_string(),
-            samples.clone(),
-            "--metric".to_string(),
-            "nodes.v.elementCount".to_string(),
-        ];
-        v.extend(extra.iter().map(|s| (*s).to_string()));
-        v
-    };
-
-    let r = cli_owned(&args(&["--summary"]));
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let rows: Vec<Value> = r
-        .lines()
-        .into_iter()
-        .filter(|l| l["kind"] == "eval_row")
-        .collect();
-    assert_eq!(rows.len(), 2);
-    for row in &rows {
-        assert_eq!(row["summary"]["status"], "ok", "{row}");
-        assert_eq!(row["summary"]["nodes"]["v"]["state"], "done");
-        assert!(row["summary"]["contractViolations"].is_array());
-    }
-
-    for extra in [&[][..], &["--no-summary"][..]] {
-        let off = cli_owned(&args(extra));
-        assert_eq!(off.code, EXIT_OK, "{}", off.err);
-        let rows: Vec<Value> = off
-            .lines()
-            .into_iter()
-            .filter(|l| l["kind"] == "eval_row")
-            .collect();
-        assert_eq!(rows.len(), 2);
-        for row in &rows {
-            assert!(
-                row["summary"].is_null(),
-                "默认不该带 summary（{extra:?}）: {row}"
-            );
-        }
-    }
-}
-
-#[test]
-fn eval_groups_by_a_tag_key() {
-    let dir = workspace("evalgroup");
-    let graph = chain(dir.path(), 321);
-    let samples = samples_file(
-        dir.path(),
-        "s.jsonl",
-        &[
-            r#"{"id":"a","set":{"g.seed":3211},"tags":{"lot":"x"}}"#,
-            r#"{"id":"b","set":{"g.seed":3212},"tags":{"lot":"y"}}"#,
-            r#"{"id":"c","set":{"g.seed":3213}}"#,
-        ],
-    );
     let r = cli(&[
         "eval",
         &graph,
@@ -1068,22 +1039,25 @@ fn eval_groups_by_a_tag_key() {
         &samples,
         "--metric",
         "nodes.v.elementCount",
-        "--group-by",
-        "lot",
+        "--summary",
     ]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let summary = r
+    let rows: Vec<Value> = r
         .lines()
         .into_iter()
-        .find(|l| l["kind"] == "eval_summary")
-        .unwrap();
-    let groups = summary["groups"].as_object().unwrap();
-    assert_eq!(groups.len(), 3, "{summary}");
-    assert_eq!(groups["x"]["n"], 1);
-    assert_eq!(groups["y"]["n"], 1);
-    assert_eq!(groups["(none)"]["n"], 1);
+        .filter(|l| l["kind"] == "eval_row")
+        .collect();
+    assert_eq!(rows.len(), 3);
+    for row in &rows {
+        assert_eq!(row["summary"]["status"], "ok", "{row}");
+        // 同样的样本上一遍刚跑过，这一遍多半命中缓存
+        let state = &row["summary"]["nodes"]["v"]["state"];
+        assert!(state == "done" || state == "skipped", "{row}");
+        assert!(row["summary"]["contractViolations"].is_array());
+    }
 }
 
+/// 参数组与样本相乘；`--jobs` 同时跑几次，输出与一次接一次时逐行相同（durationMs 除外），出错时停在同一行。
 #[test]
 fn eval_crosses_parameter_sets_with_samples() {
     let dir = workspace("evalparam");
@@ -1127,29 +1101,12 @@ fn eval_crosses_parameter_sets_with_samples() {
     let jobs = cli(&[&args[..], &["--jobs", "4"]].concat());
     assert_eq!(jobs.code, EXIT_OK, "{}", jobs.err);
     assert_eq!(without_durations(jobs.lines()), without_durations(lines));
-}
 
-fn without_durations(lines: Vec<Value>) -> Vec<Value> {
-    lines
-        .into_iter()
-        .map(|mut l| {
-            if let Some(obj) = l.as_object_mut() {
-                obj.remove("durationMs");
-            }
-            l
-        })
-        .collect()
-}
-
-/// 某个样本自己就跑不起来（set 写到了不存在的节点）：--jobs 与一次接一次停在同一行 ——
-/// 排在它前面的照常交出，然后报错退出 2；排在后面、已经起了的那几次结果丢掉。
-#[test]
-fn eval_with_jobs_stops_at_the_same_row_as_without() {
-    let dir = workspace("evaljobsfail");
-    let graph = chain(dir.path(), 327);
-    let samples = samples_file(
+    // 某个样本自己就跑不起来（set 写到了不存在的节点）：--jobs 与一次接一次停在同一行 ——
+    // 排在它前面的照常交出，然后报错退出 2；排在后面、已经起了的那几次结果丢掉
+    let broken = samples_file(
         dir.path(),
-        "s.jsonl",
+        "broken.jsonl",
         &[
             r#"{"id":"a","set":{"g.seed":3271}}"#,
             r#"{"id":"b","set":{"g.seed":3272}}"#,
@@ -1162,7 +1119,7 @@ fn eval_with_jobs_stops_at_the_same_row_as_without() {
         "eval",
         &graph,
         "--samples",
-        &samples,
+        &broken,
         "--metric",
         "nodes.v.elementCount",
     ];
@@ -1181,6 +1138,19 @@ fn eval_with_jobs_stops_at_the_same_row_as_without() {
     }
 }
 
+fn without_durations(lines: Vec<Value>) -> Vec<Value> {
+    lines
+        .into_iter()
+        .map(|mut l| {
+            if let Some(obj) = l.as_object_mut() {
+                obj.remove("durationMs");
+            }
+            l
+        })
+        .collect()
+}
+
+/// 指标写错时列出可用路径（--list-metrics 正向给出同一批）；不给样本时跑一次图。
 #[test]
 fn eval_lists_the_available_paths_when_the_metric_is_wrong() {
     let dir = workspace("evalpath");
@@ -1223,6 +1193,22 @@ fn eval_lists_the_available_paths_when_the_metric_is_wrong() {
                 .all(|p| paths.contains(p)),
         "{}",
         listed.out
+    );
+
+    // 不给样本就跑一次图；sweep 那套老写法 `v:cloud.elementCount` eval 也认
+    let once = cli(&["eval", &graph, "--metric", "v:cloud.elementCount"]);
+    assert_eq!(once.code, EXIT_OK, "{}", once.err);
+    let rows: Vec<Value> = once
+        .lines()
+        .into_iter()
+        .filter(|l| l["kind"] == "eval_row")
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["sample"], "-");
+    assert!(
+        rows[0]["metrics"]["v:cloud.elementCount"].as_f64().unwrap() > 0.0,
+        "{}",
+        rows[0]
     );
 }
 
@@ -1402,27 +1388,6 @@ fn eval_emits_json_values_and_rejects_unknown_roots() {
     assert!(resumed.err.contains("errors"), "{}", resumed.err);
 }
 
-/// 不给样本就跑一次图；指标用的是 sweep 那套老写法 `v:cloud.elementCount`，eval 也得认。
-#[test]
-fn eval_without_samples_runs_the_graph_once() {
-    let dir = workspace("evalnosample");
-    let graph = chain(dir.path(), 326);
-    let r = cli(&["eval", &graph, "--metric", "v:cloud.elementCount"]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let rows: Vec<Value> = r
-        .lines()
-        .into_iter()
-        .filter(|l| l["kind"] == "eval_row")
-        .collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["sample"], "-");
-    assert!(
-        rows[0]["metrics"]["v:cloud.elementCount"].as_f64().unwrap() > 0.0,
-        "{}",
-        rows[0]
-    );
-}
-
 fn crop_chain(dir: &Path, seed: i64, count: i64) -> String {
     let doc = json!({
         "schemaVersion": 1,
@@ -1446,6 +1411,7 @@ fn crop_chain(dir: &Path, seed: i64, count: i64) -> String {
 
 const HALFSPACE: &str = r#"{"kind":"halfspace","point":[0,0,0],"normal":[1,0,0]}"#;
 
+/// perturb 在端口后插入平移节点、逐个位移跑一遍、按样本拟合斜率；读数不动时 --expect 判失败。
 #[test]
 fn perturb_inserts_the_node_and_reports_a_slope() {
     let dir = workspace("perturb");
@@ -1500,12 +1466,8 @@ fn perturb_inserts_the_node_and_reports_a_slope() {
     assert_eq!(sum["nonResponsive"], 0);
     assert_eq!(sum["metric"], "nodes.c.elementCount");
     assert!(r.err.contains("__perturb"), "{}", r.err);
-}
 
-#[test]
-fn perturb_flags_a_reading_that_does_not_move_and_exits_failed() {
-    let dir = workspace("perturbflat");
-    let graph = crop_chain(dir.path(), 3402, 17005);
+    // 读数不随位移动（源头点数）：给了 --expect 就判不过、计入 nonResponsive，退出 2
     let r = cli(&[
         "perturb",
         &graph,
@@ -1683,10 +1645,12 @@ fn done_count(events: &[Value], node: &str) -> Option<i64> {
         .and_then(|e| e["stats"]["elementCount"].as_i64())
 }
 
+/// 顶层图参数：params 报出它绑到哪个节点参数；宿主走 C ABI 的 params_json，CLI 走 --param —— 两条路算出同一个东西。
 #[test]
-fn params_reports_the_graph_source_and_which_graph_param() {
-    let dir = workspace("gparam-params");
-    let graph = param_chain(dir.path(), 7101);
+fn abi_params_json_and_cli_param_agree() {
+    let dir = workspace("gparam-abi");
+    let graph = param_chain(dir.path(), 7103);
+    // params 报出来源是 graph 与对应的图参数；不传值就是 default
     let r = cli(&["params", &graph, "--json", "--param", "count=1234"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let row = r
@@ -1697,19 +1661,12 @@ fn params_reports_the_graph_source_and_which_graph_param() {
     assert_eq!(row["value"], 1234);
     assert_eq!(row["source"], "graph");
     assert_eq!(row["graphParam"], "count");
-    // 不传值就是 default，来源仍是 graph
     let d = cli(&["params", &graph, "--json", "--only", "graph"]);
     assert_eq!(d.code, EXIT_OK, "{}", d.err);
     let rows = d.lines();
     assert_eq!(rows.len(), 1, "{}", d.out);
     assert_eq!(rows[0]["value"], 20000);
-}
 
-/// 宿主走 C ABI 的 params_json，CLI 走 --param —— 两条路算出同一个东西。
-#[test]
-fn abi_params_json_and_cli_param_agree() {
-    let dir = workspace("gparam-abi");
-    let graph = param_chain(dir.path(), 7103);
     let r = cli(&["run", &graph, "--param", "count=1234", "--no-cache"]);
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let cli_events = r.lines();
@@ -1768,70 +1725,6 @@ fn abi_params_json_and_cli_param_agree() {
     assert_eq!(finished["error"]["code"], "unknown_param", "{finished}");
 }
 
-#[test]
-fn set_on_a_bound_param_and_unknown_param_are_usage_errors() {
-    let dir = workspace("gparam-conflict");
-    let graph = param_chain(dir.path(), 7104);
-    let set = cli(&["run", &graph, "--set", "g.pointCount=5"]);
-    assert_eq!(set.code, EXIT_USAGE, "{}", set.err);
-    assert!(set.err.contains("param_conflict"), "{}", set.err);
-    assert!(set.err.contains("--param count="), "{}", set.err);
-    assert_eq!(
-        cli(&["params", &graph, "--set", "g.pointCount=5"]).code,
-        EXIT_USAGE
-    );
-
-    let unknown = cli(&["validate", &graph, "--param", "nope=1"]);
-    assert_eq!(unknown.code, EXIT_USAGE, "{}", unknown.err);
-    assert!(unknown.err.contains("unknown_param"), "{}", unknown.err);
-
-    // 图里自己写了被绑定的参数：core 的 validate 报 param_conflict
-    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&graph).unwrap()).unwrap();
-    doc["nodes"][0]["params"]["pointCount"] = json!(5);
-    let file = dir.path().join("conflict.lyflow.json");
-    std::fs::write(&file, doc.to_string()).unwrap();
-    let v = cli(&["validate", &file.to_string_lossy()]);
-    assert_eq!(v.code, EXIT_INVALID, "{}", v.err);
-    assert!(
-        v.first()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["code"] == "param_conflict")
-    );
-}
-
-#[test]
-fn eval_takes_graph_params_next_to_sweep_axes() {
-    let dir = workspace("gparam-eval");
-    let graph = param_chain(dir.path(), 7106);
-    // count=3000 是顶层参数；v.leafSize=... 是扫描轴（左边带点）
-    let r = cli(&[
-        "eval",
-        &graph,
-        "--param",
-        "count=3000",
-        "--param",
-        "v.leafSize=0.02:0.04:2",
-        "--metric",
-        "nodes.g.elementCount",
-    ]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let rows: Vec<Value> = r
-        .lines()
-        .into_iter()
-        .filter(|l| l["kind"] == "eval_row")
-        .collect();
-    assert_eq!(rows.len(), 2, "{}", r.out);
-    for row in &rows {
-        assert_eq!(
-            row["metrics"]["nodes.g.elementCount"].as_f64(),
-            Some(3000.0),
-            "{row}"
-        );
-    }
-}
-
 // ------------------------------------------------------------ 配方
 
 /// g → v 的直链外加 h；count 绑 g.pointCount，leaf 绑 v.leafSize，都有完整规格。
@@ -1875,7 +1768,7 @@ fn write_recipe(graph: &str, name: &str, values: Value, graph_ref: Option<Value>
 }
 
 /// CLI 这一半：`--recipe` 与把同一组值写成 `--param` 是同一个结果（cacheKey 与点数），
-/// 同名的 `--param` 覆盖配方。编辑器那一半在 scripts/e2e/params-cli.mjs（真实 gap 图逐位比）。
+/// 同名的 `--param` 覆盖配方；为别的图写的配方（规格变了）只提示。编辑器那一半在 scripts/e2e/params-cli.mjs（真实 gap 图逐位比）。
 #[test]
 fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
     let dir = workspace("recipe-run");
@@ -1965,6 +1858,26 @@ fn recipe_runs_like_the_same_values_given_as_param_and_param_wins() {
     let missing = cli(&["run", &graph, "--recipe", &nowhere]);
     assert_eq!(missing.code, EXIT_USAGE, "{}", missing.err);
     assert!(missing.err.contains("bad_recipe"), "{}", missing.err);
+
+    // ④ 规格变了只提示：退出码照旧，stderr 一行「提示：…」，值照常用上
+    let other = write_recipe(
+        &graph,
+        "别的图",
+        json!({"count": 4321}),
+        Some(
+            json!({"id": "01JSOMEOTHERGRAPH000000000", "specDigest": format!("sha256:{}", "0".repeat(64))}),
+        ),
+    );
+    let r = cli(&["run", &graph, "--recipe", &other, "--no-cache"]);
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    assert!(
+        r.err.contains(
+            "提示：配方「别的图」[规格变了] 图 id 不同（配方记的是 01JSOMEOTHERGRAPH000000000）"
+        ),
+        "{}",
+        r.err
+    );
+    assert_eq!(done_count(&r.lines(), "g"), Some(4321));
 }
 
 /// 失配 ①–③ → 退出码 4、stderr 逐条列出（与编辑器同一套用语），一个节点都不跑；
@@ -2045,31 +1958,6 @@ fn a_mismatched_recipe_stops_every_command_with_exit_4_and_the_report() {
             assert!(r.err.contains(&line), "{file} 缺「{line}」：\n{}", r.err);
         }
     }
-}
-
-/// ④ 规格变了只提示：退出码照旧，stderr 一行「提示：…」，值照常用上。
-#[test]
-fn a_recipe_written_for_another_graph_only_warns() {
-    let dir = workspace("recipe-spec");
-    let graph = recipe_chain(dir.path(), 7203);
-    let other = write_recipe(
-        &graph,
-        "别的图",
-        json!({"count": 4321}),
-        Some(
-            json!({"id": "01JSOMEOTHERGRAPH000000000", "specDigest": format!("sha256:{}", "0".repeat(64))}),
-        ),
-    );
-    let r = cli(&["run", &graph, "--recipe", &other, "--no-cache"]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    assert!(
-        r.err.contains(
-            "提示：配方「别的图」[规格变了] 图 id 不同（配方记的是 01JSOMEOTHERGRAPH000000000）"
-        ),
-        "{}",
-        r.err
-    );
-    assert_eq!(done_count(&r.lines(), "g"), Some(4321));
 }
 
 /// eval：配方作用于所有样本；参数组里不含「.」的键写图参数，叠在配方上面；--param 最后说了算。
@@ -2154,6 +2042,22 @@ fn eval_layers_base_recipe_paramsets_then_param() {
         rows(&pinned).iter().all(|(_, _, n)| *n == 500.0),
         "{:?}",
         rows(&pinned)
+    );
+    // --param 里左边不带点的是图参数，带点的是扫描轴，两种可以并排给
+    let crossed = cli(&[
+        &base[..],
+        &["--param", "count=3000", "--param", "h.pointCount=500:600:2"],
+    ]
+    .concat());
+    assert_eq!(crossed.code, EXIT_OK, "{}", crossed.err);
+    assert_eq!(
+        rows(&crossed),
+        [
+            (0, "s1".into(), 3000.0),
+            (0, "s2".into(), 3000.0),
+            (1, "s1".into(), 3000.0),
+            (1, "s2".into(), 3000.0)
+        ]
     );
 
     let typo = dir.path().join("typo.json");

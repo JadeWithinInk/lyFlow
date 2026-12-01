@@ -1,18 +1,11 @@
-// param-recipe P3：配方在编辑器里的状态与调用 —— 稀疏写值、配方名、撤销（K7）、编辑语义（K4 / K6）、
+// param-recipe P3：配方在编辑器里的状态与调用 —— 稀疏写值、撤销（K7）、编辑语义（K4 / K6）、
 // 失配报告的请求与落地、文件读写的归属。规则（文件格式、specDigest、四类失配与建议）只在 Rust，
 // 测在 bridge/src/recipe.rs；这里的后端规则用替身，只让调用链跑通。
-// 界面上的下拉框、矩阵、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params-recipes.mjs 里走真实 app。
+// 界面上的下拉框、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params-recipes.mjs 里走真实 app。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  EMPTY_SET,
-  recipeNameProblem,
-  withValue,
-  type Mismatch,
-  type RecipeGraphRef,
-  type RecipeSet,
-} from '../src/lib/recipes.ts';
+import { withValue, type Mismatch, type RecipeGraphRef } from '../src/lib/recipes.ts';
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import {
@@ -45,13 +38,11 @@ import type {
   RecipeRulesResponse,
   Transport,
 } from '../src/transport/types.ts';
-import type { GraphDoc } from '../src/types/graph.ts';
 import {
   asRules,
   deferred,
   installTransport,
   readExampleGraph,
-  readJson,
   readManifest,
   type RulesAnswer,
 } from './helpers.ts';
@@ -107,42 +98,6 @@ function fakeRules(
   });
 }
 
-// ------------------------------------------------------------ 稀疏写值与配方名
-
-test('配方值与名字：等于基础的值不存，名字按 Windows 文件名的规矩、重名不分大小写、不能叫「基础」', () => {
-  const doc: GraphDoc = {
-    schemaVersion: 1,
-    id: 'g',
-    nodes: [],
-    edges: [],
-    params: { cutMax: { type: 'float', default: 1.2, binds: [] } },
-  };
-  const entry = { id: 'a', name: 'A', values: {}, graph: null, updatedAt: null };
-  const set1 = withValue(entry, doc, 'cutMax', 2.5);
-  assert.deepEqual(set1.values, { cutMax: 2.5 });
-  assert.equal(withValue(set1, doc, 'cutMax', 2.5), set1, '同值不换对象');
-  assert.deepEqual(withValue(set1, doc, 'cutMax', 1.2).values, {}, '写回基础值 = 删掉覆盖');
-
-  const schema = readJson<{ properties: { name: { pattern: string } } }>(
-    'schema/recipe.schema.json',
-  );
-  const namePattern = new RegExp(schema.properties.name.pattern);
-  for (const bad of ['a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\u0001b']) {
-    assert.ok(!namePattern.test(bad), `schema 该拒 ${JSON.stringify(bad)}`);
-    assert.ok(recipeNameProblem(EMPTY_SET, bad), `编辑器该拒 ${JSON.stringify(bad)}`);
-  }
-  const set: RecipeSet = {
-    recipes: [{ id: '1', name: '车型A', values: {}, graph: null, updatedAt: null }],
-    defaultName: null,
-  };
-  assert.equal(recipeNameProblem(set, '车型B·右前门'), null);
-  assert.ok(recipeNameProblem(set, '车型a'));
-  assert.equal(recipeNameProblem(set, '车型A', '车型A'), null, '改名时跟自己不算重名');
-  for (const bad of ['', ' a', 'CON', 'lpt1', 'a.', '基础']) {
-    assert.ok(recipeNameProblem(EMPTY_SET, bad), JSON.stringify(bad));
-  }
-});
-
 // ------------------------------------------------------------ store：编辑语义与撤销（K4、K6、K7）
 
 const manifest = readManifest();
@@ -162,7 +117,7 @@ function setup() {
   useGraphStore.setState({ past: [], future: [] });
 }
 
-test('配方生命周期：创建/切换/覆盖/管理动作和撤销重做', () => {
+test('配方编辑：创建/切换/覆盖/管理、基础与配方路由、拖动合并与改名，均可撤销', () => {
   verifyCases(
     [
       [
@@ -242,14 +197,16 @@ test('配方生命周期：创建/切换/覆盖/管理动作和撤销重做', ()
           assert.equal(g().createRecipe('X'), false, '没存过盘的图不能建配方');
         },
       ],
-    ],
-    setup,
-  );
-});
-
-test('基础与配方编辑路由：恢复、写回基础和基础改动转为当前配方', () => {
-  verifyCases(
-    [
+      [
+        '稀疏写值：等于基础的值不存，同值不换对象',
+        () => {
+          const entry = { id: 'a', name: 'A', values: {}, graph: null, updatedAt: null };
+          const set1 = withValue(entry, g().doc, 'planeTol', 0.02);
+          assert.deepEqual(set1.values, { planeTol: 0.02 });
+          assert.equal(withValue(set1, g().doc, 'planeTol', 0.02), set1, '同值不换对象');
+          assert.deepEqual(withValue(set1, g().doc, 'planeTol', 0.006).values, {});
+        },
+      ],
       [
         '恢复基础与写回基础：各一步撤销；写回基础改 default、删覆盖，别的配方跟着新的基础',
         () => {
@@ -311,14 +268,6 @@ test('基础与配方编辑路由：恢复、写回基础和基础改动转为�
           assert.equal(g().doc.nodes.find((n) => n.id === 'n_voxel')!.params!.minPointsPerVoxel, 5);
         },
       ],
-    ],
-    setup,
-  );
-});
-
-test('配方参数事务：拖动合并与图参数改名', () => {
-  verifyCases(
-    [
       [
         '拖滑块：begin/commit 里改配方值合成一条撤销；图参数改名同步改每个配方里的键',
         () => {

@@ -31,7 +31,7 @@ function openAll(views: OpenCase[]) {
   return views.map((v, i) => usePeekStore.getState().open(request(i, ...v)));
 }
 
-test('keepLastFrame：正在重算同一个端口时接着显示上一帧（原样那一个对象），别的情况照旧显示 live', () => {
+test('连线查看器：重算同一端口时保留上一帧；超过窗口上限关最早的未锁定窗口并提示', () => {
   const src = (over: Partial<PeekSource> = {}): PeekSource => ({
     resolved: { nodeId: 'n1', port: 'cloud' },
     runId: 'r1',
@@ -74,10 +74,8 @@ test('keepLastFrame：正在重算同一个端口时接着显示上一帧（原�
     ],
   ];
   for (const [name, live, prev, want] of cases) assert.equal(keepLastFrame(live, prev), want, name);
-});
 
-test('超过上限时关掉最早的未锁定窗口并提示；锁定的窗口留着', () => {
-  const cases: [string, OpenCase[], number, number][] = [
+  const limitCases: [string, OpenCase[], number, number][] = [
     // [说明, 依次打开的 [view, locked], 期望关掉的是第几个, 期望提示里的上限]
     [
       '第 5 个 3D 窗口',
@@ -101,7 +99,7 @@ test('超过上限时关掉最早的未锁定窗口并提示；锁定的窗口�
       PEEK_MAX_WINDOWS,
     ],
   ];
-  for (const [name, views, evicted, limit] of cases) {
+  for (const [name, views, evicted, limit] of limitCases) {
     const ids = openAll(views);
     const open = new Set<string | null>(usePeekStore.getState().windows.map((w) => w.id));
     const toast = useUiStore.getState().toast;

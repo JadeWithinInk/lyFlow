@@ -159,6 +159,8 @@ if (Want "frontend") {
   Step "frontend"
   Push-Location $root
   try {
+    node scripts/test-budget.mjs
+    if ($LASTEXITCODE -ne 0) { throw "测试数量超过上限" }
     # 包先单独过一遍 strict typecheck：app 那一遍是顺着 import 走的，
     # 漏掉的文件（比如只有宿主才用的入口）在这里才会暴露。
     pnpm --filter "@lyflow/editor" typecheck

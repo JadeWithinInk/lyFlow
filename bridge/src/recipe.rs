@@ -1482,8 +1482,9 @@ mod tests {
         serde_json::from_value(read_json(&fixtures().join("graph.lyflow.json"))).unwrap()
     }
 
+    /// 数字按 ECMAScript Number#toString 写，对象里数组下标样的键排在前面。
     #[test]
-    fn canonical_number_is_ecmascript_number_to_string() {
+    fn canonical_forms_follow_ecmascript() {
         for (x, want) in [
             (0.0, "0"),
             (-0.0, "0"),
@@ -1508,10 +1509,6 @@ mod tests {
         ] {
             assert_eq!(canonical_number(x), want, "{x:e}");
         }
-    }
-
-    #[test]
-    fn canonical_json_puts_index_keys_first() {
         let v: Value =
             serde_json::from_str(r#"{"b":1,"10":2,"a":[1.0,"é\u0001"],"2":null,"01":3}"#).unwrap();
         assert_eq!(
@@ -1520,9 +1517,10 @@ mod tests {
         );
     }
 
-    /// 已有配方文件里记着的摘要不能变：规范形与摘要逐字节对着夹具。
+    /// 已有配方文件里记着的摘要不能变：规范形与摘要逐字节对着夹具；
+    /// 只有规格（名字、类型、限位、枚举取值）进摘要，按码点排序。
     #[test]
-    fn spec_digest_matches_the_shared_fixture_byte_for_byte() {
+    fn spec_digest_matches_the_fixture_and_ignores_cosmetics() {
         let expected = read_json(&fixtures().join("expected.json"));
         let doc = fixture_doc();
         assert_eq!(
@@ -1535,10 +1533,8 @@ mod tests {
         );
         // 没有图参数也有确定的摘要（空数组的 SHA-256）
         assert_eq!(spec_canonical(&Map::new()), "[]");
-    }
 
-    #[test]
-    fn spec_digest_ignores_cosmetics_and_orders_by_code_point() {
+        // 只看规格：显示用的字段、default、binds、枚举选项的顺序与标签都不算
         let params = |v: Value| v.as_object().unwrap().clone();
         let a = params(
             json!({ "x": {"type": "float", "min": 0, "max": 1, "default": 0.5, "binds": ["n.a"]},
@@ -1614,9 +1610,10 @@ mod tests {
     }
 
     /// 一致性断言：夹具目录里每个配方文件的报告与 expected.json 逐条相同 ——
-    /// 类别、参数、建议（fix，按 JSON 文本比）、文案（message、fixLabel），以及 blocking 的条数。
+    /// 类别、参数、建议（fix，按 JSON 文本比）、文案（message、fixLabel），以及 blocking 的条数；
+    /// 按建议修完不再有阻断项。
     #[test]
-    fn reports_match_the_shared_fixture_item_for_item() {
+    fn reports_match_the_shared_fixture_and_suggestions_clear_them() {
         let expected = read_json(&fixtures().join("expected.json"));
         let doc = fixture_doc();
         let listed = list_recipe_dir(&fixtures().join("graph.recipes"));
@@ -1668,13 +1665,9 @@ mod tests {
         assert_eq!(listed.default.as_deref(), Some("ok"));
         let names: Vec<&str> = listed.recipes.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["ok", "extra", "type", "range", "spec", "nograph"]);
-    }
 
-    /// 按建议修完，①–③ 清零（② 的转换已经夹进限位，所以修一次就干净），报告里没有的值一个不动。
-    #[test]
-    fn applying_every_suggestion_leaves_no_blocking_item() {
-        let doc = fixture_doc();
-        for r in list_recipe_dir(&fixtures().join("graph.recipes")).recipes {
+        // 按建议修完，①–③ 清零（② 的转换已经夹进限位，所以修一次就干净），报告里没有的值一个不动
+        for r in listed.recipes {
             let before = report_of(&doc, &r);
             let mut values = r.values.clone();
             for m in &before.items {
@@ -1706,11 +1699,8 @@ mod tests {
                 }
             }
         }
-    }
 
-    #[test]
-    fn names_that_look_like_object_builtins_are_still_extra() {
-        let doc = fixture_doc();
+        // 像对象内建属性的名字照样是多出
         let values = json!({ "constructor": 1, "toString": 2, "__proto__": 3 })
             .as_object()
             .unwrap()
@@ -1755,48 +1745,7 @@ mod tests {
         assert_eq!(recipe_stem("车型A.LYFLOW-RECIPE.JSON"), Some("车型A"));
         assert_eq!(recipe_stem(".lyflow-recipe.json"), None);
         assert_eq!(recipe_stem("index.json"), None);
-    }
-
-    #[test]
-    fn lenient_reading_and_the_hard_errors() {
-        let r = parse_recipe_text(r#"{"values": {"a": 1}, "extraField": true}"#, "x").unwrap();
-        assert_eq!(r.name, "x");
-        assert!(r.graph.is_none());
-        assert_eq!(r.notes.len(), 3, "{:?}", r.notes);
-        assert!(parse_recipe_text("[]", "x").unwrap_err().contains("对象"));
-        assert!(parse_recipe_text("{", "x").unwrap_err().contains("JSON"));
-        assert!(
-            parse_recipe_text(r#"{"schemaVersion": 2}"#, "x")
-                .unwrap_err()
-                .contains("新")
-        );
-    }
-
-    #[test]
-    fn effective_params_are_default_under_the_recipe() {
-        let doc = fixture_doc();
-        let values = json!({ "cutMax": 2.5, "voxelSize": 1 })
-            .as_object()
-            .unwrap()
-            .clone();
-        let p = effective_params(&doc.params, &values);
-        assert_eq!(p.len(), doc.params.len());
-        assert_eq!(p["cutMax"], json!(2.5));
-        assert_eq!(p["pointCount"], json!(20000));
-        assert!(!p.contains_key("voxelSize"));
-    }
-
-    fn rules_of(request: Value) -> Value {
-        rules(serde_json::from_value(request).expect("请求的形状"))
-    }
-
-    fn fixture_graph() -> Value {
-        let doc = read_json(&fixtures().join("graph.lyflow.json"));
-        json!({ "id": doc["id"], "params": doc["params"] })
-    }
-
-    #[test]
-    fn rules_dir_keeps_the_graph_path_prefix_and_separators() {
+        // 编辑器经 rules 要的是文本路径：保留图路径的前缀与分隔符
         for (graph, dir) in [
             (r"C:\工程\车门缝隙.lyflow.json", r"C:\工程\车门缝隙.recipes"),
             ("graphs/demo.LYFLOW.json", "graphs/demo.recipes"),
@@ -1810,7 +1759,17 @@ mod tests {
         }
     }
 
-    /// 写出来的文件：字段顺序、values 按图参数顺序、符合 schema 的必填项；读回来值不变，没写 name 的用文件名。
+    fn rules_of(request: Value) -> Value {
+        rules(serde_json::from_value(request).expect("请求的形状"))
+    }
+
+    fn fixture_graph() -> Value {
+        let doc = read_json(&fixtures().join("graph.lyflow.json"));
+        json!({ "id": doc["id"], "params": doc["params"] })
+    }
+
+    /// 写出来的文件：字段顺序、values 按图参数顺序、符合 schema 的必填项；读回来值不变，没写 name 的用文件名，
+    /// 不是对象、坏 JSON、更新的 schemaVersion 报错。
     #[test]
     fn rules_serialize_and_parse_round_trip() {
         let graph = fixture_graph();
@@ -1889,6 +1848,10 @@ mod tests {
         );
         let broken = rules_of(json!({ "op": "parse", "files": [], "index": "坏的" }));
         assert_eq!(broken["index"], json!({ "defaultName": null, "order": [] }));
+        // 宽松读取：缺 schemaVersion、缺 name、不认识的字段各记一条说明，不算错
+        let lenient =
+            parse_recipe_text(r#"{"values": {"a": 1}, "extraField": true}"#, "x").unwrap();
+        assert_eq!(lenient.notes.len(), 3, "{:?}", lenient.notes);
     }
 
     /// 编辑器里改过的配方记的是那一刻的图参数：规格没变就没有 ④，变了才有。

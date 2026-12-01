@@ -289,16 +289,38 @@ mod tests {
                 }
             }
         }
-    }
 
-    #[test]
-    fn rejects_unknown_schema_version() {
         let mut g = doc(&[], &[]);
         g.schema_version = 999;
         assert!(matches!(
             g.validate_structure(),
             Err(GraphError::UnsupportedVersion { found: 999, .. })
         ));
+
+        // 图输出要指向存在的节点；子图里标的输出（路径 id）第一段在顶层就收下，里面几段留给 C++ 展开时查
+        let mut g = doc(&[("n1", "gen.synthetic")], &[]);
+        for (node, ok) in [
+            ("n1", true),
+            ("ghost", false),
+            ("n1/inner", true),
+            ("ghost/inner", false),
+        ] {
+            g.outputs.insert(
+                "cloud".into(),
+                GraphOutput {
+                    node: node.into(),
+                    port: "cloud".into(),
+                    label: None,
+                },
+            );
+            match g.validate_structure() {
+                Ok(()) => assert!(ok, "outputs → {node} 应当被拒"),
+                Err(e) => {
+                    assert!(!ok, "outputs → {node}: {e}");
+                    assert!(e.to_string().contains("指向不存在的节点"), "{e}");
+                }
+            }
+        }
     }
 
     /// 这些结构不拒绝未知字段：schema 加了字段而这里没跟上，serde 会在读写一遍时把它悄悄丢掉。
@@ -425,33 +447,5 @@ mod tests {
         assert!(out["nodes"][0].get("bypass").is_none());
         // 没有声明图输出时 outputs 也不写进文件
         assert!(out.get("outputs").is_none());
-    }
-
-    #[test]
-    fn keeps_graph_outputs_and_checks_their_node() {
-        let raw = r#"{
-            "schemaVersion": 1,
-            "id": "g1",
-            "nodes": [{"id": "n1", "op": "gen.synthetic"}],
-            "edges": [],
-            "outputs": {"cloud": {"node": "n1", "port": "cloud", "label": "点云"}}
-        }"#;
-        let doc: GraphDoc = serde_json::from_str(raw).unwrap();
-        doc.validate_structure().unwrap();
-        let out = serde_json::to_value(&doc).unwrap();
-        assert_eq!(out["outputs"]["cloud"]["node"], "n1");
-        assert_eq!(out["outputs"]["cloud"]["label"], "点云");
-
-        let mut bad = doc.clone();
-        bad.outputs.get_mut("cloud").unwrap().node = "ghost".into();
-        let err = bad.validate_structure().unwrap_err().to_string();
-        assert!(err.contains("指向不存在的节点"), "{err}");
-
-        // 子图里标的输出（路径 id）：第一段在顶层就收下，里面几段留给 C++ 展开时查
-        let mut nested = doc.clone();
-        nested.outputs.get_mut("cloud").unwrap().node = "n1/inner".into();
-        nested.validate_structure().unwrap();
-        nested.outputs.get_mut("cloud").unwrap().node = "ghost/inner".into();
-        assert!(nested.validate_structure().is_err());
     }
 }

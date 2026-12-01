@@ -183,8 +183,9 @@ fn the_failure_digest_groups_by_status_then_code() {
 }
 
 /// 第 k 个任务睡 (n - k) × 2 ms：越靠后的越先做完，交出的顺序仍是 0..n。
+/// 出错或 take 说到此为止时，交到那一行为止、整批取消、不再起新的。
 #[test]
-fn ordered_parallel_hands_results_over_in_order() {
+fn ordered_parallel_hands_over_in_order_and_stops_where_told() {
     let n = 12;
     let group = RunGroup::default();
     let work = |k: usize| -> Result<usize, String> {
@@ -209,11 +210,8 @@ fn ordered_parallel_hands_results_over_in_order() {
         Ok(None)
     );
     assert_eq!(few, vec![0, 1]);
-}
 
-/// 第 5 个出错：0..5 照常交出（4 比 5 晚做完也一样），然后报这个错；之后不再起新的。
-#[test]
-fn ordered_parallel_stops_at_the_first_error_in_order() {
+    // 第 5 个出错：0..5 照常交出（4 比 5 晚做完也一样），然后报这个错；之后不再起新的
     let group = RunGroup::default();
     let started = AtomicUsize::new(0);
     let work = |k: usize| -> Result<usize, String> {
@@ -238,11 +236,8 @@ fn ordered_parallel_stops_at_the_first_error_in_order() {
         "出错之后不该把剩下的都起完"
     );
     assert!(group.cancelled(), "排在后面、还在跑的要取消");
-}
 
-/// take 说到此为止（这一行被取消了）：交到这一行为止，整批取消，不再起新的。
-#[test]
-fn ordered_parallel_stops_when_a_row_says_so() {
+    // take 说到此为止（这一行被取消了）
     let group = RunGroup::default();
     let started = AtomicUsize::new(0);
     let work = |k: usize| -> Result<usize, String> {
@@ -262,7 +257,7 @@ fn ordered_parallel_stops_when_a_row_says_so() {
 }
 
 #[test]
-fn metric_paths_cover_outputs_nodes_and_run() {
+fn metric_paths_cover_outputs_nodes_and_run_and_list_every_scalar() {
     let ev = events();
     let out = named();
     let view = RunView {
@@ -332,39 +327,8 @@ fn metric_paths_cover_outputs_nodes_and_run() {
             "outputs.gap"
         ]
     );
-}
 
-#[test]
-fn a_malformed_metric_path_is_rejected_up_front() {
-    for bad in [
-        "gap",
-        "stuff.gap",
-        "run.elementCount",
-        "nodes.n_fit",
-        "outputs.",
-    ] {
-        assert!(parse_metric(bad).is_err(), "{bad} 应当被拒");
-    }
-    // --emit 只认图输出与节点端口：时长、计数、质量分不是 JSON 子树
-    for bad in [
-        "run.durationMs",
-        "nodes.n_fit.durationMs",
-        "nodes.n_fit.elementCount",
-        "quality.executionOk",
-        "gap",
-    ] {
-        assert!(parse_emit(bad).is_err(), "--emit {bad} 应当被拒");
-    }
-}
-
-#[test]
-fn available_paths_lists_every_scalar_on_the_graph() {
-    let ev = events();
-    let out = named();
-    let paths = available_paths(&RunView {
-        events: &ev,
-        outputs: Some(&out),
-    });
+    let paths = available_paths(&view);
     for want in [
         "run.durationMs",
         "nodes.n_fit.durationMs",
@@ -387,8 +351,28 @@ fn available_paths_lists_every_scalar_on_the_graph() {
     assert!(!paths.iter().any(|p| p.contains(".data.")));
 }
 
+/// 写法不对的指标在开跑前就拒；sweep 的老写法 `v:cloud.elementCount` 翻成同一套路径。
 #[test]
-fn the_old_sweep_metric_spelling_translates_into_a_path() {
+fn metric_specs_parse_up_front_including_the_old_sweep_spelling() {
+    for bad in [
+        "gap",
+        "stuff.gap",
+        "run.elementCount",
+        "nodes.n_fit",
+        "outputs.",
+    ] {
+        assert!(parse_metric(bad).is_err(), "{bad} 应当被拒");
+    }
+    // --emit 只认图输出与节点端口：时长、计数、质量分不是 JSON 子树
+    for bad in [
+        "run.durationMs",
+        "nodes.n_fit.durationMs",
+        "nodes.n_fit.elementCount",
+        "quality.executionOk",
+        "gap",
+    ] {
+        assert!(parse_emit(bad).is_err(), "--emit {bad} 应当被拒");
+    }
     assert_eq!(
         parse_metric("v:cloud.elementCount").unwrap().kind,
         MetricKind::NodePort {
@@ -591,6 +575,7 @@ fn annotations_separate_failures_units_and_one_to_one_defects() {
     assert_eq!(unavailable["metrics"]["defectFn"], json!(1));
 }
 
+/// 通配出的文件变成样本：文件名不分大小写，节点 id 的通配分；同名的文件用目录区分。
 #[test]
 fn glob_turns_matching_files_into_samples() {
     let tmp = tempfile::Builder::new()
@@ -626,11 +611,7 @@ fn glob_turns_matching_files_into_samples() {
     assert!(wildcard_match("a?c", "abc"));
     // 文件名那份刻意不敏感：采集端写过 Master 也写过 master
     assert!(wildcard_match("*Master*.pcd", "f1_master_0.pcd"));
-}
-
-/// 两份通配是两件事：文件名不敏感、节点 id 敏感。
-#[test]
-fn node_id_globs_are_case_sensitive_but_file_globs_are_not() {
+    // 节点 id 那份敏感：同一对输入差别只在这一条规则上
     assert!(wildcard_match_cs("n_fb_*", "n_fb_line"));
     assert!(!wildcard_match_cs("N_FB_*", "n_fb_line"));
     assert!(!wildcard_match_cs("n_fb_*", "N_FB_LINE"));
@@ -638,21 +619,11 @@ fn node_id_globs_are_case_sensitive_but_file_globs_are_not() {
     assert!(!wildcard_match_cs("B_*", "b_alt"));
     // 同一对输入在文件名那份上是匹配的 —— 差别只在这一条规则上
     assert!(wildcard_match("N_FB_*", "n_fb_line"));
-}
 
-#[test]
-fn glob_gives_colliding_stems_distinct_ids() {
-    let tmp = tempfile::Builder::new()
-        .prefix("lyflow-eval-glob-dup-")
-        .tempdir()
-        .unwrap();
-    let dir = tmp.path();
+    // 文件名撞了：带上目录区分
     for frame in ["f1", "f2"] {
-        let sub = dir.join(frame);
-        std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(sub.join("scan.pcd"), "x").unwrap();
+        std::fs::write(dir.join(frame).join("scan.pcd"), "x").unwrap();
     }
-    let root = dir.to_string_lossy().replace('\\', "/");
     let files = glob_files(&format!("{root}/*/scan.pcd")).unwrap();
     let samples = samples_from_files(&files, "n.path");
     assert_eq!(samples[0].id, "f1/scan");
@@ -756,19 +727,33 @@ fn holdout_and_group_statistics_are_the_hand_computed_numbers() {
         summarize(&samples, &plain, 0, &metric("run.durationMs"), &rows)["all"].n,
         7
     );
-}
-
-#[test]
-fn a_missing_metric_on_a_successful_run_counts_as_a_failure() {
-    let samples = vec![sample("s1", &[]), sample("s2", &[])];
-    let rows = vec![row(0, Some(1.0), "ok", &[]), row(1, None, "ok", &[])];
-    let grouping = Grouping {
+    // 没有这个标签的样本归到 (none)
+    let by_lot = Grouping {
         holdout: None,
-        group_by: None,
+        group_by: Some("lot".to_string()),
     };
-    let g = summarize(&samples, &grouping, 0, &metric("run.durationMs"), &rows);
+    let g3 = summarize(&samples, &by_lot, 0, &metric("run.durationMs"), &rows);
+    assert_eq!(g3.len(), 1);
+    assert_eq!(g3["(none)"].n, 7);
+
+    // 运行成功却取不到指标：算一次失败（metric_missing）
+    let missing = [row(0, Some(1.0), "ok", &[]), row(1, None, "ok", &[])];
+    let g = summarize(
+        &samples[..2],
+        &plain,
+        0,
+        &metric("run.durationMs"),
+        &missing,
+    );
     assert_eq!((g["all"].n, g["all"].ok), (2, 1));
     assert_eq!(g["all"].fail_codes.get("metric_missing"), Some(&1));
+
+    assert_eq!(
+        parse_holdout("half=b").unwrap(),
+        ("half".to_string(), "b".to_string())
+    );
+    assert!(parse_holdout("half").is_err());
+    assert!(parse_holdout("=b").is_err());
 }
 
 #[test]
@@ -788,16 +773,6 @@ fn explicit_param_sets_and_axes_multiply() {
     assert_eq!(merged[3].display["b.y"], json!(20.0));
     assert_eq!(merged[3].writes.len(), 2);
     assert_eq!(combine_param_sets(Vec::new(), Vec::new()).len(), 1);
-}
-
-#[test]
-fn holdout_needs_a_key_value_pair() {
-    assert_eq!(
-        parse_holdout("half=b").unwrap(),
-        ("half".to_string(), "b".to_string())
-    );
-    assert!(parse_holdout("half").is_err());
-    assert!(parse_holdout("=b").is_err());
 }
 
 fn tree(tag: &str, frames: &[(&str, &[&str])], subdir: Option<&str>) -> tempfile::TempDir {
@@ -835,8 +810,10 @@ fn pair_spec(root: &Path, subdir: Option<&str>, split: Option<&str>, sort: SortB
 const MASTER: &str = "LaserProfile_L0_Master_4_x_0.pcd";
 const SLAVE: &str = "LaserProfile_R1_Slave_4_x_0.pcd";
 
+/// 每帧一个目录、两份通配各配上一个文件；按目录名里的时间排（解析不了就按字典序并说一句），
+/// 配不上或配上两个时报出是哪一帧。
 #[test]
-fn a_samples_dir_pairs_two_globs_per_frame() {
+fn a_samples_dir_pairs_two_globs_per_frame_in_time_order() {
     let files: &[&str] = &[MASTER, SLAVE, "notes.txt"];
     let t = tree(
         "pair",
@@ -865,10 +842,7 @@ fn a_samples_dir_pairs_two_globs_per_frame() {
     assert_eq!(samples[0].set[1].0, "n_load.secondaryFile");
     assert!(samples[0].set[1].1.as_str().unwrap().ends_with(SLAVE));
     assert!(samples[0].tags.is_empty());
-}
 
-#[test]
-fn the_timestamp_in_the_dir_name_beats_lexicographic_order() {
     assert_eq!(
         parse_dir_timestamp("12345678998765432_14-09-2026-03-44-38"),
         Some([2026, 9, 14, 3, 44, 38])
@@ -890,11 +864,7 @@ fn the_timestamp_in_the_dir_name_beats_lexicographic_order() {
     assert!(note.is_none());
     assert_eq!(by_time[0].id, "b_10-09-2026-08-00-00");
     assert_eq!(by_time[1].id, "a_09-10-2026-08-00-00");
-}
 
-#[test]
-fn an_unparsable_dir_name_falls_back_to_lexicographic_and_says_so() {
-    let files: &[&str] = &[MASTER, SLAVE];
     let t = tree(
         "fallback",
         &[("frame-002", files), ("frame-001", files)],
@@ -906,30 +876,11 @@ fn an_unparsable_dir_name_falls_back_to_lexicographic_and_says_so() {
     assert_eq!(samples[1].id, "frame-002");
     let note = note.expect("要在 stderr 说一句");
     assert!(note.contains("dd-MM-yyyy-HH-mm-ss"), "{note}");
-}
 
-#[test]
-fn split_half_tags_the_front_half_a_and_gives_it_the_odd_one() {
-    let files: &[&str] = &[MASTER, SLAVE];
-    let frames: Vec<String> = (0..5).map(|i| format!("f_15-09-2026-08-0{i}-00")).collect();
-    let spec: Vec<(&str, &[&str])> = frames.iter().map(|f| (f.as_str(), files)).collect();
-    let t = tree("half", &spec, None);
-    let (samples, _) =
-        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
-    let tags: Vec<&str> = samples
-        .iter()
-        .map(|s| s.tags.get("half").map(String::as_str).unwrap_or(""))
-        .collect();
-    assert_eq!(tags, vec!["a", "a", "a", "b", "b"]);
-}
-
-#[test]
-fn zero_or_two_matches_name_the_frame_and_fail() {
     let t = tree("zero", &[("f_15-09-2026-08-00-00", &[SLAVE])], None);
     let e = samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).unwrap_err();
     assert!(e.contains("f_15-09-2026-08-00-00"), "{e}");
     assert!(e.contains("*Master*.pcd"), "{e}");
-
     let t2 = tree(
         "two",
         &[(
@@ -944,8 +895,27 @@ fn zero_or_two_matches_name_the_frame_and_fail() {
     assert!(e2.contains("b_Master_2.pcd"), "{e2}");
 }
 
+/// split-half 给前一半打 a（奇数时多的那个归 a），生成的样本集经 jsonl 原样读回；只绑一个时每帧配一份通配。
 #[test]
-fn a_single_bind_binds_one_glob_per_frame() {
+fn split_half_tags_round_trip_and_a_single_bind_binds_one_glob() {
+    let files: &[&str] = &[MASTER, SLAVE];
+    let frames: Vec<String> = (0..5).map(|i| format!("f_15-09-2026-08-0{i}-00")).collect();
+    let spec: Vec<(&str, &[&str])> = frames.iter().map(|f| (f.as_str(), files)).collect();
+    let t = tree("half", &spec, None);
+    let (samples, _) =
+        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
+    let tags: Vec<&str> = samples
+        .iter()
+        .map(|s| s.tags.get("half").map(String::as_str).unwrap_or(""))
+        .collect();
+    assert_eq!(tags, vec!["a", "a", "a", "b", "b"]);
+    let back = parse_samples(&samples_jsonl(&samples), "<mem>").expect("回读");
+    assert_eq!(back.len(), 5);
+    assert_eq!(back[0].id, samples[0].id);
+    assert_eq!(back[0].set, samples[0].set);
+    assert_eq!(back[0].tags.get("half").map(String::as_str), Some("a"));
+    assert_eq!(back[4].tags.get("half").map(String::as_str), Some("b"));
+
     let t = tree(
         "single",
         &[
@@ -966,26 +936,4 @@ fn a_single_bind_binds_one_glob_per_frame() {
     assert_eq!(samples.len(), 2);
     assert_eq!(samples[0].set.len(), 1);
     assert_eq!(samples[0].set[0].0, "r.path");
-}
-
-#[test]
-fn the_generated_sample_set_round_trips_through_jsonl() {
-    let files: &[&str] = &[MASTER, SLAVE];
-    let t = tree(
-        "jsonl",
-        &[
-            ("f_15-09-2026-08-00-00", files),
-            ("f_15-09-2026-08-01-00", files),
-        ],
-        None,
-    );
-    let (samples, _) =
-        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
-    let text = samples_jsonl(&samples);
-    let back = parse_samples(&text, "<mem>").expect("回读");
-    assert_eq!(back.len(), 2);
-    assert_eq!(back[0].id, samples[0].id);
-    assert_eq!(back[0].set, samples[0].set);
-    assert_eq!(back[0].tags.get("half").map(String::as_str), Some("a"));
-    assert_eq!(back[1].tags.get("half").map(String::as_str), Some("b"));
 }

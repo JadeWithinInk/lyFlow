@@ -78,7 +78,7 @@ function packet(options: PacketOptions = {}): ArrayBuffer {
   return buffer;
 }
 
-test('Profile native payload preserves slots, lineage, channels and explicit display units', () => {
+test('Profile payload keeps slots, lineage, channels and units; transport uses its explicit capability without downsampling or coercing PointCloud', async () => {
   const raw = packet();
   const profile = decodeProfile(raw);
   assert.equal(profile.xyz.buffer, raw);
@@ -174,9 +174,7 @@ test('Profile native payload preserves slots, lineage, channels and explicit dis
     ]),
     'out',
   );
-});
 
-test('Profile Transport uses its explicit capability and never downsamples or coerces PointCloud', async () => {
   const calls: string[][] = [];
   const transport = {
     async getOutputProfile(...args) {
@@ -187,9 +185,9 @@ test('Profile Transport uses its explicit capability and never downsamples or co
       throw new Error('must not reinterpret Profile as PointCloud');
     },
   } satisfies Partial<Transport>;
-  const cloud = await fetchCloudPayload(transport, 'Profile', 'run', 'node', 'profile', 1);
-  assert.equal(cloud.pointCount, 3);
-  assert.equal(cloud.sampleStride, 1);
+  const fetched = await fetchCloudPayload(transport, 'Profile', 'run', 'node', 'profile', 1);
+  assert.equal(fetched.pointCount, 3);
+  assert.equal(fetched.sampleStride, 1);
   const fieldCloud = await fetchCloudPayload(
     transport,
     'Profile',
@@ -219,14 +217,14 @@ test('Profile Transport uses its explicit capability and never downsamples or co
     fetchCloudPayload({ getOutputCloud: transport.getOutputCloud }, 'Profile', 'r', 'n', 'p', 1),
     /宿主不支持/,
   );
-  const raw = new ArrayBuffer(52);
-  const head = new DataView(raw);
+  const cloudRaw = new ArrayBuffer(52);
+  const head = new DataView(cloudRaw);
   [CLOUD_MAGIC, 1, 1, 0].forEach((v, i) => head.setUint32(i * 4, v, true));
-  new Float32Array(raw, 40, 3).set([10, 20, 30]);
+  new Float32Array(cloudRaw, 40, 3).set([10, 20, 30]);
   const unchanged = await fetchCloudPayload(
     {
       async getOutputCloud() {
-        return raw;
+        return cloudRaw;
       },
     },
     'PointCloud',

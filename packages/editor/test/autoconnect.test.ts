@@ -1,5 +1,5 @@
 // m8-plan L13 / L14：按类型自动连线与带自动连线的片段插入。纯逻辑，不开浏览器 ——
-// 画布上的手感（拖入、高亮）在 scripts/e2e/measure-build.mjs 里走真实鼠标。
+// 画布上的拖入在 scripts/e2e/measure-build.mjs 里走真实鼠标。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

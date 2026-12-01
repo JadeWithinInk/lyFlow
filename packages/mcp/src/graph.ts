@@ -31,7 +31,7 @@ export function readGraphDoc(file: string): GraphDoc {
   }
 }
 
-export function applySet(doc: GraphDoc, set: Record<string, unknown>): GraphDoc {
+function applySet(doc: GraphDoc, set: Record<string, unknown>): GraphDoc {
   for (const [key, value] of Object.entries(set)) {
     const dot = key.lastIndexOf('.');
     if (dot <= 0 || dot === key.length - 1) {

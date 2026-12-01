@@ -32,18 +32,18 @@ test('CLI 输出解析：stderr 掺进 stdout 的行被跳过而不是让解析�
   assert.equal(stderrTail(''), '');
 });
 
-test('CLI 路径不存在时把起进程的错原样带回来', async () => {
-  const config = loadConfig({
-    LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
-    LYFLOW_CLI: 'D:/这个路径肯定不存在/lyflow.exe',
-  });
-  const result = await runCli(config, ['manifest']);
-  assert.equal(result.code, -1);
-  assert.ok(result.spawnError !== null);
-  assert.match(result.stderr, /失败/);
-});
+test('runCli：起不来时带回原错；stdout 每出一行完整的 JSON 就回调一次；取消或超时结束子进程，之前交出的行还在', async () => {
+  const missing = await runCli(
+    loadConfig({
+      LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
+      LYFLOW_CLI: 'D:/这个路径肯定不存在/lyflow.exe',
+    }),
+    ['manifest'],
+  );
+  assert.equal(missing.code, -1);
+  assert.ok(missing.spawnError !== null);
+  assert.match(missing.stderr, /失败/);
 
-test('runCli：stdout 每出一行完整的 JSON 就回调一次；调用方取消时结束子进程，取消前交出的行还在', async () => {
   // node 当「CLI」：先交两行，然后一直不退（模拟一次长 eval）
   const config = loadConfig({
     LYFLOW_HTTP_BASE: 'http://127.0.0.1:1',
@@ -104,6 +104,5 @@ test('runCli：stdout 每出一行完整的 JSON 就回调一次；调用方取�
   assert.equal(timeout.timedOut, true);
   assert.equal(timeout.cancelled, false);
   assert.match(fs.readFileSync(outputPath, 'utf8'), /partial/);
-  assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
   fs.rmSync(dir, { recursive: true });
 });

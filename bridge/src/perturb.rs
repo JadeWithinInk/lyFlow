@@ -845,8 +845,10 @@ mod tests {
         }
     }
 
+    /// insert_after：端口的每个消费者都改接到插入的节点上，同节点别的端口不动，id 撞了就加后缀，
+    /// 指向这个端口的图级输出跟着走；子图内部端口、不存在的节点拒绝。
     #[test]
-    fn surgery_rewires_every_consumer_of_the_port() {
+    fn surgery_rewires_the_port_and_refuses_what_it_cannot_reach() {
         let mut g = doc(
             &[
                 ("g", "gen.synthetic"),
@@ -858,6 +860,14 @@ mod tests {
                 ("e2", "g", "cloud", "b", "cloud"),
             ],
         );
+        g.outputs.insert(
+            "cloud".to_string(),
+            crate::graph::GraphOutput {
+                node: "g".to_string(),
+                port: "cloud".to_string(),
+                label: None,
+            },
+        );
         let id = insert_after(&mut g, "g", "cloud", &halfspace()).unwrap();
         assert_eq!(id, "__perturb");
         g.validate_structure().unwrap();
@@ -866,7 +876,6 @@ mod tests {
         assert_eq!(inserted.op, "edit.translate_region");
         assert_eq!(inserted.params["regionKind"], json!("halfspace"));
         assert_eq!(inserted.params["normal"], json!([1.0, 0.0, 0.0]));
-
         let into: Vec<&Edge> = g.edges.iter().filter(|e| e.to.node == id).collect();
         assert_eq!(into.len(), 1);
         assert_eq!(into[0].from.node, "g");
@@ -876,10 +885,9 @@ mod tests {
             assert_eq!(e.from.node, id);
             assert_eq!(e.from.port, "cloud");
         }
-    }
+        assert_eq!(g.outputs["cloud"].node, id);
+        assert_eq!(g.outputs["cloud"].port, "cloud");
 
-    #[test]
-    fn surgery_leaves_other_ports_alone_and_avoids_id_collisions() {
         let mut g = doc(
             &[
                 ("__perturb", "gen.synthetic"),
@@ -895,39 +903,21 @@ mod tests {
         assert_eq!(id, "__perturb_2");
         g.validate_structure().unwrap();
         let rest = g.edges.iter().find(|e| e.id == "e2").unwrap();
-        assert_eq!(rest.from.node, "e");
-        assert_eq!(rest.from.port, "rest");
+        assert_eq!(
+            (rest.from.node.as_str(), rest.from.port.as_str()),
+            ("e", "rest")
+        );
         let moved = g.edges.iter().find(|e| e.id == "e1").unwrap();
         assert_eq!(moved.from.node, id);
-    }
 
-    #[test]
-    fn surgery_refuses_subgraph_internal_ports_and_unknown_nodes() {
-        assert!(parse_after("sub1/inner:cloud").is_err());
-        assert!(parse_after("n:out/inner").is_err());
-        assert!(parse_after("n").is_err());
+        assert!(insert_after(&mut g, "ghost", "cloud", &halfspace()).is_err());
+        for bad in ["sub1/inner:cloud", "n:out/inner", "n"] {
+            assert!(parse_after(bad).is_err(), "{bad}");
+        }
         assert_eq!(
             parse_after("n_load:primary").unwrap(),
             ("n_load".to_string(), "primary".to_string())
         );
-        let mut g = doc(&[("g", "gen.synthetic")], &[]);
-        assert!(insert_after(&mut g, "ghost", "cloud", &halfspace()).is_err());
-    }
-
-    #[test]
-    fn surgery_follows_graph_level_outputs_that_name_the_port() {
-        let mut g = doc(&[("g", "gen.synthetic")], &[]);
-        g.outputs.insert(
-            "cloud".to_string(),
-            crate::graph::GraphOutput {
-                node: "g".to_string(),
-                port: "cloud".to_string(),
-                label: None,
-            },
-        );
-        let id = insert_after(&mut g, "g", "cloud", &halfspace()).unwrap();
-        assert_eq!(g.outputs["cloud"].node, id);
-        assert_eq!(g.outputs["cloud"].port, "cloud");
     }
 
     #[test]
@@ -1019,84 +1009,39 @@ mod tests {
         assert!(parse_axis_spec("x").is_err());
     }
 
+    /// 单样本拟合一张表：整体斜率、两侧斜率、判定与折叠；再看汇总把通过、不响应、折叠分开计数。
     #[test]
-    fn a_perfect_follower_has_slope_one_and_no_fold() {
-        let points: Vec<(f64, f64)> = [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|d| (*d, 10.0 + *d))
-            .collect();
-        let f = fit_sample("s", "outputs.gap", &points, Some(1.0), 0.1);
-        assert_eq!(f.fit.n, 5);
-        assert!((f.fit.slope.unwrap() - 1.0).abs() < 1e-12);
-        assert!((f.fit.intercept.unwrap() - 10.0).abs() < 1e-12);
-        assert!(f.fit.rmse.unwrap() < 1e-12);
-        assert!((f.slope_neg.unwrap() - 1.0).abs() < 1e-12);
-        assert!((f.slope_pos.unwrap() - 1.0).abs() < 1e-12);
-        assert_eq!(f.pass, Some(true));
-        assert!(!sign_fold(f.slope_neg, f.slope_pos));
-    }
+    fn fits_separate_followers_flat_readings_and_folds() {
+        let around = |f: fn(f64) -> f64| -> Vec<(f64, f64)> {
+            [-2.0, -1.0, 0.0, 1.0, 2.0]
+                .iter()
+                .map(|d| (*d, f(*d)))
+                .collect()
+        };
+        let follow: fn(f64) -> f64 = |d| 10.0 + d;
+        let flat: fn(f64) -> f64 = |_| 3.7;
+        let mut fits = Vec::new();
+        for (name, reading, slope, neg, pos, pass) in [
+            ("跟随", follow, 1.0, 1.0, 1.0, true),
+            ("绝对值折叠", f64::abs, 0.0, -1.0, 1.0, false),
+            ("不响应", flat, 0.0, 0.0, 0.0, false),
+        ] {
+            let f = fit_sample(name, "m", &around(reading), Some(1.0), 0.1);
+            assert_eq!(f.fit.n, 5, "{name}");
+            assert!((f.fit.slope.unwrap() - slope).abs() < 1e-12, "{name}");
+            assert!((f.slope_neg.unwrap() - neg).abs() < 1e-12, "{name}");
+            assert!((f.slope_pos.unwrap() - pos).abs() < 1e-12, "{name}");
+            assert_eq!(f.pass, Some(pass), "{name}");
+            assert_eq!(
+                sign_fold(f.slope_neg, f.slope_pos),
+                name == "绝对值折叠",
+                "{name}"
+            );
+            fits.push(f);
+        }
+        assert!((fits[0].fit.intercept.unwrap() - 10.0).abs() < 1e-12);
+        assert!(fits[0].fit.rmse.unwrap() < 1e-12);
 
-    #[test]
-    fn absolute_value_folding_shows_up_as_opposite_side_slopes() {
-        let points: Vec<(f64, f64)> = [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|d: &f64| (*d, d.abs()))
-            .collect();
-        let f = fit_sample("s", "outputs.flush", &points, Some(1.0), 0.1);
-        assert!(f.fit.slope.unwrap().abs() < 1e-12);
-        assert!((f.slope_neg.unwrap() + 1.0).abs() < 1e-12);
-        assert!((f.slope_pos.unwrap() - 1.0).abs() < 1e-12);
-        assert!(sign_fold(f.slope_neg, f.slope_pos));
-        assert_eq!(f.pass, Some(false));
-
-        let s = summarize_fits(&[f], 0.1);
-        assert_eq!(s.samples, 1);
-        assert_eq!(s.pass, 0);
-        assert_eq!(s.sign_fold, 1);
-        assert_eq!(s.non_responsive, 1);
-    }
-
-    #[test]
-    fn a_non_responsive_reading_is_a_zero_slope() {
-        let points: Vec<(f64, f64)> = [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|d| (*d, 3.7))
-            .collect();
-        let f = fit_sample("audio", "outputs.gap", &points, Some(1.0), 0.1);
-        assert_eq!(f.fit.slope, Some(0.0));
-        assert_eq!(f.pass, Some(false));
-        let s = summarize_fits(&[f], 0.1);
-        assert_eq!(s.non_responsive, 1);
-        assert_eq!(s.sign_fold, 0);
-        assert_eq!(s.mean, Some(0.0));
-        assert_eq!(s.std, None);
-    }
-
-    #[test]
-    fn a_fit_needs_two_distinct_displacements() {
-        assert_eq!(least_squares(&[]).slope, None);
-        assert_eq!(least_squares(&[(1.0, 2.0)]).n, 1);
-        assert_eq!(least_squares(&[(1.0, 2.0)]).slope, None);
-        assert_eq!(least_squares(&[(1.0, 2.0), (1.0, 3.0)]).slope, None);
-        let one_sided = fit_sample("s", "m", &[(0.0, 1.0), (1.0, 2.0)], None, 0.1);
-        assert_eq!(one_sided.slope_neg, None);
-        assert_eq!(one_sided.slope_pos, None);
-        assert_eq!(one_sided.pass, None);
-    }
-
-    #[test]
-    fn the_summary_counts_pass_non_responsive_and_fold_separately() {
-        let good: Vec<(f64, f64)> = [-2.0, -1.0, 1.0, 2.0].iter().map(|d| (*d, *d)).collect();
-        let flat: Vec<(f64, f64)> = [-2.0, -1.0, 1.0, 2.0].iter().map(|d| (*d, 1.0)).collect();
-        let fold: Vec<(f64, f64)> = [-2.0, -1.0, 1.0, 2.0]
-            .iter()
-            .map(|d: &f64| (*d, d.abs()))
-            .collect();
-        let fits = vec![
-            fit_sample("a", "m", &good, Some(1.0), 0.1),
-            fit_sample("b", "m", &flat, Some(1.0), 0.1),
-            fit_sample("c", "m", &fold, Some(1.0), 0.1),
-        ];
         let s = summarize_fits(&fits, 0.1);
         assert_eq!(s.samples, 3);
         assert_eq!(s.pass, 1);
@@ -1105,5 +1050,18 @@ mod tests {
         assert_eq!(s.min, Some(0.0));
         assert_eq!(s.max, Some(1.0));
         assert!((s.mean.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+        let flat = summarize_fits(&fits[2..], 0.1);
+        assert_eq!(flat.mean, Some(0.0));
+        assert_eq!(flat.std, None);
+
+        // 拟合要两个不同的位移；只有一侧时两侧斜率与判定都没有
+        assert_eq!(least_squares(&[]).slope, None);
+        assert_eq!(least_squares(&[(1.0, 2.0)]).n, 1);
+        assert_eq!(least_squares(&[(1.0, 2.0)]).slope, None);
+        assert_eq!(least_squares(&[(1.0, 2.0), (1.0, 3.0)]).slope, None);
+        let one_sided = fit_sample("s", "m", &[(0.0, 1.0), (1.0, 2.0)], None, 0.1);
+        assert_eq!(one_sided.slope_neg, None);
+        assert_eq!(one_sided.slope_pos, None);
+        assert_eq!(one_sided.pass, None);
     }
 }

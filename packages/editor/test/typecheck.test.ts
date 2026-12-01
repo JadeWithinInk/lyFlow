@@ -1,6 +1,6 @@
 // lib/typecheck：拖线时的即时挡错（交互清单 P0 #7 端口类型校验、#16 环检测、E6 Any 端口推导）。
 // 这一层是「手感」：权威校验在 C++（docs/architecture.md），这里钉住的是给人看的判断与原因。
-// 真鼠标拖线时的置灰与吸附在 e2e scripts/e2e/editor-core.mjs、measure-build.mjs。
+// 真鼠标拖线时的判定在 e2e scripts/e2e/editor-core.mjs 的 suiteDropToSearch。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -86,7 +86,7 @@ const doc: GraphDoc = {
   ],
 };
 
-test('连接判定契约：类型方向、Any双向推导、兼容端口、替换输入与成环保护', () => {
+test('连接判定：类型方向、Any 双向推导、兼容端口、替换输入与成环保护；拖到节点或端口上的唯一端口、替换与歧义/类型/方向/成环拒绝', () => {
   const P = (n: string, p: string): PortRef => ({ node: n, port: p });
   const cases: [PortRef, PortRef, string | null][] = [
     [P('g', 'cloud'), P('g', 'cloud'), '不能连到自己'],
@@ -167,9 +167,7 @@ test('连接判定契约：类型方向、Any双向推导、兼容端口、替�
     'r2:in',
     'v2:cloud',
   ]);
-});
 
-test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/类型/方向/成环拒绝', () => {
   // 加一个两路输入的 m（合并点云那种）
   const mctx: GraphContext = {
     ...ctx,
@@ -186,8 +184,7 @@ test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/�
     ]),
   };
   const mdoc: GraphDoc = { ...doc, nodes: [...doc.nodes, node('m', 'merge')] };
-  const P = (n: string, p: string): PortRef => ({ node: n, port: p });
-  const cases: [PortRef, 'output' | 'input', string, DropOnNode][] = [
+  const dropCases: [PortRef, 'output' | 'input', string, DropOnNode][] = [
     // [拖的那一头, 方向, 松在谁身上, 期望]
     [
       P('g', 'cloud'),
@@ -224,7 +221,7 @@ test('拖放连接：节点身上的唯一端口、具体端口替换，歧义/�
     ],
     [P('v3', 'cloud'), 'input', 'b', { kind: 'reject', reason: 'box 没有输出端口' }],
   ];
-  for (const [ref, side, target, want] of cases) {
+  for (const [ref, side, target, want] of dropCases) {
     assert.deepEqual(
       dropOnNode(mctx, mdoc, ref, side, target),
       want,

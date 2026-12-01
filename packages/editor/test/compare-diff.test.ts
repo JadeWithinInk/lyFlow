@@ -42,8 +42,8 @@ const cloud = (totalPoints: number, bounds: number[], pointCount = totalPoints):
 const table = (result: DiffResult) =>
   Object.fromEntries(result.rows.map((r) => [r.key, [r.a, r.b, r.delta, r.changed]]));
 
-test('容差：|a − b| ≤ max(absTol, relTol · max(|a|, |b|))', () => {
-  const cases: [string, number, number, boolean][] = [
+test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行与 Δ 文本，点云用全量载荷并处理未取到的端口', () => {
+  const tolCases: [string, number, number, boolean][] = [
     // [说明, a, b, 期望相同]
     ['完全相等', 1, 1, true],
     ['零附近在绝对容差内', 0, 5e-10, true],
@@ -52,13 +52,11 @@ test('容差：|a − b| ≤ max(absTol, relTol · max(|a|, |b|))', () => {
     ['大数超出相对容差', 1000, 1000.002, false],
     ['NaN 与数字', Number.NaN, 1, false],
   ];
-  const wrong = cases
+  const tolWrong = tolCases
     .map(([name, a, b, want]) => [name, withinTolerance(a, b), want])
     .filter(([, got, want]) => got !== want);
-  assert.deepEqual(wrong, [], '说明 / 实际 / 期望');
-});
+  assert.deepEqual(tolWrong, [], '容差：说明 / 实际 / 期望');
 
-test('输出差异表：各类型行与Δ文本，点云使用全量载荷并处理未取到的端口', () => {
   const cloudOut = [stat('cloud', 'PointCloud', undefined, 100)];
   const fullCloud = { cloud: cloud(1000, [0, 0, 0, 1, 1, 1], 50), cloudPort: 'cloud' };
   const cases: [

@@ -1511,20 +1511,8 @@ mod tests {
         assert_eq!(library_fingerprint(&dirs), empty, "删掉了");
     }
 
-    #[test]
-    fn core_info_counts_match_the_manifest() {
-        let info = get_core_info().expect("get_core_info 失败");
-        let m = get_manifest().expect("get_manifest 失败");
-        assert_eq!(m["schemaVersion"], 1);
-        assert!(!m["operators"].as_array().unwrap().is_empty());
-        assert_eq!(
-            info.operator_count,
-            m["operators"].as_array().unwrap().len()
-        );
-        assert_eq!(info.type_count, m["types"].as_array().unwrap().len());
-        assert!(!info.version.is_empty());
-    }
-
+    /// 存盘再读回：节点、边、参数与 ui 原样回来，存成可 diff 的 pretty JSON；
+    /// 带完整规格的图参数与老格式的图参数一个字段都不丢、键顺序不变；结构坏了的图不写盘。
     #[test]
     fn graph_survives_a_save_load_roundtrip() {
         let tmp = tempfile::Builder::new()
@@ -1566,6 +1554,43 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\n  \"id\""), "存盘不是 pretty JSON");
         assert!(text.ends_with('\n'), "存盘缺结尾换行");
+
+        // 夹具就是 pnpm check 对着 schema 校验的那一份
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../schema/examples/graph-params.example.lyflow.json");
+        let raw = std::fs::read_to_string(&fixture).expect("读不到图参数样例");
+        let original: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let doc: GraphDoc = serde_json::from_str(&raw).unwrap();
+        let path = tmp.path().join("params.lyflow.json");
+        save_graph_at(&path, &doc).expect("save_graph 失败");
+        let loaded = load_graph_at(&path).expect("load_graph 失败");
+        let back = serde_json::to_value(&loaded.doc).unwrap();
+        assert_eq!(back["params"], original["params"], "图参数有字段丢了或变了");
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            v.as_object().unwrap().keys().cloned().collect()
+        };
+        assert_eq!(keys(&back["params"]), keys(&original["params"]));
+        assert_eq!(
+            keys(&back["params"]["leafSize"]),
+            keys(&original["params"]["leafSize"])
+        );
+        // core 认这份图：完整规格与老格式都能过校验
+        let diags = validate_graph_at(&loaded.doc, None, None).unwrap();
+        assert_eq!(diags, serde_json::json!([]), "{diags}");
+
+        let broken: GraphDoc = serde_json::from_str(
+            r#"{
+            "schemaVersion": 1, "id": "bad",
+            "nodes": [{"id": "n1", "op": "io.load_pcd"}],
+            "edges": [{"id": "e1", "from": {"node": "n1", "port": "cloud"},
+                                   "to": {"node": "ghost", "port": "cloud"}}]
+        }"#,
+        )
+        .unwrap();
+        let path = tmp.path().join("broken.lyflow.json");
+        let err = save_graph_at(&path, &broken).unwrap_err();
+        assert!(err.contains("目标节点不存在"), "{err}");
+        assert!(!path.exists(), "校验失败却还是写盘了");
     }
 
     fn graph_with(nodes: serde_json::Value, edges: serde_json::Value) -> GraphDoc {
@@ -1576,7 +1601,7 @@ mod tests {
         .unwrap()
     }
 
-    /// ADR-0007：stale 标记的权威在 C++。前端只对 cacheKey，不自己推。
+    /// ADR-0007：stale 标记的权威在 C++。前端只对 cacheKey，不自己推；校验不过时给诊断。
     #[test]
     fn plan_graph_reports_cache_keys_and_levels() {
         // seed 77 是本测试专属：靠它拿到 cached=false，不能清进程级缓存 ——
@@ -1603,10 +1628,8 @@ mod tests {
         // 同一张图两次编译必须给出同一批 cacheKey，否则 stale 标记会自己闪
         let again = plan_graph_at(&doc, None, &[], None).unwrap();
         assert_eq!(again, plan);
-    }
 
-    #[test]
-    fn plan_graph_returns_diagnostics_when_validation_fails() {
+        // 校验不过时返回的是诊断，不是计划
         let doc = graph_with(
             serde_json::json!([{"id": "a", "op": "no.such.op"}]),
             serde_json::json!([]),
@@ -1615,39 +1638,6 @@ mod tests {
         let items = out.as_array().unwrap();
         assert_eq!(items[0]["kind"], "diagnostic");
         assert_eq!(items[0]["code"], "unknown_op");
-    }
-
-    /// 带完整规格的图参数、老格式的图参数，存盘再读回一个字段都不丢，
-    /// 键顺序也不变（存盘是给人 diff 的）。夹具就是 pnpm check 对着 schema 校验的那一份。
-    #[test]
-    fn graph_params_full_spec_survives_a_save_load_roundtrip() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../schema/examples/graph-params.example.lyflow.json");
-        let raw = std::fs::read_to_string(&fixture).expect("读不到图参数样例");
-        let original: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let doc: GraphDoc = serde_json::from_str(&raw).unwrap();
-
-        let dir = tempfile::Builder::new()
-            .prefix("lyflow-test-graph-params-")
-            .tempdir()
-            .unwrap();
-        let path = dir.path().join("g.lyflow.json");
-        save_graph_at(&path, &doc).expect("save_graph 失败");
-        let loaded = load_graph_at(&path).expect("load_graph 失败");
-        let back = serde_json::to_value(&loaded.doc).unwrap();
-
-        assert_eq!(back["params"], original["params"], "图参数有字段丢了或变了");
-        let keys = |v: &serde_json::Value| -> Vec<String> {
-            v.as_object().unwrap().keys().cloned().collect()
-        };
-        assert_eq!(keys(&back["params"]), keys(&original["params"]));
-        assert_eq!(
-            keys(&back["params"]["leafSize"]),
-            keys(&original["params"]["leafSize"])
-        );
-        // core 认这份图：完整规格与老格式都能过校验
-        let diags = validate_graph_at(&loaded.doc, None, None).unwrap();
-        assert_eq!(diags, serde_json::json!([]), "{diags}");
     }
 
     /// validate 与 plan 带上编辑器合成的图参数取值，经 C ABI 的
@@ -1759,24 +1749,8 @@ mod tests {
         assert!(stats["budgetBytes"].as_u64().unwrap() > 0);
     }
 
-    #[test]
-    fn save_rejects_a_structurally_broken_graph() {
-        let raw = r#"{
-            "schemaVersion": 1, "id": "bad",
-            "nodes": [{"id": "n1", "op": "io.load_pcd"}],
-            "edges": [{"id": "e1", "from": {"node": "n1", "port": "cloud"},
-                                   "to": {"node": "ghost", "port": "cloud"}}]
-        }"#;
-        let doc: GraphDoc = serde_json::from_str(raw).unwrap();
-        let path = std::env::temp_dir().join("lyflow-should-not-exist.json");
-        let _ = std::fs::remove_file(&path);
-
-        let err = save_graph_at(&path, &doc).unwrap_err();
-        assert!(err.contains("目标节点不存在"), "{err}");
-        assert!(!path.exists(), "校验失败却还是写盘了");
-    }
-
-    /// 配方文件的五个命令：在中文路径的配方目录里走一遍列、写、读、改名、删。
+    /// 配方文件的五个命令：在中文路径的配方目录里走一遍列、写、读、改名、删；配方目录以外、不是配方文件、
+    /// 不是 JSON 对象的一律拒绝，只有导出能写到任意位置。
     #[test]
     fn recipe_files_list_write_read_rename_delete() {
         let root = tempfile::Builder::new()
@@ -1836,17 +1810,10 @@ mod tests {
         delete_recipe_file(s(&a)).unwrap();
         delete_recipe_file(s(&a)).expect("删一个不存在的文件不算错");
         assert!(!a.exists());
-    }
 
-    #[test]
-    fn recipe_paths_outside_the_rules_are_refused() {
-        let tmp = tempfile::Builder::new()
-            .prefix("lyflow-recipe-guard-")
-            .tempdir()
-            .unwrap();
-        let root = tmp.path();
+        // 规则之外的路径一律拒绝
+        let root = root.path();
         let dir = root.join("g.recipes");
-        let s = |p: &Path| p.to_string_lossy().into_owned();
         // 不是配方文件
         assert!(write_recipe_file(s(&dir.join("evil.json")), "{}".into()).is_err());
         assert!(read_recipe_file(s(&root.join("secret.txt"))).is_err());

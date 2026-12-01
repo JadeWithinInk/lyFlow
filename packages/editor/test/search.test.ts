@@ -39,7 +39,7 @@ const ops = [
 ];
 const ids = (q: string) => searchOperators(ops, q).map((h) => h.op.id);
 
-test('fuzzyMatch：按顺序找到每个字符，大小写不敏感；缩写命中词首加分', () => {
+test('模糊搜索：fuzzyMatch 的连续/词首/归一化高亮，算子与片段的排序、多词跨字段和命中字段标注', () => {
   assert.equal(fuzzyMatch('xyz', 'Voxel Grid'), null);
   assert.deepEqual(fuzzyMatch('vg', 'Voxel Grid')?.indices, [0, 6], 'v 是词首、g 是下一个词的词首');
   assert.ok(
@@ -58,9 +58,7 @@ test('fuzzyMatch：按顺序找到每个字符，大小写不敏感；缩写命�
       indices,
       `${query}：归一化后的高亮仍指向原文，优先连续命中`,
     );
-});
 
-test('searchOperators：名字命中排前、短的排前、中文关键词与说明也认，说明命中的标出是哪个字段', () => {
   assert.deepEqual(ids('voxel'), ['filter.voxel_grid', 'filter.voxel_grid_cov'], '短的那个优先');
   assert.deepEqual(ids('vg')[0], 'filter.voxel_grid', '缩写');
   assert.deepEqual(ids('离群'), ['filter.statistical_outlier'], '中文关键词');
@@ -165,9 +163,7 @@ test('searchOperators：名字命中排前、短的排前、中文关键词与�
     [],
     '拒绝说明中跨度过大的偶然子序列',
   );
-});
 
-test('searchSnippets：名称、id、分类、说明都认（与算子同一套模糊匹配），名称命中的排前、标出命中的字段', () => {
   const snip = (id: string, label: string, category = '', doc = ''): SnippetDesc => ({
     id,
     label,

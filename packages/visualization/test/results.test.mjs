@@ -81,7 +81,7 @@ const camera = {
   },
 };
 
-test('typed pose records preserve rotation, identity, frames, source immutability and bounded summaries', () => {
+test('typed pose records and camera projection: identity, frames, immutability, positive depth, OpenCV distortion and rigid extrinsics', () => {
   const value = pose(2),
     before = JSON.stringify(value);
   const scene = poseScene2D(value);
@@ -122,9 +122,6 @@ test('typed pose records preserve rotation, identity, frames, source immutabilit
       }),
     /mismatch/,
   );
-});
-
-test('camera projection is frame explicit, positive-depth only and follows OpenCV distortion and rigid extrinsics', () => {
   const projector = cameraProjector(camera, 'camera');
   assert.deepEqual(projector.project([0, 0, 2]), [50, 40]);
   assert.equal(projector.project([0, 0, -1]), null);
@@ -152,9 +149,9 @@ test('camera projection is frame explicit, positive-depth only and follows OpenC
   }
   const distortion = { ...camera, data: { ...camera.data, distortion: [1, 0, 0, 0] } };
   assert.ok(Math.abs(cameraProjector(distortion, 'camera').project([1, 0, 2])[0] - 112.5) < 1e-10);
-  const scene = projectedPoseScene(pose(3), camera);
-  assert.equal(scene.frame.unit, 'px');
-  assert.equal(scene.layers[0].instanceId, 'part-1');
+  const projected = projectedPoseScene(pose(3), camera);
+  assert.equal(projected.frame.unit, 'px');
+  assert.equal(projected.layers[0].instanceId, 'part-1');
   assert.equal(projectedPoseScene(pose(3, { position: [0, 0, -2] }), camera).layers.length, 0);
 });
 

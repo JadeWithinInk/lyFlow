@@ -159,21 +159,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_identity_uses_explicit_version_and_revision() {
+    fn build_identity_needs_a_declared_revision_and_matching_version() {
         let revision = "0123456789abcdef0123456789abcdef01234567";
         let (series, patch) = lyflow_client::ABI_VERSION.rsplit_once('.').unwrap();
         let next_patch = format!("{series}.{}", patch.parse::<u64>().unwrap() + 1);
-        assert_eq!(
-            identity_for(&next_patch, revision).unwrap(),
-            format!("lfc1-v{}-source-{revision}", next_patch.replace('.', "_"))
-        );
-        assert_eq!(
-            identity_for(lyflow_client::ABI_VERSION, revision).unwrap(),
-            format!(
-                "lfc1-v{}-source-{revision}",
-                lyflow_client::ABI_VERSION.replace('.', "_")
-            )
-        );
+        for version in [next_patch.as_str(), lyflow_client::ABI_VERSION] {
+            assert_eq!(
+                identity_for(version, revision).unwrap(),
+                format!("lfc1-v{}-source-{revision}", version.replace('.', "_")),
+                "{version}"
+            );
+        }
         assert_ne!(
             identity_for(lyflow_client::ABI_VERSION, revision).unwrap(),
             identity_for(
@@ -182,14 +178,13 @@ mod tests {
             )
             .unwrap()
         );
-    }
-
-    #[test]
-    fn undeclared_builds_and_version_mismatches_cannot_reuse_disk_cache() {
         for revision in ["", "dirty", "../outside", "a15-0123456789abcdef"] {
-            assert!(identity_for(lyflow_client::ABI_VERSION, revision).is_err());
+            assert!(
+                identity_for(lyflow_client::ABI_VERSION, revision).is_err(),
+                "{revision}"
+            );
         }
         let wrong_version = format!("{}.mismatch", lyflow_client::ABI_VERSION);
-        assert!(identity_for(&wrong_version, "0123456789abcdef0123456789abcdef01234567").is_err());
+        assert!(identity_for(&wrong_version, revision).is_err());
     }
 }

@@ -75,7 +75,7 @@ function fresh(transportOpts?: FakeOptions) {
   return t;
 }
 
-test('备份生命周期：未保存/已保存写入条件、恢复后的未保存保护、撤销与清理', async () => {
+test('未命名备份：未保存/已保存写入条件、恢复后的未保存保护、撤销与清理；无接口、损坏内容与空图都不能恢复', async () => {
   const t = fresh();
   await autosaveTick();
   assert.equal(t.files.size, 0, '空白新图不备份');
@@ -119,6 +119,23 @@ test('备份生命周期：未保存/已保存写入条件、恢复后的未保�
     [true, 'g.lyflow.json'],
     '从文件备份恢复时保留文件路径并标为未保存',
   );
+
+  const cases: [string, FakeOptions, boolean][] = [
+    ['HTTP/静态快照没有未命名备份接口', { untitled: null }, false],
+    ['备份读坏后清理，避免反复提示', { corrupt: true }, false],
+    ['空图备份清理', {}, true],
+  ];
+  for (const [name, options, empty] of cases) {
+    const neg = fresh(options);
+    if (empty) await neg.writeBackup(UNTITLED, { schemaVersion: 1, id: 'x', nodes: [], edges: [] });
+    else {
+      g().addNode('filter.voxel_grid', { x: 0, y: 0 });
+      await autosaveTick();
+    }
+    if (options.untitled === null) assert.equal(await untitledBackupPath(), null, name);
+    else assert.equal(neg.files.size, 1, `${name}：已有待检查备份`);
+    assert.deepEqual([await findUntitledBackup(), neg.files.size], [null, 0], name);
+  }
 });
 
 test('打开时备份比正文新：编辑器里问恢复 / 丢弃 / 取消 —— 取消与 Esc 不打开、备份留着；丢弃才删；没挂对话框退回原生的是 / 否', async () => {
@@ -177,25 +194,6 @@ test('打开时备份比正文新：编辑器里问恢复 / 丢弃 / 取消 —�
     assert.deepEqual([await openSourceFor(P), t.files.has(`${P}~`)], ['file', false]);
   } finally {
     setDialogs(undefined);
-  }
-});
-
-test('备份负向矩阵：不支持未命名备份、损坏内容与空图都不能恢复', async () => {
-  const cases: [string, FakeOptions, boolean][] = [
-    ['HTTP/静态快照没有未命名备份接口', { untitled: null }, false],
-    ['备份读坏后清理，避免反复提示', { corrupt: true }, false],
-    ['空图备份清理', {}, true],
-  ];
-  for (const [name, options, empty] of cases) {
-    const t = fresh(options);
-    if (empty) await t.writeBackup(UNTITLED, { schemaVersion: 1, id: 'x', nodes: [], edges: [] });
-    else {
-      g().addNode('filter.voxel_grid', { x: 0, y: 0 });
-      await autosaveTick();
-    }
-    if (options.untitled === null) assert.equal(await untitledBackupPath(), null, name);
-    else assert.equal(t.files.size, 1, `${name}：已有待检查备份`);
-    assert.deepEqual([await findUntitledBackup(), t.files.size], [null, 0], name);
   }
 });
 

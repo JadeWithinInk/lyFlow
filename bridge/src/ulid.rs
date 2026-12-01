@@ -62,23 +62,18 @@ mod tests {
     use std::collections::HashSet;
 
     /// 同一毫秒内连续生成必须不重复 —— 这正是 run id 的实际用法
-    /// （抢占式运行时用户可能在一帧里连点两次）。每一个都是 26 个 Crockford 字符。
+    /// （抢占式运行时用户可能在一帧里连点两次）。每一个都是 26 个 Crockford 字符，前 10 个字符按时间排序。
     #[test]
-    fn ten_thousand_ids_are_unique() {
+    fn ids_are_unique_crockford_and_time_ordered() {
         let set: HashSet<String> = (0..10_000).map(|_| new()).collect();
         assert_eq!(set.len(), 10_000);
         for id in &set {
             assert_eq!(id.len(), 26, "{id}");
             assert!(id.bytes().all(|c| CROCKFORD.contains(&c)), "{id}");
         }
-    }
-
-    #[test]
-    fn is_time_ordered() {
         let a = new();
         std::thread::sleep(std::time::Duration::from_millis(3));
         let b = new();
-        // 前 10 个字符是时间戳部分，字典序即时间序
         assert!(a[..10] < b[..10], "{a} vs {b}");
     }
 }

@@ -79,7 +79,7 @@ function fakeGet(spec: Spec, maxRows: number) {
   return { get, asked };
 }
 
-test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及实际级别回退', async () => {
+test('图像取数：u8/u16/f32 分段拼接、帧头行数续取与级别回退；作废后不再续取，元数据与像素按同一轮绑定', async () => {
   const cases: [string, Spec, number, number, number[]][] = [
     ['u8单通道分三段', { width: 5, height: 10, channels: 1, depth: 1 }, 4, 0, [0, 4, 8]],
     ['u16三通道分三段', { width: 3, height: 10, channels: 3, depth: 2 }, 4, 0, [0, 4, 8]],
@@ -114,9 +114,7 @@ test('图像分段载荷：u8/u16/f32逐通道拼接、按帧头行数续取及�
     );
     assert.deepEqual(Array.from(img.pixels), expected(spec), name);
   }
-});
 
-test('作废了就不再要后面几段：取第一段之后作废，抛 FetchAbandoned、只要过一次', async () => {
   // review 修正：从预览切回正式结果时，旧的那次取图（二十兆像素的 RGB 原图要四段）不该把剩下几段也要完
   const spec: Spec = { width: 5, height: 10, channels: 1, depth: 1 };
   const { get, asked } = fakeGet(spec, 4);

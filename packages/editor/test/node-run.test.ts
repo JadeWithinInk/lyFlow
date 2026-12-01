@@ -1,5 +1,5 @@
 // lib/nodeRun 的图结构部分：智能运行的上游闭包（ancestorsOf）与右键「选中上游 / 下游」（closureOf）。
-// 按钮本身的手感、预告与抢占在 e2e scripts/e2e/noderun.mjs 里走真界面。
+// 按钮本身的手感与抢占在 e2e scripts/e2e/noderun.mjs 里走真界面。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -43,7 +43,7 @@ const level: GraphDoc = {
   ],
 };
 
-test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺序；多个起点合在一起。拖参数时跟着重算的（previewTargets）只带下游的；拖图参数算它绑着的', async () => {
+test('图结构：closureOf 上下游闭包与 previewTargets、方向导航、源头优先祖先与连线变更后缓存失效', async () => {
   const cases: [string[], 'up' | 'down', string[]][] = [
     // [起点, 方向, 期望]
     [['d'], 'up', ['a', 'b', 'd']],
@@ -141,6 +141,54 @@ test('closureOf：沿连线往上 / 往下走到头，含起点，按文档顺�
   );
   assert.deepEqual(previewTargetsOf(gdoc, [], graphParamPreviewId('idle'), []), []);
   assert.deepEqual(previewTargetsOf(gdoc, inS, 'p', []), ['S/p'], '节点参数照旧');
+
+  // 同一张图摆上位置：b 的下游 d 在上、x 在下；x 的上游 b 在上、c 在下；e 的上游 d 在上、x 在下
+  const pos: Record<string, [number, number]> = {
+    a: [0, 0],
+    b: [200, 0],
+    c: [0, 200],
+    d: [400, 0],
+    x: [400, 200],
+    e: [600, 100],
+    f: [0, 400],
+  };
+  const placed = {
+    ...level,
+    nodes: level.nodes.map((n) => ({
+      ...n,
+      ui: { position: { x: pos[n.id]![0], y: pos[n.id]![1] } },
+    })),
+  };
+  const hop = (from: string, via: 'up' | 'down', to: string): NavHop => ({ from, via, to });
+  const navCases: [string, string, NavDir, NavHop | null, string | null][] = [
+    // [说明, 当前, 方向, 上一步, 期望走到]
+    ['下游：多个取最上面的', 'b', 'down', null, 'd'],
+    ['上游：多个取最上面的', 'e', 'up', null, 'd'],
+    ['刚从 c 往下走到 x：往上先退回 c（不是最上面的 b）', 'x', 'up', hop('c', 'down', 'x'), 'c'],
+    ['同级：b 的下游里 d 的下一个', 'd', 'next', null, 'x'],
+    ['同级：从 e 往上走到的 x，上一个是 d', 'x', 'prev', hop('e', 'up', 'x'), 'd'],
+    ['没有上游：在同一个下游的那几个上游里挪', 'c', 'prev', null, 'b'],
+    ['到头不绕回', 'x', 'next', null, null],
+    ['源头往上', 'a', 'up', null, null],
+    ['孤立节点往下', 'f', 'down', null, null],
+    ['不在这一层', 'gone', 'up', null, null],
+  ];
+  for (const [name, cur, dir, last, want] of navCases) {
+    assert.equal(stepAlong(placed, cur, dir, last)?.id ?? null, want, name);
+  }
+  assert.deepEqual(
+    stepAlong(placed, 'x', 'up', hop('c', 'down', 'x'))!.hop,
+    hop('x', 'up', 'c'),
+    '记下这一步，再往下能回到 x',
+  );
+
+  // 从 e 往上数最长的那条路：a 三步，b、c 两步，d、x 一步
+  const ancestors = ancestorsOf(level, 'e');
+  assert.deepEqual(ancestors, ['a', 'b', 'c', 'd', 'x']);
+  assert.deepEqual(ancestorsOf(level, 'a'), []);
+  assert.equal(ancestorsOf(placed, 'e'), ancestors, '只移动节点，复用同一份连线的缓存');
+  const changed = { ...level, edges: [...level.edges, edge('f', 'a')].reverse() };
+  assert.deepEqual(ancestorsOf(changed, 'e'), ['f', 'a', 'c', 'b', 'x', 'd']);
 });
 
 test('自动运行补谁（paramEditTargets）：参数有效值、静音、图参数取值变了的；缺省值写进稀疏存储、挪节点、改名、增删节点不算；子图定义里改的每个实例各一个', () => {
@@ -298,56 +346,6 @@ test('自动运行补谁（paramEditTargets）：参数有效值、静音、图�
     { nodes: ['b'], graphParams: [] },
     'thr 绑着的 a 没跑过',
   );
-});
-
-test('图遍历与索引缓存：方向导航、源头优先祖先与连线变更失效', () => {
-  // 同一张图摆上位置：b 的下游 d 在上、x 在下；x 的上游 b 在上、c 在下；e 的上游 d 在上、x 在下
-  const pos: Record<string, [number, number]> = {
-    a: [0, 0],
-    b: [200, 0],
-    c: [0, 200],
-    d: [400, 0],
-    x: [400, 200],
-    e: [600, 100],
-    f: [0, 400],
-  };
-  const placed = {
-    ...level,
-    nodes: level.nodes.map((n) => ({
-      ...n,
-      ui: { position: { x: pos[n.id]![0], y: pos[n.id]![1] } },
-    })),
-  };
-  const hop = (from: string, via: 'up' | 'down', to: string): NavHop => ({ from, via, to });
-  const cases: [string, string, NavDir, NavHop | null, string | null][] = [
-    // [说明, 当前, 方向, 上一步, 期望走到]
-    ['下游：多个取最上面的', 'b', 'down', null, 'd'],
-    ['上游：多个取最上面的', 'e', 'up', null, 'd'],
-    ['刚从 c 往下走到 x：往上先退回 c（不是最上面的 b）', 'x', 'up', hop('c', 'down', 'x'), 'c'],
-    ['同级：b 的下游里 d 的下一个', 'd', 'next', null, 'x'],
-    ['同级：从 e 往上走到的 x，上一个是 d', 'x', 'prev', hop('e', 'up', 'x'), 'd'],
-    ['没有上游：在同一个下游的那几个上游里挪', 'c', 'prev', null, 'b'],
-    ['到头不绕回', 'x', 'next', null, null],
-    ['源头往上', 'a', 'up', null, null],
-    ['孤立节点往下', 'f', 'down', null, null],
-    ['不在这一层', 'gone', 'up', null, null],
-  ];
-  for (const [name, cur, dir, last, want] of cases) {
-    assert.equal(stepAlong(placed, cur, dir, last)?.id ?? null, want, name);
-  }
-  assert.deepEqual(
-    stepAlong(placed, 'x', 'up', hop('c', 'down', 'x'))!.hop,
-    hop('x', 'up', 'c'),
-    '记下这一步，再往下能回到 x',
-  );
-
-  // 从 e 往上数最长的那条路：a 三步，b、c 两步，d、x 一步
-  const ancestors = ancestorsOf(level, 'e');
-  assert.deepEqual(ancestors, ['a', 'b', 'c', 'd', 'x']);
-  assert.deepEqual(ancestorsOf(level, 'a'), []);
-  assert.equal(ancestorsOf(placed, 'e'), ancestors, '只移动节点，复用同一份连线的缓存');
-  const changed = { ...level, edges: [...level.edges, edge('f', 'a')].reverse() };
-  assert.deepEqual(ancestorsOf(changed, 'e'), ['f', 'a', 'c', 'b', 'x', 'd']);
 });
 
 test('willCompute / upstreamToRun 的计划索引：与逐条扫计划的判断相同，子图节点看它的全部内部节点', () => {

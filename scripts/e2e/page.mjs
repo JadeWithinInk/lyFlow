@@ -261,7 +261,7 @@ export async function dragMouse(
     y: to.y,
     ...common,
   });
-  // 松手之后给连线、吸附、插入这类异步收尾一拍；measure-build 的计时按这 120 ms 补算
+  // 松手之后给连线、吸附、插入这类异步收尾一拍
   await sleep(120);
 }
 
@@ -309,11 +309,18 @@ export async function normalizeZoom(cdp, maxScale = 0.8) {
       '缩放按钮生效',
     );
   }
-  // 缩放按钮带过渡动画：等缩放值连续三次读数不变
+  // 缩放按钮带过渡动画
+  await settleViewport(cdp);
+}
+
+/** 等画布视口的过渡播完：平移与缩放连续三帧读数不变。 */
+export async function settleViewport(cdp) {
   let steady = 0;
   let last = null;
   for (let i = 0; i < 40 && steady < 3; i += 1) {
-    const now = await viewportScale(cdp);
+    const now = await cdp.eval(
+      `return getComputedStyle(document.querySelector('.react-flow__viewport')).transform;`,
+    );
     steady = now === last ? steady + 1 : 0;
     last = now;
     await nextFrames(cdp, 1);
@@ -340,17 +347,6 @@ export async function canvasBox(cdp) {
              w: Math.round(r.width), h: Math.round(r.height) };
   `);
 }
-
-/** 页面侧表达式：主题 token 在编辑器根下解析出的计算颜色，prop 是拿它当哪种颜色（color / backgroundColor）。
- *  颜色断言对它比，换主题不用改用例。 */
-export const tokenColor = (token, prop = 'color') => `(() => {
-  const probe = document.createElement('span');
-  probe.style.${prop} = 'var(${token})';
-  (document.querySelector('.app') ?? document.body).appendChild(probe);
-  const color = getComputedStyle(probe).${prop};
-  probe.remove();
-  return color;
-})()`;
 
 /** 最大化之后右栏是否占满工作区：工作区里除左侧导航栏外没有别的栏占着宽度，右栏的右缘贴着工作区内边距。
  *  导航栏在最大化时照常显示（点它就退出最大化），所以不拿右栏去比整个窗口的宽。 */

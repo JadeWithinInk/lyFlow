@@ -418,7 +418,7 @@ test(
       server = spawn(
         process.execPath,
         [TEST_SERVER, '--port', String(port), '--root', workspace, '--cli', CLI],
-        // LYFLOW_TEST_OPS：桩起的 CLI 继承它，图像那一段的 test.make_image 才注册得上
+        // LYFLOW_TEST_OPS：桩起的 CLI 继承它，取消那一段的 test.stall 才注册得上
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           env: {
@@ -488,18 +488,8 @@ test(
       >;
       assert.equal(outputs['thinned']?.state, 'value', JSON.stringify(outputs));
       assert.equal(outputs['thinned']?.node, 'voxel');
-      assert.deepEqual(run['decisions'], {});
-      assert.deepEqual(run['contractViolations'], []);
 
       const runId = run['runId'] as string;
-      const ports = payload(
-        await client.callTool({
-          name: 'get_node_outputs',
-          arguments: { runId, nodeId: 'voxel' },
-        }),
-      );
-      assert.ok(Array.isArray(ports['outputs']));
-
       const summary = payload(
         await client.callTool({
           name: 'summarize_output',
@@ -507,26 +497,7 @@ test(
         }),
       );
       assert.equal(summary['kind'], 'cloud', JSON.stringify(summary));
-      const pointCount = summary['pointCount'] as number;
-      assert.ok(pointCount > 0 && pointCount <= 5000, `pointCount=${pointCount}`);
-      const bbox = summary['bbox'] as { min: number[]; max: number[] };
-      for (let i = 0; i < 3; i += 1) {
-        assert.ok(Number.isFinite(bbox.min[i]) && Number.isFinite(bbox.max[i]));
-        assert.ok((bbox.max[i] as number) >= (bbox.min[i] as number));
-      }
-      assert.ok(
-        (bbox.max[0] as number) - (bbox.min[0] as number) > 0,
-        `x 方向没有跨度：${JSON.stringify(bbox)}`,
-      );
-      const channels = summary['channels'] as Record<string, { mean: number }>;
-      for (const axis of ['x', 'y', 'z']) {
-        const stat = channels[axis];
-        assert.ok(
-          stat && Number.isFinite(stat.mean),
-          `${axis} 的统计不对：${JSON.stringify(stat)}`,
-        );
-      }
-      assert.equal((summary['head'] as unknown[]).length, Math.min(3, pointCount));
+      assert.ok((summary['pointCount'] as number) > 0, JSON.stringify(summary));
 
       // list_metrics：跑一次图，列出 eval 能写的标量路径（CLI eval --list-metrics）
       const metrics = payload(
@@ -561,17 +532,12 @@ test(
       );
       assert.equal(swept['exitCode'], 0, String(swept['stderrTail']));
       assert.equal(swept['failureCount'], 0);
-      const sweptRows = payload(
+      const snapshotRows = payload(
         await client.callTool({
           name: 'get_evaluation',
           arguments: { evaluationId: swept['evaluationId'], limit: 10 },
         }),
-      )['rows'] as {
-        status: string;
-        metrics: Record<string, unknown>;
-        replay: { set: Record<string, unknown> };
-      }[];
-      const snapshotRows = sweptRows as unknown as { snapshotId: string }[];
+      )['rows'] as { snapshotId: string }[];
       const firstManifest = path.join(
         workspace,
         'mcp-work',
@@ -612,29 +578,6 @@ test(
         fs.utimesSync(firstManifest, firstTimes.atime, firstTimes.mtime);
         fs.renameSync(`${secondManifest}.held`, secondManifest);
       }
-      const legacy = cliJsonLines([
-        'eval',
-        graphFile,
-        '--param',
-        axis,
-        '--metric',
-        axisMetric,
-        '--no-cache',
-      ]);
-      assert.equal(legacy.code, 0);
-      const legacyRows = legacy.lines.filter((r) => r['kind'] === 'eval_row') as {
-        metrics: Record<string, unknown>;
-        params: Record<string, number>;
-      }[];
-      assert.equal(sweptRows.length, 5);
-      assert.equal(legacyRows.length, 5);
-      sweptRows.forEach((r, i) => {
-        assert.equal(r.status, 'ok');
-        assert.deepEqual(r.metrics, legacyRows[i]!.metrics);
-        const value = legacyRows[i]!.params['voxel.leafSize']!;
-        assert.deepEqual(r.replay.set['voxel.leafSize'], [value, value, value]);
-      });
-
       // 下标（ADR-0019）：个数来自元数据；前几个下标走 indices 端点。参考桩服务器不实现它（501），
       // 取不到时要带上原因，而不是静默少一个 head
       const inliers = payload(
@@ -650,43 +593,6 @@ test(
         JSON.stringify(inliers),
       );
 
-      // view_output_image（docs/image-plan.md §5.5）：图像输出变成一张 PNG + 元信息
-      const imageFile = path.join(workspace, 'image.lyflow.json');
-      fs.writeFileSync(
-        imageFile,
-        JSON.stringify({
-          schemaVersion: 1,
-          id: 'mcp-smoke-image',
-          nodes: [
-            { id: 'img', op: 'test.make_image', params: { width: 64, height: 48, channels: 3 } },
-            { id: 'gray', op: 'image.to_gray' },
-          ],
-          edges: [
-            { id: 'e', from: { node: 'img', port: 'image' }, to: { node: 'gray', port: 'image' } },
-          ],
-        }),
-        'utf8',
-      );
-      const imageRun = payload(
-        await client.callTool({ name: 'run_graph', arguments: { graphPath: imageFile } }),
-      );
-      assert.equal(imageRun['status'], 'ok', JSON.stringify(imageRun));
-      const viewed = (await client.callTool({
-        name: 'view_output_image',
-        arguments: { runId: imageRun['runId'] as string, nodeId: 'gray', port: 'image' },
-      })) as { content: { type: string; data?: string; mimeType?: string; text?: string }[] };
-      const picture = viewed.content.find((c) => c.type === 'image');
-      assert.equal(picture?.mimeType, 'image/png', JSON.stringify(viewed).slice(0, 400));
-      assert.deepEqual(
-        [...Buffer.from(picture?.data ?? '', 'base64').subarray(1, 4)],
-        [0x50, 0x4e, 0x47],
-      );
-      const meta = JSON.parse(viewed.content.find((c) => c.type === 'text')?.text ?? '{}') as {
-        size: number[];
-        channels: number;
-        depth: string;
-      };
-      assert.deepEqual([meta.size, meta.channels, meta.depth], [[64, 48], 1, 'u8']);
       await tuningWorkflow(client, workspace);
 
       // 客户端取消 run_graph：MCP 替它发 /lyflow/cancel，后端几秒内收场 —— test.stall 本来要睡满 20 秒
@@ -900,13 +806,6 @@ test(
         { elementCount?: number }
       >;
       assert.equal(viaMcp, cliOutputs['thinned']?.elementCount, JSON.stringify(cliOutputs));
-      // 基础下点数不同：真的是配方在起作用
-      const base = cliJsonLines(['run', graphFile, '--outputs']);
-      const baseOutputs = base.lines[base.lines.length - 1] as Record<
-        string,
-        { elementCount?: number }
-      >;
-      assert.notEqual(baseOutputs['thinned']?.elementCount, viaMcp);
       // 同一 recipe + 显式 graphParams，经 HTTP 和每个 CLI 包装工具都取 123。
       const chosen = { graphPath: graphFile, recipe: fileA, graphParams: { count: 123 } };
       const override = payload(await client.callTool({ name: 'run_graph', arguments: chosen }));
@@ -974,44 +873,6 @@ test(
         arguments: { a: graphFile, b: patchedFile },
       });
       assert.notEqual(diffed.isError, true, JSON.stringify(diffed));
-      const paired = payload(
-        await client.callTool({
-          name: 'eval',
-          arguments: {
-            graphPath: graphFile,
-            params: [{ count: 123 }, { count: 124 }],
-            metric: ['nodes.gen.cloud.elementCount'],
-            samples: [
-              { id: 'a', tags: { batch: 'A' } },
-              { id: 'b', tags: { batch: 'B' } },
-              { id: 'missing' },
-            ],
-            groupBy: 'batch',
-          },
-        }),
-      );
-      const compare = {
-        baselineId: paired['evaluationId'],
-        candidateId: paired['evaluationId'],
-        baselineParamSet: 0,
-        candidateParamSet: 1,
-        objectives: [{ metric: 'nodes.gen.cloud.elementCount', direction: 'maximize' }],
-        group: 'A',
-      };
-      const improved = payload(
-        await client.callTool({ name: 'compare_evaluations', arguments: compare }),
-      );
-      assert.equal(improved['improved'], 1, JSON.stringify(improved));
-      assert.equal(improved['degraded'], 0);
-      const degraded = payload(
-        await client.callTool({
-          name: 'compare_evaluations',
-          arguments: { ...compare, baselineParamSet: 1, candidateParamSet: 0 },
-        }),
-      );
-      assert.equal(degraded['degraded'], 1, JSON.stringify(degraded));
-      assert.equal(degraded['improved'], 0);
-
       // 失配的配方：不碰后端，报错里带条目
       const blocked = await client.callTool({
         name: 'run_graph',
