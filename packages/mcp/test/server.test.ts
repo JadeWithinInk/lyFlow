@@ -75,7 +75,7 @@ test('loadConfig：LYFLOW_HTTP_BASE 必填、缺了说清楚；其余配置项�
   );
 });
 
-test('工具面和输入 schema 的必填项对得上', async () => {
+test('工具面和输入 schema 的必填项对得上，多余参数被拒收', async () => {
   const client = await connect({ LYFLOW_HTTP_BASE: 'http://127.0.0.1:1' });
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map((t) => t.name).sort(), [...TOOLS].sort());
@@ -139,6 +139,10 @@ test('工具面和输入 schema 的必填项对得上', async () => {
       if (Object.keys(schema).length === 0)
         assert.ok(!outRequired.includes(key), `${t.name}.${key} 不限类型却是必填`);
     }
+    assert.equal(t.inputSchema['additionalProperties'], false, t.name);
+    const typo = await client.callTool({ name: t.name, arguments: { jobid: 'x' } });
+    assert.equal(typo.isError, true, t.name);
+    assert.match(text(typo), /Unrecognized key: "jobid"/, t.name);
   }
   assert.equal(client.getServerVersion()?.version, pkg.version);
   await client.close();

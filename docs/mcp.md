@@ -139,6 +139,8 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 | `list_recipes` | `graphPath` | `LYFLOW_CLI recipes <graph> --json` | `{dir, exists, default, count, recipes:[{name,file,default,values,runnable,blocking,mismatches,items}], problems}`（见下） |
 | `patch_graph` | `graphPath` `removeNode[]?` `addNode[]?` `rewire[]?` `connect[]?` `set[]?` `dryRun?` `out?` | `LYFLOW_CLI patch … --json` | `patch_result` 摊平：`{exitCode, argv, applied, noops, wrote, diff, stderrTail}` |
 
+工具参数按各自的 inputSchema 严格校验：多出或拼错的参数名（例如把 `jobId` 写成 `jobid`）直接报 `Unrecognized key` 拒收，不会丢掉后按默认值照跑。`samples[]` 里的样本对象按 `lyflow://schema/eval-sample` 校验，除 `truth` 外可带额外字段，原样交给 CLI。
+
 ### 图怎么给
 
 `graph`（内联 GraphDoc）与 `graphPath`（本地图文件，MCP 进程读它）二选一。

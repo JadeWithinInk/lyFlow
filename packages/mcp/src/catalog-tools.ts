@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ArtifactStore } from './artifacts.ts';
 import type { LyFlowHttp } from './http.ts';
 import { firstSentence, matches, nearest } from './text.ts';
-import { bad, ok, output, readOnly, tool } from './tool.ts';
+import { bad, input, ok, output, readOnly, tool } from './tool.ts';
 
 export function registerCatalogTools(
   server: McpServer,
@@ -17,12 +17,12 @@ export function registerCatalogTools(
       title: '分页读取完整结果',
       description:
         '用返回的 artifactId 读取完整结果；嵌套数组按 offset/limit 分页，fields 选择值路径。',
-      inputSchema: {
+      inputSchema: input({
         artifactId: z.string(),
         fields: z.array(z.string()).optional(),
         offset: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(100).optional(),
-      },
+      }),
       outputSchema: output({
         artifactId: z.string(),
         path: z.string(),
@@ -43,11 +43,11 @@ export function registerCatalogTools(
       title: '列出算子',
       description:
         '按包、分类、关键词过滤算子，每个只给一行。先用它找到 id，再用 get_operator 看细节。',
-      inputSchema: {
+      inputSchema: input({
         pack: z.string().optional().describe('只看这个算子包，例如 gap'),
         category: z.string().optional().describe('分类前缀，例如 滤波 或 gap'),
         query: z.string().optional().describe('在 id / label / keywords / doc 上做子串匹配'),
-      },
+      }),
       outputSchema: output({
         count: z.number(),
         total: z.number(),
@@ -84,7 +84,7 @@ export function registerCatalogTools(
     {
       title: '看一个算子',
       description: '算子的全量描述（端口、参数、doc）。找不到时给最接近的几个 id。',
-      inputSchema: { id: z.string().describe('算子 id，例如 gap.notch_width') },
+      inputSchema: input({ id: z.string().describe('算子 id，例如 gap.notch_width') }),
       outputSchema: output({ id: z.string() }),
       annotations: readOnly,
     },
@@ -113,7 +113,7 @@ export function registerCatalogTools(
       description:
         '端口类型表：名字、颜色、可隐式转换到哪些类型、一句说明；另附 bundles —— ' +
         '端口类型 Bundle<kind> 的字段表（取字段时写 <port>.<field>）。',
-      inputSchema: {},
+      inputSchema: input({}),
       outputSchema: output({ types: z.array(z.unknown()), bundles: z.array(z.unknown()) }),
       annotations: readOnly,
     },

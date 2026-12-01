@@ -12,12 +12,14 @@ import { fetchImage, toPicture, encodePng } from './image.ts';
 import { EvaluationStore, readRows, rowFailed, rowMetric } from './evaluations.ts';
 import { object } from './summary.ts';
 import { digest } from './hash.ts';
-import { image, ok, output, readOnly, tool } from './tool.ts';
+import { image, input, ok, output, readOnly, tool } from './tool.ts';
 
 export const captureSchema = z
-  .object({
+  .strictObject({
     policy: z.enum(['all', 'selected', 'failures', 'metrics']).default('all'),
-    outputs: z.array(z.object({ nodeId: z.string().min(1), port: z.string().min(1) })).optional(),
+    outputs: z
+      .array(z.strictObject({ nodeId: z.string().min(1), port: z.string().min(1) }))
+      .optional(),
     maxBytes: z.number().int().nonnegative().optional(),
   })
   .refine((c) => c.policy !== 'selected' || !!c.outputs?.length, 'selected requires outputs');
@@ -28,13 +30,13 @@ const boundsSchema = z.tuple([
   z.number().finite(),
   z.number().finite(),
 ]);
-const frameSchema = z.object({
+const frameSchema = z.strictObject({
   id: z.string().min(1),
   unit: z.string().min(1),
   axes: z.tuple([z.string().min(1), z.string().min(1)]),
   yDirection: z.enum(['up', 'down']),
 });
-const layerSchema = z.object({
+const layerSchema = z.strictObject({
   nodeId: z.string(),
   port: z.string(),
   label: z.string().optional(),
@@ -57,7 +59,7 @@ const layerSchema = z.object({
     ),
   position: pair.optional().describe('Presentation position for a scalar text label'),
 });
-const viewSchema = z.object({
+const viewSchema = z.strictObject({
   bounds: boundsSchema.optional(),
   width: z.number().int().min(320).optional(),
   height: z.number().int().min(240).optional(),
@@ -410,7 +412,7 @@ export function registerVisualizationTools(
       title: '从不可变运行快照出图',
       description:
         '从同次运行保存的点云、图像和实际几何输出原生渲染。必须声明坐标系、单位及投影轴；不重新执行或重新拟合。缺失输出明确列出。直接返回PNG与高清文件、SceneSpec。',
-      inputSchema: { snapshotId: z.string(), ...sceneInput },
+      inputSchema: input({ snapshotId: z.string(), ...sceneInput }),
       outputSchema: output({
         snapshotId: z.string(),
         ...savedFiles,
@@ -432,15 +434,15 @@ export function registerVisualizationTools(
       title: '同输入快照 A/B 原生对比',
       description:
         '核对输入内容身份并使用统一坐标范围。a/b layers可显式映射不同节点端口；geometry从保存结果读取。overlay时A蓝B橙。',
-      inputSchema: {
-        a: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
-        b: z.object({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
+      inputSchema: input({
+        a: z.strictObject({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
+        b: z.strictObject({ snapshotId: z.string(), layers: z.array(layerSchema).min(1) }),
         frame: frameSchema,
         view: viewSchema.optional(),
         imageRange: pair.optional(),
         maxPoints: sceneInput.maxPoints,
         layout: z.enum(['side-by-side', 'overlay']).default('side-by-side'),
-      },
+      }),
       outputSchema: output({
         a: z.string(),
         b: z.string(),
@@ -532,7 +534,7 @@ export function registerVisualizationTools(
       title: '分页查看批量复测图像',
       description:
         '读取已有eval逐样本快照，不补跑。按指标或相对基线的绝对变化排序，筛选失败、sample与参数组；PNG缩略图及指标图保留snapshotId可下钻。',
-      inputSchema: {
+      inputSchema: input({
         evaluationId: z.string(),
         ...sceneInput,
         metric: z.string().optional(),
@@ -549,7 +551,7 @@ export function registerVisualizationTools(
         order: z.enum(['ascending', 'descending']).default('descending'),
         offset: z.number().int().nonnegative().default(0),
         limit: z.number().int().min(1).default(8),
-      },
+      }),
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),

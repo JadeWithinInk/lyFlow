@@ -6,7 +6,7 @@ import { DEFAULT_CLI_TIMEOUT_MS, runCli, stderrTail } from './cli.ts';
 import type { Config } from './config.ts';
 import { graphInput, RECIPE_FIELD } from './inputs.ts';
 import { recipeItems, type RecipeRow } from './recipe.ts';
-import { bad, CLI_MISSING, ok, output, readOnly, tool, writes } from './tool.ts';
+import { bad, CLI_MISSING, input, ok, output, readOnly, tool, writes } from './tool.ts';
 
 export function registerGraphTools(server: McpServer, config: Config): void {
   server.registerTool(
@@ -14,7 +14,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
     {
       title: '比两张图',
       description: 'lyflow diff --json 的原样输出：加了哪些节点、删了哪些、参数改了什么。',
-      inputSchema: { a: z.string(), b: z.string() },
+      inputSchema: input({ a: z.string(), b: z.string() }),
       outputSchema: output({ exitCode: z.number(), diff: z.record(z.string(), z.unknown()) }),
       annotations: readOnly,
     },
@@ -43,7 +43,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         'graph（顶层图参数灌进来的，另带 graphParam）。' +
         'set 先应用再解析，所以「这组 set 之后生效值是什么」一次调用就能问；给 recipe 就是「按这个配方跑时的值」。' +
         '只想看改过的就用 only:"explicit"。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string().describe('图文件路径，CLI 直接读它'),
         node: z
           .array(z.string())
@@ -57,7 +57,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         recipe: RECIPE_FIELD,
         baseDir: z.string().optional(),
         graphParams: graphInput.graphParams,
-      },
+      }),
       outputSchema: output({
         exitCode: z.number(),
         argv: z.array(z.string()),
@@ -112,9 +112,9 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         '失配摘要与修复建议、哪个是默认配方（index.json）。失配四类：extra 多出 / type 类型不符 / range 越界 ' +
         '三类阻止运行（runnable:false），spec 规格变了只提示。此工具只读；export_candidate 可导出已评估配方。' +
         '按某个配方跑：把它的 file 交给 run_graph / get_params 的 recipe。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string().describe('图文件路径，CLI 直接读它；配方目录按它的文件名找'),
-      },
+      }),
       outputSchema: output({
         exitCode: z.number(),
         dir: z.unknown().optional(),
@@ -182,7 +182,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         '起本地 lyflow patch：删节点、加节点、改接线、加边、改参数，顺序定死 remove → add → rewire → connect → set。' +
         '**dryRun 默认 true**，先看 diff 再写。幂等：删不存在的 id、没有出边的 rewire、已经在的边、同值的 set 都是 no-op，' +
         '所以同一条调用跑两遍第二遍 diff 为空。每步过形状校验、最后过 validate，任一步不过整体不写。',
-      inputSchema: {
+      inputSchema: input({
         graphPath: z.string().describe('图文件路径，CLI 直接读它；不给 out 时就地覆写的也是它'),
         removeNode: z
           .array(z.string())
@@ -211,7 +211,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         recipe: RECIPE_FIELD,
         out: z.string().optional().describe('写到别的路径（要配 dryRun:false）；不给就原地覆写'),
         baseDir: z.string().optional(),
-      },
+      }),
       outputSchema: output({
         exitCode: z.number(),
         argv: z.array(z.string()),
