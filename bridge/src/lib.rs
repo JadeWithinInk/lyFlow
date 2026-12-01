@@ -6,6 +6,7 @@ pub mod core_ffi;
 mod disk_cache;
 mod eval;
 pub mod graph;
+mod hex;
 pub mod library_settings;
 mod patch;
 pub mod pcd;
