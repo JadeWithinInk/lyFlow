@@ -15,7 +15,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
       title: '比两张图',
       description: 'lyflow diff --json 的原样输出：加了哪些节点、删了哪些、参数改了什么。',
       inputSchema: { a: z.string(), b: z.string() },
-      outputSchema: output({ exitCode: z.number(), diff: z.record(z.unknown()) }),
+      outputSchema: output({ exitCode: z.number(), diff: z.record(z.string(), z.unknown()) }),
       annotations: readOnly,
     },
     tool(async (args) => {
@@ -62,7 +62,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
         exitCode: z.number(),
         argv: z.array(z.string()),
         count: z.number(),
-        params: z.array(z.record(z.unknown())),
+        params: z.array(z.record(z.string(), z.unknown())),
         stderrTail: z.string(),
       }),
       annotations: readOnly,
@@ -117,14 +117,14 @@ export function registerGraphTools(server: McpServer, config: Config): void {
       },
       outputSchema: output({
         exitCode: z.number(),
-        dir: z.unknown(),
-        exists: z.unknown(),
-        default: z.unknown(),
+        dir: z.unknown().optional(),
+        exists: z.unknown().optional(),
+        default: z.unknown().optional(),
         count: z.number(),
-        recipes: z.array(z.record(z.unknown())),
-        problems: z.unknown(),
-        graphId: z.unknown(),
-        specDigest: z.unknown(),
+        recipes: z.array(z.record(z.string(), z.unknown())),
+        problems: z.unknown().optional(),
+        graphId: z.unknown().optional(),
+        specDigest: z.unknown().optional(),
       }),
       annotations: readOnly,
     },
@@ -189,7 +189,7 @@ export function registerGraphTools(server: McpServer, config: Config): void {
           .optional()
           .describe('节点 id 或 glob（只对 id），例如 b_*；删节点连带它的所有边'),
         addNode: z
-          .array(z.record(z.unknown()))
+          .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
             '节点对象 {"id","op","params"?,"ui"?,"opVersion"?,"bypass"?}；id 撞了报错，没给 ui 就放在右下角空白处',

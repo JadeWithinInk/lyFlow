@@ -33,13 +33,17 @@ const pixelPoint = z.tuple([z.number(), z.number()]);
 export const sampleSchema = z
   .object({
     id: z.string().min(1).describe('数据集中唯一的帧 id'),
-    set: z.record(z.unknown()).nullable().optional().describe('未绑定节点参数覆盖，如 n_load.path'),
+    set: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .optional()
+      .describe('未绑定节点参数覆盖，如 n_load.path'),
     graphParams: z
-      .record(z.unknown())
+      .record(z.string(), z.unknown())
       .optional()
       .describe('逐帧顶层参数，如模板、stations、标定文件'),
     tags: z
-      .record(z.union([z.string(), z.number(), z.boolean()]))
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
       .nullable()
       .optional()
       .describe('workpiece/batch 等分组标签，多帧同一工件不得跨集合'),
@@ -523,11 +527,11 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),
-        rows: z.array(z.record(z.unknown())),
+        rows: z.array(z.record(z.string(), z.unknown())),
         total: z.number(),
         offset: z.number(),
         truncated: z.boolean(),
-        snapshot: z.record(z.unknown()),
+        snapshot: z.record(z.string(), z.unknown()),
         snapshotArtifact: artifactRefSchema,
       }),
       annotations: readOnly,
@@ -557,14 +561,14 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         baselineParamSet: z.number(),
         candidateParamSet: z.number(),
         group: z.string(),
-        baseline: z.record(z.unknown()),
-        candidate: z.record(z.unknown()),
+        baseline: z.record(z.string(), z.unknown()),
+        candidate: z.record(z.string(), z.unknown()),
         improved: z.number(),
         degraded: z.number(),
         unchanged: z.number(),
         unpaired: z.number(),
         comparable: z.boolean(),
-        examples: z.array(z.record(z.unknown())),
+        examples: z.array(z.record(z.string(), z.unknown())),
         artifact: artifactRefSchema,
       }),
       annotations: readOnly,
@@ -715,10 +719,10 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
         samplesPath: z.string().optional(),
         samples: z.array(sampleSchema).optional(),
         recipe: z.string().optional(),
-        graphParams: z.record(z.unknown()).optional(),
+        graphParams: z.record(z.string(), z.unknown()).optional(),
         set: z.array(z.string()).optional(),
         split: splitSchema,
-        space: z.record(z.array(z.unknown()).min(1)),
+        space: z.record(z.string(), z.array(z.unknown()).min(1)),
         mode: z.enum(['one_factor', 'grid']).default('one_factor'),
         allowedRoles: z.array(z.enum(['detection', 'geometry'])).default(['detection']),
         lockedParams: z.array(z.string()).default([]),
@@ -828,11 +832,11 @@ export function registerExperimentTools(server: McpServer, store: EvaluationStor
       outputSchema: output({
         evaluationId: z.string(),
         status: z.string(),
-        candidates: z.array(z.record(z.unknown())).optional(),
+        candidates: z.array(z.record(z.string(), z.unknown())).optional(),
         candidateCount: z.number().optional(),
-        ranking: z.array(z.record(z.unknown())).optional(),
-        sensitivity: z.array(z.record(z.unknown())).optional(),
-        validationArgs: z.record(z.unknown()).nullable().optional(),
+        ranking: z.array(z.record(z.string(), z.unknown())).optional(),
+        sensitivity: z.array(z.record(z.string(), z.unknown())).optional(),
+        validationArgs: z.record(z.string(), z.unknown()).nullable().optional(),
       }),
       annotations: readOnly,
     },

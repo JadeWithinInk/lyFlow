@@ -51,7 +51,7 @@ export function registerCatalogTools(
       outputSchema: output({
         count: z.number(),
         total: z.number(),
-        operators: z.array(z.record(z.unknown())),
+        operators: z.array(z.record(z.string(), z.unknown())),
       }),
       annotations: readOnly,
     },

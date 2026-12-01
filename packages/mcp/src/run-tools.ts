@@ -58,7 +58,7 @@ export function registerRunTools(
         ...graphInput,
         targets: z.array(z.string()).optional().describe('只编译到这些节点的上游闭包'),
       },
-      outputSchema: output({ plan: z.unknown() }),
+      outputSchema: output({ plan: z.unknown().optional() }),
       annotations: readOnly,
     },
     tool(async (args) => {
@@ -98,7 +98,7 @@ export function registerRunTools(
           .describe('保存当次运行可视输出，默认 all；metrics 不保留点云/图像'),
         targets: z.array(z.string()).optional().describe('只跑到这些节点'),
         set: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe('发送前改节点参数，键是 "<节点>.<参数>"，语义与 CLI --set 相同'),
         recipe: RECIPE_FIELD,
@@ -127,17 +127,17 @@ export function registerRunTools(
         status: z.string(),
         runStatus: z.string(),
         durationMs: z.number().nullable().optional(),
-        outputs: z.unknown(),
-        nodes: z.unknown(),
+        outputs: z.unknown().optional(),
+        nodes: z.unknown().optional(),
         diagnostics: z.array(z.unknown()),
         snapshotId: z.string().nullable().optional(),
         snapshotStatus: z.enum(['pending', 'ready', 'unavailable']).optional(),
         executionStatus: z.string().optional(),
-        assessments: z.record(z.unknown()).optional(),
-        decisions: z.record(z.unknown()).optional(),
+        assessments: z.record(z.string(), z.unknown()).optional(),
+        decisions: z.record(z.string(), z.unknown()).optional(),
         contractViolations: z.array(z.unknown()).optional(),
         artifact: artifactRefSchema.optional(),
-        recipe: z.record(z.unknown()).optional(),
+        recipe: z.record(z.string(), z.unknown()).optional(),
       }),
       annotations: writes({ destructive: false, idempotent: false }),
     },
@@ -283,7 +283,7 @@ export function registerRunTools(
       },
       outputSchema: output({
         snapshotId: z.string().nullable(),
-        outputs: z.array(z.record(z.unknown())),
+        outputs: z.array(z.record(z.string(), z.unknown())),
       }),
       annotations: readOnly,
     },

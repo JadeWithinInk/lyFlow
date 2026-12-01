@@ -134,6 +134,11 @@ test('工具面和输入 schema 的必填项对得上', async () => {
     }
     assert.equal(t.outputSchema?.type, 'object', t.name);
     assert.notEqual(t.outputSchema?.['additionalProperties'], false, t.name);
+    const outRequired = t.outputSchema?.required ?? [];
+    for (const [key, schema] of Object.entries(t.outputSchema?.properties ?? {})) {
+      if (Object.keys(schema).length === 0)
+        assert.ok(!outRequired.includes(key), `${t.name}.${key} 不限类型却是必填`);
+    }
   }
   assert.equal(client.getServerVersion()?.version, pkg.version);
   await client.close();

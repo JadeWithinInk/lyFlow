@@ -95,7 +95,7 @@ export function registerBatchTools(
         graphPath: z.string().describe('图文件路径，CLI 直接读它'),
         ...cliSamples,
         params: z
-          .array(z.record(z.unknown()))
+          .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe('显式参数组列表，例如 [{"n_fit.distThresh":0.1}]'),
         graphParams: graphInput.graphParams,
@@ -159,7 +159,7 @@ export function registerBatchTools(
         cancelled: z.boolean(),
         argv: z.array(z.string()).optional(),
         compact: z.boolean(),
-        summaries: z.array(z.record(z.unknown())),
+        summaries: z.array(z.record(z.string(), z.unknown())),
         rowsPath: z.string(),
         csvPath: z.string().optional(),
         failureCount: z.number(),
@@ -210,7 +210,7 @@ export function registerBatchTools(
         graphPath: z.string(),
         after: z.string().describe('<节点>:<端口>，在它后面插扰动算子'),
         region: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .describe(
             '几何选区，{"kind":"halfspace","point":[..],"normal":[..]} 或 kind=box；point / min / max 都是米。' +
               'halfspace 可加 pointFrom:{x:{path,scale,offset}} 让刀口逐帧跟着锚点（先在未扰动的图上读值，' +
@@ -243,7 +243,7 @@ export function registerBatchTools(
         timedOut: z.boolean(),
         cancelled: z.boolean().optional(),
         argv: z.array(z.string()),
-        summaries: z.array(z.record(z.unknown())),
+        summaries: z.array(z.record(z.string(), z.unknown())),
         sampleCount: z.number(),
         samplesPath: z.string(),
         rowsPath: z.string(),
@@ -315,7 +315,7 @@ export function registerBatchTools(
       },
       outputSchema: output({
         exitCode: z.number(),
-        sample: z.unknown(),
+        sample: z.unknown().optional(),
         count: z.number(),
         paths: z.array(z.string()),
       }),
