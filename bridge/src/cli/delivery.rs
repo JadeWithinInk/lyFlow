@@ -166,7 +166,7 @@ fn hash_file(path: &Path, max: u64, cancel: &Cancellation) -> Result<(u64, Strin
         }
         digest.update(&buf[..n]);
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, crate::hex::lower(digest.finalize())))
 }
 
 pub(super) fn command(command: &str, parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
@@ -266,8 +266,8 @@ fn record(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
     write_new(&dir.join("graph.lyflow.json"), loaded.json.as_bytes())?;
     write_new(&dir.join("effective-params.json"), effective.as_bytes())?;
     let mut index = json!({"type":"lyflow.Recording.v1","schemaVersion":1,"complete":false,"graph":"graph.lyflow.json","baseDir":loaded.base_dir,"effectiveParams":"effective-params.json","sourceNodes":sources,"request":{"targets":parsed.many("to"),"inputs":parsed.many("input"),"count":count,"intervalMs":interval},"frames":[]});
-    index["graphSha256"] = json!(format!("{:x}", Sha256::digest(loaded.json.as_bytes())));
-    index["effectiveParamsSha256"] = json!(format!("{:x}", Sha256::digest(effective.as_bytes())));
+    index["graphSha256"] = json!(crate::hex::lower(Sha256::digest(loaded.json.as_bytes())));
+    index["effectiveParamsSha256"] = json!(crate::hex::lower(Sha256::digest(effective.as_bytes())));
     checkpoint(&dir, &index)?;
     let parallel = parallel_of(parsed)?;
     let mut total_bytes = 0u64;
@@ -517,7 +517,7 @@ fn replay(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
         };
         if parsed.one("graph").is_none() {
             let bytes = read_small(&path, 16 * 1024 * 1024)?;
-            if recording.index["graphSha256"] != format!("{:x}", Sha256::digest(&bytes)) {
+            if recording.index["graphSha256"] != crate::hex::lower(Sha256::digest(&bytes)) {
                 return Err("recorded graph integrity mismatch".into());
             }
         }
@@ -942,7 +942,7 @@ mod tests {
         let cancel = Cancellation::new();
         let (size, sha) = hash_file(&dir.path().join("first.lyframe"), 3, &cancel).unwrap();
         assert_eq!(size, 3);
-        assert_eq!(sha, format!("{:x}", Sha256::digest(b"raw")));
+        assert_eq!(sha, crate::hex::lower(Sha256::digest(b"raw")));
         assert!(hash_file(&dir.path().join("first.lyframe"), 2, &cancel).is_err());
         cancel.flag.store(true, Ordering::SeqCst);
         assert!(cancel.wait(Duration::from_secs(1)).is_err());
