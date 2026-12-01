@@ -25,7 +25,7 @@ export function hashFile(hash: crypto.Hash, file: string): number {
   const buf = Buffer.alloc(128 * 1024);
   let bytes = 0;
   try {
-    for (let n; (n = fs.readSync(fd, buf)) > 0; ) {
+    for (let n; (n = fs.readSync(fd, buf)) > 0;) {
       bytes += n;
       hash.update(buf.subarray(0, n));
     }
