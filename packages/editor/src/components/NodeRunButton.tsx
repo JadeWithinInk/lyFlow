@@ -78,7 +78,7 @@ function NodeRunButtonImpl({ id, exec, invalid }: NodeRunButtonProps) {
   return (
     <button
       type="button"
-      className="node-run nodrag nopan"
+      className="lyflow-node-run nodrag nopan"
       data-testid={`node-run-${id}`}
       data-run-state={state}
       data-run-own={own ? '1' : undefined}
@@ -97,11 +97,17 @@ function NodeRunButtonImpl({ id, exec, invalid }: NodeRunButtonProps) {
         void toggleNodeRun(id, e.shiftKey);
       }}
     >
-      <svg className="node-run__svg" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
-        <circle className="node-run__ring" cx="7" cy="7" r={R} />
+      <svg
+        className="lyflow-node-run__svg"
+        viewBox="0 0 14 14"
+        width="14"
+        height="14"
+        aria-hidden="true"
+      >
+        <circle className="lyflow-node-run__ring" cx="7" cy="7" r={R} />
         {state === 'running' && (
           <circle
-            className={`node-run__arc${progress === null ? ' node-run__arc--spin' : ''}`}
+            className={`lyflow-node-run__arc${progress === null ? ' lyflow-node-run__arc--spin' : ''}`}
             cx="7"
             cy="7"
             r={R}
@@ -110,9 +116,16 @@ function NodeRunButtonImpl({ id, exec, invalid }: NodeRunButtonProps) {
           />
         )}
         {own ? (
-          <rect className="node-run__stop" x="4.75" y="4.75" width="4.5" height="4.5" rx="0.6" />
+          <rect
+            className="lyflow-node-run__stop"
+            x="4.75"
+            y="4.75"
+            width="4.5"
+            height="4.5"
+            rx="0.6"
+          />
         ) : (
-          <path className="node-run__play" d="M5.6 4.4 L9.8 7 L5.6 9.6 Z" />
+          <path className="lyflow-node-run__play" d="M5.6 4.4 L9.8 7 L5.6 9.6 Z" />
         )}
       </svg>
     </button>

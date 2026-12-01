@@ -1,4 +1,4 @@
-.selection-toolbar.qs-popover {
+.lyflow-selection-toolbar.qs-popover {
   display: flex;
   align-items: center;
   gap: var(--space-8);
@@ -6,20 +6,20 @@
   white-space: nowrap;
 }
 
-.selection-toolbar__count {
+.lyflow-selection-toolbar__count {
   padding-right: var(--space-4);
   color: var(--on-surface-variant);
   font: var(--text-label);
 }
 
-.selection-toolbar__count strong {
+.lyflow-selection-toolbar__count strong {
   padding-inline: 2px;
   color: var(--on-surface);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.selection-toolbar__divider {
+.lyflow-selection-toolbar__divider {
   width: 1px;
   height: 20px;
   margin-inline: var(--space-4);

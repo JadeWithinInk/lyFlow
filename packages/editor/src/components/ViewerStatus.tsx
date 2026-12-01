@@ -33,7 +33,7 @@ export function StaleBadge({
   if (!stale || running || previewing) return null;
   return (
     <div
-      className="viewer__stale"
+      className="lyflow-viewer__stale"
       data-testid="viewer-stale"
       data-preview={fromPreview ? '1' : undefined}
     >
@@ -147,29 +147,29 @@ export function ViewerStatus({
         >
           ▶ 运行到此节点
         </button>
-        <span className="viewer__empty-hint">或按 {keyHint('run')} 运行整张图</span>
+        <span className="lyflow-viewer__empty-hint">或按 {keyHint('run')} 运行整张图</span>
       </>
     );
   }
 
   return (
     <div
-      className={`viewer__empty${corner ? ' viewer__empty--corner' : ''}${docked ? ' viewer__empty--docked' : ''}`}
+      className={`lyflow-viewer__empty${corner ? ' lyflow-viewer__empty--corner' : ''}${docked ? ' lyflow-viewer__empty--docked' : ''}`}
       data-testid="viewer-empty"
       data-docked={docked ? '1' : undefined}
     >
       <span data-testid="viewer3d-status">{text}</span>
       {detail && (
-        <span className="viewer__empty-detail" data-testid="viewer-status-detail">
+        <span className="lyflow-viewer__empty-detail" data-testid="viewer-status-detail">
           {detail}
         </span>
       )}
       {note && (
-        <span className="viewer__empty-note" data-testid="viewer-status-note">
+        <span className="lyflow-viewer__empty-note" data-testid="viewer-status-note">
           {note}
         </span>
       )}
-      {action && <div className="viewer__empty-actions">{action}</div>}
+      {action && <div className="lyflow-viewer__empty-actions">{action}</div>}
     </div>
   );
 }

@@ -415,8 +415,8 @@ export function ImageCanvas({
 
   if (fullW <= 0 || fullH <= 0) {
     return (
-      <div className="peek-image" data-testid={testid}>
-        <p className="peek-tensor__msg" data-testid={`${testid}-msg`}>
+      <div className="lyflow-peek-image" data-testid={testid}>
+        <p className="lyflow-peek-tensor__msg" data-testid={`${testid}-msg`}>
           拿不到图像尺寸
         </p>
       </div>
@@ -457,7 +457,7 @@ export function ImageCanvas({
 
   return (
     <div
-      className="peek-image"
+      className="lyflow-peek-image"
       data-testid={testid}
       data-full-w={fullW}
       data-full-h={fullH}
@@ -470,11 +470,11 @@ export function ImageCanvas({
       data-w={img?.width ?? 0}
       data-h={img?.height ?? 0}
     >
-      <div className="peek-tensor__bar" data-testid={`${testid}-bar`}>
-        <span className="peek-tensor__field">
+      <div className="lyflow-peek-tensor__bar" data-testid={`${testid}-bar`}>
+        <span className="lyflow-peek-tensor__field">
           <span>级别</span>
           <select
-            className="peek-tensor__select"
+            className="lyflow-peek-tensor__select"
             data-testid={`${testid}-level`}
             value={levelChoice === 'auto' ? 'auto' : String(wanted)}
             onChange={(e) =>
@@ -496,10 +496,10 @@ export function ImageCanvas({
         </span>
 
         {channels > 1 && (
-          <span className="peek-tensor__field">
+          <span className="lyflow-peek-tensor__field">
             <span>通道</span>
             <select
-              className="peek-tensor__select"
+              className="lyflow-peek-tensor__select"
               data-testid={`${testid}-channel`}
               value={picks.length >= 3 ? 'rgb' : String(picks[0])}
               onChange={(e) =>
@@ -517,10 +517,10 @@ export function ImageCanvas({
         )}
 
         {picks.length === 1 && (
-          <span className="peek-tensor__field">
+          <span className="lyflow-peek-tensor__field">
             <span>色带</span>
             <select
-              className="peek-tensor__select"
+              className="lyflow-peek-tensor__select"
               data-testid={`${testid}-ramp`}
               value={ramp}
               onChange={(e) => setRamp(e.target.value as RampName)}
@@ -535,7 +535,7 @@ export function ImageCanvas({
         )}
 
         <label
-          className="peek-tensor__check"
+          className="lyflow-peek-tensor__check"
           title={`不拉伸时按 ${depth} 的原值范围 ${(valueEncoding ? [-1, 1] : naturalRange(depth)).join('–')} 显示`}
         >
           <input
@@ -549,7 +549,7 @@ export function ImageCanvas({
       </div>
 
       <div
-        className="peek-image__stage"
+        className="lyflow-peek-image__stage"
         ref={stageRef}
         onWheel={onWheel}
         onPointerDown={(e) => {
@@ -574,7 +574,7 @@ export function ImageCanvas({
         }}
       >
         <canvas
-          className="peek-image__canvas"
+          className="lyflow-peek-image__canvas"
           data-testid={`${testid}-canvas`}
           data-image-epoch={img?.key ?? ''}
           ref={(el) => {
@@ -593,12 +593,12 @@ export function ImageCanvas({
         />
         {xf && img && overlay && (
           // eslint-disable-next-line react-hooks/refs -- 叠画视图里只有 toImage 读舞台 ref，叠画只在指针事件里调它，渲染期间不读
-          <div className="peek-image__overlay">{overlay(overlayView(xf))}</div>
+          <div className="lyflow-peek-image__overlay">{overlay(overlayView(xf))}</div>
         )}
         {/* 浮在画面角上，不占工具条：预览 ↔ 正式之间切换时画面不该挪动（e2e 量的就是框的屏幕位置） */}
         {pixelScale > 1 && (
           <span
-            className="peek-image__badge"
+            className="lyflow-peek-image__badge"
             data-testid={`${testid}-preview-scale`}
             title="拖参数时的预览：源头的大图按比例缩小过，框与几何照旧是原图坐标；松手后的正式运行是原图"
           >
@@ -606,13 +606,13 @@ export function ImageCanvas({
           </span>
         )}
         {message !== null && (
-          <p className="peek-tensor__overlay" data-testid={`${testid}-msg`}>
+          <p className="lyflow-peek-tensor__overlay" data-testid={`${testid}-msg`}>
             {message}
           </p>
         )}
       </div>
 
-      <div className="peek-tensor__foot" data-testid={`${testid}-foot`}>
+      <div className="lyflow-peek-tensor__foot" data-testid={`${testid}-foot`}>
         {stale && <span>正在更新图像 · 暂停结果叠加与导出 · </span>}
         {readout !== null ? (
           <span data-testid={`${testid}-readout`}>{readout}</span>

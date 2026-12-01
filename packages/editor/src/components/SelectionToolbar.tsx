@@ -52,7 +52,7 @@ function SelectionToolbarView({
       isVisible
       position={Position.Top}
       offset={16}
-      className="selection-toolbar qs-popover nodrag nopan nowheel"
+      className="lyflow-selection-toolbar qs-popover nodrag nopan nowheel"
       role="toolbar"
       aria-label="选中节点操作"
       data-testid="selection-toolbar"
@@ -60,7 +60,7 @@ function SelectionToolbarView({
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={onKeyDown}
     >
-      <span className="selection-toolbar__count" data-testid="selection-count">
+      <span className="lyflow-selection-toolbar__count" data-testid="selection-count">
         已选 <strong>{selectedNodeIds.length}</strong> 个节点
       </span>
       <button
@@ -76,7 +76,7 @@ function SelectionToolbarView({
         </svg>
         运行选中
       </button>
-      <span className="selection-toolbar__divider" aria-hidden="true" />
+      <span className="lyflow-selection-toolbar__divider" aria-hidden="true" />
       <button
         type="button"
         className="qs-btn icon sm"

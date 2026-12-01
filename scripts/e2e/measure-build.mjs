@@ -114,7 +114,7 @@ async function dropFromPalette(cdp, rowSelector, at) {
     const dt = new DataTransfer();
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
     const target = document.elementFromPoint(${at.x}, ${at.y});
-    if (!target || !target.closest('.canvas')) return 'not-canvas:' + (target ? target.className : 'null');
+    if (!target || !target.closest('.lyflow-canvas')) return 'not-canvas:' + (target ? target.className : 'null');
     const opts = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: ${at.x}, clientY: ${at.y} };
     target.dispatchEvent(new DragEvent('dragenter', opts));
     const over = new DragEvent('dragover', opts);
@@ -127,7 +127,7 @@ async function dropFromPalette(cdp, rowSelector, at) {
 
 async function canvasRect(cdp) {
   return cdp.eval(`
-    const r = document.querySelector('.canvas').getBoundingClientRect();
+    const r = document.querySelector('.lyflow-canvas').getBoundingClientRect();
     return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
   `);
 }
@@ -171,7 +171,7 @@ export async function setCamera(cdp, mode) {
     return true;
   `);
   await cdp.waitFor(
-    `document.querySelector('.viewer')?.getAttribute('data-camera') === ${lit(mode)}`,
+    `document.querySelector('.lyflow-viewer')?.getAttribute('data-camera') === ${lit(mode)}`,
     {
       timeoutMs: 5000,
       what: `相机切到 ${mode}`,
@@ -204,10 +204,10 @@ export async function roiGeometry(cdp) {
       return center(el);
     };
     const boxes = {};
-    for (const el of layer.querySelectorAll('.roi-box')) {
+    for (const el of layer.querySelectorAll('.lyflow-roi-box')) {
       const name = el.getAttribute('data-testid').replace('roi-box-', '');
       const handles = {};
-      for (const h of el.querySelectorAll('.roi-box__handle')) {
+      for (const h of el.querySelectorAll('.lyflow-roi-box__handle')) {
         const c = center(h);
         handles[h.getAttribute('data-testid').split('-').pop()] =
           { ...c, hittable: document.elementFromPoint(c.x, c.y) === h };
@@ -217,7 +217,7 @@ export async function roiGeometry(cdp) {
         handles,
         value: el.getAttribute('data-roi').split(',').map(Number),
         unset: el.getAttribute('data-unset') === '1',
-        label: el.querySelector('.roi-box__label')?.textContent ?? '',
+        label: el.querySelector('.lyflow-roi-box__label')?.textContent ?? '',
         color: getComputedStyle(el).borderTopColor,
       };
     }
@@ -259,8 +259,8 @@ export async function waitValidated(cdp, nodeId, wantInvalid, timeoutMs = 5000) 
       const d = window.__lyflow.stores.validation.getState().byNode.get(${lit(nodeId)}) ?? [];
       return {
         invalid: el ? el.getAttribute('data-invalid') : null,
-        text: el?.querySelector('.node__invalid-text')?.textContent ?? null,
-        params: el?.querySelector('.node__invalid')?.getAttribute('data-params') ?? null,
+        text: el?.querySelector('.lyflow-node__invalid-text')?.textContent ?? null,
+        params: el?.querySelector('.lyflow-node__invalid')?.getAttribute('data-params') ?? null,
         diags: d.filter((x) => x.severity === 'error').map((x) => ({ code: x.code, paramPath: x.paramPath, message: x.message })),
       };
     `);
@@ -320,16 +320,20 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   const canvas = await canvasRect(cdp);
 
   // 1. 拖入读剖面：图里什么都没有，没有可连的
-  const droppedRead = await dropFromPalette(cdp, '.palette [data-op-id="gap.read_scan"]', {
+  const droppedRead = await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.read_scan"]', {
     x: canvas.x + 60,
     y: canvas.y + 80,
   });
   mustOk(droppedRead === 'ok', '拖入 gap.read_scan', droppedRead);
   // 2. 拖入模板定位：scan 唯一候选，自动连上
-  const droppedLocate = await dropFromPalette(cdp, '.palette [data-op-id="gap.locate_template"]', {
-    x: canvas.x + 290,
-    y: canvas.y + 80,
-  });
+  const droppedLocate = await dropFromPalette(
+    cdp,
+    '.lyflow-palette [data-op-id="gap.locate_template"]',
+    {
+      x: canvas.x + 290,
+      y: canvas.y + 80,
+    },
+  );
   mustOk(droppedLocate === 'ok', '拖入 gap.locate_template', droppedLocate);
   let doc = await docOf(cdp);
   const read = nodeByOp(doc, 'gap.read_scan')[0]?.id;
@@ -400,7 +404,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   await setCamera(cdp, '2d');
   const ready = await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               return v && Number(v.getAttribute('data-backdrop')) > 0 && Number(v.getAttribute('data-roi-edit')) === 4
                 && document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map'); })()`,
       { timeoutMs: 20_000, what: '模板底图与四个可拖框' },
@@ -502,7 +506,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   {
     await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(true); return true;`);
     await cdp.waitFor(
-      `document.querySelector('.app__body')?.getAttribute('data-viewer-max') === '1'`,
+      `document.querySelector('.lyflow__body')?.getAttribute('data-viewer-max') === '1'`,
       {
         timeoutMs: 5000,
         what: '预览最大化',
@@ -544,7 +548,7 @@ async function suiteBuildFromBlank(cdp, report, ws) {
       JSON.stringify({ v0, midway, stillMax }),
     );
     await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMaximized(false); return true;`);
-    await cdp.waitFor(`!document.querySelector('.app__body[data-viewer-max]')`, {
+    await cdp.waitFor(`!document.querySelector('.lyflow__body[data-viewer-max]')`, {
       timeoutMs: 5000,
       what: '预览还原',
     });
@@ -650,14 +654,14 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   // 最终画布：样本云与变换后的框（只读）也叠上了
   await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               return window.__lyflow.stores.execution.getState().runStatus !== 'running'
                 && Number(v?.getAttribute('data-overlay')) >= 4 && v?.getAttribute('data-view') === 'cloud'; })()`,
       { timeoutMs: 5000, what: '样本云上叠着变换后的框' },
     )
     .catch(() => {});
   const view = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { overlay: Number(v.getAttribute('data-overlay')), view: v.getAttribute('data-view'),
              node: v.getAttribute('data-node') };
   `);
@@ -668,10 +672,10 @@ async function suiteBuildFromBlank(cdp, report, ws) {
   );
   // 截图前整理一下布局（移动节点不是连线），再适配视图
   await cdp.eval(`
-    [...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === '整理')?.click();
+    [...document.querySelectorAll('.lyflow-toolbar button')].find((b) => b.textContent.trim() === '整理')?.click();
     return true;
   `);
-  await cdp.waitFor(`!document.querySelector('.canvas[data-layout-moving]')`, {
+  await cdp.waitFor(`!document.querySelector('.lyflow-canvas[data-layout-moving]')`, {
     timeoutMs: 5000,
     what: '整理布局的过渡结束',
   });
@@ -743,7 +747,7 @@ async function suiteBundlePeek(cdp, report) {
     .waitFor(
       `(() => { const el = document.querySelector('[data-peek-id="${win.id}"] [data-testid="peek-fields"]');
               if (!el) return null;
-              return [...el.querySelectorAll('.peek-fields__row')].map((r) => ({
+              return [...el.querySelectorAll('.lyflow-peek-fields__row')].map((r) => ({
                 name: r.getAttribute('data-testid').replace('peek-field-', ''),
                 type: r.getAttribute('data-type'), count: Number(r.getAttribute('data-count')) })); })()`,
       { timeoutMs: 5000, what: '字段表' },
@@ -769,7 +773,7 @@ async function suiteBundlePeek(cdp, report) {
   const cloud = await cdp
     .waitFor(
       `(() => { const el = document.querySelector('[data-peek-id="${win.id}"]');
-              const count = el?.querySelector('.peek-cloud__count')?.textContent;
+              const count = el?.querySelector('.lyflow-peek-cloud__count')?.textContent;
               return el && el.querySelector('[data-testid="peek-cloud-canvas"] canvas') && count
                 ? { view: el.getAttribute('data-view'), field: el.getAttribute('data-field'),
                     type: el.getAttribute('data-type'), count } : null; })()`,
@@ -836,7 +840,7 @@ async function suiteDragWrongSide(cdp, report) {
   const inspector = await cdp.eval(`
     const row = document.querySelector('[data-testid="param-template1DatumRoi"]');
     return { error: row?.getAttribute('data-param-error') ?? null,
-             message: row?.querySelector('.insp-param__error')?.textContent ?? null,
+             message: row?.querySelector('.lyflow-insp-param__error')?.textContent ?? null,
              list: !!document.querySelector('[data-testid="inspector-validation"]') };
   `);
   report.eq('Inspector 里 template1DatumRoi 那一行标红', inspector.error, '1');
@@ -871,15 +875,15 @@ async function suiteAutoConnect(cdp, report) {
     x: Math.round(canvas.x + canvas.w * fx),
     y: Math.round(canvas.y + canvas.h * fy),
   });
-  await dropFromPalette(cdp, '.palette [data-op-id="gap.read_scan"]', at(0.08, 0.15));
-  await dropFromPalette(cdp, '.palette [data-op-id="gap.locate_template"]', at(0.38, 0.15));
+  await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.read_scan"]', at(0.08, 0.15));
+  await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.locate_template"]', at(0.38, 0.15));
   let doc = await docOf(cdp);
   const [read1] = nodeByOp(doc, 'gap.read_scan').map((n) => n.id);
   const [locate1] = nodeByOp(doc, 'gap.locate_template').map((n) => n.id);
   // 唯一候选自动连上由空白画布拼测点那一组的「locate_template.scan 自动接到 read_scan.scan」验过，这里只是垫场
 
-  await dropFromPalette(cdp, '.palette [data-op-id="gap.read_scan"]', at(0.08, 0.55));
-  await dropFromPalette(cdp, '.palette [data-op-id="gap.locate_template"]', at(0.38, 0.55));
+  await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.read_scan"]', at(0.08, 0.55));
+  await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.locate_template"]', at(0.38, 0.55));
   doc = await docOf(cdp);
   const read2 = nodeByOp(doc, 'gap.read_scan')
     .map((n) => n.id)
@@ -890,14 +894,14 @@ async function suiteAutoConnect(cdp, report) {
   report.eq('两个候选（read_scan#2.scan、locate_template#1.scan）：不连', doc.edges.length, 1);
   await cdp
     .waitFor(
-      `!!document.querySelector('[data-testid="port-' + ${lit(locate2)} + '-scan"].node-port--input[data-auto-hint]')`,
+      `!!document.querySelector('[data-testid="port-' + ${lit(locate2)} + '-scan"].lyflow-node-port--input[data-auto-hint]')`,
       { timeoutMs: 5000, what: '没连上的输入标出待选' },
     )
     .catch(() => {});
   // locate_template 的输入与输出都叫 scan：按侧挑元素
   const marks = await cdp.eval(`
     const mark = (node, port, side) => document.querySelector(
-      '[data-testid="port-' + node + '-' + port + '"].node-port--' + side)?.getAttribute('data-auto-hint') ?? null;
+      '[data-testid="port-' + node + '-' + port + '"].lyflow-node-port--' + side)?.getAttribute('data-auto-hint') ?? null;
     return {
       target: mark(${lit(locate2)}, 'scan', 'input'),
       read2: mark(${lit(read2)}, 'scan', 'output'),
@@ -913,7 +917,7 @@ async function suiteAutoConnect(cdp, report) {
   report.eq('类型不兼容的输出不亮', marks.rois, null);
 
   // 从输出拖线：只高亮兼容的输入（Bundle kind 也要对得上）
-  await dropFromPalette(cdp, '.palette [data-op-id="gap.role_line"]', at(0.7, 0.35));
+  await dropFromPalette(cdp, '.lyflow-palette [data-op-id="gap.role_line"]', at(0.7, 0.35));
   doc = await docOf(cdp);
   const line = nodeByOp(doc, 'gap.role_line')[0]?.id;
   const handle = await cdp.eval(`
@@ -956,7 +960,7 @@ async function suiteAutoConnect(cdp, report) {
     .catch(() => {});
   const verdicts = await cdp.eval(`
     const v = (node, port) => document.querySelector(
-      '[data-testid="port-' + node + '-' + port + '"].node-port--input')?.getAttribute('data-port-verdict') ?? null;
+      '[data-testid="port-' + node + '-' + port + '"].lyflow-node-port--input')?.getAttribute('data-port-verdict') ?? null;
     return { scan: v(${lit(line)}, 'scan'), rois: v(${lit(line)}, 'rois'), refLine: v(${lit(line)}, 'refLine'),
              locate2: v(${lit(locate2)}, 'scan') };
   `);
@@ -1013,7 +1017,7 @@ async function suiteAlignTemplateBackdrop(cdp, report, ws) {
   `);
   const read = () =>
     cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       return {
         roiEdit: Number(v.getAttribute('data-roi-edit')),
         backdrop: Number(v.getAttribute('data-backdrop')),
@@ -1023,7 +1027,7 @@ async function suiteAlignTemplateBackdrop(cdp, report, ws) {
     `);
   await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               return Number(v?.getAttribute('data-roi-edit')) === 4
                 && /先运行一次/.test(document.querySelector('[data-testid="viewer3d-status"]')?.textContent ?? ''); })()`,
       { timeoutMs: 5000, what: '四个框进了拖框、底图说明要先运行一次' },
@@ -1040,10 +1044,13 @@ async function suiteAlignTemplateBackdrop(cdp, report, ws) {
     cdp.eval(`await window.__lyflow.run({ targets: [${lit(ids.tpl)}] }); return true;`),
   );
   await cdp
-    .waitFor(`Number(document.querySelector('.viewer')?.getAttribute('data-backdrop')) > 0`, {
-      timeoutMs: 10_000,
-      what: '底图画出来',
-    })
+    .waitFor(
+      `Number(document.querySelector('.lyflow-viewer')?.getAttribute('data-backdrop')) > 0`,
+      {
+        timeoutMs: 10_000,
+        what: '底图画出来',
+      },
+    )
     .catch(() => {});
   const after = await read();
   // 左右模板在测量帧的 x = 0 两侧：底图的包围盒要跨过 0
@@ -1068,7 +1075,7 @@ async function suitePalette(cdp, report) {
   const KEY = 'lyflow.palette.width';
   const dom = () =>
     cdp.eval(`
-      const side = document.querySelector('.app__sidebar').getBoundingClientRect();
+      const side = document.querySelector('.lyflow__sidebar').getBoundingClientRect();
       const h = document.querySelector('[data-testid="left-splitter"]')?.getBoundingClientRect();
       return { side: Math.round(side.width), left: Math.round(side.left), stored: localStorage.getItem(${lit(KEY)}),
                handle: h ? { x: Math.round(h.left + h.width / 2), y: Math.round(h.top + h.height / 2) } : null };
@@ -1109,7 +1116,11 @@ async function suitePalette(cdp, report) {
   `);
   mustOk(mid != null, '画布上有 gen → vox 那条线', mid);
   const past0 = await cdp.eval(`return window.__lyflow.stores.graph.getState().past.length;`);
-  const dropped = await dropFromPalette(cdp, '.palette [data-op-id="filter.passthrough"]', mid);
+  const dropped = await dropFromPalette(
+    cdp,
+    '.lyflow-palette [data-op-id="filter.passthrough"]',
+    mid,
+  );
   await cdp
     .waitFor(
       `window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.op === 'filter.passthrough')`,
@@ -1156,21 +1167,21 @@ async function suitePalette(cdp, report) {
       clickCount,
     });
   }
-  await cdp.waitFor(`!!document.activeElement?.closest('.search-popup')`, {
+  await cdp.waitFor(`!!document.activeElement?.closest('.lyflow-search-popup')`, {
     timeoutMs: 5000,
     what: '双击空白处弹出搜索、焦点在输入框',
   });
   await cdp.send('Input.insertText', { text: '测点骨架' });
   await cdp
     .waitFor(
-      `document.querySelector('.search-popup__row.is-active')?.dataset.snippetId === 'gap.measure_skeleton'
+      `document.querySelector('.lyflow-search-popup__row.lyflow-is-active')?.dataset.snippetId === 'gap.measure_skeleton'
         && !!document.querySelector('[data-testid="search-detail"]')`,
       { timeoutMs: 5000, what: '搜索结果第一行是测点骨架片段' },
     )
     .catch(() => {});
   const first = await cdp.eval(`
-    const row = document.querySelector('.search-popup__row.is-active');
-    return { snippet: row?.dataset.snippetId ?? null, note: row?.querySelector('.search-popup__port')?.textContent ?? null,
+    const row = document.querySelector('.lyflow-search-popup__row.lyflow-is-active');
+    return { snippet: row?.dataset.snippetId ?? null, note: row?.querySelector('.lyflow-search-popup__port')?.textContent ?? null,
              detail: document.querySelector('[data-testid="search-detail"]')?.dataset.snippetId ?? null };
   `);
   const wantNodes = await cdp.eval(
@@ -1240,12 +1251,12 @@ async function suiteImageMainView(cdp, report) {
     await select(cdp, nodeId);
     for (let i = 0; i < 80; i += 1) {
       const got = await cdp.eval(`
-        const v = document.querySelector('.viewer');
+        const v = document.querySelector('.lyflow-viewer');
         const p = v && v.getAttribute('data-node') === ${lit(nodeId)}
           ? v.querySelector('[data-testid="viewer-image-pane"]') : null;
         const img = p ? p.querySelector('[data-testid="viewer-image"]') : null;
         if (!p || !img || Number(img.getAttribute('data-w')) === 0) return null;
-        const box = p.querySelector('.roi-box');
+        const box = p.querySelector('.lyflow-roi-box');
         const r = box ? box.getBoundingClientRect() : null;
         return {
           view: v.getAttribute('data-view'),
@@ -1278,7 +1289,7 @@ async function suiteImageMainView(cdp, report) {
     return c ? Math.round(parseFloat(c.style.width)) : null;
   `);
   const stage = await cdp.eval(`
-    const r = document.querySelector('[data-testid="viewer-image-pane"] .peek-image__stage').getBoundingClientRect();
+    const r = document.querySelector('[data-testid="viewer-image-pane"] .lyflow-peek-image__stage').getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
   `);
   const before = await canvasWidth();
@@ -1294,7 +1305,7 @@ async function suiteImageMainView(cdp, report) {
   const rerun = await runAndWait(cdp, () => pressF5(cdp));
   await cdp
     .waitFor(
-      `(() => { const v = document.querySelector('.viewer');
+      `(() => { const v = document.querySelector('.lyflow-viewer');
               const img = v?.querySelector('[data-testid="viewer-image"]');
               return v?.getAttribute('data-run') === ${lit(rerun.runId)} && img?.getAttribute('data-stale') === '0'
                 && Number(img.getAttribute('data-w')) > 0; })()`,
@@ -1402,7 +1413,7 @@ async function suiteImagePreviewScale(cdp, report) {
       const got = await cdp.eval(`
         const p = document.querySelector('[data-testid="viewer-image-pane"]');
         const img = p ? p.querySelector('[data-testid="viewer-image"]') : null;
-        const box = p ? p.querySelector('.roi-box') : null;
+        const box = p ? p.querySelector('.lyflow-roi-box') : null;
         if (!img || img.getAttribute('data-pixel-scale') !== ${lit(String(want))} || Number(img.getAttribute('data-w')) === 0) return null;
         if (${withBox} && !box) return null;
         if (${lit(block === null ? '' : String(block))} !== '' && img.getAttribute('data-block') !== ${lit(String(block))}) return null;
@@ -1427,7 +1438,7 @@ async function suiteImagePreviewScale(cdp, report) {
     a?.box && b?.box ? Math.max(...a.box.map((v, k) => Math.abs(v - b.box[k]))) : Infinity;
   const wheelIn = async () => {
     const at = await cdp.eval(`
-      const r = document.querySelector('[data-testid="viewer-image-pane"] .peek-image__stage').getBoundingClientRect();
+      const r = document.querySelector('[data-testid="viewer-image-pane"] .lyflow-peek-image__stage').getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
     `);
     await cdp.send('Input.dispatchMouseEvent', {

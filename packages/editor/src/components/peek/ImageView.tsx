@@ -14,8 +14,8 @@ export function ImageView({ win, src }: PeekViewProps) {
   const message = src.status !== null ? src.status : !src.stat ? '该节点尚未产出结果' : null;
   if (message !== null) {
     return (
-      <div className="peek-image" data-testid="peek-image">
-        <p className="peek-tensor__msg" data-testid="peek-image-msg">
+      <div className="lyflow-peek-image" data-testid="peek-image">
+        <p className="lyflow-peek-tensor__msg" data-testid="peek-image-msg">
           {message}
         </p>
       </div>

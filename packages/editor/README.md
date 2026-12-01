@@ -45,6 +45,14 @@ peerDependencies —— **必须与宿主共用同一份实例**，否则包里�
 "qing-steel": "https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz"
 ```
 
+编辑器不加载 qing-steel 的样式，由宿主在入口处引入一次，放在导入编辑器之前：
+
+```ts
+import 'qing-steel/tokens.css';
+import 'qing-steel/components.css';
+import { LyFlowEditor } from '@lyflow/editor';
+```
+
 Vite 宿主把它们写进 `resolve.dedupe`：
 
 ```ts
@@ -184,7 +192,9 @@ const dialogs: EditorDialogs = {
 <LyFlowEditor transport={t} theme={{ "--primary": "#7FD4F0", "--primary-container": "#004E63" }} />
 ```
 
-CSS 由组件自己 `import`，宿主不用单独引样式文件。
+编辑器自己的 CSS 由组件 `import`，宿主不用单独引入；qing-steel 的 `tokens.css` 与 `components.css` 由宿主引入（见上面的安装说明）。宿主在 qing-steel 之后改过的 token 对编辑器同样生效。
+
+编辑器自己的类名都带前缀：根元素是 `.lyflow`，根的子元素是 `.lyflow__*`（如 `.lyflow__body`），其余是 `.lyflow-*`（如 `.lyflow-toolbar`、`.lyflow-is-active`）。宿主自己的 `.toolbar`、`.tag` 这类类名与编辑器互不影响。qing-steel 的 `qs-*` 与 React Flow 的 `react-flow__*` 类名不变；编辑器对 React Flow 的覆盖限定在 `.lyflow` 以内。宿主要改编辑器的样式时，按这些类名写选择器。
 
 ## 工作流标签与导航
 
@@ -419,9 +429,9 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   中心距离只作为擦边时的余量。
 - **含端口的元素不许位移、缩放，hover 也不行**。React Flow 在节点挂载、
   尺寸变化、`updateNodeInternals` 时用 `getBoundingClientRect` 量端口相对节点的位置；作用在
-  `.node`、`.node__body`、`.node-port` 上的 transform 只要赶上一次量测，连线端点就**永久**错位，
+  `.lyflow-node`、`.lyflow-node__body`、`.lyflow-node-port` 上的 transform 只要赶上一次量测，连线端点就**永久**错位，
   直到下一次量测。所以节点进场只动 `opacity`、hover「抬起」只加阴影；允许 transform 的只有
-  不含端口的 `.node__head`（错误抖动）、端口圆点的 `::before`、删除残影。
+  不含端口的 `.lyflow-node__head`（错误抖动）、端口圆点的 `::before`、删除残影。
 - **圆点本身也不能缩放 —— 「以圆心缩放不改变量测」是错的**。React Flow 取端口的
   `x/y` 用 `getBoundingClientRect`（含 transform），宽高却用 `offsetWidth/Height`（不含），连线端点在圆点
   **外缘**（源在右缘、目标在左缘）而不在圆心。圆点放大 1.35 倍的那一刻要是赶上量测（比如 hover 着端口时

@@ -77,18 +77,18 @@ const roiOf = (nodeId, name) =>
 /** 切换条的状态：每个标签页的名字、key、是否选中；当前画了几个框、叫什么、底图包围盒。 */
 function frameState(cdp) {
   return cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     const tabs = [...document.querySelectorAll('[data-testid="roi-frame-tab"]')].map((t) => ({
       label: t.textContent.trim(), key: t.getAttribute('data-frame'), active: t.getAttribute('data-active') === '1',
     }));
     const layer = document.querySelector('[data-testid="roi-layer"]');
-    const boxes = layer ? [...layer.querySelectorAll('.roi-box')].map((b) => ({
+    const boxes = layer ? [...layer.querySelectorAll('.lyflow-roi-box')].map((b) => ({
       param: b.getAttribute('data-testid').replace('roi-box-', ''),
       value: b.getAttribute('data-roi').split(',').map(Number),
     })) : [];
-    const groups = [...document.querySelectorAll('.insp__group--frame')].map((g) => ({
+    const groups = [...document.querySelectorAll('.lyflow-insp__group--frame')].map((g) => ({
       name: g.getAttribute('data-testid').replace('inspector-frame-', ''), open: g.getAttribute('data-open') === '1',
-      invalid: !!g.querySelector('summary.is-invalid'),
+      invalid: !!g.querySelector('summary.lyflow-is-invalid'),
     }));
     return {
       tabs, boxes, groups,
@@ -115,12 +115,12 @@ async function clickTab(cdp, index) {
     { timeoutMs: 5000, what: `槽 ${index + 1} 的切换按钮可点击` },
   );
   const prev = await cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     return { frame: v?.getAttribute('data-roi-frame') ?? null, bounds: v?.getAttribute('data-backdrop-bounds') ?? null };
   `);
   await clickAt(cdp, pt);
   await cdp.waitFor(
-    `(() => { const v = document.querySelector('.viewer');
+    `(() => { const v = document.querySelector('.lyflow-viewer');
               return v?.getAttribute('data-roi-frame') === ${lit(pt.key)} && Number(v.getAttribute('data-backdrop')) > 0
                 && document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map'); })()`,
     { timeoutMs: 15_000, what: `切到第 ${index + 1} 个槽` },
@@ -129,7 +129,7 @@ async function clickTab(cdp, index) {
   if (prev.frame !== pt.key) {
     await cdp
       .waitFor(
-        `document.querySelector('.viewer')?.getAttribute('data-backdrop-bounds') !== ${lit(prev.bounds)}`,
+        `document.querySelector('.lyflow-viewer')?.getAttribute('data-backdrop-bounds') !== ${lit(prev.bounds)}`,
         { timeoutMs: 15_000, what: `槽 ${index + 1} 的底图读完` },
       )
       .catch(() => {});
@@ -176,7 +176,7 @@ async function openTemplateScene(cdp, ws) {
   await select(cdp, locate);
   await setCamera(cdp, '2d');
   await cdp.waitFor(
-    `(() => { const v = document.querySelector('.viewer');
+    `(() => { const v = document.querySelector('.lyflow-viewer');
               return v && Number(v.getAttribute('data-backdrop')) > 0 && Number(v.getAttribute('data-roi-edit')) > 0
                 && document.querySelector('[data-testid="roi-layer"]')?.getAttribute('data-map'); })()`,
     { timeoutMs: 20_000, what: '模板底图与可拖框' },
@@ -249,7 +249,7 @@ async function suiteSlotSwitch(cdp, report, ws) {
       const shotPath = process.env.LYFLOW_E2E_MULTI_TEMPLATE_SHOT;
       if (shotPath) {
         const clip = await cdp.eval(`
-          const r = document.querySelector('.viewer').getBoundingClientRect();
+          const r = document.querySelector('.lyflow-viewer').getBoundingClientRect();
           return { x: r.left, y: r.top, width: r.width, height: r.height, scale: 1 };
         `);
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip });
@@ -347,7 +347,7 @@ async function suiteSlotSwitch(cdp, report, ws) {
   await cdp
     .waitFor(
       `(() => { const tabs = document.querySelectorAll('[data-testid="roi-frame-tab"]');
-      return tabs.length === 2 && document.querySelector('.viewer')?.getAttribute('data-roi-frame') === tabs[0].getAttribute('data-frame'); })()`,
+      return tabs.length === 2 && document.querySelector('.lyflow-viewer')?.getAttribute('data-roi-frame') === tabs[0].getAttribute('data-frame'); })()`,
       { timeoutMs: 5000, what: '关掉槽 3 之后切换条只剩两个、退回槽 1' },
     )
     .catch(() => {});

@@ -11,7 +11,7 @@
    放大是老行为，保持不动。 */
 
 /* 三档时长，与 lib/motion.ts 的 MOTION_MS 一致 */
-.app {
+.lyflow {
   --lyflow-motion-fast: var(--dur-short);
   --lyflow-motion-base: var(--dur-medium);
   --lyflow-motion-slow: var(--dur-long);
@@ -20,7 +20,7 @@
 
 /* ------------------------------------------------------------------ 节点 */
 
-.node {
+.lyflow-node {
   /* 给光晕层当定位参照。不影响端口：圆点相对的是各自的 .node-port */
   position: relative;
   /* stale / 静音 / 未被需要的透明度变化（S3），状态切换时的边框色 */
@@ -30,43 +30,43 @@
     box-shadow var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
 
-.node[data-node-state='idle']:not(.is-selected):not(.is-invalid):hover {
+.lyflow-node[data-node-state='idle']:not(.lyflow-is-selected):not(.lyflow-is-invalid):hover {
   border-color: var(--primary);
 }
 
 /* 光晕层：进场的 accent 光圈、完成的绿、出错的红（N2 / S2）。颜色由 data-kind 选，
    motion 只动它的 opacity —— box-shadow 里有主题变量，交给 JS 插值会丢掉主题 */
-.node__fx {
+.lyflow-node__fx {
   position: absolute;
   inset: -1px;
   border-radius: var(--r-lg);
   pointer-events: none;
   opacity: 0;
 }
-.node__fx[data-kind='enter'] {
+.lyflow-node__fx[data-kind='enter'] {
   box-shadow:
     0 0 0 2px var(--lyflow-accent),
     0 0 18px color-mix(in srgb, var(--lyflow-accent) 65%, transparent);
 }
-.node__fx[data-kind='done'] {
+.lyflow-node__fx[data-kind='done'] {
   box-shadow:
     0 0 0 2px var(--ok),
     0 0 20px color-mix(in srgb, var(--ok) 65%, transparent);
 }
-.node__fx[data-kind='error'] {
+.lyflow-node__fx[data-kind='error'] {
   box-shadow:
     0 0 0 2px var(--ng),
     0 0 20px color-mix(in srgb, var(--ng) 70%, transparent);
 }
 
 /* 鼠标指着的连线的两端节点（H3）。用 outline：不占布局，也不和状态边框抢颜色 */
-.node.is-edge-end {
+.lyflow-node.lyflow-is-edge-end {
   outline: 2px solid color-mix(in srgb, var(--lyflow-accent) 60%, transparent);
   outline-offset: 2px;
 }
 
 /* 运行进度条 */
-.node__progress {
+.lyflow-node__progress {
   transition: width var(--lyflow-motion-fast) linear;
 }
 
@@ -75,10 +75,10 @@
 /* 按钮在 .node__head 里，不含端口：hover 的放大只作用在它自己的 SVG 上（A5 / A6 允许的范围）。
    默认空心灰圈；hover 变 accent 实心 + 白 ▶；运行中是进度环（有进度画弧长，没有就转 3/4 弧），
    自己发起的那次中心一个 ■；完成绿圈、出错红圈；不可用时描边降到 40%。 */
-.node-run__svg {
+.lyflow-node-run__svg {
   transition: transform var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
-.node-run__ring {
+.lyflow-node-run__ring {
   fill: transparent;
   stroke: var(--lyflow-fg-2);
   stroke-width: 1.5;
@@ -87,39 +87,40 @@
     stroke var(--lyflow-motion-fast) var(--lyflow-ease-out),
     stroke-opacity var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
-.node-run__play,
-.node-run__stop {
+.lyflow-node-run__play,
+.lyflow-node-run__stop {
   fill: var(--on-primary);
   opacity: 0;
   transition: opacity var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
-.node-run:not([data-run-state='disabled']):hover .node-run__svg {
+.lyflow-node-run:not([data-run-state='disabled']):hover .lyflow-node-run__svg {
   transform: scale(1.12);
 }
-.node-run:not([data-run-state='disabled']):hover .node-run__ring {
+.lyflow-node-run:not([data-run-state='disabled']):hover .lyflow-node-run__ring {
   fill: var(--lyflow-accent);
   stroke: var(--lyflow-accent);
 }
-.node-run:not([data-run-state='disabled']):not([data-run-own='1']):hover .node-run__play {
+.lyflow-node-run:not([data-run-state='disabled']):not([data-run-own='1']):hover
+  .lyflow-node-run__play {
   opacity: 1;
 }
-.node-run[data-run-state='done'] .node-run__ring {
+.lyflow-node-run[data-run-state='done'] .lyflow-node-run__ring {
   stroke: var(--ok);
 }
-.node-run[data-run-state='error'] .node-run__ring {
+.lyflow-node-run[data-run-state='error'] .lyflow-node-run__ring {
   stroke: var(--ng);
 }
-.node-run[data-run-state='disabled'] {
+.lyflow-node-run[data-run-state='disabled'] {
   cursor: not-allowed;
 }
-.node-run[data-run-state='disabled'] .node-run__ring {
+.lyflow-node-run[data-run-state='disabled'] .lyflow-node-run__ring {
   stroke-opacity: 0.4;
 }
-.node-run[data-run-state='running'] .node-run__ring {
+.lyflow-node-run[data-run-state='running'] .lyflow-node-run__ring {
   stroke: color-mix(in srgb, var(--lyflow-fg-2) 45%, transparent);
 }
 /* 进度弧从 12 点钟方向起笔。关动效时转圈停住，3/4 弧仍画着 —— 信息不丢（A4） */
-.node-run__arc {
+.lyflow-node-run__arc {
   fill: none;
   stroke: var(--lyflow-accent);
   stroke-width: 1.5;
@@ -128,7 +129,7 @@
   transform-origin: 7px 7px;
   transition: stroke-dasharray var(--lyflow-motion-fast) linear;
 }
-.node-run__arc--spin {
+.lyflow-node-run__arc--spin {
   animation: lyflow-node-run-spin 0.9s linear infinite;
 }
 @keyframes lyflow-node-run-spin {
@@ -140,11 +141,11 @@
   }
 }
 /* 自己发起的那次（U3）：中心一个 ■，点了是停止 */
-.node-run[data-run-own='1'] .node-run__stop {
+.lyflow-node-run[data-run-own='1'] .lyflow-node-run__stop {
   opacity: 1;
   fill: var(--lyflow-accent);
 }
-.node-run[data-run-own='1']:hover .node-run__stop {
+.lyflow-node-run[data-run-own='1']:hover .lyflow-node-run__stop {
   fill: var(--on-primary);
 }
 
@@ -152,7 +153,7 @@
 
 /* 拖线期间兼容端口的放大（老行为）走 --lyflow-handle-scale，接在 styles.editor.css 的
    translateY(-50%) 后面乘；这里只给它一个过渡 */
-.node-port .react-flow__handle {
+.lyflow-node-port .react-flow__handle {
   transition:
     transform var(--lyflow-motion-fast) var(--lyflow-ease-out),
     box-shadow var(--lyflow-motion-fast) var(--lyflow-ease-out);
@@ -160,7 +161,7 @@
 
 /* hover 放大的视觉层（A6）：盖在圆点上、同色、以圆心缩放。圆点自己的盒子一动不动，
    React Flow 任何时刻量测都拿到同一个位置。inset 取负的边框宽，正好罩住整个圆点 */
-.node-port .react-flow__handle::before {
+.lyflow-node-port .react-flow__handle::before {
   content: '';
   position: absolute;
   inset: -2px;
@@ -173,13 +174,13 @@
     opacity var(--lyflow-motion-fast) var(--lyflow-ease-out),
     box-shadow var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
-.node-port__label {
+.lyflow-node-port__label {
   transition: color var(--lyflow-motion-fast) var(--lyflow-ease-out);
 }
 
 /* 端口 hover（H4）：放大 + 类型色光晕，标签提亮。放大与光晕都在 ::before 上（A6）。
    拖线期间 compatible / incompatible 优先 */
-.node-port:not(.node-port--compatible):not(.node-port--incompatible):hover
+.lyflow-node-port:not(.lyflow-node-port--compatible):not(.lyflow-node-port--incompatible):hover
   .react-flow__handle::before {
   opacity: 1;
   transform: scale(1.35);
@@ -187,23 +188,23 @@
     0 0 0 3px color-mix(in srgb, var(--lyflow-port-color, var(--lyflow-accent)) 45%, transparent),
     0 0 8px var(--lyflow-port-color, var(--lyflow-accent));
 }
-.node-port:not(.node-port--incompatible):hover .node-port__label {
+.lyflow-node-port:not(.lyflow-node-port--incompatible):hover .lyflow-node-port__label {
   color: var(--lyflow-fg-0);
 }
 
 /* 连线 hover 时它的两端端口（H3）：只加光圈不放大 —— 放大留给「鼠标就在这个圆点上」 */
-.node-port--edge-end .react-flow__handle {
+.lyflow-node-port--edge-end .react-flow__handle {
   box-shadow: 0 0 0 3px
     color-mix(in srgb, var(--lyflow-port-color, var(--lyflow-accent)) 55%, transparent);
 }
-.node-port--edge-end .node-port__label {
+.lyflow-node-port--edge-end .lyflow-node-port__label {
   color: var(--lyflow-fg-0);
 }
 
 /* ------------------------------------------------------------------ 连线 */
 
 /* 默认线宽在这里而不是 inline（见 lib/mapping.ts），选中与 hover 的加粗才压得住 */
-.ly-edge .react-flow__edge-path {
+.lyflow-edge .react-flow__edge-path {
   stroke-width: 2;
   transition:
     stroke-width var(--lyflow-motion-fast) var(--lyflow-ease-out),
@@ -212,7 +213,7 @@
 }
 
 /* 边 hover（H3）：加粗 + 同色光晕。颜色经 --lyflow-edge-color 从边组件传进来 */
-.react-flow__edge:hover .ly-edge .react-flow__edge-path {
+.react-flow__edge:hover .lyflow-edge .react-flow__edge-path {
   stroke-width: 3.5;
   filter: drop-shadow(0 0 3px var(--lyflow-edge-color, var(--lyflow-accent)));
 }
@@ -220,19 +221,19 @@
 /* 节点 hover 高亮关联边（H2）。不相关的边淡化：画布上的 data-node-hover（GraphCanvas 挂）+ stroke-opacity。
    只改画、不开新的合成效果节点 —— 以前是每条边自己 opacity: 0.22，几百条边各一个效果节点，
    hover 一换全部重新分层，300 节点的图上鼠标扫过去十几帧 */
-.ly-edge.is-related .react-flow__edge-path {
+.lyflow-edge.lyflow-is-related .react-flow__edge-path {
   stroke-width: 3;
 }
-.canvas[data-node-hover] .ly-edge:not(.is-related) .react-flow__edge-path {
+.lyflow-canvas[data-node-hover] .lyflow-edge:not(.lyflow-is-related) .react-flow__edge-path {
   stroke-opacity: 0.22;
 }
-.canvas[data-node-hover] .ly-edge:not(.is-related) .ly-edge__flow {
+.lyflow-canvas[data-node-hover] .lyflow-edge:not(.lyflow-is-related) .lyflow-edge__flow {
   stroke-opacity: 0.13;
 }
 
 /* 数据流动（E3）：目标节点 running 时叠一条同色半透明虚线，向目标方向走。
    dashoffset 递减 = 虚线沿路径往终点（目标端）挪。关动效时停住，仍是一条醒目的静态高亮 */
-.ly-edge__flow {
+.lyflow-edge__flow {
   fill: none;
   stroke-width: 4;
   stroke-opacity: 0.6;
@@ -253,8 +254,8 @@
 
 /* ---------------------------------------------------------- 删除残影（N3） */
 
-.canvas__ghosts,
-.canvas__ghost {
+.lyflow-canvas__ghosts,
+.lyflow-canvas__ghost {
   position: absolute;
   top: 0;
   left: 0;
@@ -263,23 +264,23 @@
 
 /* ------------------------------------------------------------------ 其它 */
 
-.tree-branch__caret {
+.lyflow-tree-branch__caret {
   transition: transform var(--lyflow-motion-fast) ease;
 }
 
 /* 参数面板（param-recipe P2.1）：画布选中节点后，面板里那一节的高亮淡入 */
-.pp-node {
+.lyflow-pp-node {
   transition:
     background var(--lyflow-motion-base) ease,
     border-color var(--lyflow-motion-base) ease;
 }
 
-.app .canvas__empty-illustration {
+.lyflow .lyflow-canvas__empty-illustration {
   --lyflow-empty-cycle: 4.8s;
   animation: lyflow-empty-float var(--lyflow-empty-cycle) ease-in-out infinite;
 }
 
-.app .canvas__empty-flow {
+.lyflow .lyflow-canvas__empty-flow {
   stroke: var(--primary);
   stroke-width: 2.5;
   stroke-linecap: round;
@@ -289,11 +290,11 @@
   animation: lyflow-empty-flow var(--lyflow-empty-cycle) linear infinite;
 }
 
-.app .canvas__empty-flow--lower {
+.lyflow .lyflow-canvas__empty-flow--lower {
   animation-delay: 0.3s;
 }
 
-.app .canvas__empty-pulse {
+.lyflow .lyflow-canvas__empty-pulse {
   stroke: var(--primary);
   stroke-width: 1;
   transform-box: fill-box;
@@ -302,11 +303,11 @@
   animation: lyflow-empty-pulse var(--lyflow-empty-cycle) ease-out infinite;
 }
 
-.app .canvas__empty-pulse--target {
+.lyflow .lyflow-canvas__empty-pulse--target {
   animation-delay: 2.6s;
 }
 
-.app .canvas__empty-pulse--lower {
+.lyflow .lyflow-canvas__empty-pulse--lower {
   animation-delay: 2.9s;
 }
 
@@ -358,17 +359,17 @@
 /* 宿主 animations={false}（根上挂 lyflow-motion-off）或系统要求减少动态效果：
    keyframes 与 transition 一律停，直接落到终态。motion 那一半由 MotionConfig 与
    lib/motion.ts 的开关管 */
-.app.lyflow-motion-off *,
-.app.lyflow-motion-off *::before,
-.app.lyflow-motion-off *::after {
+.lyflow.lyflow-motion-off *,
+.lyflow.lyflow-motion-off *::before,
+.lyflow.lyflow-motion-off *::after {
   animation: none !important;
   transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app *,
-  .app *::before,
-  .app *::after {
+  .lyflow *,
+  .lyflow *::before,
+  .lyflow *::after {
     animation: none !important;
     transition: none !important;
   }

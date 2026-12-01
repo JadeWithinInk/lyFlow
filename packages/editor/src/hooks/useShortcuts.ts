@@ -132,8 +132,8 @@ export function useShortcuts(handlers: ShortcutHandlers, root: RefObject<HTMLEle
     const onKeyDown = (e: KeyboardEvent) => {
       if (useFlowTabsStore.getState().switching) return;
       if (e.target instanceof Element && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const localTab = e.target.closest('.flow-tabs [role="tab"]');
-        const localToolbar = e.target.closest('.selection-toolbar');
+        const localTab = e.target.closest('.lyflow-flow-tabs [role="tab"]');
+        const localToolbar = e.target.closest('.lyflow-selection-toolbar');
         if (localTab && ['F2', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
           return;
         if (localToolbar && ['Escape', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
@@ -148,7 +148,7 @@ export function useShortcuts(handlers: ShortcutHandlers, root: RefObject<HTMLEle
       if (
         e.key === 'Escape' &&
         e.target instanceof Element &&
-        e.target.closest('.roi-layer[data-dragging="1"]')
+        e.target.closest('.lyflow-roi-layer[data-dragging="1"]')
       )
         return;
       // 搜索弹层、查找节点和快捷键面板自己处理按键，别在这里抢

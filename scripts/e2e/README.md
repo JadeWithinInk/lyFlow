@@ -170,7 +170,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   `runStatus` 在按下 F5 的那一刻还是上一次的 `'ok'`，只等「不是 running」会
   立刻返回上一次的快照，于是断言全部对着旧结果做。症状是「画布上明明是红的，
   快照里却是 done」。
-- **读 3D 视图点数之前先等 `.viewer[data-node=<id>]` 切过去**
+- **读 3D 视图点数之前先等 `.lyflow-viewer[data-node=<id>]` 切过去**
   （`selectAndReadViewer`），否则读到的是上一个节点残留的计数，得到一个
   「点数 > 0」的假绿。
 - **`cdp.eval` 的 `awaitPromise` 默认开着。** 忘了开拿到的是 `{}`
@@ -199,7 +199,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
   机器快慢不一，`noderun.mjs` 的 `suiteStopAndPreempt` 先按三百万点跑一遍，不到 600 ms 就按实测耗时放大点数
   （最多到 `gen.synthetic` 的上限），最后要求至少 300 ms。等「按钮进入 running」要在页面里逐帧看（`waitButton`），从 Node 侧轮询会错过。
 - **同名的输入、输出端口 testid 相同**（voxel 的 `cloud` 进 `cloud` 出都是 `port-<id>-cloud`）。按侧别挑要加
-  `.node-port--input` / `.node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
+  `.lyflow-node-port--input` / `.lyflow-node-port--output`，否则 `querySelector` 拿到的永远是输入那一个。
 - **图参数的「运行结果逐位相同」看 cacheKey**（`params-graph.mjs`）。结果仓按内容寻址，cacheKey 相同就是同一份结果；
   所以纳入配方前后比的是 `run_started` 的键与 plan 的键，再跑一遍断言全部 `skipped`（命中缓存）。
   换一组 `RunOptions.params` 走 `window.__lyflow.run({ params })`，它整份替换编辑器合成的那一组。
@@ -212,7 +212,7 @@ core 版本、平台转接算子、本次构建启用的包，并确认热重载
 - **dev 模式的热重载要 `LYFLOW_WATCH_DLL`**。调试构建只在它指向一个存在的 DLL 时才开热重载，`editor-core` 的热重载分组断言它开着。
   `launchApp` 起 `tauri dev` 时把它设成所用 SDK 的 `bin/lyflow_core.dll`（已设的不动）；`LYFLOW_E2E_ATTACH=1` 连的实例要自己带着它启动。
 - **参数面板的行是虚拟化的**（`params-panel.mjs`）：只有视口附近的行在 DOM 里。操作某一行之前先 `reveal`（把列表一屏一屏往下翻，
-  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.prow` 的键收齐（`listedKeys`，顺路把收起的 advanced 组点开）。
+  直到它挂上、再滚进视口中间）；要「全部的行」就从头滚到尾把 `.lyflow-prow` 的键收齐（`listedKeys`，顺路把收起的 advanced 组点开）。
 - **`placeAtScreen` 的坐标是相对画布容器的**，不是窗口坐标 —— 参数面板开着时画布只剩几百像素宽，传窗口坐标会把节点摆到面板底下，
   真鼠标点下去点中的是面板的行。
 - **不带移动的一次点击，React Flow 的选中会慢一拍**：它点选节点时只改内部的 nodeLookup、不发 store 更新，`onSelectionChange`

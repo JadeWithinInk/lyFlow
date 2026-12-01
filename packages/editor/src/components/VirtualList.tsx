@@ -168,7 +168,7 @@ export function VirtualList<T>({
       data-mounted={last - first}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >
-      <div className="vlist__spacer" style={{ height: total, position: 'relative' }}>
+      <div className="lyflow-vlist__spacer" style={{ height: total, position: 'relative' }}>
         {items.slice(first, last).map((item, k) => {
           const i = first + k;
           const key = keys[i]!;
@@ -177,7 +177,7 @@ export function VirtualList<T>({
               key={key}
               ref={measure}
               data-vkey={key}
-              className="vlist__item"
+              className="lyflow-vlist__item"
               style={{ position: 'absolute', top: offsets[i], left: 0, right: 0 }}
             >
               {render(item)}

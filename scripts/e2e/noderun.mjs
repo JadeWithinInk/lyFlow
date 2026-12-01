@@ -165,7 +165,7 @@ const waitButton = (cdp, id, pred, timeoutMs = 20_000) =>
 /** 这个节点给人看的名字（hover 提示里写的是它，不是 id）。 */
 const labelOf = (cdp, id) =>
   cdp.eval(
-    `return document.querySelector('[data-testid="node-${id}"] .node__title')?.textContent ?? null;`,
+    `return document.querySelector('[data-testid="node-${id}"] .lyflow-node__title')?.textContent ?? null;`,
   );
 
 /** 这次运行的 run_finished（页面里另挂的记录器记下的）。 */
@@ -218,9 +218,9 @@ async function suitePlacement(cdp, report) {
   const layout = await cdp.eval(`
     return ${lit(Object.values(ids))}.map((id) => {
       const node = document.querySelector('[data-testid="node-' + id + '"]');
-      const head = node?.querySelector('.node__head');
+      const head = node?.querySelector('.lyflow-node__head');
       const btn = head?.querySelector(${lit('[data-testid^="node-run-"]')});
-      const title = head?.querySelector('.node__title');
+      const title = head?.querySelector('.lyflow-node__title');
       return { id, inHead: !!btn && btn.getAttribute('data-testid') === 'node-run-' + id,
                titleRight: title ? title.getBoundingClientRect().right : null,
                btnLeft: btn ? btn.getBoundingClientRect().left : null,
@@ -241,9 +241,9 @@ async function suitePlacement(cdp, report) {
     const g = window.__lyflow.stores.graph.getState();
     g.setBypass([${lit(ids.c)}], true);
     await new Promise((r) => setTimeout(r, 150));
-    const head = document.querySelector('[data-testid="node-${ids.c}"] .node__head');
+    const head = document.querySelector('[data-testid="node-${ids.c}"] .lyflow-node__head');
     const kids = [...head.children].map((c) => c.getAttribute('data-testid')?.startsWith('node-run-') ? 'run'
-      : c.classList.contains('node__badge') ? 'badge' : c.classList.contains('node__title') ? 'title' : c.className);
+      : c.classList.contains('lyflow-node__badge') ? 'badge' : c.classList.contains('lyflow-node__title') ? 'title' : c.className);
     window.__lyflow.stores.graph.getState().undo();
     return kids;
   `);
@@ -257,7 +257,7 @@ async function suitePlacement(cdp, report) {
   const collapsed = await cdp.eval(`
     window.__lyflow.stores.graph.getState().setCollapsed([${lit(ids.b)}], true);
     await new Promise((r) => setTimeout(r, 200));
-    const has = !!document.querySelector('[data-testid="node-${ids.b}"] .node__head ${btnSel(ids.b)}');
+    const has = !!document.querySelector('[data-testid="node-${ids.b}"] .lyflow-node__head ${btnSel(ids.b)}');
     const body = !!document.querySelector('[data-testid="node-collapsed-${ids.b}"]');
     window.__lyflow.stores.graph.getState().undo();
     await new Promise((r) => setTimeout(r, 200));
@@ -672,7 +672,7 @@ async function suiteIsolateOnly(cdp, report) {
   );
   report.ok('a 没有被标红（它没有失败）', aNode !== 'error', aNode);
   const head = await cdp.eval(
-    `return getComputedStyle(document.querySelector('[data-testid="node-${ids.a}"] .node__head')).transform;`,
+    `return getComputedStyle(document.querySelector('[data-testid="node-${ids.a}"] .lyflow-node__head')).transform;`,
   );
   report.ok(
     '定位闪光不抖动（标题栏没有位移）',
@@ -726,7 +726,7 @@ async function suiteStopAndPreempt(cdp, report) {
   const stopAt = await cdp.eval(`
     const s = window.__lyflow.stores.execution.getState();
     return { runId: s.runId, status: s.runStatus, targets: s.targets,
-             stop: !!document.querySelector(${lit(btnSel(ids.slow) + ' .node-run__stop')}) };
+             stop: !!document.querySelector(${lit(btnSel(ids.slow) + ' .lyflow-node-run__stop')}) };
   `);
   report.ok(
     '点了之后按钮 data-run-state="running"、带 ■（data-run-own=1）、title 是「停止」，跑的是按钮发起的 targets=[slow] 那一次',
@@ -825,7 +825,7 @@ async function suiteStopAndPreempt(cdp, report) {
       const t0 = performance.now();
       while (performance.now() - t0 < 20000) {
         const b = document.querySelector(${lit(btnSel(ids.slow))});
-        const arc = b?.querySelector('.node-run__arc');
+        const arc = b?.querySelector('.lyflow-node-run__arc');
         const node = document.querySelector(${lit(`[data-testid="node-${ids.slow}"]`)});
         if (b?.getAttribute('data-run-state') === 'running' && arc && node?.getAttribute('data-node-state') === 'running') {
           const cs = getComputedStyle(arc);
@@ -833,10 +833,10 @@ async function suiteStopAndPreempt(cdp, report) {
           const s = window.__lyflow.snapshot();
           const runningIds = [...document.querySelectorAll('[data-node-state="running"]')]
             .map((el) => el.getAttribute('data-testid').slice(5));
-          const flowing = [...document.querySelectorAll('.ly-edge[data-flowing="1"]')]
+          const flowing = [...document.querySelectorAll('.lyflow-edge[data-flowing="1"]')]
             .map((g) => g.closest('.react-flow__edge').getAttribute('data-id')).sort();
           const expected = s.doc.edges.filter((e) => runningIds.includes(e.to.node)).map((e) => e.id).sort();
-          const flow = document.querySelector('.ly-edge[data-flowing="1"] .ly-edge__flow');
+          const flow = document.querySelector('.lyflow-edge[data-flowing="1"] .lyflow-edge__flow');
           return { animation: cs.animationName, dash: cs.strokeDasharray, visible: cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0,
                    stroke: cs.stroke, transform: cs.transform, progress: b.getAttribute('data-run-progress'),
                    flowing, expected, flowAnimation: flow ? getComputedStyle(flow).animationName : null,
@@ -871,7 +871,7 @@ async function suiteStopAndPreempt(cdp, report) {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
   });
   try {
-    await cdp.waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'off'`, {
+    await cdp.waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'off'`, {
       timeoutMs: 5000,
       what: '编辑器认出关动效',
     });
@@ -896,7 +896,7 @@ async function suiteStopAndPreempt(cdp, report) {
     );
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
-    await cdp.waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'on'`, {
+    await cdp.waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'on'`, {
       timeoutMs: 5000,
       what: '撤掉模拟后动效恢复',
     });
@@ -1121,7 +1121,7 @@ async function suiteLook(cdp, report) {
   const accent = await cdp.eval(`
     const probe = document.createElement('span');
     probe.style.color = 'var(--lyflow-accent)';
-    document.querySelector('.app').appendChild(probe);
+    document.querySelector('.lyflow').appendChild(probe);
     const c = getComputedStyle(probe).color;
     probe.remove();
     return c;
@@ -1129,8 +1129,8 @@ async function suiteLook(cdp, report) {
   const ringOf = (id) =>
     cdp.eval(`
     const b = document.querySelector(${lit(btnSel(id))});
-    const ring = getComputedStyle(b.querySelector('.node-run__ring'));
-    const play = getComputedStyle(b.querySelector('.node-run__play'));
+    const ring = getComputedStyle(b.querySelector('.lyflow-node-run__ring'));
+    const play = getComputedStyle(b.querySelector('.lyflow-node-run__play'));
     const svg = new DOMMatrixReadOnly(getComputedStyle(b.querySelector('svg')).transform === 'none' ? undefined : getComputedStyle(b.querySelector('svg')).transform);
     return { fill: ring.fill, stroke: ring.stroke, play: play.opacity, scale: +svg.a.toFixed(3) };
   `);
@@ -1321,7 +1321,7 @@ async function suiteMenu(cdp, report) {
   const empty = await cdp.eval(`
     const t0 = performance.now();
     while (performance.now() - t0 < 5000) {
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       const btn = v?.getAttribute('data-node') === ${lit(ids.b)} ? v.querySelector('[data-testid="viewer-run-here"]') : null;
       if (btn) return { status: v.querySelector('[data-testid="viewer3d-status"]')?.textContent ?? null, text: btn.textContent };
       await new Promise((r) => setTimeout(r, 50));

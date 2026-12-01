@@ -123,9 +123,9 @@ export function IndicesView({ win, src }: PeekViewProps) {
   const rows: ReactNode[] = [];
   for (let i = first; i < last; i += 1) {
     rows.push(
-      <div className="peek-indices__row" key={i} style={{ top: i * ROW_H, height: ROW_H }}>
-        <span className="peek-indices__ord">{i}</span>
-        <span className="peek-indices__val">{values[i]}</span>
+      <div className="lyflow-peek-indices__row" key={i} style={{ top: i * ROW_H, height: ROW_H }}>
+        <span className="lyflow-peek-indices__ord">{i}</span>
+        <span className="lyflow-peek-indices__val">{values[i]}</span>
       </div>,
     );
   }
@@ -134,21 +134,23 @@ export function IndicesView({ win, src }: PeekViewProps) {
   const rest = total - values.length;
 
   return (
-    <div className="peek-indices" data-testid="peek-indices">
+    <div className="lyflow-peek-indices" data-testid="peek-indices">
       <div
-        className="peek-indices__head"
+        className="lyflow-peek-indices__head"
         data-total={total}
         data-source-cloud={loaded?.sourceCloudId ?? ''}
       >
         {loaded ? (
           <>
             <span>{total.toLocaleString()} 个下标</span>
-            <span className="peek-indices__sep">·</span>
-            <span className="peek-indices__src" title="这些下标指向哪片云">
+            <span className="lyflow-peek-indices__sep">·</span>
+            <span className="lyflow-peek-indices__src" title="这些下标指向哪片云">
               来源云 {loaded.sourceCloudId}
             </span>
-            <span className="peek-indices__spacer" />
-            <span className="peek-indices__shown">已取 {values.length.toLocaleString()}</span>
+            <span className="lyflow-peek-indices__spacer" />
+            <span className="lyflow-peek-indices__shown">
+              已取 {values.length.toLocaleString()}
+            </span>
           </>
         ) : (
           <span>{loading ? '正在取下标…' : (error ?? '无下标数据')}</span>
@@ -156,20 +158,20 @@ export function IndicesView({ win, src }: PeekViewProps) {
       </div>
 
       <div
-        className="peek-indices__scroll"
+        className="lyflow-peek-indices__scroll"
         ref={scrollRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       >
-        <div className="peek-indices__spacerbox" style={{ height: values.length * ROW_H }}>
+        <div className="lyflow-peek-indices__spacerbox" style={{ height: values.length * ROW_H }}>
           {rows}
         </div>
       </div>
 
       {loaded && rest > 0 && (
-        <div className="peek-indices__foot">
+        <div className="lyflow-peek-indices__foot">
           <button
             type="button"
-            className="peek-indices__more"
+            className="lyflow-peek-indices__more"
             data-testid="peek-indices-more"
             onClick={() => void more()}
             disabled={loading || lockedRun !== null}
@@ -177,11 +179,11 @@ export function IndicesView({ win, src }: PeekViewProps) {
           >
             再取 {Math.min(PAGE, rest).toLocaleString()} 个
           </button>
-          <span className="peek-indices__rest">剩 {rest.toLocaleString()}</span>
+          <span className="lyflow-peek-indices__rest">剩 {rest.toLocaleString()}</span>
         </div>
       )}
       {loaded && error !== null && (
-        <div className="peek-indices__foot peek-indices__foot--err">{error}</div>
+        <div className="lyflow-peek-indices__foot lyflow-peek-indices__foot--err">{error}</div>
       )}
     </div>
   );

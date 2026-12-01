@@ -1,11 +1,11 @@
-.peek-image {
+.lyflow-peek-image {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.peek-image__stage {
+.lyflow-peek-image__stage {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -15,7 +15,7 @@
   touch-action: none;
 }
 
-.peek-image__canvas {
+.lyflow-peek-image__canvas {
   position: absolute;
   left: 0;
   top: 0;
@@ -25,14 +25,14 @@
 }
 
 /* 叠画层：几何与像素框。层本身不接指针（拖动平移照旧），框自己接。 */
-.peek-image__overlay {
+.lyflow-peek-image__overlay {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
 /* 「预览 1/s」：拖参数时源头的大图缩小过（ADR-0028）。浮在画面左上角、不接指针，用警示色说明「这不是原图」 */
-.peek-image__badge {
+.lyflow-peek-image__badge {
   position: absolute;
   top: 6px;
   left: 6px;

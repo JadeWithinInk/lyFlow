@@ -485,7 +485,7 @@ export function TensorView({ win, src }: PeekViewProps) {
   };
 
   const rootProps = {
-    className: 'peek-tensor',
+    className: 'lyflow-peek-tensor',
     'data-testid': 'peek-tensor',
     'data-rank': plan.rank,
     'data-layout': plan.layout,
@@ -495,7 +495,7 @@ export function TensorView({ win, src }: PeekViewProps) {
   if (blocked) {
     return (
       <div {...rootProps}>
-        <p className="peek-tensor__msg" data-testid="peek-tensor-msg">
+        <p className="lyflow-peek-tensor__msg" data-testid="peek-tensor-msg">
           {src.status}
         </p>
       </div>
@@ -505,7 +505,7 @@ export function TensorView({ win, src }: PeekViewProps) {
   if (!src.stat) {
     return (
       <div {...rootProps}>
-        <p className="peek-tensor__msg" data-testid="peek-tensor-msg">
+        <p className="lyflow-peek-tensor__msg" data-testid="peek-tensor-msg">
           该节点尚未产出结果
         </p>
       </div>
@@ -515,7 +515,7 @@ export function TensorView({ win, src }: PeekViewProps) {
   if (shape === null) {
     return (
       <div {...rootProps}>
-        <p className="peek-tensor__msg" data-testid="peek-tensor-msg">
+        <p className="lyflow-peek-tensor__msg" data-testid="peek-tensor-msg">
           拿不到张量形状
         </p>
       </div>
@@ -526,7 +526,7 @@ export function TensorView({ win, src }: PeekViewProps) {
   if (plan.kind === 'none') {
     return (
       <div {...rootProps}>
-        <div className="peek-tensor__stats" data-testid="peek-tensor-stats">
+        <div className="lyflow-peek-tensor__stats" data-testid="peek-tensor-stats">
           <table>
             <tbody>
               <tr>
@@ -551,7 +551,7 @@ export function TensorView({ win, src }: PeekViewProps) {
               </tr>
             </tbody>
           </table>
-          <p className="peek-tensor__msg" data-testid="peek-tensor-msg">
+          <p className="lyflow-peek-tensor__msg" data-testid="peek-tensor-msg">
             rank {plan.rank} 不出图，只给形状与统计量
           </p>
         </div>
@@ -571,11 +571,11 @@ export function TensorView({ win, src }: PeekViewProps) {
 
   return (
     <div {...rootProps}>
-      <div className="peek-tensor__bar" data-testid="peek-tensor-bar">
-        <span className="peek-tensor__field">
+      <div className="lyflow-peek-tensor__bar" data-testid="peek-tensor-bar">
+        <span className="lyflow-peek-tensor__field">
           <span>布局</span>
           <select
-            className="peek-tensor__select"
+            className="lyflow-peek-tensor__select"
             data-testid="peek-tensor-layout"
             value={layoutOpt}
             disabled={lockedRun !== null}
@@ -588,16 +588,16 @@ export function TensorView({ win, src }: PeekViewProps) {
               </option>
             ))}
           </select>
-          <span className="peek-tensor__eff" title="当前实际按这个布局读">
+          <span className="lyflow-peek-tensor__eff" title="当前实际按这个布局读">
             {plan.layout}
           </span>
         </span>
 
         {plan.sliceCount > 0 && (
-          <span className="peek-tensor__field">
+          <span className="lyflow-peek-tensor__field">
             <span>切片</span>
             <input
-              className="peek-tensor__num peek-tensor__num--idx"
+              className="lyflow-peek-tensor__num lyflow-peek-tensor__num--idx"
               data-testid="peek-tensor-slice"
               type="number"
               min={0}
@@ -618,10 +618,10 @@ export function TensorView({ win, src }: PeekViewProps) {
         )}
 
         {plan.channelCount > 1 && (
-          <span className="peek-tensor__field">
+          <span className="lyflow-peek-tensor__field">
             <span>通道</span>
             <select
-              className="peek-tensor__select"
+              className="lyflow-peek-tensor__select"
               data-testid="peek-tensor-channel"
               value={plan.rgb ? 'rgb' : String(plan.channel)}
               disabled={lockedRun !== null}
@@ -643,10 +643,10 @@ export function TensorView({ win, src }: PeekViewProps) {
         )}
 
         {plan.kind === 'image' && !plan.rgb && (
-          <span className="peek-tensor__field">
+          <span className="lyflow-peek-tensor__field">
             <span>色带</span>
             <select
-              className="peek-tensor__select"
+              className="lyflow-peek-tensor__select"
               data-testid="peek-tensor-ramp"
               value={ramp}
               onChange={(e) => setOpts({ ramp: e.target.value as RampName })}
@@ -660,8 +660,8 @@ export function TensorView({ win, src }: PeekViewProps) {
           </span>
         )}
 
-        <span className="peek-tensor__field">
-          <label className="peek-tensor__check">
+        <span className="lyflow-peek-tensor__field">
+          <label className="lyflow-peek-tensor__check">
             <input
               type="checkbox"
               data-testid="peek-tensor-auto"
@@ -673,7 +673,7 @@ export function TensorView({ win, src }: PeekViewProps) {
           {!auto && (
             <>
               <input
-                className="peek-tensor__num"
+                className="lyflow-peek-tensor__num"
                 data-testid="peek-tensor-lo"
                 type="number"
                 key={`lo-${lo}`}
@@ -687,7 +687,7 @@ export function TensorView({ win, src }: PeekViewProps) {
                 }}
               />
               <input
-                className="peek-tensor__num"
+                className="lyflow-peek-tensor__num"
                 data-testid="peek-tensor-hi"
                 type="number"
                 key={`hi-${hi}`}
@@ -705,9 +705,9 @@ export function TensorView({ win, src }: PeekViewProps) {
         </span>
       </div>
 
-      <div className="peek-tensor__stage" ref={stageRef}>
+      <div className="lyflow-peek-tensor__stage" ref={stageRef}>
         <canvas
-          className="peek-tensor__canvas"
+          className="lyflow-peek-tensor__canvas"
           data-testid="peek-tensor-canvas"
           data-mode={plan.kind}
           data-w={plan.w}
@@ -715,13 +715,13 @@ export function TensorView({ win, src }: PeekViewProps) {
           ref={canvasRef}
         />
         {overlay !== null && (
-          <p className="peek-tensor__overlay" data-testid="peek-tensor-msg">
+          <p className="lyflow-peek-tensor__overlay" data-testid="peek-tensor-msg">
             {overlay}
           </p>
         )}
       </div>
 
-      <div className="peek-tensor__foot" data-testid="peek-tensor-foot">
+      <div className="lyflow-peek-tensor__foot" data-testid="peek-tensor-foot">
         {shapeText(shape)} · 本片 min {num(extent?.lo)} / max {num(extent?.hi)} · 取了 {got} /{' '}
         {total} 个元素
       </div>

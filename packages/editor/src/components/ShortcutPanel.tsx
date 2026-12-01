@@ -10,9 +10,13 @@ export function ShortcutPanel() {
   if (!open) return null;
 
   return (
-    <div className="qs-scrim sheet" data-testid="shortcut-panel" onClick={() => setOpen(false)}>
-      <div className="qs-dialog sheet__box" onClick={(e) => e.stopPropagation()}>
-        <header className="hd sheet__head">
+    <div
+      className="qs-scrim lyflow-sheet"
+      data-testid="shortcut-panel"
+      onClick={() => setOpen(false)}
+    >
+      <div className="qs-dialog lyflow-sheet__box" onClick={(e) => e.stopPropagation()}>
+        <header className="hd lyflow-sheet__head">
           <h2>快捷键</h2>
           <button
             type="button"
@@ -23,16 +27,16 @@ export function ShortcutPanel() {
             关闭
           </button>
         </header>
-        <div className="bd sheet__body">
+        <div className="bd lyflow-sheet__body">
           {groupedShortcuts().map((g) => (
-            <section key={g.group} className="sheet__group">
+            <section key={g.group} className="lyflow-sheet__group">
               <h3>{g.group}</h3>
               <ul>
                 {g.items.map((s) => (
                   <li key={s.id} data-testid={`shortcut-${s.id}`}>
-                    <span className="sheet__label">{s.label}</span>
-                    <span className="sheet__scope">{SCOPE_LABEL[s.scope]}</span>
-                    <span className="sheet__keys">
+                    <span className="lyflow-sheet__label">{s.label}</span>
+                    <span className="lyflow-sheet__scope">{SCOPE_LABEL[s.scope]}</span>
+                    <span className="lyflow-sheet__keys">
                       {s.keys.map((k) => (
                         <kbd key={k}>{keyLabel(k)}</kbd>
                       ))}
@@ -44,13 +48,17 @@ export function ShortcutPanel() {
           ))}
           {/* 鼠标的用法：按键之外的那一半（右键拖平移、松在节点身上接线、预览里双击设转心……）不写出来没人知道 */}
           {MOUSE_GESTURES.map((g) => (
-            <section key={g.area} className="sheet__group" data-testid={`mouse-gestures-${g.area}`}>
+            <section
+              key={g.area}
+              className="lyflow-sheet__group"
+              data-testid={`mouse-gestures-${g.area}`}
+            >
               <h3>鼠标 · {g.area}</h3>
               <ul>
                 {g.items.map((m) => (
                   <li key={m.gesture}>
-                    <span className="sheet__label">{m.does}</span>
-                    <span className="sheet__keys">
+                    <span className="lyflow-sheet__label">{m.does}</span>
+                    <span className="lyflow-sheet__keys">
                       <kbd>{m.gesture}</kbd>
                     </span>
                   </li>
@@ -58,15 +66,15 @@ export function ShortcutPanel() {
               </ul>
             </section>
           ))}
-          <section className="sheet__group">
+          <section className="lyflow-sheet__group">
             <h3>连线查看器</h3>
             <ul>
               <li data-testid="shortcut-peekEscape">
-                <span className="sheet__label">
+                <span className="lyflow-sheet__label">
                   有浮窗且没有运行在跑时，关掉最前面的那一个（否则 Esc 仍是「取消运行」）
                 </span>
-                <span className="sheet__scope">{SCOPE_LABEL.global}</span>
-                <span className="sheet__keys">
+                <span className="lyflow-sheet__scope">{SCOPE_LABEL.global}</span>
+                <span className="lyflow-sheet__keys">
                   <kbd>Escape</kbd>
                 </span>
               </li>

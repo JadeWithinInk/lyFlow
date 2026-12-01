@@ -136,7 +136,7 @@ export function RoiLayer({
         el.style.top = `${top}px`;
         el.style.width = `${width}px`;
         el.style.height = `${height}px`;
-        const label = el.querySelector<HTMLElement>('.roi-box__label');
+        const label = el.querySelector<HTMLElement>('.lyflow-roi-box__label');
         if (!label) continue;
         boxes.push({
           left,
@@ -282,7 +282,7 @@ export function RoiLayer({
   return (
     <div
       ref={layerRef}
-      className="roi-layer"
+      className="lyflow-roi-layer"
       data-testid="roi-layer"
       data-node={nodeId}
       data-count={items.length}
@@ -296,7 +296,7 @@ export function RoiLayer({
               if (el) boxRefs.current.set(item.param, el);
               else boxRefs.current.delete(item.param);
             }}
-            className={`roi-box${unset ? ' is-unset' : ''}${active === item.param ? ' is-active' : ''}`}
+            className={`lyflow-roi-box${unset ? ' lyflow-is-unset' : ''}${active === item.param ? ' lyflow-is-active' : ''}`}
             style={{ ['--roi-color' as string]: item.color }}
             data-testid={`roi-box-${item.param}`}
             data-roi={item.value.join(',')}
@@ -309,20 +309,20 @@ export function RoiLayer({
             onKeyDown={(e) => onKeyDown(e, item)}
             title={`${item.label}：拖框身平移，拖四角拉伸；方向键微调（Shift ×10），拖到一半按 Esc 放弃`}
           >
-            <span className="roi-box__label" data-testid={`roi-label-${item.param}`}>
+            <span className="lyflow-roi-box__label" data-testid={`roi-label-${item.param}`}>
               {item.label}
               {unset ? '（未设置）' : ''}
             </span>
             {/* 最近动过的那个框写出读数：坐标、宽 × 高、框里有几个点（拖的时候一直跟着变） */}
             {active === item.param && !unset && (
-              <span className="roi-box__tag" data-testid={`roi-tag-${item.param}`}>
+              <span className="lyflow-roi-box__tag" data-testid={`roi-tag-${item.param}`}>
                 {roiTagText(item, countIn ? countIn(rectMeters(item)) : null)}
               </span>
             )}
             {CORNERS.map((c) => (
               <span
                 key={c}
-                className={`roi-box__handle roi-box__handle--${c}`}
+                className={`lyflow-roi-box__handle lyflow-roi-box__handle--${c}`}
                 data-testid={`roi-handle-${item.param}-${c}`}
                 onPointerDown={(e) => onPointerDown(e, item, c)}
                 onPointerMove={onPointerMove}

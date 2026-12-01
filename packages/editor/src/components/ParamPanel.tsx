@@ -84,20 +84,20 @@ export function ParamPanel() {
   const ui = useUiStore.getState();
   return (
     <section
-      className={`ppanel${panel.maximized ? ' is-maximized' : ''}`}
+      className={`lyflow-ppanel${panel.maximized ? ' lyflow-is-maximized' : ''}`}
       data-testid="param-panel"
       data-tab={panel.tab}
       data-maximized={panel.maximized ? '1' : '0'}
     >
-      <header className="ppanel__head">
-        <div className="ppanel__tabs" role="tablist">
+      <header className="lyflow-ppanel__head">
+        <div className="lyflow-ppanel__tabs" role="tablist">
           {TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               role="tab"
               aria-selected={panel.tab === t.id}
-              className={`ppanel__tab${panel.tab === t.id ? ' is-active' : ''}`}
+              className={`lyflow-ppanel__tab${panel.tab === t.id ? ' lyflow-is-active' : ''}`}
               data-testid={`pp-tab-${t.id}`}
               onClick={() => ui.setParamPanelTab(t.id)}
             >
@@ -105,10 +105,10 @@ export function ParamPanel() {
             </button>
           ))}
         </div>
-        <span className="ppanel__spacer" />
+        <span className="lyflow-ppanel__spacer" />
         <button
           type="button"
-          className="ppanel__icon"
+          className="lyflow-ppanel__icon"
           data-testid="pp-maximize"
           aria-pressed={panel.maximized}
           title={panel.maximized ? '还原：画布回来' : '最大化：画布收起'}
@@ -118,7 +118,7 @@ export function ParamPanel() {
         </button>
         <button
           type="button"
-          className="ppanel__icon"
+          className="lyflow-ppanel__icon"
           data-testid="pp-close"
           title="关闭参数面板（Ctrl+Shift+P）"
           onClick={() => ui.toggleParamPanel(false)}
@@ -324,11 +324,13 @@ function NodesTab() {
               testId="pp-gp-head"
               open={item.open}
               onToggle={() => toggle('gp')}
-              className="pp-gp-head"
+              className="lyflow-pp-gp-head"
               invalid={item.errors > 0}
             >
-              图参数 <span className="pp-count">{item.count}</span>
-              {item.errors > 0 && <span className="pp-gp-head__err"> · {item.errors} 处有错</span>}
+              图参数 <span className="lyflow-pp-count">{item.count}</span>
+              {item.errors > 0 && (
+                <span className="lyflow-pp-gp-head__err"> · {item.errors} 处有错</span>
+              )}
             </GroupTitle>
           );
         case 'gp-row':
@@ -348,12 +350,14 @@ function NodesTab() {
               testId={`pp-group-${item.key}`}
               open={item.open}
               onToggle={() => toggle(item.key)}
-              className="pp-group"
+              className="lyflow-pp-group"
               depth={item.depth}
             >
               {item.name || (item.advanced ? '高级' : '')}
-              {item.advanced && item.name !== '高级' && <span className="pp-group__adv">高级</span>}
-              <span className="pp-count">{item.count}</span>
+              {item.advanced && item.name !== '高级' && (
+                <span className="lyflow-pp-group__adv">高级</span>
+              )}
+              <span className="lyflow-pp-count">{item.count}</span>
             </GroupTitle>
           );
         case 'def-head':
@@ -362,11 +366,11 @@ function NodesTab() {
               testId={`pp-def-${item.section.fullNodeId}`}
               open={item.open}
               onToggle={() => toggle(item.key)}
-              className="pp-def"
+              className="lyflow-pp-def"
               depth={item.section.depth}
             >
               子图定义 · {item.shared} 个实例共享
-              <span className="pp-count">{item.nodes} 个节点</span>
+              <span className="lyflow-pp-count">{item.nodes} 个节点</span>
             </GroupTitle>
           );
         case 'row':
@@ -378,7 +382,7 @@ function NodesTab() {
             />
           );
         case 'empty':
-          return <p className="pp-empty">{item.text}</p>;
+          return <p className="lyflow-pp-empty">{item.text}</p>;
       }
     },
     [highlight, toggle, focusNode, locate],
@@ -387,10 +391,10 @@ function NodesTab() {
   const typeOptions = TYPES.filter((t) => (view.counts.byType[t] ?? 0) > 0);
 
   return (
-    <div className="ppanel__body">
-      <div className="pp-filter">
+    <div className="lyflow-ppanel__body">
+      <div className="lyflow-pp-filter">
         <input
-          className="ctl pp-search"
+          className="lyflow-ctl lyflow-pp-search"
           data-testid="pp-search"
           type="search"
           placeholder="搜索参数名、label、节点、值…"
@@ -404,23 +408,23 @@ function NodesTab() {
             }
           }}
         />
-        <div className="pp-chips">
+        <div className="lyflow-pp-chips">
           {CHIPS.map((c) => (
             <button
               key={c.id}
               type="button"
-              className={`ctl-chip pp-chip${chip === c.id ? ' is-on' : ''}`}
+              className={`lyflow-ctl-chip lyflow-pp-chip${chip === c.id ? ' lyflow-is-on' : ''}`}
               data-testid={`pp-chip-${c.id}`}
               data-count={view.counts[c.id]}
               aria-pressed={chip === c.id}
               title={c.title}
               onClick={() => setChip(c.id)}
             >
-              {c.label} <span className="pp-count">{view.counts[c.id]}</span>
+              {c.label} <span className="lyflow-pp-count">{view.counts[c.id]}</span>
             </button>
           ))}
           <select
-            className={`ctl pp-type${type ? ' is-on' : ''}`}
+            className={`lyflow-ctl lyflow-pp-type${type ? ' lyflow-is-on' : ''}`}
             data-testid="pp-type"
             value={type ?? ''}
             title="按参数类型过滤"
@@ -441,7 +445,7 @@ function NodesTab() {
         keyOf={keyOf}
         estimate={estimate}
         render={render}
-        className="pp-list"
+        className="lyflow-pp-list"
         testId="pp-list"
         handle={list}
       />
@@ -469,13 +473,13 @@ function GroupTitle({
   return (
     <button
       type="button"
-      className={`pp-title ${className}${invalid ? ' is-invalid' : ''}`}
+      className={`lyflow-pp-title ${className}${invalid ? ' lyflow-is-invalid' : ''}`}
       data-testid={testId}
       data-open={open ? '1' : '0'}
       style={{ ['--pp-depth' as string]: depth }}
       onClick={onToggle}
     >
-      <span className="pp-title__chev">{open ? '▾' : '▸'}</span>
+      <span className="lyflow-pp-title__chev">{open ? '▾' : '▸'}</span>
       {children}
     </button>
   );
@@ -495,7 +499,7 @@ const NodeHead = memo(function NodeHead({
   const s = item.section;
   return (
     <div
-      className={`pp-node${focused ? ' is-focused' : ''}`}
+      className={`lyflow-pp-node${focused ? ' lyflow-is-focused' : ''}`}
       data-testid={`pp-node-${s.fullNodeId}`}
       data-node={s.node.id}
       data-focused={focused ? '1' : undefined}
@@ -503,7 +507,7 @@ const NodeHead = memo(function NodeHead({
     >
       <button
         type="button"
-        className="pp-title__chev pp-node__chev"
+        className="lyflow-pp-title__chev lyflow-pp-node__chev"
         onClick={onToggle}
         title="收起 / 展开这一节"
       >
@@ -511,17 +515,17 @@ const NodeHead = memo(function NodeHead({
       </button>
       <button
         type="button"
-        className="pp-node__title"
+        className="lyflow-pp-node__title"
         data-testid={`pp-node-title-${s.fullNodeId}`}
         title="在画布上选中并居中这个节点"
         onClick={() => onFocus(s)}
       >
         {s.title}
       </button>
-      <code className="pp-node__op">{s.op?.id ?? s.node.op}</code>
+      <code className="lyflow-pp-node__op">{s.op?.id ?? s.node.op}</code>
       {s.shared > 0 && (
         <span
-          className="pp-badge pp-badge--shared"
+          className="lyflow-pp-badge lyflow-pp-badge--shared"
           data-testid={`pp-shared-${s.fullNodeId}`}
           title="这是子图定义里的节点：改它，用这个定义的每个实例都跟着变"
         >
@@ -530,15 +534,15 @@ const NodeHead = memo(function NodeHead({
       )}
       {s.library && (
         <span
-          className="pp-badge"
+          className="lyflow-pp-badge"
           data-testid={`pp-library-${s.fullNodeId}`}
           title="库算子的定义在库文件里：这里只改它对外的参数，内部只读"
         >
           库算子 · 内部只读
         </span>
       )}
-      {s.subgraphId && <span className="pp-badge">子图</span>}
-      <span className="pp-node__count" data-testid={`pp-count-${s.fullNodeId}`}>
+      {s.subgraphId && <span className="lyflow-pp-badge">子图</span>}
+      <span className="lyflow-pp-node__count" data-testid={`pp-count-${s.fullNodeId}`}>
         {item.total === 0 ? '无参数' : `${item.total} 参数 · ${item.modified} 已改`}
         {item.matched !== null && ` · 命中 ${item.matched}`}
       </span>
@@ -549,9 +553,9 @@ const NodeHead = memo(function NodeHead({
 function Diags({ diags }: { diags: readonly RowDiag[] }) {
   if (diags.length === 0) return null;
   return (
-    <ul className="pp-diags">
+    <ul className="lyflow-pp-diags">
       {diags.map((d, i) => (
-        <li key={i} className={`pp-diag is-${d.severity}`} data-severity={d.severity}>
+        <li key={i} className={`lyflow-pp-diag lyflow-is-${d.severity}`} data-severity={d.severity}>
           {d.code && <code>{d.code}</code>} {d.message}
         </li>
       ))}
@@ -573,7 +577,7 @@ function useRecipeOverride(graphParam: string | undefined): string | null {
 function RecipeTag({ testId, base, spec }: { testId: string; base: unknown; spec: Param | null }) {
   return (
     <span
-      className="prow__tag prow__tag--recipe"
+      className="lyflow-prow__tag lyflow-prow__tag--recipe"
       data-testid={testId}
       title="这个值来自当前配方；基础（default）是后面那个"
     >
@@ -593,10 +597,10 @@ function RecipeActions({
 }) {
   const g = useGraphStore.getState;
   return (
-    <span className="prow__recipe-actions">
+    <span className="lyflow-prow__recipe-actions">
       <button
         type="button"
-        className="prow__textbtn"
+        className="lyflow-prow__textbtn"
         data-testid={`pp-recipe-reset-${testKey}`}
         title={`删掉配方「${recipe}」里的这条覆盖，回到基础值`}
         onClick={() => g().clearRecipeValue(recipe, graphParam)}
@@ -605,7 +609,7 @@ function RecipeActions({
       </button>
       <button
         type="button"
-        className="prow__textbtn"
+        className="lyflow-prow__textbtn"
         data-testid={`pp-recipe-tobase-${testKey}`}
         title={`把这个值写进基础（default，影响所有沿用基础的配方），再删掉配方「${recipe}」里的覆盖`}
         onClick={() => g().writeRecipeValueToBase(recipe, graphParam)}
@@ -623,11 +627,11 @@ function BaseEditHint({ row }: { row: NodeParamRow }) {
   if (current === null || !edit || edit.recipe !== current || row.binding) return null;
   if (!valueEquals(row.value, edit.after)) return null;
   return (
-    <div className="prow__basehint" data-testid={`pp-basehint-${row.key}`}>
+    <div className="lyflow-prow__basehint" data-testid={`pp-basehint-${row.key}`}>
       <span>此改动影响所有配方</span>
       <button
         type="button"
-        className="prow__textbtn"
+        className="lyflow-prow__textbtn"
         data-testid={`pp-only-recipe-${row.key}`}
         title={`纳入配方：这个参数变成图参数、默认值是改之前的 ${formatValue(edit.before, row.param)}，新值只写进配方「${current}」`}
         onClick={() => {
@@ -668,7 +672,7 @@ const PanelParamRow = memo(function PanelParamRow({
   );
   return (
     <div
-      className={`prow${disabled ? ' is-disabled' : ''}${error ? ' has-error' : ''}${focused ? ' is-focused' : ''}${recipe ? ' is-recipe-override' : ''}`}
+      className={`lyflow-prow${disabled ? ' lyflow-is-disabled' : ''}${error ? ' lyflow-has-error' : ''}${focused ? ' lyflow-is-focused' : ''}${recipe ? ' lyflow-is-recipe-override' : ''}`}
       data-testid={`prow-${row.key}`}
       data-recipe-override={recipe ? '1' : undefined}
       data-node={row.fullNodeId}
@@ -682,31 +686,37 @@ const PanelParamRow = memo(function PanelParamRow({
       data-shared={row.shared > 0 ? row.shared : undefined}
       style={{ ['--pp-depth' as string]: row.depth }}
     >
-      <span className="prow__stripe" aria-hidden />
-      <div className="prow__label">
+      <span className="lyflow-prow__stripe" aria-hidden />
+      <div className="lyflow-prow__label">
         <span
-          className={`prow__dot${row.modified ? ' is-on' : ''}`}
+          className={`lyflow-prow__dot${row.modified ? ' lyflow-is-on' : ''}`}
           aria-hidden
           title="与算子默认值不同"
         />
-        <span className="prow__name" title={param.doc ? `${param.name}：${param.doc}` : param.name}>
+        <span
+          className="lyflow-prow__name"
+          title={param.doc ? `${param.name}：${param.doc}` : param.name}
+        >
           {param.label || param.name}
         </span>
-        <span className="prow__tags">
+        <span className="lyflow-prow__tags">
           {binding && (
-            <span className="prow__tag prow__tag--graph" title="值来自顶层图参数；在这一行改的是它">
+            <span
+              className="lyflow-prow__tag lyflow-prow__tag--graph"
+              title="值来自顶层图参数；在这一行改的是它"
+            >
               图参数 {binding.graphParam}
             </span>
           )}
           {row.promoted && !binding && (
-            <span className="prow__tag" title={row.readOnly ?? ''}>
+            <span className="lyflow-prow__tag" title={row.readOnly ?? ''}>
               ↑{row.promoted}
             </span>
           )}
           {recipe && <RecipeTag testId={`pp-recipe-tag-${row.key}`} base={base} spec={param} />}
         </span>
       </div>
-      <div className="prow__control">
+      <div className="lyflow-prow__control">
         {param.semantic === 'roi' && param.type === 'vec4f' && <RoiThumb row={row} />}
         <ParamControl
           param={param}
@@ -722,14 +732,14 @@ const PanelParamRow = memo(function PanelParamRow({
         <Diags diags={row.diags} />
         <BaseEditHint row={row} />
       </div>
-      <div className="prow__icons">
+      <div className="lyflow-prow__icons">
         {recipe && binding && (
           <RecipeActions recipe={recipe} graphParam={binding.graphParam} testKey={row.key} />
         )}
         {row.resettable && (
           <button
             type="button"
-            className="prow__icon"
+            className="lyflow-prow__icon"
             data-testid={`pp-reset-${row.key}`}
             title={`恢复算子默认值 ${JSON.stringify(param.default)}`}
             onClick={() =>
@@ -742,7 +752,7 @@ const PanelParamRow = memo(function PanelParamRow({
         {binding ? (
           <button
             type="button"
-            className="prow__icon prow__bookmark is-on"
+            className="lyflow-prow__icon lyflow-prow__bookmark lyflow-is-on"
             data-testid={`pp-bookmark-${row.key}`}
             data-on="1"
             title={`已纳入配方：由图参数 ${binding.graphParam} 提供（点一下定位到它）`}
@@ -753,7 +763,7 @@ const PanelParamRow = memo(function PanelParamRow({
         ) : (
           <button
             type="button"
-            className="prow__icon prow__bookmark"
+            className="lyflow-prow__icon lyflow-prow__bookmark"
             data-testid={`pp-bookmark-${row.key}`}
             data-on="0"
             title={
@@ -802,9 +812,9 @@ function RoiThumb({ row }: { row: NodeParamRow }) {
   const sy = (y: number) => (px ? ((y - y0) / (y1 - y0)) * H : H - ((y - y0) / (y1 - y0)) * H);
   const enter = () => enterRoiEdit(row, thumb.frame, px);
   return (
-    <div className="prow__roi">
+    <div className="lyflow-prow__roi">
       <svg
-        className="prow__thumb"
+        className="lyflow-prow__thumb"
         data-testid={`pp-roi-thumb-${row.key}`}
         data-from-cloud={thumb.fromCloud ? '1' : '0'}
         width={W}
@@ -817,11 +827,11 @@ function RoiThumb({ row }: { row: NodeParamRow }) {
             ? '框在底图上的位置（点开进 2D 拖框）'
             : '框之间的相对位置（还没有底图；点开进 2D 拖框）'}
         </title>
-        <rect className="prow__thumb-bg" x={0} y={0} width={W} height={H} />
+        <rect className="lyflow-prow__thumb-bg" x={0} y={0} width={W} height={H} />
         {thumb.boxes.map((b) => (
           <rect
             key={b.param}
-            className={`prow__thumb-box${b.current ? ' is-current' : ''}`}
+            className={`lyflow-prow__thumb-box${b.current ? ' lyflow-is-current' : ''}`}
             x={sx(b.rect[0])}
             y={Math.min(sy(b.rect[1]), sy(b.rect[3]))}
             width={Math.max(1, sx(b.rect[2]) - sx(b.rect[0]))}
@@ -831,7 +841,7 @@ function RoiThumb({ row }: { row: NodeParamRow }) {
       </svg>
       <button
         type="button"
-        className="ctl-btn"
+        className="lyflow-ctl-btn"
         data-testid={`pp-roi-edit-${row.key}`}
         onClick={enter}
       >
@@ -897,7 +907,7 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
   const recipe = useRecipeOverride(name);
   return (
     <div
-      className={`prow prow--gp${error ? ' has-error' : ''}${focused ? ' is-focused' : ''}${recipe ? ' is-recipe-override' : ''}`}
+      className={`lyflow-prow lyflow-prow--gp${error ? ' lyflow-has-error' : ''}${focused ? ' lyflow-is-focused' : ''}${recipe ? ' lyflow-is-recipe-override' : ''}`}
       data-testid={`pp-gp-${name}`}
       data-graph-param={name}
       data-recipe-override={recipe ? '1' : undefined}
@@ -905,16 +915,16 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
       data-modified={row.modified ? '1' : undefined}
       data-diag={row.diags.length > 0 ? row.diags.length : undefined}
     >
-      <span className="prow__stripe" aria-hidden />
-      <div className="prow__label">
-        <span className={`prow__dot${row.modified ? ' is-on' : ''}`} aria-hidden />
-        <span className="prow__name" title={gp.doc ?? name}>
+      <span className="lyflow-prow__stripe" aria-hidden />
+      <div className="lyflow-prow__label">
+        <span className={`lyflow-prow__dot${row.modified ? ' lyflow-is-on' : ''}`} aria-hidden />
+        <span className="lyflow-prow__name" title={gp.doc ?? name}>
           {gp.label || name}
         </span>
         {recipe && <RecipeTag testId={`pp-recipe-tag-gp-${name}`} base={gp.default} spec={spec} />}
-        <code className="prow__gpname">{name}</code>
+        <code className="lyflow-prow__gpname">{name}</code>
       </div>
-      <div className="prow__control">
+      <div className="lyflow-prow__control">
         {spec ? (
           <ParamControl
             param={spec}
@@ -929,14 +939,14 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
           <code>{JSON.stringify(row.value)}</code>
         )}
         <Diags diags={row.diags} />
-        <div className="prow__binds">
-          {gp.binds.length === 0 && <span className="insp__hint">（没有绑定任何参数）</span>}
+        <div className="lyflow-prow__binds">
+          {gp.binds.length === 0 && <span className="lyflow-insp__hint">（没有绑定任何参数）</span>}
           {gp.binds.map((b) => (
-            <span className="insp-gparam__bind" key={b} data-bind={b}>
+            <span className="lyflow-insp-gparam__bind" key={b} data-bind={b}>
               {b}
               <button
                 type="button"
-                className="ctl-btn"
+                className="lyflow-ctl-btn"
                 data-testid={`pp-unbind-${name}-${b}`}
                 title="解除这一条绑定：当前值写回这个参数，行为不变"
                 onClick={() => g().unbindFromGraphParam(name, b)}
@@ -948,11 +958,11 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
         </div>
         {specOpen && <SpecEditor name={name} spec={gp} />}
       </div>
-      <div className="prow__icons">
+      <div className="lyflow-prow__icons">
         {recipe && <RecipeActions recipe={recipe} graphParam={name} testKey={`gp-${name}`} />}
         <button
           type="button"
-          className={`prow__icon${specOpen ? ' is-on' : ''}`}
+          className={`lyflow-prow__icon${specOpen ? ' lyflow-is-on' : ''}`}
           data-testid={`pp-spec-${name}`}
           aria-pressed={specOpen}
           title="编辑规格：名字、label、限位、单位、group"
@@ -962,7 +972,7 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
         </button>
         <button
           type="button"
-          className="prow__icon"
+          className="lyflow-prow__icon"
           data-testid={`pp-remove-${name}`}
           title="删除这个图参数：当前值写回它绑定的每一个参数，行为不变"
           onClick={() => g().removeGraphParam(name)}
@@ -976,8 +986,8 @@ const GraphParamPanelRow = memo(function GraphParamPanelRow({
 
 function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
   return (
-    <div className="pp-spec" data-testid={`pp-spec-editor-${name}`}>
-      <label className="pp-spec__field">
+    <div className="lyflow-pp-spec" data-testid={`pp-spec-editor-${name}`}>
+      <label className="lyflow-pp-spec__field">
         <span>名字</span>
         <SpecText
           testId={`pp-spec-${name}-name`}
@@ -994,7 +1004,7 @@ function SpecEditor({ name, spec }: { name: string; spec: ParamSpec }) {
         />
       </label>
       {SPEC_FIELDS.map((f) => (
-        <label className="pp-spec__field" key={f.key}>
+        <label className="lyflow-pp-spec__field" key={f.key}>
           <span>{f.label}</span>
           <SpecText
             testId={`pp-spec-${name}-${f.key}`}
@@ -1035,7 +1045,7 @@ function SpecText({
   const cancelled = useRef(false);
   return (
     <input
-      className="ctl ctl--str"
+      className="lyflow-ctl lyflow-ctl--str"
       data-testid={testId}
       value={text}
       spellCheck={false}

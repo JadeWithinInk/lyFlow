@@ -65,7 +65,7 @@ const INSTALL = `
       const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
       // 同名的输入输出端口 testid 相同（比如 voxel 的 cloud 进 cloud 出），要按侧别挑
       const handle = (ref, side) => document.querySelector(
-        '[data-testid="port-' + ref.node + '-' + ref.port + '"].node-port--' + side + ' .react-flow__handle');
+        '[data-testid="port-' + ref.node + '-' + ref.port + '"].lyflow-node-port--' + side + ' .react-flow__handle');
       const s = window.__lyflow.snapshot();
       const edges = s.doc.edges.filter((e) => s.level.edges.includes(e.id));
       return edges.map((e) => {
@@ -138,7 +138,7 @@ async function emptySpot(cdp) {
 }
 
 /** 画布上没有节点、残影，也没有进场 / 生长 / 闪光标记。 */
-const CANVAS_EMPTY = `!document.querySelector('.react-flow__node, .canvas__ghost, [data-entering], [data-growing], [data-flash]')`;
+const CANVAS_EMPTY = `!document.querySelector('.react-flow__node, .lyflow-canvas__ghost, [data-entering], [data-growing], [data-flash]')`;
 
 /** 画布上的一次性动效都播完了：进场 / 生长 / 闪光标记与残影撤了、布局过渡停了、有限的动画（含 CSS 过渡）播完了。
  *  running 的呼吸光、连线流动、进度环是无限循环，不等。先过两帧，让刚提交的状态变化把动效挂上。 */
@@ -146,7 +146,7 @@ async function settleMotion(cdp, what = '画布上的动效播完') {
   await nextFrames(cdp);
   await cdp.waitFor(
     `(() => {
-      if (document.querySelector('[data-entering], [data-growing], [data-flash], .canvas__ghost, .canvas[data-layout-moving]')) return false;
+      if (document.querySelector('[data-entering], [data-growing], [data-flash], .lyflow-canvas__ghost, .lyflow-canvas[data-layout-moving]')) return false;
       const root = document.querySelector('.react-flow');
       return !!root && !root.getAnimations({ subtree: true })
         .some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
@@ -335,7 +335,7 @@ async function suiteDelete(cdp, report) {
     window.__lyflow.stores.graph.getState().deleteNodes([${lit(ids.b)}]);
     const inDoc = window.__lyflow.stores.graph.getState().doc.nodes.some((n) => n.id === ${lit(ids.b)});
     await window.__lyMotion.frames(1);
-    const ghosts = [...document.querySelectorAll('.canvas__ghost')];
+    const ghosts = [...document.querySelectorAll('.lyflow-canvas__ghost')];
     const tainted = ghosts.flatMap((g) => [g, ...g.querySelectorAll('*')])
       .filter((el) => el.hasAttribute('id') || [...el.attributes].some((a) => a.name.startsWith('data-')))
       .map((el) => el.outerHTML.slice(0, 80));
@@ -343,7 +343,7 @@ async function suiteDelete(cdp, report) {
       inDoc,
       node: !!document.querySelector('[data-testid="node-${ids.b}"]'),
       ghosts: ghosts.length,
-      ghostHasNode: ghosts.some((g) => !!g.querySelector('.node')),
+      ghostHasNode: ghosts.some((g) => !!g.querySelector('.lyflow-node')),
       ariaHidden: ghosts.every((g) => g.getAttribute('aria-hidden') === 'true'),
       pointer: ghosts.map((g) => getComputedStyle(g).pointerEvents),
       tainted,
@@ -364,7 +364,7 @@ async function suiteDelete(cdp, report) {
   await sleep(500);
   report.eq(
     '500 ms 后残影消失',
-    await cdp.eval(`return document.querySelectorAll('.canvas__ghost').length;`),
+    await cdp.eval(`return document.querySelectorAll('.lyflow-canvas__ghost').length;`),
     0,
   );
 
@@ -393,7 +393,7 @@ async function suiteDelete(cdp, report) {
     await new Promise((r) => setTimeout(r, 500));
     g().deleteNodes(list);
     await window.__lyMotion.frames(1);
-    return document.querySelectorAll('.canvas__ghost').length;
+    return document.querySelectorAll('.lyflow-canvas__ghost').length;
   `);
   report.eq('一次删除 31 个节点不出残影', many, 0);
 }
@@ -456,7 +456,7 @@ async function suiteAlign(cdp, report) {
   );
 
   // hover 节点期间（真鼠标停在标题栏上）
-  const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
+  const head = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .lyflow-node__head`);
   await moveMouse(cdp, head);
   await hoverIs(cdp, ids.voxel, 'hover 记到 voxel 上');
   await settleMotion(cdp, 'hover 的过渡播完');
@@ -479,7 +479,7 @@ async function suiteAlign(cdp, report) {
   await cdp.eval(`window.__lyflow.stores.ui.getState().clearSelection(); return true;`);
   await pressCtrl(cdp, 'L');
   const mid = await cdp.eval(`
-    const canvas = document.querySelector('.canvas');
+    const canvas = document.querySelector('.lyflow-canvas');
     const t0 = performance.now();
     while (canvas.getAttribute('data-layout-moving') !== '1' && performance.now() - t0 < 1000) {
       await window.__lyMotion.frames(1);
@@ -504,7 +504,7 @@ async function suiteAlign(cdp, report) {
   );
 
   await cdp.waitFor(
-    `document.querySelector('.canvas').getAttribute('data-layout-moving') !== '1'`,
+    `document.querySelector('.lyflow-canvas').getAttribute('data-layout-moving') !== '1'`,
     { timeoutMs: 3000, what: '布局过渡结束' },
   );
   await nextFrames(cdp);
@@ -550,7 +550,7 @@ async function suiteGrow(cdp, report) {
     const edge = window.__lyflow.stores.graph.getState().doc.edges.find((e) => e.from.node === from);
     await window.__lyMotion.frames(2);
     const read = () => {
-      const g2 = document.querySelector('.react-flow__edge[data-id="' + edge.id + '"] .ly-edge');
+      const g2 = document.querySelector('.react-flow__edge[data-id="' + edge.id + '"] .lyflow-edge');
       const p = g2?.querySelector('.react-flow__edge-path');
       return { growing: g2?.getAttribute('data-growing') ?? null, pathLength: p?.getAttribute('pathLength') ?? null,
                dash: p ? getComputedStyle(p).strokeDasharray : null };
@@ -624,10 +624,10 @@ async function sampleFlow(cdp) {
         .map((el) => el.getAttribute('data-testid').slice(5));
       const withInput = running.filter((id) => s.doc.edges.some((e) => e.to.node === id));
       if (withInput.length === 0) continue;
-      const flowing = [...document.querySelectorAll('.ly-edge[data-flowing="1"]')]
+      const flowing = [...document.querySelectorAll('.lyflow-edge[data-flowing="1"]')]
         .map((g) => g.closest('.react-flow__edge').getAttribute('data-id')).sort();
       const expected = s.doc.edges.filter((e) => running.includes(e.to.node)).map((e) => e.id).sort();
-      const flow = document.querySelector('.ly-edge[data-flowing="1"] .ly-edge__flow');
+      const flow = document.querySelector('.lyflow-edge[data-flowing="1"] .lyflow-edge__flow');
       const runningNode = document.querySelector('[data-node-state="running"]');
       return { running, flowing, expected, total: s.doc.edges.length,
                flowAnimation: flow ? getComputedStyle(flow).animationName : null,
@@ -737,7 +737,7 @@ async function suiteStateFeedback(cdp, report) {
         s.nodeTransforms.add(getComputedStyle(el).transform);
         if (el.getAttribute('data-node-state') === 'error') {
           s.errorFrames += 1;
-          const head = el.querySelector('.node__head');
+          const head = el.querySelector('.lyflow-node__head');
           const m = new DOMMatrixReadOnly(getComputedStyle(head).transform === 'none' ? undefined : getComputedStyle(head).transform);
           s.maxHead = Math.max(s.maxHead, Math.abs(m.e));
         }
@@ -751,7 +751,7 @@ async function suiteStateFeedback(cdp, report) {
   await settleMotion(cdp, 'error 的闪光与抖动播完');
   const shake = await cdp.eval(`
     const s = window.__lyShake; s.stop = true;
-    const head = document.querySelector('[data-testid="node-${ids.voxel}"] .node__head');
+    const head = document.querySelector('[data-testid="node-${ids.voxel}"] .lyflow-node__head');
     return { maxHead: s.maxHead, nodeTransforms: [...s.nodeTransforms], frames: s.frames, errorFrames: s.errorFrames,
              headAfter: getComputedStyle(head).transform };
   `);
@@ -763,11 +763,13 @@ async function suiteStateFeedback(cdp, report) {
     ['error'],
   );
   report.ok(
-    `抖动期间 .node__head 有非零 translateX（最大 ${shake.maxHead.toFixed(2)} px）`,
+    `抖动期间 .lyflow-node__head 有非零 translateX（最大 ${shake.maxHead.toFixed(2)} px）`,
     shake.maxHead > 0.5,
     JSON.stringify(shake),
   );
-  report.eq(`.node 本身始终没有 transform（${shake.frames} 帧）`, shake.nodeTransforms, ['none']);
+  report.eq(`.lyflow-node 本身始终没有 transform（${shake.frames} 帧）`, shake.nodeTransforms, [
+    'none',
+  ]);
   report.ok(
     '抖完标题栏归位',
     shake.headAfter === 'none' || /matrix\(1, 0, 0, 1, 0, 0\)/.test(shake.headAfter),
@@ -859,18 +861,18 @@ async function suiteHover(cdp, report) {
     cdp.eval(`
     const out = {};
     for (const g of document.querySelectorAll('.react-flow__edge')) {
-      const edge = g.querySelector('.ly-edge');
+      const edge = g.querySelector('.lyflow-edge');
       const dimmed = parseFloat(getComputedStyle(edge.querySelector('.react-flow__edge-path')).strokeOpacity) < 0.5;
-      out[g.getAttribute('data-id')] = edge.classList.contains('is-related') ? 'related' : dimmed ? 'dimmed' : '';
+      out[g.getAttribute('data-id')] = edge.classList.contains('lyflow-is-related') ? 'related' : dimmed ? 'dimmed' : '';
     }
     return out;
   `);
 
-  await moveMouse(cdp, await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`));
+  await moveMouse(cdp, await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .lyflow-node__head`));
   await hoverIs(cdp, ids.voxel, 'hover 记到 voxel 上');
   await settleMotion(cdp, 'hover 淡化的过渡播完');
   let rel = await relations();
-  report.eq('鼠标到 voxel 上：它的两条边 is-related、另一条淡下去（stroke-opacity）', rel, {
+  report.eq('鼠标到 voxel 上：它的两条边 lyflow-is-related、另一条淡下去（stroke-opacity）', rel, {
     [edgeId.a]: 'related',
     [edgeId.b]: 'related',
     [edgeId.c]: 'dimmed',
@@ -904,21 +906,21 @@ async function suiteHover(cdp, report) {
   const ends = await cdp.eval(`
     const has = (sel, cls) => document.querySelector(sel)?.classList.contains(cls) ?? null;
     return {
-      fromPort: has('[data-testid="port-${ids.g2}-cloud"]', 'node-port--edge-end'),
-      toPort: has('[data-testid="port-${ids.crop}-cloud"]', 'node-port--edge-end'),
-      fromNode: has('[data-testid="node-${ids.g2}"]', 'is-edge-end'),
-      toNode: has('[data-testid="node-${ids.crop}"]', 'is-edge-end'),
-      others: document.querySelectorAll('.node-port--edge-end').length,
+      fromPort: has('[data-testid="port-${ids.g2}-cloud"]', 'lyflow-node-port--edge-end'),
+      toPort: has('[data-testid="port-${ids.crop}-cloud"]', 'lyflow-node-port--edge-end'),
+      fromNode: has('[data-testid="node-${ids.g2}"]', 'lyflow-is-edge-end'),
+      toNode: has('[data-testid="node-${ids.crop}"]', 'lyflow-is-edge-end'),
+      others: document.querySelectorAll('.lyflow-node-port--edge-end').length,
     };
   `);
   report.ok(
-    '移到边上：两端端口 node-port--edge-end、两端节点 is-edge-end',
+    '移到边上：两端端口 lyflow-node-port--edge-end、两端节点 lyflow-is-edge-end',
     ends.fromPort && ends.toPort && ends.fromNode && ends.toNode && ends.others === 2,
     JSON.stringify(ends),
   );
 
   // 端口 hover：voxel 的输入圆点。放大画在 ::before 上，圆点自己的盒子不动（A6）
-  const handleSel = `[data-testid="port-${ids.voxel}-cloud"].node-port--input .react-flow__handle`;
+  const handleSel = `[data-testid="port-${ids.voxel}-cloud"].lyflow-node-port--input .react-flow__handle`;
   await moveMouse(cdp, await centerOf(cdp, handleSel));
   await cdp
     .waitFor(`!!document.querySelector(${lit(handleSel)})?.matches(':hover')`, {
@@ -985,7 +987,7 @@ async function suiteHover(cdp, report) {
 
   // 拖连线途中经过节点：不出现 is-dimmed
   const src = await centerOf(cdp, `[data-testid="port-${ids.g2}-cloud"] .react-flow__handle`);
-  const over = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .node__head`);
+  const over = await centerOf(cdp, `[data-testid="node-${ids.voxel}"] .lyflow-node__head`);
   const common = { button: 'left', buttons: 1, clickCount: 1 };
   await moveMouse(cdp, src);
   await cdp.send('Input.dispatchMouseEvent', {
@@ -1007,7 +1009,7 @@ async function suiteHover(cdp, report) {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...common });
     await nextFrames(cdp, 1);
     const s =
-      await cdp.eval(`return { dimmed: document.querySelectorAll('.canvas[data-node-hover]').length,
+      await cdp.eval(`return { dimmed: document.querySelectorAll('.lyflow-canvas[data-node-hover]').length,
       pending: !!window.__lyflow.stores.ui.getState().pendingFrom };`);
     seen.dimmed = Math.max(seen.dimmed, s.dimmed);
     seen.pending ||= s.pending;
@@ -1015,7 +1017,7 @@ async function suiteHover(cdp, report) {
   await hoverIs(cdp, ids.voxel, '拖线途中 hover 记到 voxel 上');
   await nextFrames(cdp);
   const onNode = await cdp.eval(`const u = window.__lyflow.stores.ui.getState();
-    return { dimmed: document.querySelectorAll('.canvas[data-node-hover]').length, pending: !!u.pendingFrom, hover: u.hoverNodeId };`);
+    return { dimmed: document.querySelectorAll('.lyflow-canvas[data-node-hover]').length, pending: !!u.pendingFrom, hover: u.hoverNodeId };`);
   const spot = await emptySpot(cdp);
   await cdp.send('Input.dispatchMouseEvent', {
     type: 'mouseMoved',
@@ -1086,14 +1088,14 @@ async function suiteReducedMotion(cdp, report) {
   });
   try {
     await cdp
-      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'off'`, {
+      .waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'off'`, {
         timeoutMs: 5000,
         what: '编辑器认出关动效',
       })
       .catch(() => {});
     const instant = await fitProbe();
     const root = await cdp.eval(
-      `const a = document.querySelector('.app'); return { motion: a.getAttribute('data-motion'), off: a.classList.contains('lyflow-motion-off') };`,
+      `const a = document.querySelector('.lyflow'); return { motion: a.getAttribute('data-motion'), off: a.classList.contains('lyflow-motion-off') };`,
     );
     report.ok(
       '编辑器认出了系统设置（data-motion=off、根上 lyflow-motion-off），适配视图一步到位：60 ms 时已经是终值（fitView 的 duration 为 0）',
@@ -1116,7 +1118,7 @@ async function suiteReducedMotion(cdp, report) {
       await window.__lyMotion.frames(2);
       g().deleteNodes([b]);
       await window.__lyMotion.frames(1);
-      const ghosts = document.querySelectorAll('.canvas__ghost').length;
+      const ghosts = document.querySelectorAll('.lyflow-canvas__ghost').length;
       await new Promise((r) => setTimeout(r, 300));
       return { opacity, ghosts };
     `);
@@ -1134,13 +1136,15 @@ async function suiteReducedMotion(cdp, report) {
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
     await cdp
-      .waitFor(`document.querySelector('.app')?.getAttribute('data-motion') === 'on'`, {
+      .waitFor(`document.querySelector('.lyflow')?.getAttribute('data-motion') === 'on'`, {
         timeoutMs: 5000,
         what: '撤掉模拟后动效恢复',
       })
       .catch(() => {});
   }
-  const back = await cdp.eval(`return document.querySelector('.app').getAttribute('data-motion');`);
+  const back = await cdp.eval(
+    `return document.querySelector('.lyflow').getAttribute('data-motion');`,
+  );
   report.eq('撤掉模拟之后动效恢复', back, 'on');
 }
 

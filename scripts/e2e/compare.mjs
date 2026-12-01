@@ -43,7 +43,7 @@ async function clickTestId(cdp, testId) {
 /** 视图根上的对比标记、两栏、差异表，一次读全。 */
 function readCompare(cdp) {
   return cdp.eval(`
-    const v = document.querySelector('.viewer');
+    const v = document.querySelector('.lyflow-viewer');
     if (!v) return null;
     const pane = (s) => {
       const el = v.querySelector('[data-testid="compare-pane-' + s + '"]');
@@ -62,11 +62,11 @@ function readCompare(cdp) {
         rows[tr.getAttribute('data-key')] = {
           changed: tr.getAttribute('data-changed'),
           kind: tr.getAttribute('data-kind'),
-          delta: tr.querySelector('.compare-diff__delta').textContent,
+          delta: tr.querySelector('.lyflow-compare-diff__delta').textContent,
         };
       }
     }
-    const canvas = v.querySelector('.viewer__canvas');
+    const canvas = v.querySelector('.lyflow-viewer__canvas');
     return {
       on: v.getAttribute('data-compare'),
       a: v.getAttribute('data-compare-a'),
@@ -105,7 +105,7 @@ async function waitCompare(cdp, pred, what, timeoutMs = 20_000) {
 async function selectAndWaitCloud(cdp, nodeId) {
   await select(cdp, nodeId);
   await cdp.waitFor(
-    `(() => { const v = document.querySelector('.viewer');
+    `(() => { const v = document.querySelector('.lyflow-viewer');
               return v && v.getAttribute('data-node') === ${lit(nodeId)} && v.getAttribute('data-view') === 'cloud'; })()`,
     { timeoutMs: 20_000, what: `预览切到 ${nodeId} 的点云` },
   );
@@ -187,7 +187,7 @@ async function suiteCompareFreeze(cdp, report) {
   await dragMouse(cdp, box, { x: box.x + 60, y: box.y + 20 });
   await cdp
     .waitFor(
-      `document.querySelector('.viewer .viewer__canvas')?.getAttribute('data-camera-pos') !== ${lit(before)}`,
+      `document.querySelector('.lyflow-viewer .lyflow-viewer__canvas')?.getAttribute('data-camera-pos') !== ${lit(before)}`,
       { what: '拖动之后相机位置变了', timeoutMs: 5_000 },
     )
     .catch(() => {});
@@ -207,7 +207,9 @@ async function suiteCompareFreeze(cdp, report) {
   // 测量与对比联动：点在哪一栏就吸附到那一栏的云
   await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMeasuring(true); return true;`);
   const count = () =>
-    cdp.eval(`return Number(document.querySelector('.viewer').getAttribute('data-measure'));`);
+    cdp.eval(
+      `return Number(document.querySelector('.lyflow-viewer').getAttribute('data-measure'));`,
+    );
   const paneCenter = (s) =>
     cdp.eval(`
     const r = document.querySelector('[data-testid="compare-pane-${s}"]').getBoundingClientRect();
@@ -224,7 +226,9 @@ async function suiteCompareFreeze(cdp, report) {
   mustOk(Boolean(pa && pb), 'A 栏、B 栏各点中了一个点', { pa, pb });
   report.eq(
     '对比时 A 栏、B 栏各点一次：两个点分别记成来自 A、B',
-    await cdp.eval(`return document.querySelector('.viewer').getAttribute('data-measure-panes');`),
+    await cdp.eval(
+      `return document.querySelector('.lyflow-viewer').getAttribute('data-measure-panes');`,
+    ),
     'A,B',
   );
   await cdp.eval(`window.__lyflow.stores.ui.getState().setViewerMeasuring(false); return true;`);
@@ -322,7 +326,7 @@ async function suiteCompareExits(cdp, report) {
     return true;
   `);
   await cdp.waitFor(
-    `!!document.querySelector('[data-testid="pp-list"]') && !!document.querySelector('.app__viewer.is-collapsed')`,
+    `!!document.querySelector('[data-testid="pp-list"]') && !!document.querySelector('.lyflow__viewer.lyflow-is-collapsed')`,
     { what: '参数面板打开、预览收起', timeoutMs: 10_000 },
   );
   await pressCtrl(cdp, 'D', ['shift']);
@@ -363,14 +367,17 @@ async function suiteCompareExits(cdp, report) {
     `document.querySelector('[data-testid="pp-roi-edit-${key}"]').click(); return true;`,
   );
   await cdp
-    .waitFor(`Number(document.querySelector('.viewer')?.getAttribute('data-roi-edit') || 0) > 0`, {
-      what: '进入 2D 拖框',
-      timeoutMs: 15_000,
-    })
+    .waitFor(
+      `Number(document.querySelector('.lyflow-viewer')?.getAttribute('data-roi-edit') || 0) > 0`,
+      {
+        what: '进入 2D 拖框',
+        timeoutMs: 15_000,
+      },
+    )
     .catch(() => {});
   const dragging = await readCompare(cdp);
   const roiEdit = await cdp.eval(
-    `return Number(document.querySelector('.viewer').getAttribute('data-roi-edit') || 0);`,
+    `return Number(document.querySelector('.lyflow-viewer').getAttribute('data-roi-edit') || 0);`,
   );
   report.ok(
     '对比开着时点「拖框」：先退出对比，再进 2D 拖框',
@@ -395,7 +402,7 @@ async function suiteCompareValues(cdp, report) {
   mustOk(run.status === 'ok', 'transform.make 跑通了', run.status);
   await select(cdp, ids.pose);
   await cdp.waitFor(
-    `(() => { const v = document.querySelector('.viewer');
+    `(() => { const v = document.querySelector('.lyflow-viewer');
               return v && v.getAttribute('data-node') === ${lit(ids.pose)} && v.getAttribute('data-view') === 'value'; })()`,
     { timeoutMs: 20_000, what: '预览切到 pose 的值表格' },
   );
@@ -412,7 +419,7 @@ async function suiteCompareValues(cdp, report) {
     'Transform 那一行标成不同',
   );
   const panes = await cdp.eval(
-    `return document.querySelectorAll('.viewer [data-testid="viewer-values"]').length;`,
+    `return document.querySelectorAll('.lyflow-viewer [data-testid="viewer-values"]').length;`,
   );
   report.eq('两栏都是值表格', [after.paneA.view, after.paneB.view, panes], ['value', 'value', 2]);
   report.eq('Transform 只写最大绝对差', after.diff.rows['transform.m'].delta, 'max|Δ| 0.1');

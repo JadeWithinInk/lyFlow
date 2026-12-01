@@ -90,7 +90,7 @@ export function RunHistoryTab() {
 
   if (records.length === 0) {
     return (
-      <p className="drawer__empty">
+      <p className="lyflow-drawer__empty">
         还没有运行记录。改参数、按 F5 跑一次：这里一行一次，写着改了什么、量测读数变成多少。
       </p>
     );
@@ -100,14 +100,14 @@ export function RunHistoryTab() {
     <>
       {baseline && (
         // 基准钉在最上面：调了几次之后要回头看的就是它
-        <div className="runs__base" data-testid="run-baseline-bar">
-          <span className="runs__base-text" title={baseText(baseline).join('\n')}>
+        <div className="lyflow-runs__base" data-testid="run-baseline-bar">
+          <span className="lyflow-runs__base-text" title={baseText(baseline).join('\n')}>
             基准 #{baseline.seq} · {clock(baseline.at)}
             {baseline.readings.length > 0 && ` · ${baseText(baseline).join('，')}`}
           </span>
           <button
             type="button"
-            className="runs__restore"
+            className="lyflow-runs__restore"
             onClick={() => useRunHistoryStore.getState().setBaseline(null)}
           >
             取消基准
@@ -117,7 +117,7 @@ export function RunHistoryTab() {
       {pending && (
         <PendingRow pending={pending} onRestoreAll={() => restoreRun(pending.base, baseOps)} />
       )}
-      <ol className="runs" data-testid="run-history">
+      <ol className="lyflow-runs" data-testid="run-history">
         {rows.map(({ r, i, diff, vsBase }) => (
           <RunRow
             key={r.runId}
@@ -225,9 +225,9 @@ function PendingRow({
     ...diff.removed.map((n) => `删了 ${n}`),
   ];
   return (
-    <div className="runs__pending" data-testid="run-pending">
+    <div className="lyflow-runs__pending" data-testid="run-pending">
       <span
-        className="runs__pending-title"
+        className="lyflow-runs__pending-title"
         title={`与第 ${base.seq} 次运行（屏幕上那次结果）比；按 F5 跑`}
       >
         未运行的改动 · 比 #{base.seq}
@@ -235,14 +235,14 @@ function PendingRow({
       {diff.changes.map((c) => (
         <span
           key={`${c.id}\u0001${c.name}`}
-          className="runs__chip"
+          className="lyflow-runs__chip"
           data-testid="run-pending-change"
         >
           {c.where} · {c.param} {shortValue(c.from)} → {shortValue(c.to)}
           {canRevert(c) && (
             <button
               type="button"
-              className="runs__chip-undo"
+              className="lyflow-runs__chip-undo"
               data-testid="run-pending-revert"
               title={`改回第 ${base.seq} 次运行时的值 ${shortValue(c.from)}（一条撤销）`}
               onClick={() => revertChange(c)}
@@ -253,14 +253,18 @@ function PendingRow({
         </span>
       ))}
       {others.map((t) => (
-        <span key={t} className="runs__chip" title="这一处没法单独改回：用 Ctrl+Z，或「全部改回」">
+        <span
+          key={t}
+          className="lyflow-runs__chip"
+          title="这一处没法单独改回：用 Ctrl+Z，或「全部改回」"
+        >
           {t}
         </span>
       ))}
-      <span className="runs__spacer" />
+      <span className="lyflow-runs__spacer" />
       <button
         type="button"
-        className="runs__restore"
+        className="lyflow-runs__restore"
         data-testid="run-pending-restore-all"
         title={`把参数全部改回第 ${base.seq} 次运行时的（同那一行的「恢复这组参数」）。一条撤销`}
         onClick={onRestoreAll}
@@ -305,26 +309,28 @@ function RunRow({
       : '整张图';
   return (
     <li
-      className={`runs__row${isBaseline ? ' is-baseline' : ''}`}
+      className={`lyflow-runs__row${isBaseline ? ' lyflow-is-baseline' : ''}`}
       data-testid="run-record"
       data-seq={r.seq}
       data-status={r.status}
       data-baseline={isBaseline ? '1' : undefined}
     >
-      <div className="runs__head">
-        <span className="runs__seq">#{r.seq}</span>
-        <span className="runs__time">{clock(r.at)}</span>
-        <span className={`runs__status runs__status--${r.status}`}>
+      <div className="lyflow-runs__head">
+        <span className="lyflow-runs__seq">#{r.seq}</span>
+        <span className="lyflow-runs__time">{clock(r.at)}</span>
+        <span className={`lyflow-runs__status lyflow-runs__status--${r.status}`}>
           {STATUS_LABEL[r.status] ?? r.status}
         </span>
-        {r.durationMs !== null && <span className="runs__time">{duration(r.durationMs)}</span>}
-        <span className="runs__scope">{scope}</span>
-        {r.recipe && <span className="runs__scope">配方 {r.recipe}</span>}
-        <span className="runs__spacer" />
+        {r.durationMs !== null && (
+          <span className="lyflow-runs__time">{duration(r.durationMs)}</span>
+        )}
+        <span className="lyflow-runs__scope">{scope}</span>
+        {r.recipe && <span className="lyflow-runs__scope">配方 {r.recipe}</span>}
+        <span className="lyflow-runs__spacer" />
         {r.status !== 'running' && (
           <button
             type="button"
-            className={`runs__restore${isBaseline ? ' is-on' : ''}`}
+            className={`lyflow-runs__restore${isBaseline ? ' lyflow-is-on' : ''}`}
             data-testid="run-baseline"
             title={isBaseline ? '取消基准' : '设为基准：之后每一次都与它比（改了什么、读数差多少）'}
             onClick={onBaseline}
@@ -335,7 +341,7 @@ function RunRow({
         {r.status !== 'running' && (
           <button
             type="button"
-            className="runs__restore"
+            className="lyflow-runs__restore"
             data-testid="run-restore"
             title="把参数改回这一次运行时的（节点的参数与静音、图参数；现在选着的就是那次的配方时配方里的值也改回去；节点不增不删）。一条撤销"
             onClick={onRestore}
@@ -344,16 +350,20 @@ function RunRow({
           </button>
         )}
       </div>
-      <div className="runs__diff" data-testid="run-diff" title={diffTitle}>
+      <div className="lyflow-runs__diff" data-testid="run-diff" title={diffTitle}>
         {diffLine}
       </div>
       {baseLine && (
-        <div className="runs__diff runs__diff--base" data-testid="run-diff-base" title={baseTitle}>
+        <div
+          className="lyflow-runs__diff lyflow-runs__diff--base"
+          data-testid="run-diff-base"
+          title={baseTitle}
+        >
           {baseLine}
         </div>
       )}
       {r.readings.length > 0 && (
-        <div className="runs__readings">
+        <div className="lyflow-runs__readings">
           {r.readings.map((rd) => {
             const d = describe(rd.id);
             const before = beforeOf(rd);
@@ -362,7 +372,7 @@ function RunRow({
               <button
                 key={`${rd.id}.${rd.port}`}
                 type="button"
-                className="runs__reading"
+                className="lyflow-runs__reading"
                 data-testid="run-reading"
                 data-tone={verdictTone(rd.verdict) ?? undefined}
                 title={`${d.names.join(' › ')}.${rd.port}${before ? `；${beforeLabel} ${before.value === null ? '未测出' : num(before.value)}` : ''}${d.reveal ? ' —— 点此打开到它' : ''}`}
@@ -371,16 +381,18 @@ function RunRow({
                   if (d.reveal) useUiStore.getState().revealNode(d.reveal.path, d.reveal.localId);
                 }}
               >
-                <span className="runs__reading-name">
+                <span className="lyflow-runs__reading-name">
                   {d.names.join(' › ')}.{rd.port}
                 </span>
-                <span className="runs__reading-value">
+                <span className="lyflow-runs__reading-value">
                   {rd.value === null ? '未测出' : `${num(rd.value)}${rd.unit ? ` ${rd.unit}` : ''}`}
                 </span>
                 {rd.verdict && (
-                  <span className={`insp-out__verdict is-${rd.verdict}`}>{rd.verdict}</span>
+                  <span className={`lyflow-insp-out__verdict lyflow-is-${rd.verdict}`}>
+                    {rd.verdict}
+                  </span>
                 )}
-                {delta && <span className="runs__delta">{delta}</span>}
+                {delta && <span className="lyflow-runs__delta">{delta}</span>}
               </button>
             );
           })}

@@ -46,7 +46,7 @@ async function waitAttr(cdp, name, want, tries = 50) {
   let got = null;
   for (let i = 0; i < tries; i += 1) {
     got = await cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       return v ? v.getAttribute(${lit(name)}) : null;
     `);
     if (String(got) === String(want)) break;
@@ -146,7 +146,7 @@ async function suiteMeasurementOutputs(cdp, report) {
   let overlay = 0;
   for (let i = 0; i < 50; i += 1) {
     overlay = await cdp.eval(`
-      const v = document.querySelector('.viewer');
+      const v = document.querySelector('.lyflow-viewer');
       return v ? Number(v.getAttribute('data-overlay') || 0) : -1;
     `);
     if (overlay === 4) break;
@@ -159,7 +159,7 @@ async function suiteMeasurementOutputs(cdp, report) {
   let camera = '';
   for (let i = 0; i < 30; i += 1) {
     camera = await cdp.eval(
-      `const v = document.querySelector('.viewer'); return v ? v.getAttribute('data-camera') : '';`,
+      `const v = document.querySelector('.lyflow-viewer'); return v ? v.getAttribute('data-camera') : '';`,
     );
     if (camera === '2d') break;
     await sleep(80);
@@ -175,10 +175,10 @@ async function suiteMeasurementOutputs(cdp, report) {
     const row = section.querySelector('[data-testid="output-value"]');
     const box = section.querySelector('[data-testid="output-box"]');
     return {
-      rows: section.querySelectorAll('.insp-out').length,
-      valueText: row ? row.querySelector('.insp-out__value').textContent : null,
+      rows: section.querySelectorAll('.lyflow-insp-out').length,
+      valueText: row ? row.querySelector('.lyflow-insp-out__value').textContent : null,
       verdict: row ? row.getAttribute('data-verdict') : null,
-      boxText: box ? box.querySelector('.insp-out__value').textContent : null,
+      boxText: box ? box.querySelector('.lyflow-insp-out__value').textContent : null,
     };
   `);
   // 没有「输出」一栏时 inspector 是 null，下面几条各自读到 undefined 失败
@@ -193,9 +193,9 @@ async function suiteMeasurementOutputs(cdp, report) {
 
   // 节点底栏写量测读数与判定（以前写元素数「1」，读数要一个个点开节点在检查器里看）
   const reading = await cdp.eval(`
-    const el = document.querySelector('[data-testid="node-readings-' + ${lit(ids.gen)} + '"] .node__reading');
-    return el ? { text: el.querySelector('.node__reading-value').textContent, port: el.dataset.port, tone: el.dataset.tone ?? null,
-                  verdict: el.querySelector('.insp-out__verdict')?.textContent ?? null, title: el.getAttribute('title') } : null;
+    const el = document.querySelector('[data-testid="node-readings-' + ${lit(ids.gen)} + '"] .lyflow-node__reading');
+    return el ? { text: el.querySelector('.lyflow-node__reading-value').textContent, port: el.dataset.port, tone: el.dataset.tone ?? null,
+                  verdict: el.querySelector('.lyflow-insp-out__verdict')?.textContent ?? null, title: el.getAttribute('title') } : null;
   `);
   report.ok(
     '节点底栏写着量测读数与判定（6.414 mm · ok，不再是元素数），悬停有全文与上下限',
@@ -278,10 +278,10 @@ async function suiteMeasurementOutputs(cdp, report) {
   const summaryRows = await cdp.eval(`
     return [...document.querySelectorAll('[data-testid="summary-outputs"] > li')].map((li) => ({
       name: li.dataset.testid.replace('summary-output-', ''),
-      value: li.querySelector('.drawer__summary-value')?.textContent ?? null,
-      verdict: li.querySelector('.insp-out__verdict')?.textContent ?? null,
-      node: li.querySelector('.drawer__summary-node')?.textContent ?? null,
-      count: li.querySelector('.drawer__summary-from')?.textContent ?? null,
+      value: li.querySelector('.lyflow-drawer__summary-value')?.textContent ?? null,
+      verdict: li.querySelector('.lyflow-insp-out__verdict')?.textContent ?? null,
+      node: li.querySelector('.lyflow-drawer__summary-node')?.textContent ?? null,
+      count: li.querySelector('.lyflow-drawer__summary-from')?.textContent ?? null,
     }));
   `);
   const poseLabel = await cdp.eval(
@@ -369,7 +369,7 @@ async function suiteMeasurementOutputs(cdp, report) {
   const listedNg = await cdp.eval(`
     return { query: document.querySelector('[data-testid="node-finder-input"]')?.value ?? null,
              rows: [...document.querySelectorAll('[data-testid="node-finder-row"]')]
-               .map((r) => ({ id: r.dataset.id, tone: r.querySelector('.finder__tone')?.dataset.tone ?? null })) };
+               .map((r) => ({ id: r.dataset.id, tone: r.querySelector('.lyflow-finder__tone')?.dataset.tone ?? null })) };
   `);
   await pressKey(cdp, 'Enter', 13);
   await cdp
@@ -594,7 +594,7 @@ async function suiteModelGapGraph(cdp, report) {
     if (!row) return null;
     return {
       type: row.getAttribute('data-type'),
-      text: row.querySelector('.insp-out__value').textContent,
+      text: row.querySelector('.lyflow-insp-out__value').textContent,
     };
   `);
   report.ok('Inspector 里有 status 这一行', status !== null, JSON.stringify(status));
@@ -610,7 +610,7 @@ async function suiteModelGapGraph(cdp, report) {
   }
   const windowRow = await cdp.eval(`
     const row = document.querySelector('[data-testid="output-window"]');
-    return row ? row.querySelector('.insp-out__value').textContent : null;
+    return row ? row.querySelector('.lyflow-insp-out__value').textContent : null;
   `);
   report.ok(
     '窗本身也列出来了',
