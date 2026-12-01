@@ -61,7 +61,7 @@ resolve: { dedupe: SINGLETONS }
 
 包按 **TypeScript 源码**发布（`exports` 指向 `src/index.ts`），所以宿主要用一个
 能编译 TS/TSX 的打包器（Vite、Next、Rspack 都行）。宿主的 `tsc` 会连编辑器源码一起查，所以
-`pnpm --filter @lyflow/editor typecheck` 用 React 18 与 19 两套类型各查一遍（`tsconfig.react19.json`）。
+`pnpm --filter @lyflow/editor typecheck` 用 React 18 与 19 两套类型各查一遍（`tsconfig.react18.json`）。
 
 ## Props
 
