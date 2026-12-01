@@ -12,7 +12,7 @@ allowBuilds:
 # 编辑器的 peerDependencies 是兼容范围，不在此列。
 catalog:
   '@tauri-apps/api': ^2
-  '@types/node': ^24.19.4
+  '@types/node': ^26.6.6
   '@types/react': ^19.3.3
   '@types/react-dom': ^19.3.0
   '@types/three': ^0.187.0
