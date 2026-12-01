@@ -127,11 +127,13 @@ export function ResultScene({ value }: { value: OutputValue }) {
         </button>
       </div>
       <div className="result-scene__viewport">
-        <img
-          src={url}
-          style={{ width: `${zoom * 100}%` }}
-          alt={`结构化结果 ${scene.frame.id}，单位 ${scene.frame.unit}`}
-        />
+        {url ? (
+          <img
+            src={url}
+            style={{ width: `${zoom * 100}%` }}
+            alt={`结构化结果 ${scene.frame.id}，单位 ${scene.frame.unit}`}
+          />
+        ) : null}
       </div>
     </section>
   );
