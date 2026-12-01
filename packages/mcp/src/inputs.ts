@@ -4,15 +4,18 @@ export const MAX_FAILURES = 20;
 
 export const graphInput = {
   graphParams: z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .optional()
     .describe('顶层图参数取值：default ← recipe ← graphParams；绑定参数通过这里修改'),
   set: z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .optional()
     .describe('本次节点参数覆盖，键为 <节点>.<参数>；绑定参数请用 graphParams'),
   recipe: z.string().optional().describe('配方文件路径；取值可由 graphParams 覆盖'),
-  graph: z.record(z.unknown()).optional().describe('内联的 GraphDoc。与 graphPath 二选一'),
+  graph: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('内联的 GraphDoc。与 graphPath 二选一'),
   graphPath: z
     .string()
     .optional()

@@ -17,6 +17,8 @@ export type ToolResult = {
   structuredContent?: Record<string, unknown>;
 };
 
+export const input = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape);
+
 export const output = (shape: z.ZodRawShape) => z.object(shape).passthrough();
 
 export const readOnly = { readOnlyHint: true, openWorldHint: false };
