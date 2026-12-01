@@ -318,8 +318,10 @@ async function suiteCrossFrameProjection(cdp, report) {
   await cdp.waitFor(
     "document.querySelector('[data-testid=image-result-tools] [role=status]')?.textContent==='点云投影上限 10 万点，按身份着色' && document.querySelector('img[alt=工件与点云投影]')?.naturalWidth>0",
   );
-  const cloudSvg = await cdp.eval(
-    "return await (await fetch(document.querySelector('img[alt=工件与点云投影]').src)).text();",
+  // 换组身份后叠加图会重画一次：旧的 blob 地址随之回收，读到旧图或读失败都等下一次
+  const cloudSvg = await cdp.waitFor(
+    "(async () => { try { const svg = await (await fetch(document.querySelector('img[alt=工件与点云投影]').src)).text(); return (svg.match(/<circle/g) ?? []).length === 1 ? svg : ''; } catch { return ''; } })()",
+    { what: '点云投影的叠加图只剩一个点' },
   );
   report.ok(
     '点云投影只画选中的「乙」组：一个点、cx=7.5',
