@@ -199,7 +199,12 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
         const flush = doc().nodes.find((n) => n.op === 't.flush')!;
         assert.equal(flush.opVersion, '1.0.0');
         assert.deepEqual(flush.params, { mode: 'registration' });
-        assert.ok(!Object.hasOwn(doc().nodes.find((n) => n.op === 't.judge')!, 'opVersion'));
+        assert.ok(
+          !Object.hasOwn(
+            doc().nodes.find((n) => n.op === 't.judge')!,
+            'opVersion',
+          ),
+        );
         assert.equal(line.ui?.title, '基准线');
         assert.deepEqual(
           [line.ui?.position, flush.ui?.position],

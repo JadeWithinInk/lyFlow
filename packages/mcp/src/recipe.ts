@@ -51,8 +51,7 @@ export async function recipeParams(
     timeoutMs: Math.min(DEFAULT_CLI_TIMEOUT_MS, 120000),
   });
   const row = result.lines.find((l) => l.value['kind'] === 'recipe')?.value as
-    | RecipeRow
-    | undefined;
+    RecipeRow | undefined;
   if (result.code !== 0 || !row) {
     return {
       error: bad(`lyflow recipes 退出码 ${result.code}，读不出配方 ${recipe}`, {

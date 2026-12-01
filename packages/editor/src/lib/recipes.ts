@@ -23,8 +23,7 @@ export const BASE_LABEL = '基础';
 /** 配方记着的图（失配 ④ 拿它比）。从文件读来的是 id 与规格摘要；在编辑器里改过的配方记的是改的那一刻的
  *  图参数（spec），摘要在存盘、查失配时由后端算。 */
 export type RecipeGraphRef =
-  | { id: string; specDigest: string }
-  | { id: string; spec: Readonly<Record<string, GraphParam>> };
+  { id: string; specDigest: string } | { id: string; spec: Readonly<Record<string, GraphParam>> };
 
 export interface RecipeEntry {
   /** 内存里的稳定身份：编辑、改名都不变，复制 / 导入出来的是新的。不进文件 —— 存盘时靠它

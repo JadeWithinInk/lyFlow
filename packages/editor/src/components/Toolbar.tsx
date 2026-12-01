@@ -31,15 +31,7 @@ import { PythonLibrary } from './PythonLibrary';
 import { errorMessage } from '../lib/errors';
 
 type ToolbarIconName =
-  | 'save'
-  | 'undo'
-  | 'redo'
-  | 'library'
-  | 'help'
-  | 'play'
-  | 'stop'
-  | 'refresh'
-  | 'chevron';
+  'save' | 'undo' | 'redo' | 'library' | 'help' | 'play' | 'stop' | 'refresh' | 'chevron';
 
 function ToolbarIcon({ name }: { name: ToolbarIconName }) {
   const paths: Record<ToolbarIconName, React.ReactNode> = {
