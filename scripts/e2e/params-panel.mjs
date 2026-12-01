@@ -355,7 +355,9 @@ async function suiteLayout(cdp, report) {
         canvas: r('.app__canvas'),
         sidebar: r('.app__sidebar'),
         body: r('.app__body'),
-        nodesExpanded: document.querySelector('[data-testid="nav-nodes"]')?.getAttribute('aria-expanded'),
+        navOpen:
+          document.querySelector('[data-testid="navigation-rail"] [aria-expanded="true"]')?.dataset
+            .testid ?? null,
       };
     `);
 
@@ -547,11 +549,12 @@ async function suiteLayout(cdp, report) {
     `${d.right.w} vs ${width1}`,
   );
 
-  // 窗口窄了（1920 屏半屏贴靠是 960，桌面窗口最小 900）：两侧到最窄还放不下，算子面板自动收起，画布留够 320、
-  // 参数面板不出窗口；这时点「节点」仍收着并提示。拉回来算子面板回来，两侧还是记住的宽度。
+  // 窗口窄了（1920 屏半屏贴靠是 960，桌面窗口最小 900）：两侧到最窄还放不下，左侧侧栏（节点 / 工作流面板）自动收起，画布留够 320、
+  // 参数面板不出窗口；这时点导航栏打开侧栏仍收着并提示。拉回来侧栏照原样回来，两侧还是记住的宽度。
   // 修前两侧都不缩：参数面板开着时画布挤成 0，面板右边一截跑到窗口外点不着
   const sidebarWide = d.sidebar?.w ?? 0;
-  mustOk(sidebarWide > 0 && d.nodesExpanded === 'true', '窄窗口之前算子面板开着', d);
+  const navWide = d.navOpen;
+  mustOk(sidebarWide > 0 && navWide !== null, '窄窗口之前侧栏开着', d);
   const { w: vw0, h: vh } = await cdp.eval(
     `return { w: window.innerWidth, h: window.innerHeight };`,
   );
@@ -566,7 +569,7 @@ async function suiteLayout(cdp, report) {
   const narrow = await dom();
   const vw = await cdp.eval(`return window.innerWidth;`);
   await cdp.eval(`window.__lyflow.stores.ui.getState().hideToast(); return true;`);
-  await cdp.eval(`document.querySelector('[data-testid="nav-nodes"]').click(); return true;`);
+  await cdp.eval(`document.querySelector('[data-testid="${navWide}"]').click(); return true;`);
   await nextFrames(cdp);
   const clicked = await dom();
   const hint = await cdp.eval(`return window.__lyflow.stores.ui.getState().toast?.text ?? null;`);
@@ -575,15 +578,15 @@ async function suiteLayout(cdp, report) {
   await nextFrames(cdp);
   d = await dom();
   report.ok(
-    '窗口窄到 900：算子面板自动收起，画布留够 320、参数面板整个在窗口里',
+    '窗口窄到 900：侧栏自动收起，画布留够 320、参数面板整个在窗口里',
     narrow.sidebar.w === 0 &&
-      narrow.nodesExpanded === 'false' &&
+      narrow.navOpen === null &&
       narrow.canvas.w >= 318 &&
       narrow.right.x + narrow.right.w <= vw + 1,
-    `窄：算子面板 ${narrow.sidebar.w}px，画布 ${narrow.canvas.w}px，面板 ${narrow.right.x}..${narrow.right.x + narrow.right.w} / 窗口 ${vw}`,
+    `窄：侧栏 ${narrow.sidebar.w}px，画布 ${narrow.canvas.w}px，面板 ${narrow.right.x}..${narrow.right.x + narrow.right.w} / 窗口 ${vw}`,
   );
   report.ok(
-    '窄窗口里点「节点」：算子面板仍收着、参数面板不动，提示加宽窗口',
+    '窄窗口里点开侧栏：仍收着、参数面板不动，提示加宽窗口',
     clicked.sidebar.w === 0 &&
       clicked.right.w === narrow.right.w &&
       typeof hint === 'string' &&
@@ -591,11 +594,11 @@ async function suiteLayout(cdp, report) {
     JSON.stringify({ sidebar: clicked.sidebar.w, right: clicked.right.w, hint }),
   );
   report.ok(
-    '拉回来：算子面板展开，两侧还是记住的宽度',
-    d.nodesExpanded === 'true' &&
+    '拉回来：侧栏照原样展开，两侧还是记住的宽度',
+    d.navOpen === navWide &&
       Math.abs(d.sidebar.w - sidebarWide) <= 2 &&
       Math.abs(d.right.w - width1) <= 2,
-    `算子面板 ${d.sidebar.w} vs ${sidebarWide}；参数面板 ${d.right.w} vs ${width1}`,
+    `侧栏 ${d.sidebar.w} vs ${sidebarWide}；参数面板 ${d.right.w} vs ${width1}`,
   );
 
   // 最大化 → 画布收起；还原 → 画布回来，宽度不变
