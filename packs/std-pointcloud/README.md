@@ -25,7 +25,7 @@
 | `filter.statistical_outlier` | 过滤/离群点 | 统计离群点剔除 | cloud → cloud, removed |
 | `filter.radius_outlier` | 过滤/离群点 | 半径离群点剔除 | cloud → cloud, removed |
 | `features.normals` | 特征 | 点云法线估计 | cloud → cloud |
-| `segment.ransac_plane` | 分割 | RANSAC 平面拟合 | cloud → inliers, plane |
+| `fit.plane_3d` | 拟合/平面 | 三维平面拟合 | cloud → inliers, plane |
 | `segment.extract_indices` | 分割 | 点云索引提取 | cloud, indices → selected, rest |
 | `transform.make` | 变换 | 刚体变换构造 | — → transform |
 | `transform.apply` | 变换 | 点云变换 | cloud, transform → cloud |

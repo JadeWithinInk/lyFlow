@@ -8,7 +8,7 @@ cdp.mjs      极简 CDP 客户端
 harness.mjs  起 app、连 CDP、记断言、收尾
 page.mjs     页面侧的公共动作（搭图、按键、真鼠标拖拽、等一次运行）
 run.mjs      基础分组（中文路径、演示 pipeline、validate、坏参数、取消、安装包）+ main
-editor-core.mjs 编辑器核心与交互的分组（缓存失效、静音、旧图迁移诊断、连线与插入、布局、编辑快捷键、窗口与标签、3D 视图与测量）
+editor-core.mjs 编辑器核心与交互的分组（缓存失效、静音、旧图迁移诊断、连线与插入、布局、编辑快捷键、窗口与标签、示例面板、3D 视图与测量）
 subgraph.mjs  子图与大图的分组（子图进出与提升、嵌套、库算子、live preview、大图键盘导航）
 gap.mjs      gap 领域包的分组（量测输出、真实 gap 图、模型 gap 图）
 peek.mjs     连线内容查看器的分组（双击开窗、四种视图、快照锁、生命周期、边的右键菜单）

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "engineVersion": "2.0.8",
+  "sourceRevision": "3f3a4dd1672f770ddf42f48d8d97bd75e1f06ee1",
+  "sha256": "5c559a11489163be573193a8d77691adeb0187efd0845432af99d320fa8f217c",
+  "sourceRepository": "https://github.com/JadeWithinInk/lyflow-engine",
+  "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.8/lyflow-native-sdk-win-x64-v2.0.8.zip",
+  "runtime": {
+    "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.8/lyflow-runtime-win-x64-v2.0.8.zip",
+    "sha256": "80a8a29da06bfb757501195262a86475a89851710924c0b78186b31133389c35"
+  },
+  "nuget": {
+    "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.8/LyFlow.Runtime.win-x64.2.0.8.nupkg",
+    "sha256": "2a97dc4863594462f1bbeafe635b79904edcc2761958009f86ab8021fa6cc3e6"
+  }
+}

@@ -2609,6 +2609,83 @@ async function suiteRunToSelected(cdp, report) {
   );
 }
 
+async function suiteExamples(cdp, report) {
+  report.section('示例：复制到 app data 后打开、运行，改动保留，关掉标签后恢复原样');
+
+  await newDoc(cdp);
+  await cdp.eval(
+    `const nav = document.querySelector('[data-testid="nav-flows"]'); if (nav.getAttribute('aria-expanded') !== 'true') nav.click(); return true;`,
+  );
+  const exampleSel = '[data-testid="library-example"][data-id="flatness"]';
+  const resetSel = '[data-testid="library-example-reset"][data-id="flatness"]';
+  await settle(
+    cdp,
+    `!!document.querySelector(${lit(exampleSel)})`,
+    'SDK 的示例清单列出平面度',
+    10_000,
+  );
+  await clickAt(cdp, await centerOf(cdp, exampleSel));
+  await cdp.waitFor(
+    `(window.__lyflow.stores.graph.getState().filePath ?? '').endsWith('flatness.lyflow.json')`,
+    { timeoutMs: 10_000, what: '打开平面度示例的副本' },
+  );
+  const graphPath = await cdp.eval(`return window.__lyflow.stores.graph.getState().filePath;`);
+  const original = fs.readFileSync(graphPath, 'utf8');
+  const run = await runAndWait(cdp, async () =>
+    clickAt(cdp, await centerOf(cdp, '[data-testid="run-button"]')),
+  );
+  const copyDir = path.join(path.dirname(UNTITLED_BACKUP), 'examples', 'flatness');
+  report.ok(
+    '点开示例：图和点云复制到 app data 的 examples/flatness，副本按图里的相对路径运行成功',
+    path.dirname(graphPath) === copyDir &&
+      fs.existsSync(path.join(copyDir, 'flatness-plate.pcd')) &&
+      run.status === 'ok',
+    JSON.stringify({ graphPath, copyDir, status: run.status }),
+  );
+
+  await cdp.eval(
+    `window.__lyflow.stores.graph.getState().setParam('judge', 'nominal', 1e-6); return true;`,
+  );
+  await pressCtrl(cdp, 's');
+  await settle(cdp, `!window.__lyflow.stores.graph.getState().dirty`, '改过的示例存盘');
+  const edited = fs.readFileSync(graphPath, 'utf8');
+  await settle(cdp, `!!document.querySelector(${lit(resetSel)})`, '复制过的示例出现恢复按钮');
+  await clickAt(cdp, await centerOf(cdp, resetSel));
+  const blocked = await cdp.waitFor(
+    `document.querySelector('[data-testid="toast"]')?.textContent ?? null`,
+    { timeoutMs: 5000, what: '正开着时恢复被拦下' },
+  );
+  const keptWhileOpen = fs.readFileSync(graphPath, 'utf8') === edited;
+
+  const tab = await cdp.eval(
+    `return document.querySelector('[data-testid="flow-tab-select"][aria-selected="true"]')?.dataset.id ?? null;`,
+  );
+  mustOk(tab != null, '示例有工作流标签');
+  await clickAt(cdp, await centerOf(cdp, `[data-testid="flow-tab-close"][data-id="${tab}"]`));
+  await settle(
+    cdp,
+    `window.__lyflow.stores.graph.getState().filePath !== ${lit(graphPath)}`,
+    '关掉示例标签',
+  );
+  await clickAt(cdp, await centerOf(cdp, resetSel));
+  await cdp.waitFor(`!!document.querySelector('[data-testid="modal-choice-reset"]')`, {
+    what: '恢复原样前确认',
+  });
+  await clickAt(cdp, await centerOf(cdp, '[data-testid="modal-choice-reset"]'));
+  await cdp.waitFor(`window.__lyflow.stores.graph.getState().filePath === ${lit(graphPath)}`, {
+    timeoutMs: 10_000,
+    what: '恢复后重新打开示例',
+  });
+  report.ok(
+    '改过并存盘的示例：开着时“恢复原样”只提示先关标签、副本不动；关掉标签后确认恢复，副本回到附带的原件',
+    edited !== original &&
+      /正开着/.test(blocked) &&
+      keptWhileOpen &&
+      fs.readFileSync(graphPath, 'utf8') === original,
+    JSON.stringify({ blocked, keptWhileOpen }),
+  );
+}
+
 export const editorCoreSuites = [
   suiteCache,
   suiteParallel,
@@ -2621,6 +2698,7 @@ export const editorCoreSuites = [
   suiteLayout,
   suiteEditing,
   suitePanels,
+  suiteExamples,
   suiteViewer,
   suiteMeasure,
   suiteRunToSelected,
