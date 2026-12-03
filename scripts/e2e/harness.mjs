@@ -94,7 +94,8 @@ export function stagePackagedApp() {
     fs.copyFileSync(path.join(bundled, name), path.join(dir, name));
     dlls += 1;
   }
-  fs.cpSync(path.join(bundled, 'python'), path.join(dir, 'python'), { recursive: true });
+  for (const sub of ['python', 'flow-examples'])
+    fs.cpSync(path.join(bundled, sub), path.join(dir, sub), { recursive: true });
   return { dir, exe: path.join(dir, 'lyflow-app.exe'), cli: path.join(dir, 'lyflow.exe'), dlls };
 }
 

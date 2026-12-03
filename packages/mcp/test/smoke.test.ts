@@ -68,7 +68,7 @@ const DOC = {
   nodes: [
     { id: 'gen', op: 'gen.synthetic', params: { pointCount: 5000, seed: 7 } },
     { id: 'voxel', op: 'filter.voxel_grid', params: { leafSize: [0.02, 0.02, 0.02] } },
-    { id: 'plane', op: 'segment.ransac_plane', params: { distanceThreshold: 0.02 } },
+    { id: 'plane', op: 'fit.plane_3d', params: { distanceThreshold: 0.02 } },
   ],
   edges: [
     { id: 'e1', from: { node: 'gen', port: 'cloud' }, to: { node: 'voxel', port: 'cloud' } },

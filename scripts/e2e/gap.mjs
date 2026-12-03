@@ -115,7 +115,7 @@ async function suiteMeasurementOutputs(cdp, report) {
     [
       { key: 'gen', op: 'gen.synthetic', params: { pointCount: 5000, seed: 3 } },
       // 只输出 Indices/Plane，没有点云 —— 底图规则的最小复现
-      { key: 'plane', op: 'segment.ransac_plane', params: { distanceThreshold: 0.02 } },
+      { key: 'plane', op: 'fit.plane_3d', params: { distanceThreshold: 0.02 } },
     ],
     [{ from: ['gen', 'cloud'], to: ['plane', 'cloud'] }],
   );

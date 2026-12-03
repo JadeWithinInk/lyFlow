@@ -139,7 +139,7 @@ async function suiteDemoPipeline(cdp, report, ws, pcdName) {
       { key: 'crop', op: 'filter.crop_box' },
       { key: 'voxel', op: 'filter.voxel_grid', params: { leafSize: [0.006, 0.006, 0.006] } },
       { key: 'sor', op: 'filter.statistical_outlier', params: { meanK: 20 } },
-      { key: 'plane', op: 'segment.ransac_plane', params: { distanceThreshold: 0.02 } },
+      { key: 'plane', op: 'fit.plane_3d', params: { distanceThreshold: 0.02 } },
       { key: 'split', op: 'segment.extract_indices' },
       { key: 'out', op: 'io.save_pcd', params: { path: '去平面 结果.pcd' } },
     ],
