@@ -10,22 +10,22 @@ $tag = "v$version"
 $global:LyFlowNuGetPublicationTestState = @{ downloads = 0; scenario = 'duplicate'; reviewed = $reviewed; dir = $ReviewedAssetsDir; patchTag = 'v' + ([version]::new(([version]$version).Major, ([version]$version).Minor, ([version]$version).Build + 1)) }
 function Invoke-RestMethod {
     param([string]$Uri, [hashtable]$Headers)
-    if ($Uri -eq 'https://nuget.pkg.github.com/liangyuR/index.json') {
-        $endpoint = if ($global:LyFlowNuGetPublicationTestState.scenario -eq 'foreign-endpoint') { 'https://example.com/credential-sink' } else { 'https://nuget.pkg.github.com/liangyuR/download/' }
+    if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/index.json') {
+        $endpoint = if ($global:LyFlowNuGetPublicationTestState.scenario -eq 'foreign-endpoint') { 'https://example.com/credential-sink' } else { 'https://nuget.pkg.github.com/JadeWithinInk/download/' }
         return @{ resources = @(@{ '@type' = 'PackageBaseAddress/3.0.0'; '@id' = $endpoint }) }
     }
-    if ($Uri -eq 'https://nuget.pkg.github.com/liangyuR/download/lyflow.runtime.win-x64/index.json') { return @{ versions = @($global:LyFlowNuGetPublicationTestState.reviewed.Version) } }
+    if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/download/lyflow.runtime.win-x64/index.json') { return @{ versions = @($global:LyFlowNuGetPublicationTestState.reviewed.Version) } }
     $state = $global:LyFlowNuGetPublicationTestState
     $selectedTag = 'v' + $state.reviewed.Version
     $toolTag = if ($state.scenario -eq 'reuse') { $state.patchTag } else { $selectedTag }
-    if ($Uri -ceq "https://api.github.com/repos/liangyuR/lyFlow/contents/package.json?ref=$toolTag") {
+    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/contents/package.json?ref=$toolTag") {
         return [pscustomobject]@{ version = $toolTag.Substring(1); lyflowEngineVersion = $state.reviewed.Version }
     }
-    if ($Uri -ceq "https://api.github.com/repos/liangyuR/lyFlow/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
+    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
         return @{ draft = $state.scenario -eq 'draft'; prerelease = $false; published_at = 'published'; tag_name = $toolTag }
     }
     $engineTag = ([uri]$state.reviewed.Sdk.url).Segments[-2].TrimEnd('/')
-    if ($Uri -ceq "https://api.github.com/repos/liangyuR/lyFlow/releases/tags/$engineTag") {
+    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/releases/tags/$engineTag") {
         $assets = foreach ($name in $state.reviewed.Assets.Keys) {
             @{ name = $name; state = 'uploaded'; browser_download_url = $state.reviewed.Assets[$name].url }
         }

@@ -14,8 +14,8 @@ Set-StrictMode -Version Latest
 if ($Tag -notmatch '^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$') { throw 'Only formal vX.Y.Z releases can be published.' }
 $toolVersion = $Matches[1]
 if ($ReviewedAssetsDir -and -not $PackageOnly) { throw 'Local assets require -PackageOnly and a reviewed engine lock.' }
-$repository = 'liangyuR/lyFlow'
-$feed = 'https://nuget.pkg.github.com/liangyuR/index.json'
+$repository = 'JadeWithinInk/lyFlow'
+$feed = 'https://nuget.pkg.github.com/JadeWithinInk/index.json'
 $previousToken = $env:LYFLOW_NUGET_TOKEN
 $token = $null
 $headers = @{}
@@ -53,12 +53,12 @@ try {
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     $packageName = "LyFlow.Runtime.win-x64.$version.nupkg"
     if (-not $PackageOnly) {
-        $feedHeaders.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("liangyuR:$token"))
+        $feedHeaders.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("JadeWithinInk:$token"))
         $service = Invoke-RestMethod -Uri $feed -Headers $feedHeaders
         $baseResources = @($service.resources | Where-Object { $_.'@type' -eq 'PackageBaseAddress/3.0.0' })
         if ($baseResources.Count -ne 1) { throw 'NuGet feed does not expose a unique package base address.' }
         $baseAddress = [uri]$baseResources[0].'@id'
-        if ($baseAddress.Scheme -ne 'https' -or $baseAddress.Host -ine 'nuget.pkg.github.com' -or -not $baseAddress.AbsolutePath.StartsWith('/liangyuR/', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected NuGet package endpoint.' }
+        if ($baseAddress.Scheme -ne 'https' -or $baseAddress.Host -ine 'nuget.pkg.github.com' -or -not $baseAddress.AbsolutePath.StartsWith('/JadeWithinInk/', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected NuGet package endpoint.' }
         $indexUrl = $baseAddress.AbsoluteUri.TrimEnd('/') + '/lyflow.runtime.win-x64/index.json'
         $existingVersions = @()
         try {
@@ -101,8 +101,8 @@ try {
         @'
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <packageSources><clear /><add key="lyflow-runtime" value="https://nuget.pkg.github.com/liangyuR/index.json" /></packageSources>
-  <packageSourceCredentials><lyflow-runtime><add key="Username" value="liangyuR" /><add key="ClearTextPassword" value="%LYFLOW_NUGET_TOKEN%" /></lyflow-runtime></packageSourceCredentials>
+  <packageSources><clear /><add key="lyflow-runtime" value="https://nuget.pkg.github.com/JadeWithinInk/index.json" /></packageSources>
+  <packageSourceCredentials><lyflow-runtime><add key="Username" value="JadeWithinInk" /><add key="ClearTextPassword" value="%LYFLOW_NUGET_TOKEN%" /></lyflow-runtime></packageSourceCredentials>
 </configuration>
 '@ | Set-Content -LiteralPath $config -Encoding utf8NoBOM
         $env:LYFLOW_NUGET_TOKEN = $token
