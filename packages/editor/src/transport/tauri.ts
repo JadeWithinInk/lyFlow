@@ -12,6 +12,7 @@ import type {
 import type {
   BackupStatus,
   CoreReloadFailed,
+  ExampleInfo,
   LibraryMeta,
   LibraryRefresh,
   LibrarySettings,
@@ -242,6 +243,12 @@ export class TauriTransport implements Transport {
   }
   async untitledBackupPath(): Promise<string> {
     return this.#invoke<string>('untitled_backup_path');
+  }
+  async listExamples(): Promise<ExampleInfo[]> {
+    return this.#invoke<ExampleInfo[]>('list_examples');
+  }
+  async openExample(id: string, reset: boolean): Promise<string> {
+    return this.#invoke<string>('open_example', { id, reset });
   }
   async recipeRules<R extends RecipeRulesRequest>(
     request: R,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-import { baseName, parentName, recentFiles } from '../lib/files';
-import type { RecentEntry } from '../transport';
+import { baseName, listExamples, parentName, recentFiles } from '../lib/files';
+import type { ExampleInfo, RecentEntry } from '../transport';
 import type { FlowTabDocument } from './FlowTabs';
 
 interface WorkspaceLibraryProps {
@@ -11,6 +11,7 @@ interface WorkspaceLibraryProps {
   onOpen: () => void;
   onNew: () => void;
   onOpenRecent: (path: string) => void;
+  onOpenExample: (example: ExampleInfo, reset: boolean) => Promise<void>;
   onClose?: () => void;
 }
 
@@ -30,26 +31,46 @@ export function WorkspaceLibrary({
   onOpen,
   onNew,
   onOpenRecent,
+  onOpenExample,
   onClose,
 }: WorkspaceLibraryProps) {
   const [recent, setRecent] = useState<RecentEntry[] | null>(null);
+  const [examples, setExamples] = useState<ExampleInfo[]>([]);
+  const [examplesError, setExamplesError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+
+  const loadExamples = (live: () => boolean) =>
+    listExamples().then(
+      (items) => {
+        if (!live()) return;
+        setExamples(items);
+        setExamplesError(null);
+      },
+      (error: unknown) => {
+        if (live()) setExamplesError(error instanceof Error ? error.message : String(error));
+      },
+    );
 
   useEffect(() => {
     let mounted = true;
     void recentFiles().then((items) => {
       if (mounted) setRecent(items);
     });
+    void loadExamples(() => mounted);
     return () => {
       mounted = false;
     };
   }, []);
+
+  const openExample = (example: ExampleInfo, reset: boolean) =>
+    void onOpenExample(example, reset).then(() => loadExamples(() => true));
 
   const needle = query.trim().toLocaleLowerCase();
   const matches = (title: string, path?: string) =>
     !needle || `${title} ${path ?? ''}`.toLocaleLowerCase().includes(needle);
   const opened = tabs.filter((tab) => matches(tab.title, tab.path));
   const history = (recent ?? []).filter((entry) => matches(baseName(entry.path), entry.path));
+  const shownExamples = examples.filter((example) => matches(example.title, example.description));
 
   return (
     <section
@@ -152,6 +173,58 @@ export function WorkspaceLibrary({
           <p className="lyflow-workspace-library__empty">
             {needle ? '没有匹配的已打开工作流' : '还没有打开的工作流'}
           </p>
+        )}
+        {(examples.length > 0 || examplesError) && (
+          <>
+            <div className="lyflow-workspace-library__section-heading lyflow-workspace-library__section-heading--recent">
+              <h3>示例</h3>
+              <span>{shownExamples.length}</span>
+            </div>
+            <ul className="lyflow-workspace-library__list">
+              {shownExamples.map((example) => (
+                <li key={example.id} className="lyflow-workspace-example">
+                  <button
+                    type="button"
+                    className="lyflow-workspace-file"
+                    title={example.description}
+                    onClick={() => openExample(example, false)}
+                    data-testid="library-example"
+                    data-id={example.id}
+                  >
+                    <FileIcon />
+                    <span className="lyflow-workspace-file__text">
+                      <span className="lyflow-workspace-file__title">{example.title}</span>
+                      <span className="lyflow-workspace-file__path">{example.description}</span>
+                    </span>
+                  </button>
+                  {example.copied && (
+                    <button
+                      type="button"
+                      className="qs-btn icon xs lyflow-workspace-example__reset"
+                      title="恢复原样：用附带的原件覆盖副本"
+                      aria-label={`恢复 ${example.title} 原样`}
+                      onClick={() => openExample(example, true)}
+                      data-testid="library-example-reset"
+                      data-id={example.id}
+                    >
+                      <svg className="qs-ic" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 4v6h6" />
+                        <path d="M4.5 10A8 8 0 1 1 6 16.5" />
+                      </svg>
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {examplesError && (
+              <p className="lyflow-workspace-library__empty" role="alert">
+                示例清单读不出来：{examplesError}
+              </p>
+            )}
+            {!examplesError && shownExamples.length === 0 && (
+              <p className="lyflow-workspace-library__empty">没有匹配的示例</p>
+            )}
+          </>
         )}
         <div className="lyflow-workspace-library__section-heading lyflow-workspace-library__section-heading--recent">
           <h3>最近打开</h3>

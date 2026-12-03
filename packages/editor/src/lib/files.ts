@@ -1,7 +1,13 @@
 // 文件操作（交互清单 P0 #13）。存盘走传输层，前端拒绝自己写文件 ——
 // 校验逻辑放前端就会有一条绕过它的路（docs/graph-doc.md）。
 
-import { transport, type BackupStatus, type LoadedGraph, type RecentEntry } from '../transport';
+import {
+  transport,
+  type BackupStatus,
+  type ExampleInfo,
+  type LoadedGraph,
+  type RecentEntry,
+} from '../transport';
 import type { GraphDoc } from '../types/graph';
 import { dialogs } from './dialogs';
 
@@ -42,6 +48,16 @@ export async function rememberFile(path: string): Promise<void> {
   } catch {
     /* 忽略 */
   }
+}
+
+/** 宿主不提供示例时是空列表。 */
+export async function listExamples(): Promise<ExampleInfo[]> {
+  return (await transport.listExamples?.()) ?? [];
+}
+
+export async function copyExample(id: string, reset: boolean): Promise<string> {
+  if (!transport.openExample) throw new Error('当前宿主不提供示例');
+  return transport.openExample(id, reset);
 }
 
 export async function writeBackup(path: string, doc: GraphDoc): Promise<void> {

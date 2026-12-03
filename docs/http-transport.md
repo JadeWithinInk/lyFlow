@@ -55,6 +55,7 @@
 | GET / PUT | `/lyflow/files/graph?path=` | `loadGraph` / `saveGraph` | 桥接层 |
 | GET / PUT / DELETE | `/lyflow/files/backup?path=` | `readBackup` / `writeBackup` / `discardBackup` | 桥接层 |
 | GET | `/lyflow/files/backup/status?path=` | `backupStatus` | 桥接层 |
+| —（不提供） | — | `listExamples`、`openExample`（可选） | 随包附带的示例与复制到用户目录；HTTP 传输没有这两个口，浏览器宿主不显示示例 |
 | —（不提供） | — | `untitledBackupPath`（可选） | 没存过盘的图的定时备份放在哪；HTTP 传输没有这个口，浏览器宿主里没存过盘的图照旧不备份 |
 | PUT | `/lyflow/files/bytes?path=` | `writeFileBytes` | 桥接层 |
 | GET | `/lyflow/files/cloud?path=&graphPath=&maxPoints=` | `loadCloudFile` | 桥接层（`io.load_pcd` 跑一次） |

@@ -22,6 +22,8 @@ pub mod ulid;
 #[cfg(feature = "host")]
 pub mod commands;
 #[cfg(feature = "host")]
+mod examples;
+#[cfg(feature = "host")]
 pub mod execution;
 #[cfg(feature = "host")]
 pub mod host;

@@ -65,6 +65,15 @@ export interface RecentEntry {
   openedAt: number;
 }
 
+/** 随包附带的示例。打开时图和数据一起复制到用户目录，path 是副本里的图文件，copied 为 false 时还没复制过。 */
+export interface ExampleInfo {
+  id: string;
+  title: string;
+  description: string;
+  path: string;
+  copied: boolean;
+}
+
 /** 一次运行的选项。preview 会让源算子先抽稀（ADR-0011）。 */
 export interface RunOptions {
   targets?: string[] | undefined;
@@ -298,6 +307,10 @@ export interface Transport {
    *  之后照样走上面四个。可选：没有这个口（HTTP、静态快照）时没存过盘的图不备份。Tauri：app data 下的
    *  untitled.lyflow.json（lib/autosave.ts）。 */
   untitledBackupPath?(): Promise<string>;
+  /** 可选：随包附带的示例（Tauri）。没有这个口的宿主不显示示例。 */
+  listExamples?(): Promise<ExampleInfo[]>;
+  /** 把示例复制到用户目录（已有副本时保留，reset 时覆盖成原件），返回副本里图文件的路径。 */
+  openExample?(id: string, reset: boolean): Promise<string>;
 
   // ---- 配方。规则经 recipeRules；下面五个只管读写文本与路径约束（docs/recipe.md「路径安全」）：
   // 配方目录（`*.recipes/`）里的 `*.lyflow-recipe.json`、`index.json`、`autosave~.json`，外加任意位置的

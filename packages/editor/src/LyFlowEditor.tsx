@@ -26,7 +26,7 @@ import { useWorkspaceBackup } from './hooks/useWorkspaceBackup';
 import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import { openSourceFor } from './lib/autosave';
 import { saveCurrent } from './lib/saveFlow';
-import { askText } from './lib/modal';
+import { askChoice, askText } from './lib/modal';
 import { resumeWorkspaceBackups } from './lib/workspaceRecovery';
 import {
   startFlowTabs,
@@ -37,7 +37,7 @@ import {
   findFlowByPath,
   withFlowOperation,
 } from './store/flowTabs';
-import { loadDocFrom, pickOpenPath, readBackup, rememberFile } from './lib/files';
+import { copyExample, loadDocFrom, pickOpenPath, readBackup, rememberFile } from './lib/files';
 import { initialLayout, layoutGraph, NODE_FALLBACK_SIZE, needsInitialLayout } from './lib/layout';
 import {
   MotionEnabledContext,
@@ -54,7 +54,7 @@ import { useManifestStore } from './store/manifest';
 import { loadRecipesFor, restoreRecipeAutosave } from './store/recipeFiles';
 import { useUiStore } from './store/ui';
 import { keyHint } from './lib/keymap';
-import { setTransport, type Transport } from './transport';
+import { setTransport, type ExampleInfo, type Transport } from './transport';
 import { setDialogs, type EditorDialogs } from './lib/dialogs';
 import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
@@ -264,6 +264,34 @@ function Workspace({
   }, [openPath]);
 
   const doOpenRecent = useCallback((path: string) => openPath(path), [openPath]);
+
+  const doOpenExample = useCallback(
+    async (example: ExampleInfo, reset: boolean) => {
+      const ui = useUiStore.getState();
+      try {
+        if (reset) {
+          if (findFlowByPath(example.path)) {
+            ui.showToast(`「${example.title}」正开着，先关掉它的标签页再恢复原样`, 'warn');
+            return;
+          }
+          const choice = await askChoice({
+            title: '恢复示例原样',
+            message: `用附带的原件覆盖「${example.title}」的副本，副本里保存过的改动会丢失。`,
+            items: [example.path],
+            choices: [
+              { id: 'reset', label: '恢复原样', tone: 'danger' },
+              { id: 'cancel', label: '取消' },
+            ],
+          });
+          if (choice !== 'reset') return;
+        }
+        await openPath(await copyExample(example.id, reset));
+      } catch (e) {
+        ui.showToast(errorMessage(e), 'warn');
+      }
+    },
+    [openPath],
+  );
 
   const doNew = useCallback(async () => {
     const change = prepareNewTab();
@@ -535,6 +563,7 @@ function Workspace({
               onOpen={handlers.onOpen}
               onNew={handlers.onNew}
               onOpenRecent={(path) => void doOpenRecent(path)}
+              onOpenExample={doOpenExample}
               onClose={() => setNavigation(null)}
             />
           )}
