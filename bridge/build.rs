@@ -80,6 +80,7 @@ fn stage_examples(source: &Path, destination: &Path) -> io::Result<()> {
             );
         }
         for name in names {
+            println!("cargo:rerun-if-changed={}", source.join(&name).display());
             sync_file(&source.join(&name), &destination.join(&name))?;
             staged.insert(OsString::from(name));
         }
