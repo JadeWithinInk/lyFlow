@@ -20,13 +20,18 @@ fn main() {
     for dest in [&target, &target.join("deps")] {
         stage_runtime(&bin, dest, false).expect("暂存 SDK 运行库失败");
     }
+    let examples = sdk.join("examples");
+    println!(
+        "cargo:rerun-if-changed={}",
+        examples.join("gallery.json").display()
+    );
+    stage_examples(&examples, &target.join("flow-examples")).expect("暂存示例失败");
     #[cfg(feature = "desktop")]
-    stage_runtime(
-        &bin,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core"),
-        true,
-    )
-    .expect("暂存桌面运行库失败");
+    {
+        let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core");
+        stage_runtime(&bin, &bundle, true).expect("暂存桌面运行库失败");
+        stage_examples(&examples, &bundle.join("flow-examples")).expect("暂存桌面示例失败");
+    }
     utf8_manifest_step(&sdk.join("examples/lyflow-utf8.manifest"));
     tauri_step();
 }
@@ -52,6 +57,34 @@ fn stage_runtime(bin: &Path, destination: &Path, exclusive: bool) -> io::Result<
         prune(destination, &staged)?;
     }
     sync_python(&bin.join("python"), &destination.join("python"))
+}
+
+/// 编辑器「示例」面板用的文件：清单 gallery.json 和它列出的图与数据，目录整个归这里管。
+/// SDK 没有清单时目录留空，编辑器就不显示示例。
+fn stage_examples(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    let mut staged = HashSet::new();
+    let gallery = source.join("gallery.json");
+    if gallery.is_file() {
+        let parsed: serde_json::Value = serde_json::from_slice(&fs::read(&gallery)?)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let mut names = vec!["gallery.json".to_owned()];
+        for entry in parsed["examples"].as_array().into_iter().flatten() {
+            names.extend(entry["graph"].as_str().map(str::to_owned));
+            names.extend(
+                entry["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| f.as_str().map(str::to_owned)),
+            );
+        }
+        for name in names {
+            sync_file(&source.join(&name), &destination.join(&name))?;
+            staged.insert(OsString::from(name));
+        }
+    }
+    prune(destination, &staged)
 }
 
 fn sync_python(source: &Path, destination: &Path) -> io::Result<()> {

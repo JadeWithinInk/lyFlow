@@ -279,6 +279,14 @@
   color: inherit;
   opacity: 0.75;
 }
+.lyflow-workspace-example {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.lyflow-workspace-example__reset {
+  flex: none;
+}
 .lyflow-workspace-library__empty {
   margin: 4px 8px 12px;
   color: var(--on-surface-variant);

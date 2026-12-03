@@ -36,6 +36,7 @@ tempfile.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
+serde_json.workspace = true
 
 [dependencies]
 tauri = { version = "2", features = [], optional = true }

@@ -1277,6 +1277,38 @@ pub fn untitled_backup_path<R: Runtime>(app: tauri::AppHandle<R>) -> Result<Stri
         .into_owned())
 }
 
+/// 示例副本放在「文档/LyFlow/示例」下；设了 LYFLOW_APP_DATA_DIR（测试、隔离运行）时放在它下面，不碰用户的文档目录。
+fn examples_target<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = library_settings::app_data_override() {
+        return Ok(dir.join("examples"));
+    }
+    app.path()
+        .document_dir()
+        .map(|dir| dir.join("LyFlow").join("示例"))
+        .map_err(|e| format!("拿不到文档目录: {e}"))
+}
+
+#[tauri::command]
+pub fn list_examples<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Vec<crate::examples::ExampleInfo>, String> {
+    crate::examples::list(&crate::examples::bundled_dir(), &examples_target(&app)?)
+}
+
+#[tauri::command]
+pub fn open_example<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+    reset: bool,
+) -> Result<String, String> {
+    crate::examples::copy(
+        &crate::examples::bundled_dir(),
+        &examples_target(&app)?,
+        &id,
+        reset,
+    )
+}
+
 #[tauri::command]
 pub fn discard_backup<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> Result<(), String> {
     let backup = backup_path(&host::resolve_path(&host::config(&app), &path)?);
