@@ -189,8 +189,8 @@ catalogs:
       specifier: 3.10.1
       version: 3.10.1
     qing-steel:
-      specifier: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
-      version: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
+      specifier: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
+      version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz
     react:
       specifier: ^19.3.1
       version: 19.3.1
@@ -255,7 +255,7 @@ importers:
         version: 12.11.6(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       qing-steel:
         specifier: 'catalog:'
-        version: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -301,7 +301,7 @@ importers:
         version: 12.11.6(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       qing-steel:
         specifier: 'catalog:'
-        version: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -387,7 +387,7 @@ importers:
         version: 12.11.6(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       qing-steel:
         specifier: 'catalog:'
-        version: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -2283,8 +2283,8 @@ packages:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
 
-  qing-steel@https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz:
-    resolution: {integrity: sha512-HwXJmP7+RLo8qteEzLP9vTkjBGzhJlYkehgbKpJPZBrWCyr0kuK9Fl18kdhWBM4K45MUbc/vplKuh/9gL6hYnw==, tarball: https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz}
+  qing-steel@https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz:
+    resolution: {integrity: sha512-HwXJmP7+RLo8qteEzLP9vTkjBGzhJlYkehgbKpJPZBrWCyr0kuK9Fl18kdhWBM4K45MUbc/vplKuh/9gL6hYnw==, tarball: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz}
     version: 0.11.2
     peerDependencies:
       react: '>=18.2.0 <20'
@@ -4424,7 +4424,7 @@ snapshots:
     dependencies:
       hookified: 2.2.0
 
-  qing-steel@https://github.com/liangyuR/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  qing-steel@https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@radix-ui/react-accordion': 1.3.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-dialog': 1.3.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

@@ -24,7 +24,7 @@ core 是运行时加载的 DLL（[ADR-0004](adr/0004-core-as-dll.md)）。
 `LYFLOW_VERSION`，Rust 的 `ABI_VERSION` 引用 crate 产品版本。C++ 和 Rust 客户端在加载时先读取
 `lyflow_abi_version_string()` 与 `lyflow_version()`，两者必须与客户端版本属于同一 主.次 系列；同系列的补丁版本保持 C ABI 兼容，可以直接替换运行库。
 只有统一打包入口验证固定依赖并声明 `LYFLOW_RELEASE_BUILD=ON`，且实际为 Windows x64、
-RelWithDebInfo、[发布配置](https://github.com/liangyuR/lyflow-engine/blob/main/packaging/release.json)规定的固定包组合、无外部算子包、源码树干净
+RelWithDebInfo、[发布配置](https://github.com/JadeWithinInk/lyflow-engine/blob/main/packaging/release.json)规定的固定包组合、无外部算子包、源码树干净
 且 Git 修订可识别时，`lyflow_source_revision()` 才返回完整提交标识；否则返回空串。
 该开关默认为 OFF，普通开发构建、其他算子组合与未经依赖验证的构建都不能启用跨进程磁盘缓存。
 C++ 的 `sourceRevision()` 和 Rust 的 `source_revision()` 提供该值，空值不能启用跨进程磁盘缓存。
@@ -361,7 +361,7 @@ if (graph.front() == '[') { /* 诊断数组 */ }
 
 ```toml
 [dependencies]
-lyflow-app = { git = "https://github.com/liangyuR/lyFlow.git", branch = "main", default-features = false, features = ["host"] }
+lyflow-app = { git = "https://github.com/JadeWithinInk/lyFlow.git", branch = "main", default-features = false, features = ["host"] }
 ```
 
 跟 `main` 分支走，不锚定某个提交：cargo 实际用的是哪一个提交记在宿主的 `Cargo.lock` 里，
