@@ -36,7 +36,7 @@ fn main() {
     tauri_step();
 }
 
-/// 只复制大小或修改时间与 SDK 不同的文件。python/ 总是与 SDK 对齐，删掉 SDK 里已经没有的文件；
+/// python/ 总是与 SDK 对齐，删掉 SDK 里已经没有的文件；
 /// `exclusive` 的目录（bundle-core）整个归这里管，顶层多出来的 DLL 也删掉，
 /// 其余目录里还有 cargo 自己的产物，只增不删。
 fn stage_runtime(bin: &Path, destination: &Path, exclusive: bool) -> io::Result<()> {
@@ -119,6 +119,7 @@ fn sync_file(source: &Path, destination: &Path) -> io::Result<()> {
         && to.is_file()
         && to.len() == from.len()
         && to.modified()? == modified
+        && fs::read(source)? == fs::read(destination)?
     {
         return Ok(());
     }

@@ -1,7 +1,7 @@
 {
   "name": "lyflow-app",
   "private": true,
-  "version": "2.0.6",
+  "version": "2.0.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
