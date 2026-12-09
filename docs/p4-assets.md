@@ -25,7 +25,7 @@ Linux 使用相同 Python 命令和 POSIX 路径。缓存目录优先使用下�
 
 ## 固定资产与来源
 
-清单 [p4-model-assets.json](https://github.com/liangyuR/lyFlow/blob/v2.0.3/packaging/p4-model-assets.json) 是字节数、SHA-256、固定URL、模型正式名称和许可证对应关系的唯一来源。共10项，模型均为可选示例资产：
+清单 [p4-model-assets.json](https://github.com/JadeWithinInk/lyFlow/blob/v2.0.3/packaging/p4-model-assets.json) 是字节数、SHA-256、固定URL、模型正式名称和许可证对应关系的唯一来源。共10项，模型均为可选示例资产：
 
 | 最终文件名                                 | 用途与上游版本                                   | 来源与许可                                            |
 | ------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------- |

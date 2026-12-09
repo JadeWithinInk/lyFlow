@@ -23,7 +23,7 @@ pnpm cli:build
 pnpm dev
 ```
 
-在桌面打开同一张 `p2-expression.lyflow.json`，按 F5，然后查看 `mean` 输出。CLI 和桌面加载各自 exe 目录的运行库。日常编辑器开发使用 Vite 热更新。原生开发者可用调试构建，并把 `LYFLOW_WATCH_DLL` 设为独立引擎构建输出 DLL 的绝对路径来监视重编。修改引擎、算子或 Python worker 请使用[引擎仓](https://github.com/liangyuR/lyflow-engine)。
+在桌面打开同一张 `p2-expression.lyflow.json`，按 F5，然后查看 `mean` 输出。CLI 和桌面加载各自 exe 目录的运行库。日常编辑器开发使用 Vite 热更新。原生开发者可用调试构建，并把 `LYFLOW_WATCH_DLL` 设为独立引擎构建输出 DLL 的绝对路径来监视重编。修改引擎、算子或 Python worker 请使用[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)。
 
 ## 浏览器宿主与测试
 

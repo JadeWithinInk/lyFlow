@@ -18,7 +18,7 @@
 
 | Python几何端口、工件/云组查看、FIFO与原生帧录制回放/发布 | [P6指南](p6-examples.md) |
 
-标准包和 Gap、DTS、Glue 场景包已在 2.0 系列统一交付，原生实现与测试由[引擎仓](https://github.com/liangyuR/lyflow-engine)维护。公共工具按完整版本恢复 SDK。包的职责见[边界说明](operator-package-boundaries.md)，宿主接入方式见[拆仓交付](deployment/runtime-sdk-repo-split-plan.md)。
+标准包和 Gap、DTS、Glue 场景包已在 2.0 系列统一交付，原生实现与测试由[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护。公共工具按完整版本恢复 SDK。包的职责见[边界说明](operator-package-boundaries.md)，宿主接入方式见[拆仓交付](deployment/runtime-sdk-repo-split-plan.md)。
 
 ## 仍需独立推进或验收的范围
 

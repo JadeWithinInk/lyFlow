@@ -8,7 +8,7 @@
 
 ## 使用与原生开发
 
-正式 SDK 已包含点云算子。自定义点云组合及其依赖在[引擎仓](https://github.com/liangyuR/lyflow-engine/tree/main/packs/std-pointcloud)维护。下文的原生源码和依赖脚本路径均相对此仓。
+正式 SDK 已包含点云算子。自定义点云组合及其依赖在[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine/tree/main/packs/std-pointcloud)维护。下文的原生源码和依赖脚本路径均相对此仓。
 
 ## 算子
 

@@ -37,9 +37,9 @@ core 本身提供 `util.reroute`、`flow.fallback`、`flow.select`
 
 ## 使用发布包与自定义原生组合
 
-公共工具使用已恢复 SDK 的算子集合，运行 `lyflow manifest` 查看当前 DLL 提供的节点和版本。完整发行的包和模块由[引擎发行清单](https://github.com/liangyuR/lyflow-engine/blob/main/packaging/release.json)声明。
+公共工具使用已恢复 SDK 的算子集合，运行 `lyflow manifest` 查看当前 DLL 提供的节点和版本。完整发行的包和模块由[引擎发行清单](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/main/packaging/release.json)声明。
 
-自定义原生组合在引擎仓中配置和构建。以下变量传给该仓的 CMake，下文的原生源码路径均从引擎仓根目录解析。Windows 准备步骤见[引擎指南](https://github.com/liangyuR/lyflow-engine/blob/main/README.md)。
+自定义原生组合在引擎仓中配置和构建。以下变量传给该仓的 CMake，下文的原生源码路径均从引擎仓根目录解析。Windows 准备步骤见[引擎指南](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/main/README.md)。
 
 | 变量               | 值                   | 默认 | 语义                                                                                                                                                 |
 | ------------------ | -------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -372,4 +372,4 @@ gap 包是第一个用上它的：20 个输入端口声明了契约。第一条�
 
 ## 验证
 
-在引擎仓运行原生构建、包测试和 ABI 检查，见[原生测试地图](https://github.com/liangyuR/lyflow-engine/blob/main/docs/testing.md)。公共工具恢复该版本的 SDK 后运行 `pnpm check`，检查桥接、编辑器和 MCP 的消费路径。见[公共测试地图](testing.md)。
+在引擎仓运行原生构建、包测试和 ABI 检查，见[原生测试地图](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/main/docs/testing.md)。公共工具恢复该版本的 SDK 后运行 `pnpm check`，检查桥接、编辑器和 MCP 的消费路径。见[公共测试地图](testing.md)。

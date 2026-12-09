@@ -98,7 +98,7 @@ python -u -B <sdkDir>/lyflow_python/worker.py --pipe <Win32命名管道名>
 
 `examples/offset.py` 是使用 `offset` 参数沿 Z 轴平移、带分块取消的点云节点；`examples/image_metrics/` 展示包入口导出、图像处理、量测和 Record 输出。
 
-worker 及其测试在[引擎仓](https://github.com/liangyuR/lyflow-engine/tree/main/python)。在该仓根目录运行：
+worker 及其测试在[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine/tree/main/python)。在该仓根目录运行：
 
 ```powershell
 python -B -m unittest discover -s python/tests -v
