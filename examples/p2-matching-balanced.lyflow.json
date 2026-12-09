@@ -48,6 +48,7 @@
     {
       "id": "match",
       "op": "register.global_3d",
+      "opVersion": "2.0.0",
       "params": {
         "sceneFrame": "camera",
         "voxelSize": 0.001,

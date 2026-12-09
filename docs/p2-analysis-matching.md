@@ -40,11 +40,15 @@ cloud → model（原生 PointCloud）+ template（cloud.Template3D.v1）。按�
 
 ### register.global_3d
 
-输入 model/template/scene，可选 sceneIndices 和 sceneGroups；输出 instances（vision.Poses3D.v1）、绑定原 scene 的 indices/groups（cloud.Groups.v1）及 quality（cloud.GlobalMatches.v1）。sceneGroups 必须配套原 scene 身份的 sceneIndices 且帧匹配；组间索引可重叠，组内去重；空索引/空组没有全云 fallback。
+输入 model/template/scene，可选 sceneIndices 和 sceneGroups；输出 instances（vision.Poses3D.v1）、绑定原 scene 的 indices/groups（cloud.Groups.v1）及 quality（cloud.GlobalMatches.v2）。sceneGroups 必须配套原 scene 身份的 sceneIndices 且帧匹配；组间索引可重叠，组内去重；空索引/空组没有全云 fallback。
 
 Pose 表示居中 model→scene。position 是模型原点在场景的位置，size 保持模板局部轴尺寸；confidence 是 `modelInlierRatio / (1 + deliveredRmse / maxRmse)` 的几何质量分数，不是识别概率；pickable=false。
 
 模型和场景分别居中并均匀缩放，使 KISS 内部 voxel 固定 0.01，规避上游硬编码最小 5mm 限制；返回时恢复原米制平移。KISS 提供任意 SE(3) 初值，GICP 精化后量化原生 float32 Transform，用与 transform.apply 相同的运算交付，再对原始模型/当前完整 ROI 重查 NN。门控包含收敛、RMSE、模型覆盖率、独立场景支持比例和非共面实际支持；不能凭 KISS valid 标记认定识别成功。多实例在真实匹配后移除模型附近的场景几何，再执行下一次有界全局阶段，跨重叠 ROI 仍抑制重复实例。
+
+质量按两个方向分别统计，都在最终 float32 位姿下重新求最近邻。`inlierRatio`（模型覆盖）是模型点中在 `maxCorrespondenceDistance` 内能找到场景点的比例，由 `minInlierRatio` 判定。`rmse` 是场景支持点（`indices` 输出里该实例的那一组）到已对齐模型最近点的距离，由 `maxRmse` 判定；没被观测到的模型表面不进残差，场景只覆盖部分表面时读数仍反映配准与拼接误差。两者都是点到点距离，下限由点间距决定。只贴合工件一部分的错误位姿 `rmse` 同样可以很小，这类候选靠 `minInlierRatio` 拒绝，两个门限须一起使用。
+
+节点的 `opVersion` 为 1.x 时校验报迁移诊断并阻止运行：该版本的 `rmse` 按全部模型点统计，部分视角下会被未观测的模型表面抬高。按新读数复核 `maxRmse` 后，把节点的 `opVersion` 改为 `2.0.0`。
 
 对称规则用显式模型局部轴及离散折数生成候选，逐个重评质量并记录 symmetryScores/equivalentOrientations/ambiguous；不把 PCA 轴正负号或确定性排序当作唯一朝向证据。不声明自动识别任意连续对称。朝向约束在交付坐标的最终候选上检查。几何质量合格而业务朝向被拒绝的实例不输出Pose，但安全移除其真实支持并继续查询其余实例；它与几何质量失败分别计数，不能因先遇到另一朝向的物体就漏掉后续合格实例。
 
@@ -62,7 +66,7 @@ indices/groups 绑定原 model（可跨视图重复点）；cloud 是按视图�
 
 ## 多视角前融合示例
 
-`examples/p2-matching-multiview.lyflow.json` 把两台相机的点云合并后只做一次全局匹配。每路点云经 `transform.make` 给出的外参和 `transform.apply` 变换到公共帧，`cloud.group_concat` 拼接，`filter.voxel_grid` 以 1 mm 体素合并重叠区的近重复点，再接 `register.global_3d`。匹配参数与 balanced 示例相同。`matchA`、`matchB` 用同一组参数分别匹配单路点云，作为对照输出。
+`examples/p2-matching-multiview.lyflow.json` 把两台相机的点云合并后只做一次全局匹配。每路点云经 `transform.make` 给出的外参和 `transform.apply` 变换到公共帧，`cloud.group_concat` 拼接，`filter.voxel_grid` 以 1 mm 体素合并重叠区的近重复点，再接 `register.global_3d`。除 `maxRmse` 取 0.2 mm 外，匹配参数与 balanced 示例相同。`matchA`、`matchB` 用同一组参数分别匹配单路点云，作为对照输出。
 
 外参方向是相机→公共帧。`transform.make` 的旋转为内旋 X→Y→Z（R = Rz·Ry·Rx），单位度。`register.global_3d` 的输出索引绑定降采样后的融合云；`fuse.groups` 以 `a/`、`b/` 前缀给出拼接云上各相机的成员区间。各相机分组不能接到 `sceneGroups`：该端口按 ROI 逐组检索，得到的是各视角各自匹配。
 
@@ -72,15 +76,15 @@ indices/groups 绑定原 model（可跨视图重复点）；cloud 是按视图�
 
 | 场景 | 模型覆盖 | 交付 RMSE | 结果 |
 |---|---|---|---|
-| 两路融合 | 0.77 | 0.89 mm | 接受 |
-| 仅相机 A | 0.60 | 0.87 mm | 接受 |
+| 两路融合 | 0.77 | 0.048 mm | 接受 |
+| 仅相机 A | 0.60 | 0.049 mm | 接受 |
 | 仅相机 B | — | — | 拒绝 |
 
-仅用相机 B 时，全局候选没有通过质量复核，引擎不输出被拒候选的读数。把融合得到的位姿代入相机 B 的点云离线复算，覆盖为 0.47、RMSE 为 1.13 mm，同样达不到门限。
+仅用相机 B 时，全局候选没有通过质量复核，引擎不输出被拒候选的读数。把融合得到的位姿代入相机 B 的点云离线复算，模型覆盖为 0.47，低于 0.5 的门限。
 
-部分视角下的 RMSE 不等于配准误差。质量复核统计对应距离 3 mm 内的全部模型点，其中包括未被观测、但紧邻可见区域边界的模型点。本例这部分约占模型的 15%，残差约 2 mm；已观测部分的残差约 0.05 mm。同一工件的完整表面场景 RMSE 约 0.035 mm。默认 1 mm 的 RMSE 门限因此余量很小。
+模型覆盖按全部模型点统计，相机看不到的表面拉低覆盖，所以单路低于融合。RMSE 只统计已配上的场景点，两路融合与单路的读数接近，略高于同一工件完整表面场景的 0.035 mm。
 
-给相机 B 的外参加入已知偏差时，平移偏 0.5 mm 融合结果仍被接受（RMSE 0.92 mm），平移偏 1 mm 或旋转偏 0.2° 时被拒绝，而仅用相机 A 的对照不受影响。外参误差达到这个量级时，前融合的结果不如最好的单视角。这些数字来自一个合成工件和一种相机布局，不代表其他零件、采样密度或现场标定精度。
+给相机 B 的外参加入已知偏差时，融合结果的 RMSE 随之升高，模型覆盖几乎不变：平移偏 0.5 mm 时 RMSE 为 0.24 mm，偏 1 mm 时为 0.49 mm，旋转偏 0.2° 时为 0.74 mm，覆盖在 0.76～0.77 之间。默认 1 mm 的 `maxRmse` 会接受这三种情况，所以示例把它取为无偏差读数的约 4 倍。取 0.2 mm 后三种偏差下融合结果都被拒绝，仅用相机 A 的对照不受影响。这些数字来自一个合成工件和一种相机布局，不代表其他零件、采样密度或现场标定精度；用 `maxRmse` 卡外参或拼接偏差时，先在自己的无偏差数据上读出 `rmse` 再定门限。
 
 ## 资源、空结果和取消
 
