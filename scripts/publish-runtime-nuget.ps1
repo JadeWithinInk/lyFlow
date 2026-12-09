@@ -14,7 +14,7 @@ Set-StrictMode -Version Latest
 if ($Tag -notmatch '^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$') { throw 'Only formal vX.Y.Z releases can be published.' }
 $toolVersion = $Matches[1]
 if ($ReviewedAssetsDir -and -not $PackageOnly) { throw 'Local assets require -PackageOnly and a reviewed engine lock.' }
-$repository = 'JadeWithinInk/lyFlow'
+$repository = 'STL-TECHNOLOGY/lyFlow'
 $feed = 'https://nuget.pkg.github.com/JadeWithinInk/index.json'
 $previousToken = $env:LYFLOW_NUGET_TOKEN
 $token = $null

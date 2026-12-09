@@ -15,7 +15,7 @@
 | `lyflow-runtime-win-x64-vE.zip` | 供宿主部署的 Windows x64 运行库、依赖、清单与许可证。 |
 | `LyFlow.Runtime.win-x64.E.nupkg` | 运行库 NuGet 原包，原生文件位于 `runtimes/win-x64/native/`。GitHub Packages 保留同一份原始字节。 |
 
-工具与新引擎同步发布时，六件资产位于同一个公共 [GitHub Release](https://github.com/JadeWithinInk/lyFlow/releases)。只更新工具时，工具 Release 提供前三件和对应引擎 Release 的链接。旧 Release、tag 和已分发的包可继续按原地址恢复。
+工具与新引擎同步发布时，六件资产位于同一个公共 [GitHub Release](https://github.com/STL-TECHNOLOGY/lyFlow/releases)。只更新工具时，工具 Release 提供前三件和对应引擎 Release 的链接。旧 Release、tag 和已分发的包可继续按原地址恢复。
 
 ## 本地组包与消费验收
 
