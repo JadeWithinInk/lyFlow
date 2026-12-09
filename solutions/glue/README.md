@@ -39,7 +39,7 @@ solutions/glue/
 
 ## 使用与原生开发
 
-正式 SDK 已包含涂胶场景。自定义原生组合、实现和现场帧评估工具见[引擎仓 Glue 场景](https://github.com/liangyuR/lyflow-engine/tree/main/solutions/glue)。
+正式 SDK 已包含涂胶场景。自定义原生组合、实现和现场帧评估工具见[引擎仓 Glue 场景](https://github.com/STL-TECHNOLOGY/lyflow-engine/tree/main/solutions/glue)。
 
 响应图、扇扫、法向候选、颜色打分与模板定位由 `std-image` 注册，沿用原 `glue.*` ID。只启用图像和涂胶场景时，设置 `LYFLOW_STD_PACKS=0` 与 `LYFLOW_PACKS=std-image;solution-glue`。此组合使用 OpenCV 与几何核。
 

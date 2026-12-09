@@ -1,6 +1,6 @@
 # Windows x64 双仓发行消费验收
 
-2026 年 11 月 20 日，在隔离目录验证了 [2.0.3 正式发行](https://github.com/liangyuR/lyFlow/releases/tag/v2.0.3)的原生 SDK、运行库、NuGet 和公共宿主。桌面和 CLI 使用本次公共标签的源码，以正式 SDK 构建为 Release 可执行文件。
+2026 年 11 月 20 日，在隔离目录验证了 [2.0.3 正式发行](https://github.com/JadeWithinInk/lyFlow/releases/tag/v2.0.3)的原生 SDK、运行库、NuGet 和公共宿主。桌面和 CLI 使用本次公共标签的源码，以正式 SDK 构建为 Release 可执行文件。
 
 | 入口 | 实际操作和结果 |
 | --- | --- |

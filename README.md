@@ -68,7 +68,7 @@ MCP 同时使用 HTTP 后端与本地 CLI；配置完成后，先调用 `get_env
 
 ## 算子包
 
-Windows x64 正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包。工具读取 SDK 的算子清单。每个包的算子和示例见[文档中心](docs/README.md)，原生开发及包组合由[引擎仓](https://github.com/liangyuR/lyflow-engine)维护。
+Windows x64 正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包。工具读取 SDK 的算子清单。每个包的算子和示例见[文档中心](docs/README.md)，原生开发及包组合由[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护。
 
 ## 开发与验证
 

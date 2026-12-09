@@ -58,7 +58,7 @@ flowchart LR
 
 各批次内部按下列依赖拆成独立 PR；一个 PR 聚焦一份契约及其可验证行为。先实现不改变 ABI 的部分；需要新核心类型时先完成 A00 决策与兼容门禁，再写依赖它的节点。
 
-P2 A01已由[PR #53](https://github.com/liangyuR/lyFlow/pull/53)合并；用户继续授权余下六阶段依次实施、分别PR，前一阶段功能证据、CI与Codex审查通过并合并后才开始下一阶段。范围、54项映射与当前状态见[六阶段交付跟踪](p2-sequential-delivery.md)。
+P2 A01已由[PR #53](https://github.com/JadeWithinInk/lyFlow/pull/53)合并；用户继续授权余下六阶段依次实施、分别PR，前一阶段功能证据、CI与Codex审查通过并合并后才开始下一阶段。范围、54项映射与当前状态见[六阶段交付跟踪](p2-sequential-delivery.md)。
 
 ## P1 当前实施状态
 
@@ -144,7 +144,7 @@ P0 实现已分别归入 [std-value](../packs/std-value/README.md)、[std-geomet
 
 **验收**：合成几何和实测样本给出误差、重复性及失败率；低对比、遮挡、反向极性和异常点不产生虚假成功；输出边缘点/拟合质量/量测值可叠加检查。
 
-**P2阶段1实施状态**：高光直线检测、碎片分组、有限线段、旋转区域与质量/叠图已实现并通过本地专项及完整适用回归，见[源码分析](p2-highlights-analysis.md)及[交付状态](p2-sequential-delivery.md)。原生Box2D仅轴对齐，旋转区域沿用受校验Pose2D；阶段1已在最新提交CI七项全部通过且Codex审查无发现后，由[PR #54](https://github.com/liangyuR/lyFlow/pull/54)合并；阶段2另开独立分支推进。
+**P2阶段1实施状态**：高光直线检测、碎片分组、有限线段、旋转区域与质量/叠图已实现并通过本地专项及完整适用回归，见[源码分析](p2-highlights-analysis.md)及[交付状态](p2-sequential-delivery.md)。原生Box2D仅轴对齐，旋转区域沿用受校验Pose2D；阶段1已在最新提交CI七项全部通过且Codex审查无发现后，由[PR #54](https://github.com/JadeWithinInk/lyFlow/pull/54)合并；阶段2另开独立分支推进。
 
 <a id="b01"></a>
 ### B01 · 点云统计、包围盒、三维聚类与多平面（P1 基础；P2 统计规则，M–L）

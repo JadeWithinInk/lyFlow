@@ -57,7 +57,7 @@ Eigen 投影矩阵留在点云拟合器适配层；公共内核只存 `std::arra
 
 M2 将 `transform.make`、`register.constraints_3d` 移入 `std-geometry`，将 `image.calibrated_distance` 移入 `std-metrology`；ID、节点版本、参数、端口及计算契约保持原样。旧图加载时按算子 ID 查找，不需要改写 ID；精简构建要选择新的所属包。
 
-源码树测试区分独立静态内核、包级算子和跨包图流程。约束内核已经使用公开内核/原生契约头与随仓 JSON/doctest 的 C++17 编译器独立链接执行，覆盖结构、预算、极值、3-2-1 与失败原子性；点云侧保留旧拟合回归并增加与 Eigen 缩放范数的对照。无重依赖组合已完成原生测试及安装 SDK 的独立消费验证，PE 导入检查确认该轻量产物不引入 PCL/OpenCV/ORT，静态内核示例不依赖 core 执行器。M2完整后端组合及CI/Codex已在[PR63](https://github.com/liangyuR/lyFlow/pull/63)验收合并；M3新增能力须重新执行整体验证，不能由M2或轻量构建推断通过。
+源码树测试区分独立静态内核、包级算子和跨包图流程。约束内核已经使用公开内核/原生契约头与随仓 JSON/doctest 的 C++17 编译器独立链接执行，覆盖结构、预算、极值、3-2-1 与失败原子性；点云侧保留旧拟合回归并增加与 Eigen 缩放范数的对照。无重依赖组合已完成原生测试及安装 SDK 的独立消费验证，PE 导入检查确认该轻量产物不引入 PCL/OpenCV/ORT，静态内核示例不依赖 core 执行器。M2完整后端组合及CI/Codex已在[PR63](https://github.com/JadeWithinInk/lyFlow/pull/63)验收合并；M3新增能力须重新执行整体验证，不能由M2或轻量构建推断通过。
 
 ## 轮廓工作坐标与数据所有权
 

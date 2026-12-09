@@ -1,6 +1,6 @@
 # solution-dts：车门胶条面差
 
-正式 SDK 已包含本包。以下原生依赖、构建命令和源码路径用于[引擎仓](https://github.com/liangyuR/lyflow-engine/tree/main/solutions/dts)。
+正式 SDK 已包含本包。以下原生依赖、构建命令和源码路径用于[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine/tree/main/solutions/dts)。
 
 本场景处理一条激光轮廓，输出测量有效性与毫米面差。胶条主体、半径带、两族钣金、根部优先级和业务正号属于此场景；公共清洗、分片、TLS/代数圆拟合和有符号点线测量分别由 `std-profile` 与公开静态内核提供。
 

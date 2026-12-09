@@ -38,7 +38,7 @@ PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 
 
 ## 原生引擎与下游验收
 
-[引擎仓](https://github.com/liangyuR/lyflow-engine)维护 core、kernels、标准与场景包、Python worker、原生依赖与运行库制包。在该仓运行 CMake / CTest、Windows C ABI 和 C++17 EXACT 宿主、Linux 视觉门禁、Python 单元测试及运行库 NuGet 契约。算法数值和退役配置的诊断由对应包的测试覆盖。公共仓的 `schema/fixtures`、宿主和发布测试覆盖公共客户端行为。
+[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护 core、kernels、标准与场景包、Python worker、原生依赖与运行库制包。在该仓运行 CMake / CTest、Windows C ABI 和 C++17 EXACT 宿主、Linux 视觉门禁、Python 单元测试及运行库 NuGet 契约。算法数值和退役配置的诊断由对应包的测试覆盖。公共仓的 `schema/fixtures`、宿主和发布测试覆盖公共客户端行为。
 
 公共工具交付后，从正式地址恢复的 SDK、桌面和下游的升级回退按[拆仓计划](deployment/runtime-sdk-repo-split-plan.md)验收。模型、设备、现场检测准确率和生产节拍由对应业务宿主独立验证。
 

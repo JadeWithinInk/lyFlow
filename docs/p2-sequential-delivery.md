@@ -2,18 +2,18 @@
 
 [文档中心](README.md) · [补齐计划](operator-completion-plan.md) · [198项能力对照](operator-coverage.md)
 
-用户已授权按下表 **1→6** 顺序实现，每阶段独立分支和 PR；当前阶段的实际功能、CI 与 Codex 审查全部通过并合并后，才开始下一阶段。P2 A01 的受限表达式已经由 [PR #53](https://github.com/liangyuR/lyFlow/pull/53) 合并，不再重复实施。
+用户已授权按下表 **1→6** 顺序实现，每阶段独立分支和 PR；当前阶段的实际功能、CI 与 Codex 审查全部通过并合并后，才开始下一阶段。P2 A01 的受限表达式已经由 [PR #53](https://github.com/JadeWithinInk/lyFlow/pull/53) 合并，不再重复实施。
 
 ## 阶段与状态
 
 | 顺序 | 任务族与完整交付范围 | 原P2条目数 | 状态 | PR |
 |---|---|---:|---|---|
-| 1 | A05：高光直线检测、碎片分组、有限线段、旋转区域及质量输出和叠图 | 1 | 已合并 | [#54](https://github.com/liangyuR/lyFlow/pull/54) |
-| 2 | B01：相对/分位/顶层高度、平面规则；B02：全局配准、三维模板、边缘和可见面采样，并补既有拟合/局部搜索的高级模式 | 11 | 已合并 | [#55](https://github.com/liangyuR/lyFlow/pull/55) |
-| 3 | B03：Marker识别/位姿、工作空间标定文件；B04：轮廓/梯度形状匹配 | 3 | 已合并 | [#56](https://github.com/liangyuR/lyFlow/pull/56) |
-| 4 | B05：分割、OCR检测/校正/识别、条码/二维码、标注加载与对应后处理 | 5 | 已合并 | [#57](https://github.com/liangyuR/lyFlow/pull/57) |
-| 5 | C01：深度/正交投影、索引关联、滤波填洞与缺陷/截面；B07：高阶位姿、对象裁云、几何投影和一致性；B06：合成盒云 | 19 | 已合并 | [#58](https://github.com/liangyuR/lyFlow/pull/58) |
-| 6 | C02：Python类型适配与可移植示例；C03：结果叠加、实例/云集合查看；D01：FIFO会话、录制回放、通用结果适配；统筹B07位姿文件日志/发布 | 15 | 已实现并通过本地完整验证；合并门禁见PR | [#59](https://github.com/liangyuR/lyFlow/pull/59) |
+| 1 | A05：高光直线检测、碎片分组、有限线段、旋转区域及质量输出和叠图 | 1 | 已合并 | [#54](https://github.com/JadeWithinInk/lyFlow/pull/54) |
+| 2 | B01：相对/分位/顶层高度、平面规则；B02：全局配准、三维模板、边缘和可见面采样，并补既有拟合/局部搜索的高级模式 | 11 | 已合并 | [#55](https://github.com/JadeWithinInk/lyFlow/pull/55) |
+| 3 | B03：Marker识别/位姿、工作空间标定文件；B04：轮廓/梯度形状匹配 | 3 | 已合并 | [#56](https://github.com/JadeWithinInk/lyFlow/pull/56) |
+| 4 | B05：分割、OCR检测/校正/识别、条码/二维码、标注加载与对应后处理 | 5 | 已合并 | [#57](https://github.com/JadeWithinInk/lyFlow/pull/57) |
+| 5 | C01：深度/正交投影、索引关联、滤波填洞与缺陷/截面；B07：高阶位姿、对象裁云、几何投影和一致性；B06：合成盒云 | 19 | 已合并 | [#58](https://github.com/JadeWithinInk/lyFlow/pull/58) |
+| 6 | C02：Python类型适配与可移植示例；C03：结果叠加、实例/云集合查看；D01：FIFO会话、录制回放、通用结果适配；统筹B07位姿文件日志/发布 | 15 | 已实现并通过本地完整验证；合并门禁见PR | [#59](https://github.com/JadeWithinInk/lyFlow/pull/59) |
 | 合计 | 原P2的55项减去已完成A01一项 | 54 | 逐项核验 | — |
 
 顺序和阶段范围依据本次用户授权；B06的盒云归阶段5，B07日志/发布归阶段6，均保留原任务族与初始P2优先级，不因为归组改变算法或协议要求。阶段1的实现与边界见[高光分析](p2-highlights-analysis.md)。

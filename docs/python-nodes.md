@@ -83,7 +83,7 @@ HTTP 接口见 [HTTP 传输契约](http-transport.md)。运行库 ZIP、SDK 与 
 
 ## 验证
 
-以下 Python worker 与 C++ 检查在[引擎仓](https://github.com/liangyuR/lyflow-engine)运行。
+以下 Python worker 与 C++ 检查在[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)运行。
 
 ```powershell
 $env:PYTHONPATH = Join-Path (Get-Location) 'python'
