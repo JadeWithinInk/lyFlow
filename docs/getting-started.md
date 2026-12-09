@@ -4,9 +4,10 @@
 
 ## 恢复 SDK，运行第一张图
 
-从公共仓的新检出执行：
+从工具仓的新检出执行。先在当前终端为 `GH_TOKEN` 设置有仓库读取权限的 GitHub 凭据。已经登录 GitHub CLI 时，可以复用当前会话的凭据。
 
 ```powershell
+$env:GH_TOKEN = gh auth token --hostname github.com
 pnpm install --frozen-lockfile
 pnpm sdk:restore
 pnpm cli:build
@@ -15,7 +16,7 @@ pnpm cli:build
 & ./target/release/lyflow.exe run build/native-sdk/examples/p2-expression.lyflow.json --summary
 ```
 
-最后一行 JSON 的 `outputs.mean` 应报告 13 mm。恢复脚本从公共 Release 下载 SDK，核对版本锁的 SHA-256 及包内引擎修订，再放到 `build/native-sdk`。Cargo、`pnpm dev`、`pnpm check` 与 `pnpm e2e` 未设置 `LYFLOW_NATIVE_SDK` 时都使用这个目录。版本锁升级后先删除 `build/native-sdk` 再执行 `pnpm sdk:restore`；要并存多个版本时，用 `./scripts/restore-native-sdk.ps1 -Destination <新目录>` 恢复并把 `LYFLOW_NATIVE_SDK` 设为该绝对路径。
+最后一行 JSON 的 `outputs.mean` 应报告 13 mm。恢复脚本从 GitHub Release 下载 SDK，核对版本锁的 SHA-256 及包内引擎修订，再放到 `build/native-sdk`。Cargo、`pnpm dev`、`pnpm check` 与 `pnpm e2e` 未设置 `LYFLOW_NATIVE_SDK` 时都使用这个目录。版本锁升级后先删除 `build/native-sdk` 再执行 `pnpm sdk:restore`；要并存多个版本时，用 `./scripts/restore-native-sdk.ps1 -Destination <新目录>` 恢复并把 `LYFLOW_NATIVE_SDK` 设为该绝对路径。
 
 ## 在桌面运行
 

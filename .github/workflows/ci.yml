@@ -116,7 +116,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: 匿名恢复锁定的 SDK
+      - name: 恢复并验证锁定的 SDK
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
