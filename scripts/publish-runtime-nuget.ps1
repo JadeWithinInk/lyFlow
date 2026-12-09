@@ -16,7 +16,6 @@ if ($Tag -notmatch '^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$') { throw 'Onl
 $toolVersion = $Matches[1]
 if ($ReviewedAssetsDir -and -not $PackageOnly) { throw 'Local assets require -PackageOnly and a reviewed engine lock.' }
 if ($VerifyPublishedPackage -and $PackageOnly) { throw 'Choose either -VerifyPublishedPackage or -PackageOnly.' }
-$repository = 'STL-TECHNOLOGY/lyFlow'
 $feed = 'https://nuget.pkg.github.com/JadeWithinInk/index.json'
 $previousToken = $env:LYFLOW_NUGET_TOKEN
 $previousApiKey = $env:NUGET_API_KEY
@@ -35,11 +34,11 @@ try {
     $headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
     if ($env:GH_TOKEN) { $headers.Authorization = "Bearer $env:GH_TOKEN" }
     if (-not $ReviewedAssetsDir) {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/tags/$Tag" -Headers $headers
+        $release = Invoke-RestMethod -Uri "$script:LyFlowRepositoryApi/releases/tags/$Tag" -Headers $headers
         if ($release.draft -or $release.prerelease -or -not $release.published_at -or $release.tag_name -cne $Tag) { throw 'The selected Release must already be published and cannot be draft or prerelease.' }
         $raw = $headers.Clone()
         $raw.Accept = 'application/vnd.github.raw+json'
-        $product = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/contents/package.json?ref=$Tag" -Headers $raw
+        $product = Invoke-RestMethod -Uri "$script:LyFlowRepositoryApi/contents/package.json?ref=$Tag" -Headers $raw
         if ($product.version -cne $toolVersion) { throw 'Release tag does not match its tool version.' }
         $version = if ($product.PSObject.Properties['lyflowEngineVersion']) { $product.lyflowEngineVersion } else { $toolVersion }
         $reviewed = Get-ReviewedEngineRelease -Version $version
