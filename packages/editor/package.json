@@ -31,7 +31,7 @@
     "@lyflow/contract": "workspace:*",
     "@lyflow/visualization": "workspace:*",
     "immer": "^11.2.10",
-    "motion": "^12.43.0"
+    "motion": "^14.14.0"
   },
   "peerDependencies": {
     "@tauri-apps/api": "^2",
