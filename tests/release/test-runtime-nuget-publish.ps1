@@ -7,7 +7,15 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $reviewed = Get-ReviewedEngineRelease -Root $root
 $version = $reviewed.Version
 $tag = "v$version"
-$global:LyFlowNuGetPublicationTestState = @{ downloads = 0; scenario = 'duplicate'; reviewed = $reviewed; dir = $ReviewedAssetsDir; patchTag = 'v' + ([version]::new(([version]$version).Major, ([version]$version).Minor, ([version]$version).Build + 1)); assetsById = @{} }
+$global:LyFlowNuGetPublicationTestState = @{
+    downloads = 0
+    scenario = 'duplicate'
+    reviewed = $reviewed
+    dir = $ReviewedAssetsDir
+    releaseOwner = 'JadeWithinInk'
+    patchTag = 'v' + ([version]::new(([version]$version).Major, ([version]$version).Minor, ([version]$version).Build + 1))
+    assetsById = @{}
+}
 function Invoke-RestMethod {
     param([string]$Uri, [hashtable]$Headers)
     if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/index.json') {
@@ -22,20 +30,20 @@ function Invoke-RestMethod {
     $state = $global:LyFlowNuGetPublicationTestState
     $selectedTag = 'v' + $state.reviewed.Version
     $toolTag = if ($state.scenario -eq 'reuse') { $state.patchTag } else { $selectedTag }
-    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/contents/package.json?ref=$toolTag") {
+    if ($Uri -ceq "https://api.github.com/repositories/1358136804/contents/package.json?ref=$toolTag") {
         return [pscustomobject]@{ version = $toolTag.Substring(1); lyflowEngineVersion = $state.reviewed.Version }
     }
-    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
+    if ($Uri -ceq "https://api.github.com/repositories/1358136804/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
         return @{ draft = $state.scenario -eq 'draft'; prerelease = $false; published_at = 'published'; tag_name = $toolTag }
     }
     $engineTag = ([uri]$state.reviewed.Sdk.url).Segments[-2].TrimEnd('/')
-    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/releases/tags/$engineTag") {
+    if ($Uri -ceq "https://api.github.com/repositories/1358136804/releases/tags/$engineTag") {
         $state.assetsById.Clear()
         $assetId = 100
         $assets = foreach ($name in $state.reviewed.Assets.Keys) {
             $assetId++
             $state.assetsById[[string]$assetId] = $name
-            @{ id = $assetId; name = $name; state = 'uploaded'; browser_download_url = "https://github.com/STL-TECHNOLOGY/lyFlow/releases/download/$engineTag/$name" }
+            @{ id = $assetId; name = $name; state = 'uploaded'; browser_download_url = "https://github.com/$($state.releaseOwner)/lyFlow/releases/download/$engineTag/$name" }
         }
         if ($state.scenario -eq 'engine-url') { $assets[0].browser_download_url = 'https://example.com/wrong' }
         if ($state.scenario -eq 'engine-api') { throw 'Engine release metadata unavailable' }
@@ -53,7 +61,7 @@ function Invoke-WebRequest {
         if ($Uri -cne "https://nuget.pkg.github.com/JadeWithinInk/download/lyflow.runtime.win-x64/$($state.reviewed.Version)/$($name.ToLowerInvariant())") {
             throw 'Expected the existing NuGet feed package.'
         }
-    } elseif ($Uri -cnotmatch '^https://api\.github\.com/repos/STL-TECHNOLOGY/lyFlow/releases/assets/(\d+)$' -or
+    } elseif ($Uri -cnotmatch '^https://api\.github\.com/repositories/1358136804/releases/assets/(\d+)$' -or
         $state.assetsById[$Matches[1]] -cne $name -or $Headers.Accept -cne 'application/octet-stream' -or
         $Headers.Authorization -cne 'Bearer non-secret-release-token') {
         throw 'Expected an authenticated binary download from the reviewed GitHub Release asset.'
@@ -129,13 +137,18 @@ try {
         $output = Join-Path $root ('build/nuget-reviewed-test-' + [guid]::NewGuid().ToString('N'))
         $state = $global:LyFlowNuGetPublicationTestState
         $state.scenario = 'original'
-        $state.downloads = 0
-        & (Join-Path $root 'scripts/publish-runtime-nuget.ps1') -Tag $tag -PackageOnly -OutputDir $output
         $name = "LyFlow.Runtime.win-x64.$version.nupkg"
-        if ($state.downloads -ne 1 -or
-            (Get-FileHash -LiteralPath (Join-Path $output $name)).Hash -ine $reviewed.Assets[$name].sha256) {
-            throw 'Reviewed release did not preserve the original package.'
+        foreach ($releaseOwner in @('JadeWithinInk', 'STL-TECHNOLOGY')) {
+            $state.releaseOwner = $releaseOwner
+            $state.downloads = 0
+            $releaseOutput = Join-Path $output $releaseOwner
+            & (Join-Path $root 'scripts/publish-runtime-nuget.ps1') -Tag $tag -PackageOnly -OutputDir $releaseOutput
+            if ($state.downloads -ne 1 -or
+                (Get-FileHash -LiteralPath (Join-Path $releaseOutput $name)).Hash -ine $reviewed.Assets[$name].sha256) {
+                throw 'Reviewed release did not preserve the original package.'
+            }
         }
+        $state.releaseOwner = 'JadeWithinInk'
         $state.scenario = 'reuse'
         $state.downloads = 0
         & (Join-Path $root 'scripts/publish-runtime-nuget.ps1') -Tag $state.patchTag -OutputDir $output
