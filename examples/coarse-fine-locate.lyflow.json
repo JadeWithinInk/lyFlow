@@ -77,21 +77,81 @@
     }
   ],
   "edges": [
-    { "id": "e0", "from": { "node": "scene", "port": "image" }, "to": { "node": "preprocess", "port": "image" } },
-    { "id": "e1", "from": { "node": "preprocess", "port": "tensor" }, "to": { "node": "detector", "port": "input" } },
-    { "id": "e2", "from": { "node": "detector", "port": "output" }, "to": { "node": "decode", "port": "prediction" } },
-    { "id": "e3", "from": { "node": "preprocess", "port": "mapping" }, "to": { "node": "decode", "port": "mapping" } },
-    { "id": "e4", "from": { "node": "decode", "port": "detections" }, "to": { "node": "target", "port": "poses" } },
-    { "id": "e5", "from": { "node": "scene", "port": "image" }, "to": { "node": "regions", "port": "image" } },
-    { "id": "e6", "from": { "node": "target", "port": "matched" }, "to": { "node": "regions", "port": "instances" } },
-    { "id": "e7", "from": { "node": "regions", "port": "labels" }, "to": { "node": "margin", "port": "labels" } },
-    { "id": "e8", "from": { "node": "regions", "port": "index" }, "to": { "node": "margin", "port": "index" } },
-    { "id": "e9", "from": { "node": "teach", "port": "image" }, "to": { "node": "template", "port": "image" } },
-    { "id": "e10", "from": { "node": "teach_roi", "port": "box" }, "to": { "node": "template", "port": "roi" } },
-    { "id": "e11", "from": { "node": "scene", "port": "image" }, "to": { "node": "match", "port": "image" } },
-    { "id": "e12", "from": { "node": "template", "port": "features" }, "to": { "node": "match", "port": "features" } },
-    { "id": "e13", "from": { "node": "template", "port": "model" }, "to": { "node": "match", "port": "model" } },
-    { "id": "e14", "from": { "node": "margin", "port": "mask" }, "to": { "node": "match", "port": "mask" } }
+    {
+      "id": "e0",
+      "from": { "node": "scene", "port": "image" },
+      "to": { "node": "preprocess", "port": "image" }
+    },
+    {
+      "id": "e1",
+      "from": { "node": "preprocess", "port": "tensor" },
+      "to": { "node": "detector", "port": "input" }
+    },
+    {
+      "id": "e2",
+      "from": { "node": "detector", "port": "output" },
+      "to": { "node": "decode", "port": "prediction" }
+    },
+    {
+      "id": "e3",
+      "from": { "node": "preprocess", "port": "mapping" },
+      "to": { "node": "decode", "port": "mapping" }
+    },
+    {
+      "id": "e4",
+      "from": { "node": "decode", "port": "detections" },
+      "to": { "node": "target", "port": "poses" }
+    },
+    {
+      "id": "e5",
+      "from": { "node": "scene", "port": "image" },
+      "to": { "node": "regions", "port": "image" }
+    },
+    {
+      "id": "e6",
+      "from": { "node": "target", "port": "matched" },
+      "to": { "node": "regions", "port": "instances" }
+    },
+    {
+      "id": "e7",
+      "from": { "node": "regions", "port": "labels" },
+      "to": { "node": "margin", "port": "labels" }
+    },
+    {
+      "id": "e8",
+      "from": { "node": "regions", "port": "index" },
+      "to": { "node": "margin", "port": "index" }
+    },
+    {
+      "id": "e9",
+      "from": { "node": "teach", "port": "image" },
+      "to": { "node": "template", "port": "image" }
+    },
+    {
+      "id": "e10",
+      "from": { "node": "teach_roi", "port": "box" },
+      "to": { "node": "template", "port": "roi" }
+    },
+    {
+      "id": "e11",
+      "from": { "node": "scene", "port": "image" },
+      "to": { "node": "match", "port": "image" }
+    },
+    {
+      "id": "e12",
+      "from": { "node": "template", "port": "features" },
+      "to": { "node": "match", "port": "features" }
+    },
+    {
+      "id": "e13",
+      "from": { "node": "template", "port": "model" },
+      "to": { "node": "match", "port": "model" }
+    },
+    {
+      "id": "e14",
+      "from": { "node": "margin", "port": "mask" },
+      "to": { "node": "match", "port": "mask" }
+    }
   ],
   "outputs": {
     "detections": { "node": "target", "port": "matched" },
