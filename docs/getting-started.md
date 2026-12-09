@@ -4,10 +4,9 @@
 
 ## 恢复 SDK，运行第一张图
 
-从工具仓的新检出执行。先在当前终端为 `GH_TOKEN` 设置有仓库读取权限的 GitHub 凭据。已经登录 GitHub CLI 时，可以复用当前会话的凭据。
+从工具仓的新检出执行。SDK 可从公开 Release 下载。
 
 ```powershell
-$env:GH_TOKEN = gh auth token --hostname github.com
 pnpm install --frozen-lockfile
 pnpm sdk:restore
 pnpm cli:build

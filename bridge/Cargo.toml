@@ -47,7 +47,7 @@ tauri-plugin-dialog = { version = "2", optional = true }
 # C ABI 边界那一层（`lyflow/client.hpp` 的 Rust 对应物）。桥接层只在它上面加
 # 路径解析、进程单例与热重载 —— 见 core_ffi.rs。
 lyflow-client.workspace = true
-notify = { version = "8.2.0", default-features = false, optional = true }
+notify = { version = "9.0.0", default-features = false, optional = true }
 # 配方的规格摘要（specDigest，docs/recipe.md §3）。Tauri 本来就间接依赖它，锁文件里的同一个版本。
 sha2 = "0.11"
 
