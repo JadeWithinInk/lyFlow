@@ -14,8 +14,17 @@
 | `lyflow-native-sdk-win-x64-vE.zip` | 原生 SDK，按引擎版本 E 命名，含 C/C++17 头文件、库、CMake 配置、schema、算子 manifest、Python worker 和示例。 |
 | `lyflow-runtime-win-x64-vE.zip` | 供宿主部署的 Windows x64 运行库、依赖、清单与许可证。 |
 | `LyFlow.Runtime.win-x64.E.nupkg` | 运行库 NuGet 原包，原生文件位于 `runtimes/win-x64/native/`。GitHub Packages 保留同一份原始字节。 |
+| `lyflow-onnxruntime-cuda12-win-x64-vE.zip` | 可选。带 CUDA 与 TensorRT 执行后端的 ONNX Runtime 及其许可证，用来替换运行库里的 CPU 版，见 [GPU 推理](#gpu-推理)。只在引擎资产 Release `engine-assets-vE` 里提供，引擎 2.0.11 起有。 |
 
 工具与新引擎同步发布时，六件资产位于同一个公开 [GitHub Release](https://github.com/JadeWithinInk/lyFlow/releases)。只更新工具时，工具 Release 提供前三件和对应引擎 Release 的链接。
+
+## GPU 推理
+
+上表前六件带的都是 CPU 版 ONNX Runtime。需要 `ml.onnx_run` 的 `cuda` 或 `tensorrt` 执行后端时，从 `engine-assets-vE` Release 下载同一引擎版本的 `lyflow-onnxruntime-cuda12-win-x64-vE.zip`，解压到 `lyflow_core.dll` 所在目录并覆盖同名文件：完整 SDK 与原生 SDK 是 `bin/`，runtime ZIP 是根目录，宿主是自己的输出目录。`lyflow_core.dll` 不变，换回 CPU 版时从原包恢复 `onnxruntime.dll` 与 `onnxruntime_providers_shared.dll`。
+
+变体包取自官方 `onnxruntime-win-x64-gpu_cuda12` 包，不含 NVIDIA 的库。目标机器需要 NVIDIA 驱动、CUDA 12.8 或更新的 12.x 与 cuDNN 9，`tensorrt` 另需 TensorRT 10，这些库要在 DLL 搜索路径上。缺少时选了 GPU 后端的节点报错并指出缺的库，不会改用 CPU；`executionProvider=cpu` 的图不受影响。TensorRT 安装不完整时 ONNX Runtime 可能直接使进程崩溃而不是返回错误，启用前先确认 TensorRT 自身可用。
+
+变体包不在引擎版本锁里，完整 SDK 的组包、`pnpm sdk:restore` 和发布验收都不下载它；下载后按 Release 页面上该文件的 SHA-256 核对。各后端的行为差异见[检测链分析](../p1-analysis-detection.md#gpu-推理)。
 
 ## 本地组包与消费验收
 

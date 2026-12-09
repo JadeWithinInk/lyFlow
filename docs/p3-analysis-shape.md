@@ -28,9 +28,21 @@
 
 模型可通过保留原训练图、掩膜和建模参数确定性重建。现有工作流只保存节点和参数；不要把未实现的 Tensor 文件格式称作可持久化模板资产。模型图像帧与待搜索图像帧可以不同，因为模型特征是局部形状；输出帧由 match.frame 明确声明。
 
-两个节点均可接 u8 单通道 mask，以及互斥的像素 Box2D roi 或 `vision.Pose2D.v1` region。region 使用原图像素并显式除以输入 Image.scale；Box2D 由引擎按已有像素几何规则转换到节点比例。帧与单位需匹配。几何 ROI 与图像无交集报 bad_input；合法的全零 mask 在匹配时返回成功空结果，在训练时返回 degenerate_template。任意 ROI 均不回退全图。
+两个节点均可接 u8 单通道 mask 和像素 Box2D roi。`image.shape_template` 另可接单个 `vision.Pose2D.v1` region，与 roi 互斥；`image.shape_match` 另可接 `vision.Poses2D.v1` regions，与 roi 互斥。region 与 regions 使用原图像素并显式除以输入 Image.scale；Box2D 由引擎按已有像素几何规则转换到节点比例。帧与单位需匹配。几何 ROI 与图像无交集报 bad_input；合法的全零 mask 在匹配时返回成功空结果，在训练时返回 degenerate_template。任意 ROI 均不回退全图。
 
 搜索区域同时约束粗候选、每次精化试探和最终输出中心。亚像素中心按保守连续掩膜判断：其floor/ceil邻接工作像素全部有效才允许；整像素中心只检查自身。因此精化不能通过最近像素取整跨过ROI或掩膜边界。ROI限制中心并限制可用于打分的场景边缘，不要求整个匹配框都在ROI内，框外及被遮挡特征仍按未匹配计入覆盖率分母。
+
+## 逐区域搜索
+
+`image.shape_match` 连接 regions 时逐个区域搜索，检测结果可以直接连上，单个 `vision.Pose2D.v1` 先经 `pose.concat` 转成集合。每个区域在自己的窗口内提取边缘并投票，各区域互不影响，开销与窗口面积成正比。实例中心限定在该区域的旋转矩形内；区域向外 `regionMargin` 像素内的边缘也参与打分，紧贴工件的检测框因此不会把轮廓边缘裁掉，设为 0 时只用区域内的边缘。mask 与 regions 可以同时连接，两者取交集。
+
+全部区域的候选一起做 NMS 和 `maxDetections` 截断。重叠的区域各自找到同一个目标时只留分数最高的一个。每个实例的 `attributes.roiId` 是它所属区域的 id，没有连接 regions 时不带这个字段。空集合返回成功空结果；某个区域与图像没有像素交集报 bad_input。
+
+`angleReference=region` 时 `angleMin`/`angleMax` 相对各区域自身的角度，用上游给出的朝向收窄角度搜索，此时必须连接 regions，否则报 bad_param。旋转框检测的角度只确定到 180°，`angleFlip` 打开后每个区域再搜一遍相差 180° 的范围。输出角度始终是图像中的绝对角度。
+
+`image.shape_match` 2.0.0 删除了原来的单个 region 输入。仍连着 region 的图在校验时报 `unknown_port` 并阻止运行；改法是把这条连线经 `pose.concat` 接到 regions，并把 `regionMargin` 设为 0 以保持原来只用区域内边缘的行为，写明 `opVersion` 的节点改为 `2.0.0`。
+
+## 输出
 
 结果 instances 为原图像素 `vision.Poses2D.v1`，角度为图像 x 向右、y 向下坐标中的正向旋转，pickable=false。quality 为 `image.ShapeMatches.v1`，含每个结果的模型标识、尺度、分数、覆盖、RMS、支持数，以及实际变体数、峰值数、检查数和返回数量截断标识。image 是保留源图位深、通道和 alpha 的旋转框/特征叠图，edges 是有效区域内的 u8 候选边缘；两个输出 Image.scale 均与输入一致，源图只读。
 
@@ -44,6 +56,9 @@
 | template | maxFeatures | 256，[12,1024] |
 | template | featureSpacing | 2，原图 [0.25,64] px |
 | match | angleMin/angleMax/angleStep | -180/180/5 度，范围 [-180,180] |
+| match | angleReference | image；image 为图像绝对角度，region 为相对各区域自身的角度 |
+| match | angleFlip | false；仅 angleReference=region 时有效，另搜相差 180° 的范围 |
+| match | regionMargin | 16，原图 px，不小于 0；仅连接 regions 时有效 |
 | match | scaleMin/scaleMax/scaleStep | 1/1/0.1，尺寸比例 [0.1,4] |
 | match | spatialStep | 2，原图 [0.5,16] px，工作网格最小 0.5 px |
 | match | maxDistance | 2，原图 [0.25,64] px |

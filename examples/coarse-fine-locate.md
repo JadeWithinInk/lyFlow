@@ -3,10 +3,9 @@
 [coarse-fine-locate.lyflow.json](coarse-fine-locate.lyflow.json) 用检测框限定形状匹配的搜索区域，全部由现有标准算子组合，目标数量可变：
 
 ```
-io.load_image ─ image.yolox_preprocess ─ ml.onnx_run ─ image.yolox_decode
-              ─ pose.filter(classId) ─ image.instances_mask ─ image.instances_morphology(dilate)
-                                                                        │ mask
-io.load_image(示教图) ─ image.shape_template(roi) ───────────── image.shape_match ─ instances / quality
+io.load_image ─ image.yolox_preprocess ─ ml.onnx_run ─ image.yolox_decode ─ pose.filter(classId)
+                                                                                  │ regions
+io.load_image(示教图) ─ image.shape_template(roi) ─────────────────────── image.shape_match ─ instances / quality
 ```
 
 ## 准备与运行
@@ -23,13 +22,16 @@ lyflow run examples/coarse-fine-locate.lyflow.json --outputs
 ## 各节点的作用
 
 - `pose.filter(classId)` 只保留目标类别。检测置信度门限在 `image.yolox_decode.scoreThreshold`。
-- `image.instances_mask` 把全部检测框画成一张 u8 掩膜，`image.instances_morphology` 按 `kernel` 外扩。掩膜同时限定匹配中心和参与打分的场景边缘，检测框紧贴物体时必须外扩，否则框边附近的边缘被裁掉、覆盖率下降。外扩量由核尺寸 `kernel`（最大 63）决定，按检测框的定位误差选取。
+- 筛选后的检测结果直接连到 `image.shape_match` 的 `regions`。匹配逐个检测框搜索：实例中心限定在框内，各框单独提取边缘，开销只与框的面积有关。
+- `regionMargin`（默认 16 px）让框外这么多范围内的边缘也参与打分。检测框紧贴物体时，框边附近的轮廓边缘靠它保留下来，按检测框的定位误差选取；设为 0 时只用框内的边缘，覆盖率会下降。
+- 每个匹配结果的 `attributes.roiId` 是它所属检测框的 `id`，宿主据此把精定位结果对回检测，取检测的类别和置信度。
 - `image.shape_match` 的 `minScore`、`minCoverage`、`maxRmse` 负责拒绝检测器的误检：误检框内找不到满足几何门限的形状时不产生结果。检测框只需要包住目标，不要求框得准。
 
 ## 行为边界
 
-- 没有检测结果时，掩膜全零，匹配返回空集合，运行状态仍为成功。需要全图兜底时另接一个不带掩膜的 `image.shape_match`，由宿主或 `flow.select` 按检测数量切换；`flow.fallback` 只在上游报错时切换，空集合触发不了它。
+- 没有检测结果时，`regions` 是空集合，匹配返回空集合，运行状态仍为成功。需要全图兜底时另接一个不连 `regions` 的 `image.shape_match`，由宿主或 `flow.select` 按检测数量切换；`flow.fallback` 只在上游报错时切换，空集合触发不了它。
 - 漏检的目标不会被匹配。检测器的召回率是整条链路的上限，`scoreThreshold` 宜偏低，交给几何门限去拒绝误检。
-- 匹配结果不记录它来自哪个检测框，类别也不会带到匹配结果上；一个模板对应一个 `image.shape_match` 节点。
-- 检测框角度恒为 0，不提供角度先验，角度范围仍由 `angleMin`/`angleMax` 决定。
+- 检测的类别不会复制到匹配结果上，按 `attributes.roiId` 回查；一个模板对应一个 `image.shape_match` 节点。
+- 本示例的检测框角度恒为 0，角度范围由 `angleMin`/`angleMax` 按图像绝对角度给出。换成旋转框（OBB）检测模型后，把 `angleReference` 设为 `region`，`angleMin`/`angleMax` 就相对各检测框自身的角度，只需覆盖检测的角度误差；旋转框的角度只确定到 180°，工件不对称时再打开 `angleFlip`。
+- 多个检测框重叠时，同一个目标可能在几个框里各被找到一次，全部结果一起做 NMS，只留分数最高的一个，它的 `roiId` 指向给出这个结果的那个框。
 - 检测在 CPU 上的耗时是固定开销。图小、背景干净、角度范围窄时，全图匹配本身更快，不需要这条链路；它的收益在大图、杂乱背景和宽角度范围下，此时全图匹配的候选峰值可能超过 `maxCandidates`。
