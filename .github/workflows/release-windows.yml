@@ -56,7 +56,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'engine-assets'
           [void][IO.Directory]::CreateDirectory($dir)
           foreach ($name in $lock.Assets.Keys) {
-            Invoke-WebRequest -Uri $lock.Assets[$name].url -OutFile (Join-Path $dir $name)
+            Save-PublishedEngineAsset -Published $published -Name $name -OutFile (Join-Path $dir $name)
           }
           Assert-ReviewedEngineAssets -Release $lock -Directory $dir
           "Engine assets from $($published.html_url)"

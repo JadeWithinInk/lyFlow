@@ -20,9 +20,9 @@ try {
     if ($Archive) {
         $zip = (Resolve-Path -LiteralPath $Archive).Path
     } else {
-        $null = Get-PublishedEngineRelease -Release $reviewed
+        $published = Get-PublishedEngineRelease -Release $reviewed
         $zip = Join-Path $temporary 'sdk.zip'
-        Invoke-WebRequest -Uri $lock.url -OutFile $zip
+        Save-PublishedEngineAsset -Published $published -Name "lyflow-native-sdk-win-x64-v$($reviewed.Version).zip" -OutFile $zip
     }
     $sdk = Join-Path $temporary 'sdk'
     $stream = [IO.File]::OpenRead($zip)
