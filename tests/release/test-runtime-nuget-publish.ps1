@@ -7,27 +7,35 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $reviewed = Get-ReviewedEngineRelease -Root $root
 $version = $reviewed.Version
 $tag = "v$version"
-$global:LyFlowNuGetPublicationTestState = @{ downloads = 0; scenario = 'duplicate'; reviewed = $reviewed; dir = $ReviewedAssetsDir; patchTag = 'v' + ([version]::new(([version]$version).Major, ([version]$version).Minor, ([version]$version).Build + 1)) }
+$global:LyFlowNuGetPublicationTestState = @{ downloads = 0; scenario = 'duplicate'; reviewed = $reviewed; dir = $ReviewedAssetsDir; patchTag = 'v' + ([version]::new(([version]$version).Major, ([version]$version).Minor, ([version]$version).Build + 1)); assetsById = @{} }
 function Invoke-RestMethod {
     param([string]$Uri, [hashtable]$Headers)
     if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/index.json') {
         $endpoint = if ($global:LyFlowNuGetPublicationTestState.scenario -eq 'foreign-endpoint') { 'https://example.com/credential-sink' } else { 'https://nuget.pkg.github.com/JadeWithinInk/download/' }
         return @{ resources = @(@{ '@type' = 'PackageBaseAddress/3.0.0'; '@id' = $endpoint }) }
     }
-    if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/download/lyflow.runtime.win-x64/index.json') { return @{ versions = @($global:LyFlowNuGetPublicationTestState.reviewed.Version) } }
+    if ($Uri -eq 'https://nuget.pkg.github.com/JadeWithinInk/download/lyflow.runtime.win-x64/index.json') {
+        $state = $global:LyFlowNuGetPublicationTestState
+        if ($state.scenario -eq 'missing-feed-package') { return @{ versions = @() } }
+        return @{ versions = @($state.reviewed.Version) }
+    }
     $state = $global:LyFlowNuGetPublicationTestState
     $selectedTag = 'v' + $state.reviewed.Version
     $toolTag = if ($state.scenario -eq 'reuse') { $state.patchTag } else { $selectedTag }
-    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/contents/package.json?ref=$toolTag") {
+    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/contents/package.json?ref=$toolTag") {
         return [pscustomobject]@{ version = $toolTag.Substring(1); lyflowEngineVersion = $state.reviewed.Version }
     }
-    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
+    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/releases/tags/$toolTag" -and $Headers.ContainsKey('X-GitHub-Api-Version')) {
         return @{ draft = $state.scenario -eq 'draft'; prerelease = $false; published_at = 'published'; tag_name = $toolTag }
     }
     $engineTag = ([uri]$state.reviewed.Sdk.url).Segments[-2].TrimEnd('/')
-    if ($Uri -ceq "https://api.github.com/repos/JadeWithinInk/lyFlow/releases/tags/$engineTag") {
+    if ($Uri -ceq "https://api.github.com/repos/STL-TECHNOLOGY/lyFlow/releases/tags/$engineTag") {
+        $state.assetsById.Clear()
+        $assetId = 100
         $assets = foreach ($name in $state.reviewed.Assets.Keys) {
-            @{ name = $name; state = 'uploaded'; browser_download_url = $state.reviewed.Assets[$name].url }
+            $assetId++
+            $state.assetsById[[string]$assetId] = $name
+            @{ id = $assetId; name = $name; state = 'uploaded'; browser_download_url = "https://github.com/STL-TECHNOLOGY/lyFlow/releases/download/$engineTag/$name" }
         }
         if ($state.scenario -eq 'engine-url') { $assets[0].browser_download_url = 'https://example.com/wrong' }
         if ($state.scenario -eq 'engine-api') { throw 'Engine release metadata unavailable' }
@@ -36,15 +44,27 @@ function Invoke-RestMethod {
     throw 'Unexpected network request in publication negative test.'
 }
 function Invoke-WebRequest {
+    [CmdletBinding()]
     param([string]$Uri, [string]$OutFile, [hashtable]$Headers)
     $state = $global:LyFlowNuGetPublicationTestState
     $state.downloads++
-    $name = ([uri]$Uri).Segments[-1]
+    $name = "LyFlow.Runtime.win-x64.$($state.reviewed.Version).nupkg"
+    if ($state.scenario -in @('reuse', 'verify-published')) {
+        if ($Uri -cne "https://nuget.pkg.github.com/JadeWithinInk/download/lyflow.runtime.win-x64/$($state.reviewed.Version)/$($name.ToLowerInvariant())") {
+            throw 'Expected the existing NuGet feed package.'
+        }
+    } elseif ($Uri -cnotmatch '^https://api\.github\.com/repos/STL-TECHNOLOGY/lyFlow/releases/assets/(\d+)$' -or
+        $state.assetsById[$Matches[1]] -cne $name -or $Headers.Accept -cne 'application/octet-stream' -or
+        $Headers.Authorization -cne 'Bearer non-secret-release-token') {
+        throw 'Expected an authenticated binary download from the reviewed GitHub Release asset.'
+    }
     if ($state.scenario -eq 'wrong-bytes') { [IO.File]::WriteAllText($OutFile, 'changed'); return }
     Copy-Item -LiteralPath (Join-Path $state.dir $name) -Destination $OutFile
 }
 $previous = $env:LYFLOW_NUGET_TOKEN
+$previousGitHubToken = $env:GH_TOKEN
 $env:LYFLOW_NUGET_TOKEN = 'non-secret-test-token'
+$env:GH_TOKEN = 'non-secret-release-token'
 try {
     $scratch = [IO.Directory]::CreateTempSubdirectory('lyflow-lock-test-').FullName
     try {
@@ -86,10 +106,11 @@ try {
     $tests = 1
     foreach ($case in @(
         @{ scenario = 'duplicate'; arguments = @{ Tag = $tag }; expected = '*already exists*' },
+        @{ scenario = 'missing-feed-package'; arguments = @{ Tag = $tag; VerifyPublishedPackage = $true }; expected = '*missing from the feed*' },
         @{ scenario = 'foreign-endpoint'; arguments = @{ Tag = $tag }; expected = '*Unexpected NuGet package endpoint*' },
         @{ scenario = 'draft'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*must already be published*' },
         @{ scenario = 'engine-prerelease'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*cannot be draft or prerelease*' },
-        @{ scenario = 'engine-url'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*missing the locked public download*' },
+        @{ scenario = 'engine-url'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*missing the locked download*' },
         @{ scenario = 'engine-api'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*metadata unavailable*' },
         @{ scenario = 'wrong-bytes'; arguments = @{ Tag = $tag; PackageOnly = $true }; expected = '*reviewed SHA-256*' },
         @{ scenario = 'local-push'; arguments = @{ Tag = $tag; ReviewedAssetsDir = 'local' }; expected = '*require -PackageOnly*' },
@@ -119,8 +140,13 @@ try {
         $state.downloads = 0
         & (Join-Path $root 'scripts/publish-runtime-nuget.ps1') -Tag $state.patchTag -OutputDir $output
         if ($state.downloads -ne 1) { throw 'Tool-only publication must verify and reuse the existing feed package.' }
+        $state.scenario = 'verify-published'
+        $state.downloads = 0
+        & (Join-Path $root 'scripts/publish-runtime-nuget.ps1') -Tag $tag -VerifyPublishedPackage -OutputDir $output
+        if ($state.downloads -ne 1) { throw 'Verification must download the existing feed package.' }
     }
 } finally {
     $env:LYFLOW_NUGET_TOKEN = $previous
+    $env:GH_TOKEN = $previousGitHubToken
     Remove-Variable -Name LyFlowNuGetPublicationTestState -Scope Global
 }

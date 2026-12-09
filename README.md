@@ -32,9 +32,10 @@ LyFlow 是面向点云与图像处理的视觉流程平台。用节点连接算�
 
 ## 快速开始
 
-Windows x64 开发环境需要 PowerShell 7、MSVC C++ 工具集与 Windows SDK、Rust、Node 和 pnpm。桌面需要 WebView2 Runtime。首次检出后在仓库根目录执行：
+Windows x64 开发环境需要 PowerShell 7、MSVC C++ 工具集与 Windows SDK、Rust、Node 和 pnpm。桌面需要 WebView2 Runtime。首次检出后在仓库根目录执行，`GH_TOKEN` 需要有仓库读取权限。
 
 ```powershell
+$env:GH_TOKEN = gh auth token --hostname github.com
 pnpm install --frozen-lockfile
 pnpm sdk:restore
 pnpm cli:build

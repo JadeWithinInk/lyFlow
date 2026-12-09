@@ -3,7 +3,7 @@
 
 function Get-RuntimeNuGetTool {
     param([string]$ToolPath)
-    $version = '6.14.0'
+    $version = '7.9.1'
     if (-not $ToolPath) {
         $tools = Join-Path (Split-Path -Parent $PSScriptRoot) "build/release-tools/nuget/$version"
         New-Item -ItemType Directory -Path $tools -Force | Out-Null

@@ -86,6 +86,12 @@ async function suiteHost(cdp, report) {
 
   // 样式隔离：宿主元素用编辑器旧的通用类名（app、toolbar、tag…）也不吃编辑器的规则，宿主的同名类规则进不了编辑器；
   // qing-steel 由宿主引入一次，编辑器不再加载第二份，宿主紧跟其后改的 token 在编辑器里生效
+  const editorSource = installedHost
+    ? path.join(installedHost, 'node_modules/@lyflow/editor/src')
+    : path.join(ROOT, 'packages/editor/src');
+  const editorStyles = fs
+    .globSync('**/*.css', { cwd: editorSource })
+    .map((file) => fs.readFileSync(path.join(editorSource, file), 'utf8'));
   const iso = await cdp.eval(`
     const style = document.createElement('style');
     style.textContent = '.app, .app__body, .toolbar, .tag, .node, .palette { outline: 3px solid rgb(4, 5, 6) }';
@@ -106,7 +112,7 @@ async function suiteHost(cdp, report) {
         if (r instanceof CSSImportRule) walk(sheet, r.styleSheet?.cssRules ?? [], editor);
         else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText).matches) walk(sheet, r.cssRules, editor); }
         else if (r instanceof CSSStyleRule) {
-          if (r.style.getPropertyValue('--font-sans')) tokenSheets.push(sheet.ownerNode);
+          if (!editor && r.style.getPropertyValue('--font-sans')) tokenSheets.push(sheet.ownerNode);
           if (!editor) continue;
           checked += 1;
           let hits = [];
@@ -115,8 +121,11 @@ async function suiteHost(cdp, report) {
         }
       }
     };
-    for (const s of document.styleSheets) {
-      walk(s, s.cssRules, (s.ownerNode?.getAttribute('data-vite-dev-id') ?? '').replace(/\\\\/g, '/').includes('/packages/editor/src/'));
+    for (const s of document.styleSheets) walk(s, s.cssRules, false);
+    for (const css of ${JSON.stringify(editorStyles)}) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      walk(sheet, sheet.cssRules, true);
     }
     document.head.append(style);
     const hostIntoEditor = [...document.querySelectorAll('.lyflow, .lyflow *')]
