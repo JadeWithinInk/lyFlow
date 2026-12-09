@@ -60,6 +60,26 @@ model + model→camera 的 Pose3D/Poses3D → cloud、indices/groups、cloudIndi
 
 indices/groups 绑定原 model（可跨视图重复点）；cloud 是按视图拼接的可见云，可保持模型坐标或 transformByPose 到相机；cloudIndices/cloudGroups 单独绑定输出 cloud，能直接接分组下游，避免把原 model 身份错误接到拼接云。
 
+## 多视角前融合示例
+
+`examples/p2-matching-multiview.lyflow.json` 把两台相机的点云合并后只做一次全局匹配。每路点云经 `transform.make` 给出的外参和 `transform.apply` 变换到公共帧，`cloud.group_concat` 拼接，`filter.voxel_grid` 以 1 mm 体素合并重叠区的近重复点，再接 `register.global_3d`。匹配参数与 balanced 示例相同。`matchA`、`matchB` 用同一组参数分别匹配单路点云，作为对照输出。
+
+外参方向是相机→公共帧。`transform.make` 的旋转为内旋 X→Y→Z（R = Rz·Ry·Rx），单位度。`register.global_3d` 的输出索引绑定降采样后的融合云；`fuse.groups` 以 `a/`、`b/` 前缀给出拼接云上各相机的成员区间。各相机分组不能接到 `sceneGroups`：该端口按 ROI 逐组检索，得到的是各视角各自匹配。
+
+两个相机点云 `p2-multiview-camera-a.pcd`、`p2-multiview-camera-b.pcd` 由 `p2-scene.pcd` 的同一工件生成：两台相机绕公共帧 Y 轴分别转 +50°、−70°，距工件约 0.45 m；剔除被工件自身遮挡和入射角超过 80° 的点，每路另加 20 µm 噪声，坐标在各自相机帧。
+
+这组合成数据上的结果：
+
+| 场景 | 模型覆盖 | 交付 RMSE | 结果 |
+|---|---|---|---|
+| 两路融合 | 0.77 | 0.89 mm | 接受 |
+| 仅相机 A | 0.60 | 0.87 mm | 接受 |
+| 仅相机 B | 0.47 | 1.13 mm | 拒绝 |
+
+部分视角下的 RMSE 不等于配准误差。质量复核统计对应距离 3 mm 内的全部模型点，其中包括未被观测、但紧邻可见区域边界的模型点。本例这部分约占模型的 15%，残差约 2 mm；已观测部分的残差约 0.05 mm。同一工件的完整表面场景 RMSE 约 0.035 mm。默认 1 mm 的 RMSE 门限因此余量很小。
+
+给相机 B 的外参加入已知偏差时，平移偏 0.5 mm 融合结果仍被接受（RMSE 0.92 mm），平移偏 1 mm 或旋转偏 0.2° 时被拒绝，而仅用相机 A 的对照不受影响。外参误差达到这个量级时，前融合的结果不如最好的单视角。这些数字来自一个合成工件和一种相机布局，不代表其他零件、采样密度或现场标定精度。
+
 ## 资源、空结果和取消
 
 原生输入≤131072点，模板≤8192点，场景 ROI≤64组；超限诊断，不静默丢场景。粗采样点预算是算法配置并记录实际配置，不是完整连续搜索空间的穷举保证。全局阶段调用超过 maxPasses 报 resource_limit；maxInstances 是用户请求的返回上限，达到时 quality 明示。视图≤128，视图×模型点数≤4Mi；Record≤1MiB/深度16，输出原子提交。
