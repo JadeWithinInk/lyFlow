@@ -1,4 +1,4 @@
-import type { ReactFlowInstance } from '@xyflow/react';
+import type { ReactFlowInstance } from '@lyflow/react-flow';
 import { useEffect, useRef } from 'react';
 
 import {
@@ -12,6 +12,7 @@ import { BACKUP_INTERVAL_MS } from '../lib/files';
 import { clearFlowBackup } from '../lib/flowBackup';
 import { watchInitialWorkspace } from '../lib/flowSession';
 import { askChoice } from '../lib/modal';
+import { FIT_VIEW_OPTIONS } from '../lib/viewportHandle';
 import {
   backupWorkspace,
   readWorkspaceBackup,
@@ -103,7 +104,7 @@ export function useWorkspaceBackup({
         if (answer !== 'restore') return;
         if (!blank()) return;
         restoreUntitled(backup);
-        setTimeout(() => void fitView({ duration: fitMs, maxZoom: 1, padding: 0.22 }), 50);
+        setTimeout(() => void fitView({ ...FIT_VIEW_OPTIONS, duration: fitMs }), 50);
         useUiStore
           .getState()
           .showToast(`已恢复上次没存的图（${backup.loaded.doc.nodes.length} 个节点），记得保存`);

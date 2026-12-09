@@ -75,7 +75,16 @@ foreach ($section in 'dependencies', 'devDependencies') {
     }
 }
 $manifest.dependencies['@lyflow/editor'] = 'file:' + (Join-Path $assets "lyflow-editor-v$version.tgz").Replace('\', '/')
+$manifest.dependencies['@xyflow/react'] = '^12.12.1'
 $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
+$viteConfig = Join-Path $hostDir 'vite.config.ts'
+Move-Item -LiteralPath $viteConfig -Destination (Join-Path $hostDir 'vite.sample.config.ts')
+@'
+import { mergeConfig } from 'vite';
+import sample from './vite.sample.config';
+
+export default mergeConfig(sample, { resolve: { dedupe: ['@xyflow/react'] } });
+'@ | Set-Content -LiteralPath $viteConfig -Encoding utf8NoBOM
 $names = @('LYFLOW_PACKAGED_HOST','LYFLOW_CLI','LYFLOW_HTTP_PORT','LYFLOW_HTTP_TOKEN','VITE_LYFLOW_API','VITE_LYFLOW_TOKEN','LYFLOW_E2E_HEADLESS')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }

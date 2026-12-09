@@ -182,9 +182,6 @@ catalogs:
     '@vitejs/plugin-react':
       specifier: ^6.3.0
       version: 6.3.0
-    '@xyflow/react':
-      specifier: ^13.0.3
-      version: 13.0.3
     prettier:
       specifier: 3.10.1
       version: 3.10.1
@@ -250,9 +247,6 @@ importers:
       '@tauri-apps/plugin-dialog':
         specifier: ^2.8.4
         version: 2.8.4
-      '@xyflow/react':
-        specifier: 'catalog:'
-        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1))
       qing-steel:
         specifier: 'catalog:'
         version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -296,9 +290,6 @@ importers:
       '@tauri-apps/api':
         specifier: 'catalog:'
         version: 2.12.5
-      '@xyflow/react':
-        specifier: 'catalog:'
-        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1))
       qing-steel:
         specifier: 'catalog:'
         version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -351,6 +342,9 @@ importers:
       '@lyflow/contract':
         specifier: workspace:*
         version: link:../contract
+      '@lyflow/react-flow':
+        specifier: npm:@xyflow/react@^13.0.3
+        version: '@xyflow/react@13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1))'
       '@lyflow/visualization':
         specifier: workspace:*
         version: link:../visualization
@@ -382,9 +376,6 @@ importers:
       '@types/three':
         specifier: 'catalog:'
         version: 0.187.0
-      '@xyflow/react':
-        specifier: 'catalog:'
-        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1))
       qing-steel:
         specifier: 'catalog:'
         version: https://github.com/JadeWithinInk/qing-steel/releases/download/v0.11.2/qing-steel-0.11.2.tgz(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

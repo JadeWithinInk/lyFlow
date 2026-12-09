@@ -1,4 +1,4 @@
-import type { ReactFlowInstance } from '@xyflow/react';
+import type { ReactFlowInstance } from '@lyflow/react-flow';
 import { useEffect, useRef, type RefObject } from 'react';
 
 import { useLatest } from '../hooks/useLatest';
@@ -80,11 +80,12 @@ export function useCanvasReveal({
             zoom: view.zoom,
           };
           followTarget.current = target;
-          await setCenter(center.x, center.y, {
+          const reached = await setCenter(center.x, center.y, {
             zoom: view.zoom,
             duration: viewportMs(motionRef.current),
           });
           if (followTarget.current === target) followTarget.current = null;
+          if (!reached) return;
         }
         for (let i = 0; i < 30 && !cancelled; i += 1) {
           // 这期间焦点被别的接走了（开了搜索、查找节点、改名框）：不抢回来。落回编辑器根元素（画布的祖先）的不算 ——
@@ -116,7 +117,7 @@ export function useCanvasReveal({
         nodes: [{ id: revealRequest.nodeId }],
         duration: viewportMs(motionRef.current),
         maxZoom: 1,
-        padding: 0.6,
+        padding: '18.75%',
       });
     }, 60);
     return () => clearTimeout(timer);

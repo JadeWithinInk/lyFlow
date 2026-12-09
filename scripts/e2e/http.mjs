@@ -104,14 +104,17 @@ async function suiteHost(cdp, report) {
     const plain = pick('[data-p="plain"]');
     const leaks = [];
     let checked = 0;
+    let flowLayerRules = 0;
     const tokenSheets = [];
     const strip = (s) => s.replace(/::?(before|after|placeholder|selection|backdrop|marker|-webkit-[\\w-]+)/g, '')
       .replace(/:(hover|active|focus-visible|focus-within|focus)/g, '');
-    const walk = (sheet, rules, editor) => {
+    const walk = (sheet, rules, editor, flowLayer = false) => {
       for (const r of rules) {
-        if (r instanceof CSSImportRule) walk(sheet, r.styleSheet?.cssRules ?? [], editor);
-        else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText).matches) walk(sheet, r.cssRules, editor); }
+        if (r instanceof CSSImportRule) walk(sheet, r.styleSheet?.cssRules ?? [], editor, flowLayer);
+        else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText).matches) walk(sheet, r.cssRules, editor, flowLayer); }
+        else if (r instanceof CSSLayerBlockRule) walk(sheet, r.cssRules, editor, flowLayer || r.name === 'xyflow');
         else if (r instanceof CSSStyleRule) {
+          if (flowLayer && !editor) flowLayerRules += 1;
           if (!editor && r.style.getPropertyValue('--font-sans')) tokenSheets.push(sheet.ownerNode);
           if (!editor) continue;
           checked += 1;
@@ -139,7 +142,21 @@ async function suiteHost(cdp, report) {
     const root = getComputedStyle(document.querySelector('.lyflow'));
     const token = { rmd: root.getPropertyValue('--r-md').trim(), radius: root.getPropertyValue('--lyflow-radius').trim() };
     theme.remove();
-    return { named, plain, leaks, checked, hostIntoEditor, hostOwn, tokenCopies: tokenSheets.length, token };
+    const host = document.querySelector('.host');
+    const originalTheme = host.getAttribute('data-theme');
+    host.setAttribute('data-theme', 'light');
+    const flow = document.querySelector('.lyflow .react-flow');
+    const pane = flow?.querySelector('.react-flow__pane');
+    const controls = flow?.querySelector('.react-flow__controls');
+    const canvas = {
+      flowLayerRules,
+      colorScheme: flow ? getComputedStyle(flow).colorScheme : null,
+      paneCursor: pane ? getComputedStyle(pane, '::before').cursor : null,
+      controlsDirection: controls ? getComputedStyle(controls).flexDirection : null,
+    };
+    if (originalTheme === null) host.removeAttribute('data-theme');
+    else host.setAttribute('data-theme', originalTheme);
+    return { named, plain, leaks, checked, hostIntoEditor, hostOwn, tokenCopies: tokenSheets.length, token, canvas };
   `);
   report.eq('宿主元素带编辑器旧的通用类名，计算样式与不带类名的一致', iso.named, iso.plain);
   report.ok(
@@ -156,6 +173,14 @@ async function suiteHost(cdp, report) {
     'qing-steel 的 token 只加载一份，宿主紧跟其后改的 token 在编辑器里生效',
     iso.tokenCopies === 1 && iso.token.rmd === '3px' && iso.token.radius === '3px',
     JSON.stringify({ copies: iso.tokenCopies, token: iso.token }),
+  );
+  report.ok(
+    'React Flow 的分层样式生效，浅色宿主中的编辑器保持暗色、抓手和横排控件',
+    iso.canvas.flowLayerRules > 0 &&
+      iso.canvas.colorScheme === 'dark' &&
+      iso.canvas.paneCursor === 'grab' &&
+      iso.canvas.controlsDirection === 'row',
+    JSON.stringify(iso.canvas),
   );
 }
 

@@ -1,4 +1,4 @@
-import type { OnNodeDrag } from '@xyflow/react';
+import type { OnNodeDrag } from '@lyflow/react-flow';
 import { useCallback, useRef, useState } from 'react';
 
 import { levelView, rectOf, type MeasuredSizes } from '../lib/canvasLevel';

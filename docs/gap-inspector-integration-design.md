@@ -75,7 +75,7 @@ GraphDoc 的顶层 `outputs` 将业务名称绑定到节点端口。宿主按约
 
 React 页面嵌入 `@lyflow/editor`，通过 `Transport` 对接宿主能力。HTTP 服务遵循 [HTTP 契约](http-transport.md)，不能只实现运行接口而遗漏结果、事件、图文件与库能力。Rust / Tauri 宿主也可复用现有桥接层，详见 [编辑器包](../packages/editor/README.md) 和 [嵌入指南](embedding.md)。
 
-编辑器与宿主共用 React、React Flow、three 等 peer 依赖，防止重复实例造成上下文和渲染问题。一页只挂一个编辑器；切换多个工作流使用其标签会话，不能把同页多编辑器误当作独立实例隔离。
+编辑器与宿主共用 React 和 three 等 peer 依赖，防止重复实例造成上下文和渲染问题。画布使用编辑器自己的 React Flow。一页只挂一个编辑器，多个工作流通过标签切换。
 
 宿主传入 `topologyLocked` 时，节点结构不可改，参数、配方、运行、参数面板和日志仍可使用。主题通过现有变量覆盖，宿主自己保留业务结论、模板工具和操作权限。文件读写、保存确认及配置发布由对应宿主接口落实，不依赖开发期测试桥。
 

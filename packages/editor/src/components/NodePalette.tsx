@@ -1,7 +1,7 @@
 // 左侧算子面板。分类树完全由 manifest 的 category 推导，前端不硬编码分类名。
 // 三种加节点的方式：拖到画布、双击、画布上双击搜索 —— 因为三种人都会试。
 
-import { useReactFlow, useStore as useFlowStore } from '@xyflow/react';
+import { useOptionsStore, useReactFlow } from '@lyflow/react-flow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { addNodeWithAutoConnect, insertSnippet } from '../lib/insert';
@@ -19,7 +19,7 @@ export const SNIPPET_DND_MIME = 'application/lyflow-snippet';
 function useViewportCenter() {
   const { screenToFlowPosition } = useReactFlow();
   // 这个编辑器自己的画布：document.querySelector 在一页有两个画布时会拿到第一个
-  const flowRoot = useFlowStore((s) => s.domNode);
+  const flowRoot = useOptionsStore((s) => s.domNode);
   return () => {
     const pane = flowRoot?.querySelector('.react-flow__pane');
     const rect = pane?.getBoundingClientRect();

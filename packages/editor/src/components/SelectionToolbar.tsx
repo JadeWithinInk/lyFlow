@@ -1,5 +1,5 @@
 import { memo, type KeyboardEvent } from 'react';
-import { NodeToolbar, Position } from '@xyflow/react';
+import { NodeToolbar, Position } from '@lyflow/react-flow';
 
 import '../styles.selection.css';
 

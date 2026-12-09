@@ -1,10 +1,11 @@
-import type { Edge, ReactFlowInstance } from '@xyflow/react';
+import type { Edge, ReactFlowInstance } from '@lyflow/react-flow';
 import { useCallback, type RefObject } from 'react';
 
 import { levelView } from '../lib/canvasLevel';
 import { viewportMs } from '../lib/motion';
 import { peekSourceOf } from '../lib/peekSource';
 import { defaultViewFor } from '../lib/viewRule';
+import { FIT_VIEW_OPTIONS } from '../lib/viewportHandle';
 import { useGraphStore } from '../store/graph';
 import { clampPeekScreen, findWindowForEdge, usePeekStore, PEEK_DEFAULT_SIZE } from '../store/peek';
 import { useUiStore } from '../store/ui';
@@ -54,10 +55,7 @@ export function useCanvasDoubleClick({
       const subgraphId = node ? subgraphIdOf(node.op) : null;
       if (!subgraphId) return false;
       useUiStore.getState().enterSubgraph({ nodeId, subgraphId });
-      setTimeout(
-        () => void fitView({ duration: viewportMs(motionOn), maxZoom: 1, padding: 0.22 }),
-        60,
-      );
+      setTimeout(() => void fitView({ ...FIT_VIEW_OPTIONS, duration: viewportMs(motionOn) }), 60);
       return true;
       // fitView 的引用是稳定的（useReactFlow 返回的都是），列进依赖只是为了 lint
     },

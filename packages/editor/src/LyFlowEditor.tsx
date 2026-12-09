@@ -1,4 +1,4 @@
-import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { ReactFlowProvider, useReactFlow } from '@lyflow/react-flow';
 import { MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -58,6 +58,7 @@ import { setTransport, type ExampleInfo, type Transport } from './transport';
 import { setDialogs, type EditorDialogs } from './lib/dialogs';
 import { hasRelativePathParam } from './lib/params';
 import { branchSlot } from './lib/placement';
+import { FIT_SELECTION_OPTIONS, FIT_VIEW_OPTIONS } from './lib/viewportHandle';
 import type { GraphDoc } from './types/graph';
 import { errorMessage } from './lib/errors';
 import { ROOT_CLASS } from './lib/root';
@@ -179,7 +180,7 @@ function Workspace({
       const loaded = useGraphStore.getState().doc;
       if (needsInitialLayout(loaded)) {
         useGraphStore.getState().layoutLoaded(initialLayout(loaded));
-        setTimeout(() => void fitView({ duration: fitMs, maxZoom: 1, padding: 0.22 }), 50);
+        setTimeout(() => void fitView({ ...FIT_VIEW_OPTIONS, duration: fitMs }), 50);
       }
       await rememberFile(path);
       ui.showToast(`已打开 ${doc.nodes.length} 个节点`);
@@ -353,7 +354,7 @@ function Workspace({
     const moves = layoutGraph(view, ui.selectedNodes.size > 1 ? { only: ui.selectedNodes } : {});
     // 用户触发的整理才过渡（docs/motion-plan.md N4）；打开文件时的初始布局照旧一步到位
     withLayoutTransition(() => graph.applyLayout(moves));
-    setTimeout(() => void fitView({ duration: fitMs, maxZoom: 1, padding: 0.22 }), 50);
+    setTimeout(() => void fitView({ ...FIT_VIEW_OPTIONS, duration: fitMs }), 50);
   }, [fitView, fitMs]);
 
   const handlers = useMemo(
@@ -390,7 +391,7 @@ function Workspace({
         void doRun(ids, true);
       },
       onLayout: doLayout,
-      onFitView: () => void fitView({ duration: fitMs, maxZoom: 1, padding: 0.22 }),
+      onFitView: () => void fitView({ ...FIT_VIEW_OPTIONS, duration: fitMs }),
       onFitSelection: () => {
         const ids = [...useUiStore.getState().selectedNodes];
         if (ids.length === 0) {
@@ -399,10 +400,9 @@ function Workspace({
         }
         // 只选了一个时别放大到糊满屏幕：maxZoom 与「打开到出错的节点」同一档
         void fitView({
+          ...FIT_SELECTION_OPTIONS,
           nodes: ids.map((id) => ({ id })),
           duration: fitMs,
-          maxZoom: 1,
-          padding: 0.4,
         });
       },
       cursorFlowPosition: () => screenToFlowPosition(canvasPoint()),

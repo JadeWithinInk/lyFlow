@@ -1,7 +1,7 @@
 // 节点的右键菜单（交互清单 P1 #24 #25 #27 + P2 #31）。开、收、Esc / 点外面收起在 GraphCanvas，
 // 这里是菜单本身：每一项与它要的派生值（作用于谁、能不能「仅此节点」、哪些端口能标成图级输出）。
 
-import { useReactFlow } from '@xyflow/react';
+import { useReactFlow } from '@lyflow/react-flow';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { useMenuPlacement } from '../hooks/useMenuPlacement';
@@ -28,6 +28,7 @@ import {
 } from '../lib/nodeRun';
 import { canPasteParams, planParamReset } from '../lib/paramClipboard';
 import { fullId, resolveOutput } from '../lib/subgraph';
+import { FIT_SELECTION_OPTIONS } from '../lib/viewportHandle';
 import { evictNodeCache } from '../store/cache';
 import { useCompareStore } from '../store/compare';
 import { useExecutionStore } from '../store/execution';
@@ -529,10 +530,9 @@ export function NodeContextMenu({
         onClick={() => {
           // 与 F 键同一档：只对准一个时不放大到糊满屏幕
           void fitView({
+            ...FIT_SELECTION_OPTIONS,
             nodes: menuTargets().map((id) => ({ id })),
             duration: viewportMs(motionOn),
-            maxZoom: 1,
-            padding: 0.4,
           });
           onClose();
         }}

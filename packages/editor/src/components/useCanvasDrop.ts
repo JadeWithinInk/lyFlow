@@ -1,4 +1,4 @@
-import type { ReactFlowInstance } from '@xyflow/react';
+import type { ReactFlowInstance } from '@lyflow/react-flow';
 import { useCallback, type RefObject } from 'react';
 
 import { addNodeWithAutoConnect, insertIntoEdge, insertSnippetById } from '../lib/insert';

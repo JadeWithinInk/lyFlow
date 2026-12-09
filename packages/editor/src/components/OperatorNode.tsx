@@ -2,7 +2,7 @@ import { PythonLibraryGuide } from './PythonLibrary';
 // 画布上的算子节点。按 op id 现查 manifest，不把算子描述塞进节点 data ——
 // 这是热重载的前提：推一份新 manifest 进 store，节点外观自动跟着变。
 
-import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@lyflow/react-flow';
 import { memo, useEffect, useRef, useState } from 'react';
 
 import { augmentOperators, describeEventNode } from '../lib/subgraph';

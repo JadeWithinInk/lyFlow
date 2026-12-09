@@ -1,7 +1,7 @@
 // GraphDoc ↔ React Flow 的映射层（ADR-0002 的落地点）。**整个前端只有这里
 // （加上直接渲染画布的组件）允许出现 React Flow 类型**，换库时改的就是这一个文件。
 
-import type { Edge, Node } from '@xyflow/react';
+import type { Edge, Node } from '@lyflow/react-flow';
 
 import { subgraphIdOf, type GraphDoc, type GraphNode } from '../types/graph';
 import type { AnyTypes, GraphContext } from './typecheck';

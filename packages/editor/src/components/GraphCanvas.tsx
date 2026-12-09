@@ -10,12 +10,12 @@ import {
   SelectionMode,
   useReactFlow,
   ViewportPortal,
-} from '@xyflow/react';
+} from '@lyflow/react-flow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdditiveSelection } from '../hooks/useAdditiveSelection';
 import { useMotionEnabled, viewportMs } from '../lib/motion';
-import { registerViewportHandle } from '../lib/viewportHandle';
+import { FIT_VIEW_OPTIONS, registerViewportHandle } from '../lib/viewportHandle';
 import { createMappingCache, toReactFlow } from '../lib/mapping';
 import { augmentOperators, levelOf, pathIsValid } from '../lib/subgraph';
 import { inferAnyTypes } from '../lib/typecheck';
@@ -48,7 +48,7 @@ import { useCanvasMotion } from './useCanvasMotion';
 import { useCanvasReveal } from './useCanvasReveal';
 import { errorMessage } from '../lib/errors';
 
-import '@xyflow/react/dist/style.css';
+import '@lyflow/react-flow/dist/style.css';
 
 const nodeTypes = { operator: OperatorNode };
 
@@ -73,7 +73,6 @@ const PAN_BUTTONS = [0, 1];
 const PRO_OPTIONS = { hideAttribution: false };
 const CONNECTION_LINE_STYLE = { stroke: 'var(--lyflow-accent)', strokeWidth: 2 };
 const DEFAULT_EDGE_OPTIONS = { type: 'default' };
-const FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.22 };
 
 interface CanvasActions {
   /** 只跑到某个节点（交互清单 P1 #27）。 */
@@ -572,6 +571,7 @@ export function GraphCanvas({
         maxZoom={2.5}
         connectionLineStyle={CONNECTION_LINE_STYLE}
         defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
+        elevateEdgesOnSelect={false}
       >
         <Background
           variant={BackgroundVariant.Dots}
@@ -660,9 +660,7 @@ export function GraphCanvas({
             )
           }
           onLayout={onLayout}
-          onFitView={() =>
-            void fitView({ duration: viewportMs(motionOn), maxZoom: 1, padding: 0.22 })
-          }
+          onFitView={() => void fitView({ ...FIT_VIEW_OPTIONS, duration: viewportMs(motionOn) })}
           onHelp={() => useUiStore.getState().setHelpOpen(true)}
           onClose={closeMenu}
         />

@@ -4,7 +4,7 @@
 // 控件与 Inspector 是同一份（ParamControls 的映射表），行右键菜单也是同一个。
 
 import { asText } from '@lyflow/visualization';
-import { useReactFlow } from '@xyflow/react';
+import { useReactFlow } from '@lyflow/react-flow';
 import {
   memo,
   useCallback,
