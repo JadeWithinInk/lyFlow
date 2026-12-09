@@ -4,7 +4,7 @@
 
 ## 下载与版本
 
-公共工具版本取自 [package.json](../../package.json) 的 `version`，该工具固定使用的引擎版本取自 `lyflowEngineVersion`。每个[引擎版本锁](../../packaging/engine-releases/)记录原生 SDK、runtime ZIP 和 NuGet 原包的公开下载地址、SHA-256、引擎仓及精确修订。Rust 客户端按主、次版本检查 ABI。补丁级工具更新可继续依赖原有的已发布引擎。
+工具版本取自 [package.json](../../package.json) 的 `version`，该工具固定使用的引擎版本取自 `lyflowEngineVersion`。每个[引擎版本锁](../../packaging/engine-releases/)记录原生 SDK、runtime ZIP 和 NuGet 原包的 Release 下载地址、SHA-256、引擎仓及精确修订。Rust 客户端按主、次版本检查 ABI。补丁级工具更新可继续依赖原有的已发布引擎。
 
 | 下载项 | 版本与用途 |
 | --- | --- |
@@ -15,11 +15,11 @@
 | `lyflow-runtime-win-x64-vE.zip` | 供宿主部署的 Windows x64 运行库、依赖、清单与许可证。 |
 | `LyFlow.Runtime.win-x64.E.nupkg` | 运行库 NuGet 原包，原生文件位于 `runtimes/win-x64/native/`。GitHub Packages 保留同一份原始字节。 |
 
-工具与新引擎同步发布时，六件资产位于同一个公共 [GitHub Release](https://github.com/JadeWithinInk/lyFlow/releases)。只更新工具时，工具 Release 提供前三件和对应引擎 Release 的链接。旧 Release、tag 和已分发的包可继续按原地址恢复。
+工具与新引擎同步发布时，六件资产位于同一个 [GitHub Release](https://github.com/STL-TECHNOLOGY/lyFlow/releases)。只更新工具时，工具 Release 提供前三件和对应引擎 Release 的链接。仓库和 Release 下载均需要仓库读取权限，已有版本锁继续接受迁移前的资产地址。
 
 ## 本地组包与消费验收
 
-Windows x64 下安装 [Rust 和 Node.js 开发环境](../getting-started.md)，使用 PowerShell 7。默认从公开地址匿名恢复 SDK，校验归档 SHA-256、正式构建标记、版本及修订，然后构建 CLI、运行随包示例并打包编辑器。输出目录须为新路径。新组装的 SDK ZIP 使用固定历史时间，跨时区直接解压后也可构建 CMake 示例。恢复早期原生包时，解压脚本会将晚于本机当前时刻的文件时间调至当前时刻。
+Windows x64 下安装 [Rust 和 Node.js 开发环境](../getting-started.md)，使用 PowerShell 7。在当前终端通过 `GH_TOKEN` 提供有仓库读取权限的 GitHub 凭据。脚本从 GitHub Release API 恢复 SDK，校验归档 SHA-256、正式构建标记、版本及修订，然后构建 CLI、运行随包示例并打包编辑器。输出目录须为新路径。新组装的 SDK ZIP 使用固定历史时间，跨时区直接解压后也可构建 CMake 示例。恢复早期原生包时，解压脚本会将晚于本机当前时刻的文件时间调至当前时刻。
 
 ```powershell
 ./scripts/package-windows.ps1 -OutputDir build/tool-release
@@ -38,10 +38,10 @@ python -m pip install -r scripts/requirements.txt
 
 ## 发布步骤
 
-1. 在[引擎仓](https://github.com/JadeWithinInk/lyflow-engine)构建并验证三个原包。新引擎 E 获准分发后，先在公共仓创建独立的 `engine-assets-vE` Release，将三个原始文件以审核通过的名称上传到草稿。该 tag 可指向公共仓当前的默认分支提交。检查草稿后以正式、非预发布、`--latest=false` 的方式公开。公开引擎资产不触发工具发包或 NuGet 推送。
-2. 为 E 添加 `packaging/engine-releases/vE.json`。三个 URL 填写上一步已公开的永久资产地址。已有 2.0.3 保留原来的 `v2.0.3` 地址。新锁和 `lyflowEngineVersion` 可以在同一工具 PR 中提交。常态 CI 用提交内的锁匿名下载 SDK，核验公开 Release 的正式状态、资产名称与 URL，再验证 SDK 摘要和引擎身份。已复核的锁合入默认分支后，即可发布工具。
-3. 更新工具版本 T（根 `package.json`、各前端包的 `package.json`、`bridge/tauri.conf.json` 与根 `Cargo.toml` 的 `[workspace.package]`）与 CHANGELOG，手动运行 [Windows release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，从公开地址下载三个原包、核对摘要，在 Windows 上组装完整 SDK 与编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上三个引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
-4. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验公开状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。
+1. 在[引擎仓](https://github.com/JadeWithinInk/lyflow-engine)构建并验证三个原包。新引擎 E 获准分发后，先在工具仓创建独立的 `engine-assets-vE` Release，将三个原始文件以审核通过的名称上传到草稿。该 tag 可指向工具仓当前的默认分支提交。检查草稿后以正式、非预发布、`--latest=false` 的方式发布。引擎资产 Release 不触发工具发包或 NuGet 推送。
+2. 为 E 添加 `packaging/engine-releases/vE.json`。三个 URL 填写上一步已发布的永久资产地址。已有 2.0.3 保留原来的 `v2.0.3` 地址。新锁和 `lyflowEngineVersion` 可以在同一工具 PR 中提交。常态 CI 用提交内的锁认证下载 SDK，核验 Release 的正式状态、资产名称与 URL，再验证 SDK 摘要和引擎身份。已复核的锁合入默认分支后，即可发布工具。
+3. 更新工具版本 T（根 `package.json`、各前端包的 `package.json`、`bridge/tauri.conf.json` 与根 `Cargo.toml` 的 `[workspace.package]`）与 CHANGELOG，手动运行 [Windows release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，通过 GitHub Release API 下载三个原包、核对摘要，在 Windows 上组装完整 SDK 与编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上三个引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
+4. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验正式发布状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工作流通过 `GITHUB_TOKEN` 读取私有 Release，并通过仓库密钥 `LYFLOW_NUGET_TOKEN` 向个人包源发布。该密钥使用 `JadeWithinInk` 的 classic PAT，权限为 `write:packages`。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。手动运行时可启用 `verify_published_package`，从现有 NuGet 源下载包并核对 SHA-256。
 
 本地仅验证已发布的 NuGet 原包可执行下列命令，将 `v2.0.6` 换成需要验证的工具 Release tag。
 
@@ -51,4 +51,4 @@ python -m pip install -r scripts/requirements.txt
 
 [原生引擎仓](https://github.com/JadeWithinInk/lyflow-engine)维护原生构建输入、发布组合、C ABI、运行库探针与原生 SDK 验收。历史单仓发行的构建步骤保存在对应的工具 tag 中。
 
-Actions 查询 GitHub Release 元数据时使用当前公共仓的读取权限。所有引擎文件均从锁内的公开下载地址匿名获取。
+Actions 使用当前仓库的 `contents: read` 权限读取 Release 元数据和资产，下载时只向 GitHub API 提供仓库凭据。
