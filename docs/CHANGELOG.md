@@ -3,6 +3,11 @@
 ## 开发中
 
 - 引擎 2.0.11：`register.global_3d` 的 `rmse` 改为统计场景支持点到已对齐模型的距离，没被观测到的模型表面不再计入。单视角或多视角拼接只覆盖部分表面时，读数不再被可见区域边界外的模型点抬高，可以用来判断配准与外参偏差；模型覆盖 `inlierRatio` 的含义不变。算子升到 2.0.0，质量记录契约升为 `cloud.GlobalMatches.v2`。写明 `opVersion` 为 1.x 的节点校验报错并阻止运行，按新读数复核 `maxRmse` 后把 `opVersion` 改为 `2.0.0`；`maxRmse` 沿用旧值时，原先靠它拒绝的候选可能被接受。
+- 引擎 2.0.11（不兼容）：`image.shape_match` 的单个 `region` 输入由 `regions`（`vision.Poses2D.v1`）取代，算子升到 2.0.0。仍连着 `region` 的图校验报错并阻止运行；把连线经 `pose.concat` 接到 `regions`，并把 `regionMargin` 设为 0 以保持原来只用区域内边缘的行为，写明 `opVersion` 的节点改为 `2.0.0`。`image.shape_template` 的 `region` 不变。
+- 引擎 2.0.11：`image.shape_match` 接 `regions` 时逐区域搜索，检测结果可以直接连上，不必先画成掩膜。`regionMargin`（默认 16 px）让区域外侧的边缘也参与打分；`angleReference=region` 时角度范围相对各区域自身的角度，`angleFlip` 另搜相差 180° 的范围；每个结果的 `attributes.roiId` 记下所属区域的 id。示例 `examples/coarse-fine-locate.lyflow.json` 改为检测结果直连 `regions`。
+- 引擎 2.0.11：新增 `image.detr_preprocess`、`image.detr_decode`，配合 `ml.onnx_run` 的 `rf-detr`、`d-fine` 模型契约对接 RF-DETR 与 D-FINE 官方导出的 ONNX，SDK 附带两个示例图与模型导出脚本。
+- 引擎 2.0.11：`image.yolo_preprocess` 的 `outputFormat` 新增 `obb`、`obb-end2end`，`image.yolo_decode` 输出带角度的旋转框；`ml.onnx_run` 的 `yolo-detection` 契约接受对应的输出形状。
+- 引擎 2.0.11：`ml.onnx_run` 新增 `executionProvider`（`cpu`、`cuda`、`tensorrt`）、`deviceId` 与 `engineCacheDir`。选了 GPU 后端而环境不满足时报错，不会改用 CPU。发行的运行库仍是 CPU 版，引擎资产 Release 另附 `lyflow-onnxruntime-cuda12-win-x64-v2.0.11.zip`，解压覆盖后启用 GPU 后端，所需环境见[发行说明](deployment/packaging.md#gpu-推理)。
 
 ## 2.0.9
 

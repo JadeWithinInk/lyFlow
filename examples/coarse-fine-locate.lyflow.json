@@ -34,34 +34,22 @@
       "ui": { "position": { "x": 1120, "y": 0 } }
     },
     {
-      "id": "regions",
-      "op": "image.instances_mask",
-      "params": {},
-      "ui": { "position": { "x": 1400, "y": 0 } }
-    },
-    {
-      "id": "margin",
-      "op": "image.instances_morphology",
-      "params": { "operation": "dilate", "kernel": 31 },
-      "ui": { "position": { "x": 1680, "y": 0 } }
-    },
-    {
       "id": "teach",
       "op": "io.load_image",
       "params": { "mode": "color" },
-      "ui": { "position": { "x": 1120, "y": 320 } }
+      "ui": { "position": { "x": 560, "y": 320 } }
     },
     {
       "id": "teach_roi",
       "op": "geometry.box_2d",
       "params": { "min": [160, 40], "max": [300, 200], "unit": "px" },
-      "ui": { "position": { "x": 1120, "y": 520 } }
+      "ui": { "position": { "x": 560, "y": 520 } }
     },
     {
       "id": "template",
       "op": "image.shape_template",
       "params": { "minContrast": 0.15 },
-      "ui": { "position": { "x": 1400, "y": 320 } }
+      "ui": { "position": { "x": 840, "y": 320 } }
     },
     {
       "id": "match",
@@ -73,7 +61,7 @@
         "orientationTolerance": 15,
         "maxDetections": 4
       },
-      "ui": { "position": { "x": 1960, "y": 160 } }
+      "ui": { "position": { "x": 1400, "y": 160 } }
     }
   ],
   "edges": [
@@ -104,53 +92,33 @@
     },
     {
       "id": "e5",
-      "from": { "node": "scene", "port": "image" },
-      "to": { "node": "regions", "port": "image" }
-    },
-    {
-      "id": "e6",
-      "from": { "node": "target", "port": "matched" },
-      "to": { "node": "regions", "port": "instances" }
-    },
-    {
-      "id": "e7",
-      "from": { "node": "regions", "port": "labels" },
-      "to": { "node": "margin", "port": "labels" }
-    },
-    {
-      "id": "e8",
-      "from": { "node": "regions", "port": "index" },
-      "to": { "node": "margin", "port": "index" }
-    },
-    {
-      "id": "e9",
       "from": { "node": "teach", "port": "image" },
       "to": { "node": "template", "port": "image" }
     },
     {
-      "id": "e10",
+      "id": "e6",
       "from": { "node": "teach_roi", "port": "box" },
       "to": { "node": "template", "port": "roi" }
     },
     {
-      "id": "e11",
+      "id": "e7",
       "from": { "node": "scene", "port": "image" },
       "to": { "node": "match", "port": "image" }
     },
     {
-      "id": "e12",
+      "id": "e8",
       "from": { "node": "template", "port": "features" },
       "to": { "node": "match", "port": "features" }
     },
     {
-      "id": "e13",
+      "id": "e9",
       "from": { "node": "template", "port": "model" },
       "to": { "node": "match", "port": "model" }
     },
     {
-      "id": "e14",
-      "from": { "node": "margin", "port": "mask" },
-      "to": { "node": "match", "port": "mask" }
+      "id": "e10",
+      "from": { "node": "target", "port": "matched" },
+      "to": { "node": "match", "port": "regions" }
     }
   ],
   "outputs": {

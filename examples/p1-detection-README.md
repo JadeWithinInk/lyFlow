@@ -22,7 +22,7 @@ lyflow run examples/p1-yolo-detection.lyflow.json
 | YOLO26n | 同输入 / `[1,300,6]` | 端到端结果，不重复 NMS |
 | YOLOX-Nano | BGR 0..255、`[1,3,416,416]` / `[1,3549,85]` | 网格解码、objectness×类别概率、NMS |
 
-自定义训练模型可显式配置类别名称、静态尺寸与 raw/end2end 输出格式；只支持包指南声明的 float32 检测签名，动态、FP16、转置头、实例分割、OBB 与抓取可用性不在本轮范围。
+自定义训练模型可显式配置类别名称、静态尺寸与输出格式：检测模型用 raw/end2end，旋转框（OBB）模型用 obb/obb-end2end，输出实例带角度。只支持声明的 float32 签名，动态、FP16、转置头、实例分割与抓取可用性不在范围内。RF-DETR 与 D-FINE 使用 `image.detr_preprocess → ml.onnx_run → image.detr_decode`，示例图与模型导出步骤随原生 SDK 提供，见其中的 `examples/p1-detection-README.md`；各模型的契约、旋转框与 GPU 推理见[检测链分析](../docs/p1-analysis-detection.md)。
 
 资产 URL、长度和许可在 `packaging/p1-model-assets.json`。YOLOX 使用上游 Apache-2.0 许可；Ultralytics 权重和导出工具遵循上游 AGPL-3.0 或 Enterprise 条款。两张公开验证图为 NASA Eileen Collins 公有领域图与 Stefan van der Walt 的 CC0 Chelsea 猫图，取自 scikit-image v0.22.0。运行库和 SDK 不内置权重或测试图片；下载脚本默认写入 `build/p1-assets`，可指定 `--output-dir`，导出脚本对应 `--assets-dir`。
 
