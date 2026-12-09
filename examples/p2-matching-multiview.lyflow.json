@@ -1,0 +1,461 @@
+{
+  "schemaVersion": 1,
+  "id": "01P2MATCHMULTIVIEW",
+  "name": "P2-matching-multiview",
+  "nodes": [
+    {
+      "id": "cad",
+      "op": "io.load_cloud",
+      "params": {
+        "frame": "cad"
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": "template",
+      "op": "cloud.template_3d",
+      "params": {
+        "sourceFrame": "cad",
+        "modelFrame": "model",
+        "sampleDistance": 0,
+        "maxModelPoints": 8192
+      },
+      "ui": {
+        "position": {
+          "x": 320,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": "cameraA",
+      "op": "io.load_cloud",
+      "params": {
+        "frame": "cameraA"
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 240
+        }
+      }
+    },
+    {
+      "id": "extrinsicA",
+      "op": "transform.make",
+      "params": {
+        "translation": [-0.17, -0.084, 0.137],
+        "rotation": [0, 50, 0]
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 400
+        }
+      }
+    },
+    {
+      "id": "alignA",
+      "op": "transform.apply",
+      "ui": {
+        "position": {
+          "x": 320,
+          "y": 300
+        }
+      }
+    },
+    {
+      "id": "cameraB",
+      "op": "io.load_cloud",
+      "params": {
+        "frame": "cameraB"
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 580
+        }
+      }
+    },
+    {
+      "id": "extrinsicB",
+      "op": "transform.make",
+      "params": {
+        "translation": [0.597, -0.084, 0.273],
+        "rotation": [0, -70, 0]
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 740
+        }
+      }
+    },
+    {
+      "id": "alignB",
+      "op": "transform.apply",
+      "ui": {
+        "position": {
+          "x": 320,
+          "y": 640
+        }
+      }
+    },
+    {
+      "id": "fuse",
+      "op": "cloud.group_concat",
+      "params": {
+        "frame": "common"
+      },
+      "ui": {
+        "position": {
+          "x": 640,
+          "y": 470
+        }
+      }
+    },
+    {
+      "id": "thin",
+      "op": "filter.voxel_grid",
+      "params": {
+        "leafSize": [0.001, 0.001, 0.001]
+      },
+      "ui": {
+        "position": {
+          "x": 960,
+          "y": 470
+        }
+      }
+    },
+    {
+      "id": "match",
+      "op": "register.global_3d",
+      "params": {
+        "sceneFrame": "common",
+        "voxelSize": 0.001,
+        "normalRadiusFactor": 6,
+        "featureRadiusFactor": 10,
+        "maxCorrespondences": 512,
+        "maxBackendPoints": 8192,
+        "maxIterations": 50,
+        "maxPasses": 8,
+        "maxCorrespondenceDistance": 0.003,
+        "maxRmse": 0.001,
+        "minInlierRatio": 0.5,
+        "minUniqueSceneRatio": 0.5
+      },
+      "ui": {
+        "position": {
+          "x": 1280,
+          "y": 240
+        }
+      }
+    },
+    {
+      "id": "matchA",
+      "op": "register.global_3d",
+      "params": {
+        "sceneFrame": "common",
+        "voxelSize": 0.001,
+        "normalRadiusFactor": 6,
+        "featureRadiusFactor": 10,
+        "maxCorrespondences": 512,
+        "maxBackendPoints": 8192,
+        "maxIterations": 50,
+        "maxPasses": 8,
+        "maxCorrespondenceDistance": 0.003,
+        "maxRmse": 0.001,
+        "minInlierRatio": 0.5,
+        "minUniqueSceneRatio": 0.5
+      },
+      "ui": {
+        "position": {
+          "x": 1280,
+          "y": 620
+        }
+      }
+    },
+    {
+      "id": "matchB",
+      "op": "register.global_3d",
+      "params": {
+        "sceneFrame": "common",
+        "voxelSize": 0.001,
+        "normalRadiusFactor": 6,
+        "featureRadiusFactor": 10,
+        "maxCorrespondences": 512,
+        "maxBackendPoints": 8192,
+        "maxIterations": 50,
+        "maxPasses": 8,
+        "maxCorrespondenceDistance": 0.003,
+        "maxRmse": 0.001,
+        "minInlierRatio": 0.5,
+        "minUniqueSceneRatio": 0.5
+      },
+      "ui": {
+        "position": {
+          "x": 1280,
+          "y": 1000
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "0",
+      "from": {
+        "node": "cad",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "template",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "1",
+      "from": {
+        "node": "cameraA",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "alignA",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "2",
+      "from": {
+        "node": "extrinsicA",
+        "port": "transform"
+      },
+      "to": {
+        "node": "alignA",
+        "port": "transform"
+      }
+    },
+    {
+      "id": "3",
+      "from": {
+        "node": "cameraB",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "alignB",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "4",
+      "from": {
+        "node": "extrinsicB",
+        "port": "transform"
+      },
+      "to": {
+        "node": "alignB",
+        "port": "transform"
+      }
+    },
+    {
+      "id": "5",
+      "from": {
+        "node": "alignA",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "fuse",
+        "port": "a"
+      }
+    },
+    {
+      "id": "6",
+      "from": {
+        "node": "alignB",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "fuse",
+        "port": "b"
+      }
+    },
+    {
+      "id": "7",
+      "from": {
+        "node": "fuse",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "thin",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "8",
+      "from": {
+        "node": "thin",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "match",
+        "port": "scene"
+      }
+    },
+    {
+      "id": "9",
+      "from": {
+        "node": "alignA",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "matchA",
+        "port": "scene"
+      }
+    },
+    {
+      "id": "10",
+      "from": {
+        "node": "alignB",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "matchB",
+        "port": "scene"
+      }
+    },
+    {
+      "id": "11",
+      "from": {
+        "node": "template",
+        "port": "model"
+      },
+      "to": {
+        "node": "match",
+        "port": "model"
+      }
+    },
+    {
+      "id": "12",
+      "from": {
+        "node": "template",
+        "port": "template"
+      },
+      "to": {
+        "node": "match",
+        "port": "template"
+      }
+    },
+    {
+      "id": "13",
+      "from": {
+        "node": "template",
+        "port": "model"
+      },
+      "to": {
+        "node": "matchA",
+        "port": "model"
+      }
+    },
+    {
+      "id": "14",
+      "from": {
+        "node": "template",
+        "port": "template"
+      },
+      "to": {
+        "node": "matchA",
+        "port": "template"
+      }
+    },
+    {
+      "id": "15",
+      "from": {
+        "node": "template",
+        "port": "model"
+      },
+      "to": {
+        "node": "matchB",
+        "port": "model"
+      }
+    },
+    {
+      "id": "16",
+      "from": {
+        "node": "template",
+        "port": "template"
+      },
+      "to": {
+        "node": "matchB",
+        "port": "template"
+      }
+    }
+  ],
+  "outputs": {
+    "instances": {
+      "node": "match",
+      "port": "instances"
+    },
+    "quality": {
+      "node": "match",
+      "port": "quality"
+    },
+    "supports": {
+      "node": "match",
+      "port": "indices"
+    },
+    "groups": {
+      "node": "match",
+      "port": "groups"
+    },
+    "fused": {
+      "node": "thin",
+      "port": "cloud"
+    },
+    "cameraGroups": {
+      "node": "fuse",
+      "port": "groups"
+    },
+    "cameraAInstances": {
+      "node": "matchA",
+      "port": "instances"
+    },
+    "cameraAQuality": {
+      "node": "matchA",
+      "port": "quality"
+    },
+    "cameraBInstances": {
+      "node": "matchB",
+      "port": "instances"
+    },
+    "cameraBQuality": {
+      "node": "matchB",
+      "port": "quality"
+    }
+  },
+  "params": {
+    "modelFile": {
+      "type": "path",
+      "default": "p2-model-cad.pcd",
+      "binds": ["cad.path"]
+    },
+    "cameraAFile": {
+      "type": "path",
+      "default": "p2-multiview-camera-a.pcd",
+      "binds": ["cameraA.path"]
+    },
+    "cameraBFile": {
+      "type": "path",
+      "default": "p2-multiview-camera-b.pcd",
+      "binds": ["cameraB.path"]
+    },
+    "maxInstances": {
+      "type": "int",
+      "default": 4,
+      "binds": ["match.maxInstances", "matchA.maxInstances", "matchB.maxInstances"]
+    }
+  }
+}

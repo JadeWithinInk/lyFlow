@@ -73,6 +73,8 @@ P2 新增 `cloud.top_layer`、`cloud.neighbor_height`、`cloud.empty_tote` 和 `
 
 `examples/p2-matching-fast.lyflow.json`、`p2-matching-balanced.lyflow.json`、`p2-matching-precise.lyflow.json` 展开同一引擎的显式参数，不通过档位隐藏覆盖质量门限。模板持久化保存完整原 CAD 采样云，再加载并按相同参数重建；不能把已稀疏居中模型当作原 CAD 自动恢复 anchor。
 
+`examples/p2-matching-multiview.lyflow.json` 把两台相机的点云按显式外参变换到公共帧，拼接、降采样后做一次全局匹配，并输出两路单视角的对照结果；外参精度要求和部分视角下 RMSE 的含义见[匹配契约](../../docs/p2-analysis-matching.md#多视角前融合示例)。
+
 ## 目录
 
 ```
