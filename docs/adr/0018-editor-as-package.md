@@ -44,11 +44,13 @@ M1–M4 的前端全在 `app/src` 里，与 Tauri 长在一起：
 **能力判断一律写 `kind === "static"` 而不是 `kind !== "tauri"`** ——
 live preview 那三处原来就是后者，在 HTTP 下会静默失效。
 
-### 三、React / React Flow / three / zustand 是 peerDependencies
+### 三、React / three / zustand 是 peerDependencies
 
 包里创建的 zustand store，它的 hook 会在**宿主的**渲染树里被调用
 （宿主可以自己 `useUiStore(...)`）。两份 React 的话 dispatcher 对不上，直接
-"Invalid hook call"。所以这四个 + `react-dom` 都是 peer，宿主负责提供唯一一份。
+"Invalid hook call"。所以这三个与 `react-dom` 都是 peer，宿主负责提供唯一一份。
+
+React Flow 13 由编辑器以 `@lyflow/react-flow` 别名安装。编辑器的 Provider 和画布共用这个入口，宿主对 `@xyflow/react` 12 的去重设置仍适用于宿主自己的依赖。
 
 光声明 peer 不够，`examples/host-react/vite.config.ts` 里还有一个构建期插件：
 扫打包结果的 module id，任何一个 peer 出现两个 `node_modules/<name>/` 根就让构建失败。

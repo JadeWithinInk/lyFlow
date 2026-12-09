@@ -13,7 +13,6 @@
   "dependencies": {
     "@lyflow/editor": "workspace:*",
     "@tauri-apps/api": "catalog:",
-    "@xyflow/react": "catalog:",
     "qing-steel": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",

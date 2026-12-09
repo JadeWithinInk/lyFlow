@@ -1,4 +1,4 @@
-import type { Connection, Edge, FinalConnectionState, ReactFlowInstance } from '@xyflow/react';
+import type { Connection, Edge, FinalConnectionState, ReactFlowInstance } from '@lyflow/react-flow';
 import { useCallback, useRef, type RefObject } from 'react';
 
 import { levelView } from '../lib/canvasLevel';

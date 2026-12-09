@@ -41,7 +41,7 @@ Agent ── stdio ── @lyflow/mcp ──┬── HTTP + WS ── /lyflow/*
 `@lyflow/editor` 里已经有一份写好的 `HttpTransport`，直接 import 看着最省事。不这么做的原因：
 
 - **它带 React。** 包的 `main` 是 `src/index.ts`，导出面里有组件、store、hooks；
-  peerDependencies 是 react / react-dom / @xyflow/react / three / zustand。
+  它依赖 React、React Flow、three 和 zustand。
   一个 stdio 服务为了几个 `fetch` 调用去背这棵树，装机体积与故障面都不划算。
 - **拆一个 `@lyflow/transport` 子包的收益不够。** MCP 实际用到的只有
   manifest / core-info / validate / plan / run / outputs / clouds 七个端点，

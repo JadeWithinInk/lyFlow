@@ -13,7 +13,6 @@
     "@lyflow/editor": "workspace:*",
     "@tauri-apps/api": "catalog:",
     "@tauri-apps/plugin-dialog": "^2.8.4",
-    "@xyflow/react": "catalog:",
     "qing-steel": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",

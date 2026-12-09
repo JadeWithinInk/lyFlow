@@ -33,11 +33,12 @@ peerDependencies —— **必须与宿主共用同一份实例**，否则包里�
 |---|---|
 | `react` | `^18.3.1 \|\| ^19.0.0` |
 | `react-dom` | `^18.3.1 \|\| ^19.0.0` |
-| `@xyflow/react` | `^12.11.6` |
 | `three` | `>=0.160.0 <1` |
 | `zustand` | `^5.0.2` |
 | `qing-steel` | `^0.11.2` |
 | `@tauri-apps/api` | `^2`，浏览器和桌面宿主编译编辑器源码时都需要 |
+
+编辑器自行安装 React Flow 13。宿主使用 `@xyflow/react` 12 时，可以保留自己的版本和 Vite 去重配置。
 
 `qing-steel` 不在 npm registry，宿主按它的发布 tarball 直接依赖：
 

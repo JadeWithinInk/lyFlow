@@ -21,7 +21,7 @@
 | `pnpm e2e` | 起 `tauri dev` 跑同一套交互验收。每次运行使用新的 WebView2 数据目录和新的 app data 目录（`LYFLOW_APP_DATA_DIR`）；CDP 端口（`LYFLOW_CDP_PORT`）或 Vite 端口（`LYFLOW_VITE_PORT`）被占时，起 app 前就报错，并列出占用的进程。不同端口的多个 worktree 可以并行，做法和热重载前提见[交互验收](../scripts/e2e/README.md)。`editor-core:suiteMigration` 用真实引擎验证旧图标红、文件不改写、运行被拒；`editor-core:suiteExamples` 从 SDK 的示例清单复制并运行平面度示例，验证改动保留和关掉标签后恢复原样。`./scripts/check.ps1` 与 MCP 冒烟同样使用本次专用的 app data 目录。 |
 | `pnpm e2e:packaged --only noderun:suiteSmart` | 从构建产物暂存独立目录，启动 Tauri/WebView2，执行点云图并验证单节点运行和缓存。桌面及 CLI 须已构建，分组选择见[交互验收](../scripts/e2e/README.md)。 |
 | `pnpm e2e:packaged --only params-cli` | 在真实桌面保存配方，让同一安装目录的 CLI 运行已保存的图，核对三个输出、参数覆盖优先级和 1280 宽窗口的工具栏布局。 |
-| `pnpm e2e:http` | 浏览器中的外部 React 宿主（含样式隔离：宿主元素用编辑器旧的通用类名不受影响，从工作区或安装包读取编辑器 CSS，用浏览器解析并检查选择器是否匹配根以外的元素，qing-steel 只加载一次、宿主改过的 token 不被覆盖）、HTTP 传输、结果取数，以及结果查看（原生 Pose3D、科学图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属）。 |
+| `pnpm e2e:http` | 浏览器中的外部 React 宿主。验证宿主同名类与编辑器样式隔离、qing-steel 只加载一次、宿主 token 覆盖生效，以及 React Flow CSS 层在浅色宿主中保留暗色画布、抓手和横排控件。覆盖 HTTP 传输、结果取数与结果查看（原生 Pose3D、科学图像端口、点云组选择、SceneSpec 导出、延迟到达时的运行归属）。成包测试的宿主保留 React Flow 12 依赖与 Vite 去重配置，验证编辑器能独立使用 React Flow 13。 |
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 | `./tests/release/test-runtime-nuget-publish.ps1 -ReviewedAssetsDir <目录>` | 复用正式原包检验 Release 地址迁移前后的校验、包摘要及 NuGet 包复用规则。 |
 

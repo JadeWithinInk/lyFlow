@@ -1,4 +1,4 @@
-import type { Edge } from '@xyflow/react';
+import type { Edge } from '@lyflow/react-flow';
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 import { useUiStore } from '../store/ui';

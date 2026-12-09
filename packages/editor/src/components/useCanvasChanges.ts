@@ -1,4 +1,4 @@
-import type { Edge, EdgeChange, NodeChange } from '@xyflow/react';
+import type { Edge, EdgeChangeset, NodeChangeset, SelectionChange } from '@lyflow/react-flow';
 import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 
 import type { useAdditiveSelection } from '../hooks/useAdditiveSelection';
@@ -10,20 +10,17 @@ import { useUiStore } from '../store/ui';
 /** React Flow 的 select 变更（增量：只列状态变了的那些）合进 ui store 的选中。setSelection 自己先比对再写。
  *  keep 里的不取消选中：Ctrl+Shift 追加框选时原先选着的节点（useAdditiveSelection）。 */
 function applySelectChanges(
-  changes: readonly { type: string; id?: string; selected?: boolean }[],
+  changes: readonly SelectionChange[],
   kind: 'nodes' | 'edges',
   keep?: ReadonlySet<string>,
 ) {
-  let touched = false;
+  if (changes.length === 0) return;
   const ui = useUiStore.getState();
   const next = new Set(kind === 'nodes' ? ui.selectedNodes : ui.selectedEdges);
   for (const c of changes) {
-    if (c.type !== 'select' || c.id === undefined) continue;
-    touched = true;
     if (c.selected) next.add(c.id);
     else if (!keep?.has(c.id)) next.delete(c.id);
   }
-  if (!touched) return;
   if (kind === 'nodes') ui.setSelection([...next], [...ui.selectedEdges]);
   else ui.setSelection([...ui.selectedNodes], [...next]);
 }
@@ -42,12 +39,10 @@ export function useCanvasChanges({
 
   // -- 节点变更 ------------------------------------------------------------
   const onNodesChange = useCallback(
-    (changes: NodeChange<LyNode>[]) => {
+    (changes: NodeChangeset<LyNode>) => {
       const graph = useGraphStore.getState();
 
-      const moves = extractMoves(
-        changes as { type: string; id: string; position?: { x: number; y: number } }[],
-      );
+      const moves = extractMoves(changes.getByType('position'));
       if (moves.length > 0) {
         // 拖动（拖节点、拖框选出来的那个选区）由 onNodeDragStart / onSelectionDragStart 的 begin 与 Stop 的
         // commit 包成一条撤销。不在事务里的挪动 —— React Flow 的键盘挪动（选中节点按方向键）—— 各自记一条：
@@ -58,7 +53,7 @@ export function useCanvasChanges({
         if (!inTransaction) graph.commit();
       }
 
-      const removed = changes.filter((c) => c.type === 'remove').map((c) => c.id);
+      const removed = changes.getByType('remove').map((c) => c.id);
       if (removed.length > 0) graph.deleteNodes(removed);
 
       // 量测尺寸：不进 GraphDoc，但要回流到节点对象上供 MiniMap 使用（见 GraphCanvas 里 measured 的注释）。
@@ -70,9 +65,7 @@ export function useCanvasChanges({
       // exceeded" 的死循环。改成容差比较：小于半个像素的差异视为同一个尺寸，不再触发。
       const SIZE_EPSILON_PX = 0.5;
       let sizeChanged = false;
-      for (const s of extractSizes(
-        changes as { type: string; id: string; dimensions?: { width: number; height: number } }[],
-      )) {
+      for (const s of extractSizes(changes.getByType('dimensions'))) {
         const prev = measured.current.get(s.id);
         if (
           !prev ||
@@ -112,16 +105,16 @@ export function useCanvasChanges({
       // 以前还有一个 onSelectionChange「兜底」，它报的是 React Flow 自己那份、比 props 慢一拍的选中 ——
       // 框选时它与这里一来一回地改连线的选中（[] ↔ [e]），StoreUpdater 撞上「Maximum update depth exceeded」，
       // 框选只选上第一个碰到的节点、选区也不出现。
-      applySelectChanges(changes, 'nodes', keepSelected.current?.nodes);
+      applySelectChanges(changes.getByType('select'), 'nodes', keepSelected.current?.nodes);
     },
     [keepSelected, measured, setMeasuredTick],
   );
 
   const onEdgesChange = useCallback(
-    (changes: EdgeChange<Edge>[]) => {
-      const removed = changes.filter((c) => c.type === 'remove').map((c) => c.id);
+    (changes: EdgeChangeset<Edge>) => {
+      const removed = changes.getByType('remove').map((c) => c.id);
       if (removed.length > 0) useGraphStore.getState().disconnect(removed);
-      applySelectChanges(changes, 'edges', keepSelected.current?.edges);
+      applySelectChanges(changes.getByType('select'), 'edges', keepSelected.current?.edges);
     },
     [keepSelected],
   );

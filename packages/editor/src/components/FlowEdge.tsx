@@ -2,7 +2,7 @@
 // 原来的 LazyEdge 并进来按 data.lazy 决定虚线与 tooltip。hover、关联高亮、数据流动、
 // 连线生长都在这里 —— 默认边拿不到执行状态，也挂不上这些类。
 
-import { getBezierPath, type EdgeProps } from '@xyflow/react';
+import { getBezierPath, type EdgeProps } from '@lyflow/react-flow';
 import { motion, type MotionStyle } from 'motion/react';
 import { useState, type CSSProperties } from 'react';
 

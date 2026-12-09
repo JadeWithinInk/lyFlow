@@ -27,7 +27,7 @@ function sdkManifest(): Plugin {
 export default defineConfig({
   plugins: [react(), sdkManifest()],
   clearScreen: false,
-  // 宿主与 @lyflow/editor 必须共用同一个 React/React Flow/three 实例，
+  // 宿主与 @lyflow/editor 必须共用同一个 React/three 实例，
   // 否则 hooks 与 context 会在两份副本之间对不上（A2-3）。
   resolve: {
     dedupe: SINGLETONS,

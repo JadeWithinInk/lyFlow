@@ -6,6 +6,10 @@
   background: var(--surface-lowest);
 }
 
+.lyflow .react-flow {
+  color-scheme: inherit;
+}
+
 .lyflow .react-flow__pane {
   background: transparent;
 }
