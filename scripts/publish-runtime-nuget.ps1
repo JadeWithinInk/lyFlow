@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Tag,
     [switch]$PackageOnly,
+    [switch]$VerifyPublishedPackage,
     [string]$ReviewedAssetsDir,
     [string]$OutputDir,
     [string]$CredentialFile,
@@ -14,9 +15,11 @@ Set-StrictMode -Version Latest
 if ($Tag -notmatch '^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$') { throw 'Only formal vX.Y.Z releases can be published.' }
 $toolVersion = $Matches[1]
 if ($ReviewedAssetsDir -and -not $PackageOnly) { throw 'Local assets require -PackageOnly and a reviewed engine lock.' }
+if ($VerifyPublishedPackage -and $PackageOnly) { throw 'Choose either -VerifyPublishedPackage or -PackageOnly.' }
 $repository = 'STL-TECHNOLOGY/lyFlow'
 $feed = 'https://nuget.pkg.github.com/JadeWithinInk/index.json'
 $previousToken = $env:LYFLOW_NUGET_TOKEN
+$previousApiKey = $env:NUGET_API_KEY
 $token = $null
 $headers = @{}
 $feedHeaders = @{}
@@ -37,10 +40,10 @@ try {
         $raw = $headers.Clone()
         $raw.Accept = 'application/vnd.github.raw+json'
         $product = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/contents/package.json?ref=$Tag" -Headers $raw
-        if ($product.version -cne $toolVersion) { throw 'Public tag does not match its tool version.' }
+        if ($product.version -cne $toolVersion) { throw 'Release tag does not match its tool version.' }
         $version = if ($product.PSObject.Properties['lyflowEngineVersion']) { $product.lyflowEngineVersion } else { $toolVersion }
         $reviewed = Get-ReviewedEngineRelease -Version $version
-        $null = Get-PublishedEngineRelease -Release $reviewed
+        $published = Get-PublishedEngineRelease -Release $reviewed
     } else {
         $reviewed = Get-ReviewedEngineRelease
         $version = $reviewed.Version
@@ -67,19 +70,20 @@ try {
             if ($_.Exception.PSObject.Properties.Name -notcontains 'Response' -or $null -eq $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }
         }
         if ($version -cin $existingVersions) {
-            if ($toolVersion -ceq $version) { throw "NuGet package LyFlow.Runtime.win-x64 $version already exists; publication is forbidden." }
+            if ($toolVersion -ceq $version -and -not $VerifyPublishedPackage) { throw "NuGet package LyFlow.Runtime.win-x64 $version already exists; publication is forbidden." }
             $registered = $baseAddress.AbsoluteUri.TrimEnd('/') + "/lyflow.runtime.win-x64/$version/lyflow.runtime.win-x64.$version.nupkg"
             Invoke-WebRequest -Uri $registered -Headers $feedHeaders -OutFile (Join-Path $work $packageName)
             Assert-ReviewedEngineAssets -Release $reviewed -Directory $work -Names $packageName
-            Write-Host "Tool $toolVersion reuses the verified NuGet package $packageName."
+            Write-Host "Tool $toolVersion verified the existing NuGet package $packageName."
             return
         }
+        if ($VerifyPublishedPackage) { throw "NuGet package LyFlow.Runtime.win-x64 $version is missing from the feed." }
     }
     $package = Join-Path $work $packageName
     if ($ReviewedAssetsDir) {
         Copy-Item -LiteralPath (Join-Path $ReviewedAssetsDir $packageName) -Destination $package
     } else {
-        Invoke-WebRequest -Uri $reviewed.Assets[$packageName].url -OutFile $package
+        Save-PublishedEngineAsset -Published $published -Name $packageName -OutFile $package
     }
     Assert-ReviewedEngineAssets -Release $reviewed -Directory $work -Names $packageName
     $archive = [IO.Compression.ZipFile]::OpenRead($package)
@@ -106,7 +110,8 @@ try {
 </configuration>
 '@ | Set-Content -LiteralPath $config -Encoding utf8NoBOM
         $env:LYFLOW_NUGET_TOKEN = $token
-        $result = & $nuget push $package -Source $feed -ApiKey $token -ConfigFile $config -NonInteractive -Timeout 1800 2>&1
+        $env:NUGET_API_KEY = $token
+        $result = & $nuget push $package -Source $feed -ConfigFile $config -NonInteractive -Timeout 1800 2>&1
         $exitCode = $LASTEXITCODE
         $safeOutput = ($result | Out-String).Replace($token, '***')
         if ($exitCode -ne 0) { throw "NuGet publication failed; existing versions are never overwritten: $safeOutput" }
@@ -114,6 +119,7 @@ try {
     }
 } finally {
     $env:LYFLOW_NUGET_TOKEN = $previousToken
+    $env:NUGET_API_KEY = $previousApiKey
     $headers.Clear()
     $feedHeaders.Clear()
     $token = $null

@@ -9,6 +9,10 @@ on:
         description: 已正式发布的版本，例如 v2.0.3
         type: string
         required: true
+      verify_published_package:
+        description: 校验已发布的 NuGet 包及 SHA-256
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,9 +27,6 @@ jobs:
     name: 验证正式 Release 并发布固定版本运行库
     runs-on: windows-2022
     timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,12 +37,13 @@ jobs:
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          VERIFY_PUBLISHED_PACKAGE: ${{ inputs.verify_published_package }}
           GH_TOKEN: ${{ github.token }}
-          LYFLOW_NUGET_TOKEN: ${{ github.token }}
-        run: ./scripts/publish-runtime-nuget.ps1 -Tag $env:RELEASE_TAG -OutputDir "${{ runner.temp }}/runtime-nuget"
+          LYFLOW_NUGET_TOKEN: ${{ secrets.LYFLOW_NUGET_TOKEN }}
+        run: ./scripts/publish-runtime-nuget.ps1 -Tag $env:RELEASE_TAG -VerifyPublishedPackage:($env:VERIFY_PUBLISHED_PACKAGE -eq 'true') -OutputDir "${{ runner.temp }}/runtime-nuget"
 
       - name: 保存已验证运行库包
-        if: success()
+        if: success() && !inputs.verify_published_package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-nuget
