@@ -1,6 +1,6 @@
 {
   "name": "@lyflow/editor",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "private": true,
   "type": "module",
   "description": "LyFlow 节点图编辑器，可嵌进任意 React 宿主",

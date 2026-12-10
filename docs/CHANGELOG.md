@@ -1,7 +1,9 @@
 # 版本变更
 
-## 开发中
+## 2.0.10
 
+- `@lyflow/editor` 自带 React Flow 13，`@xyflow/react` 不再是 peerDependency。只为编辑器安装它的宿主可以删掉这项依赖；自己也用 `@xyflow/react` 12 的宿主保留原来的版本和 Vite 去重配置即可，两份互不影响。
+- 仓库 `examples/` 新增两个示例图：`coarse-fine-locate`（检测粗定位后用形状匹配精定位）与 `p2-matching-multiview`（两台相机的点云先融合再做三维匹配），数据随图提供。
 - 引擎 2.0.11：`register.global_3d` 的 `rmse` 改为统计场景支持点到已对齐模型的距离，没被观测到的模型表面不再计入。单视角或多视角拼接只覆盖部分表面时，读数不再被可见区域边界外的模型点抬高，可以用来判断配准与外参偏差；模型覆盖 `inlierRatio` 的含义不变。算子升到 2.0.0，质量记录契约升为 `cloud.GlobalMatches.v2`。写明 `opVersion` 为 1.x 的节点校验报错并阻止运行，按新读数复核 `maxRmse` 后把 `opVersion` 改为 `2.0.0`；`maxRmse` 沿用旧值时，原先靠它拒绝的候选可能被接受。
 - 引擎 2.0.11（不兼容）：`image.shape_match` 的单个 `region` 输入由 `regions`（`vision.Poses2D.v1`）取代，算子升到 2.0.0。仍连着 `region` 的图校验报错并阻止运行；把连线经 `pose.concat` 接到 `regions`，并把 `regionMargin` 设为 0 以保持原来只用区域内边缘的行为，写明 `opVersion` 的节点改为 `2.0.0`。`image.shape_template` 的 `region` 不变。
 - 引擎 2.0.11：`image.shape_match` 接 `regions` 时逐区域搜索，检测结果可以直接连上，不必先画成掩膜。`regionMargin`（默认 16 px）让区域外侧的边缘也参与打分；`angleReference=region` 时角度范围相对各区域自身的角度，`angleFlip` 另搜相差 180° 的范围；每个结果的 `attributes.roiId` 记下所属区域的 id。示例 `examples/coarse-fine-locate.lyflow.json` 改为检测结果直连 `regions`。
