@@ -1,5 +1,6 @@
-//! core 值的呈现：有界的分页投影、数组分布、领域判定摘要与点云 / 张量 / 下标统计。
-//! 判定只读原始记录里的字段，不改写也不重算。
+//! core 值的呈现：有界的分页投影、数组分布与点云 / 张量 / 下标统计。只读原始值，不改写也不重算。
+
+use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
@@ -112,15 +113,13 @@ impl Walk<'_> {
                     .iter()
                     .all(|x| x.is_null() || x.is_string() || x.is_boolean())
                 {
-                    let mut counts: Vec<(String, usize)> = Vec::new();
+                    let mut tally: HashMap<String, usize> = HashMap::new();
                     for x in items {
                         let key = x.as_str().map_or_else(|| x.to_string(), str::to_string);
-                        match counts.iter_mut().find(|(k, _)| *k == key) {
-                            Some((_, n)) => *n += 1,
-                            None => counts.push((key, 1)),
-                        }
+                        *tally.entry(key).or_default() += 1;
                     }
-                    let distinct = counts.len();
+                    let distinct = tally.len();
+                    let mut counts: Vec<(String, usize)> = tally.into_iter().collect();
                     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                     counts.truncate(self.projection.limit);
                     details["counts"] =
