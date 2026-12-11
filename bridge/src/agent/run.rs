@@ -12,9 +12,7 @@ use super::catalog::artifact_ref;
 use super::graph::{Prepared, graph_input, prepare};
 use super::registry::{Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
-use super::summary::{
-    Projection, assessment, indices_head, project_value, summarize_cloud, tensor_head,
-};
+use super::summary::{Projection, indices_head, project_value, summarize_cloud, tensor_head};
 use crate::cli::snapshot::{Capture, CaptureOptions};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
 use crate::core_ffi::{self, Core};
@@ -324,18 +322,11 @@ fn run_body(
             "diagnostics": diagnostics,
         })));
     };
-    let assessments: Map<String, Value> = summary["outputs"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, o)| (name.clone(), assessment(&o["value"])))
-        .collect();
     let mut body = json!({
         "runId": result.run_id(),
         // 三态来自 core；超时与取消是这一层的事
         "status": status_override.map_or_else(|| summary["status"].clone(), |s| json!(s)),
         "executionStatus": summary["status"],
-        "assessments": assessments,
         // run_finished 的 ok / error / cancelled，与 status 不是一回事，两个都留着
         "runStatus": result.status,
         "durationMs": match &summary["durationMs"] {
@@ -504,7 +495,6 @@ fn summarize_live(session: &Session, core: &std::sync::Arc<Core>, args: Summariz
             };
             let mut out = json!({ "kind": "value" });
             merge(&mut out, project_value(value, &projection));
-            out["assessment"] = assessment(value);
             out["artifact"] = session.artifacts.put(value)?;
             out
         }
@@ -562,7 +552,6 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "snapshotId": { "type": ["string", "null"] },
                     "snapshotStatus": { "enum": ["ready", "unavailable"] },
                     "executionStatus": { "type": "string" },
-                    "assessments": { "type": "object" },
                     "decisions": { "type": "object" },
                     "contractViolations": { "type": "array" },
                     "artifact": artifact_ref(),

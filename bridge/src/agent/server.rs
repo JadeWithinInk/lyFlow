@@ -21,7 +21,7 @@ const INSTRUCTIONS: &str = "LyFlow 算子图平台。先 get_environment 核对 
 inspect_graph 查看生效参数与绑定，validate_graph、plan_graph、run_graph 使用同一组 graphParams/recipe/set。\
 绑定参数只改 graphParams。执行状态、定位/量测有效性、产品 OK/NG 分别查看。\
 复杂值用 summarize_output 分页，完整结果经 artifact 用 read_artifact 续读。\
-显式声明坐标系、单位和投影轴；缺失输出不能重跑冒充旧结果。glue 仅运行 full，不用预览图量测。";
+显式声明坐标系、单位和投影轴；缺失输出不能重跑冒充旧结果。量测类结论只用 full 运行，不用预览图。";
 
 #[derive(Clone)]
 pub(crate) struct Server {
