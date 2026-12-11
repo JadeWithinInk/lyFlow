@@ -11,18 +11,29 @@ use serde_json::{Map, Value, json};
 use super::Session;
 use crate::cli::RunGroup;
 
-/// 一次工具调用的结果：一段 JSON 文本，成功时另带同一份 structuredContent。
+/// 一次工具调用的结果：若干张 PNG（base64），之后是 `body` 的 JSON 文本，成功时 `body` 另作 structuredContent。
 pub(crate) struct ToolResult {
-    pub text: String,
-    pub structured: Option<Value>,
+    pub images: Vec<String>,
+    pub body: Value,
     pub is_error: bool,
 }
 
 pub(crate) fn ok(value: Value) -> ToolResult {
     ToolResult {
-        text: value.to_string(),
-        structured: Some(value),
+        images: Vec::new(),
+        body: value,
         is_error: false,
+    }
+}
+
+/// 先给图（MCP 的 image 内容，PNG），再给 `details` 的 JSON。
+pub(crate) fn images(pngs: &[&[u8]], details: Value) -> ToolResult {
+    ToolResult {
+        images: pngs
+            .iter()
+            .map(|p| crate::scene::raster::base64(p))
+            .collect(),
+        ..ok(details)
     }
 }
 
@@ -33,8 +44,8 @@ pub(crate) fn bad(message: &str, extra: Value) -> ToolResult {
         body.extend(extra);
     }
     ToolResult {
-        text: body.to_string(),
-        structured: None,
+        images: Vec::new(),
+        body,
         is_error: true,
     }
 }
@@ -134,5 +145,6 @@ pub(crate) fn tools() -> Vec<Tool> {
     all.extend(super::batch::tools());
     all.extend(super::graph_tools::tools());
     all.extend(super::experiments::tools());
+    all.extend(super::visual::tools());
     all
 }

@@ -27,6 +27,7 @@ use super::run::{CaptureInput, cancel_after, capture_options};
 use super::session::is_id;
 use super::summary::{Projection, project_value};
 use super::tuning::{Parameter, Tuning, generate_candidates, param_spec, parameter_roles};
+use crate::cli::snapshot::StoreLimits;
 use crate::cli::{EXIT_OK, EXIT_USAGE, RunGroup, core_info, defaults_by_op, read_graph, sink_of};
 use crate::eval::{
     Sample, axis_param_sets, collect_samples, combine_param_sets, parse_param_file, parse_samples,
@@ -691,7 +692,7 @@ struct Inner {
     root: PathBuf,
     artifacts: ArtifactStore,
     snapshots: PathBuf,
-    snapshot_max_total_bytes: u64,
+    snapshot_limits: StoreLimits,
     /// 在跑的评估 → 它的取消范围（cancel_job 取消它）
     active: Mutex<HashMap<String, Arc<RunGroup>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
@@ -702,13 +703,13 @@ impl Evaluations {
         work_dir: &Path,
         artifacts: ArtifactStore,
         snapshots: PathBuf,
-        snapshot_max_total_bytes: u64,
+        snapshot_limits: StoreLimits,
     ) -> Self {
         Evaluations(Arc::new(Inner {
             root: work_dir.join("evaluations"),
             artifacts,
             snapshots,
-            snapshot_max_total_bytes,
+            snapshot_limits,
             active: Mutex::default(),
             threads: Mutex::default(),
         }))
@@ -1286,14 +1287,16 @@ impl Evaluations {
             argv.push("--summary".into());
         }
         push_opt(&mut argv, "--jobs", a.jobs.map(|n| n.to_string()));
-        let capture = capture_options(self.0.snapshot_max_total_bytes, a.capture.as_ref())?;
+        let capture = capture_options(self.0.snapshot_limits, a.capture.as_ref())?;
         argv.extend([
             "--snapshot-root".into(),
             path_text(&self.0.snapshots),
             "--capture-policy".into(),
             capture.policy,
             "--snapshot-max-total-bytes".into(),
-            capture.max_total_bytes.to_string(),
+            capture.limits.max_total_bytes.to_string(),
+            "--snapshot-retention-days".into(),
+            capture.limits.retention_days.to_string(),
             "--capture-max-bytes".into(),
             capture.max_bytes.to_string(),
         ]);

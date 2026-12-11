@@ -149,6 +149,9 @@ export class StaticTransport implements Transport {
   async recipeRules(): Promise<never> {
     return browserOnly('处理配方');
   }
+  async renderSvg(): Promise<string> {
+    return browserOnly('渲染结构化结果');
+  }
   async listRecipeDir(): Promise<RecipeDirListing> {
     return { exists: false, files: [] };
   }

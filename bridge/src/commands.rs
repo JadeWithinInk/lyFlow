@@ -1336,6 +1336,12 @@ pub fn recipe_rules(request: recipe::RulesRequest) -> serde_json::Value {
     recipe::rules(request)
 }
 
+/// SceneSpec 渲染成 SVG（docs/http-transport.md「SceneSpec 渲染」）。渲染只有 scene 模块一份，编辑器经它取图。
+#[tauri::command]
+pub async fn render_svg(request: crate::scene::RenderRequest) -> Result<String, String> {
+    off_main(move || request.svg()).await
+}
+
 #[derive(Serialize, Debug)]
 pub struct RecipeDirEntry {
     pub name: String,

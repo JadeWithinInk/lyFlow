@@ -19,6 +19,7 @@ import type {
   PythonRuntimeConfig,
   PythonRuntimeStatus,
   PythonSettings,
+  RenderRequest,
   Transport,
 } from '../src/transport/types.ts';
 import type { GraphDiagnostic } from '../src/types/execution.ts';
@@ -277,6 +278,27 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       ],
       'HTTP路径、动词和正文',
     );
+    const renderRequest: RenderRequest = {
+      op: 'overlay',
+      scene: {
+        schemaVersion: 1,
+        frame: { id: 'cam', unit: 'px', axes: ['u', 'v'], yDirection: 'down' },
+        layers: [],
+      },
+      width: 4,
+      height: 3,
+    };
+    let rendered: unknown[] = [];
+    globalThis.fetch = async (url, init = {}) => {
+      rendered = [url, init.method, JSON.parse(init.body as string)];
+      return new Response(JSON.stringify({ svg: '<svg/>' }));
+    };
+    assert.equal(await http.renderSvg(renderRequest), '<svg/>', 'HTTP渲染取回包里的svg');
+    assert.deepEqual(
+      rendered,
+      ['http://localhost:9000/lyflow/render', 'POST', renderRequest],
+      'HTTP渲染的路径与正文',
+    );
     const reply = (status: number, body: unknown) => async () =>
       new Response(JSON.stringify(body), { status });
     globalThis.fetch = reply(404, { error: '没有这个路由' });
@@ -302,6 +324,7 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
       __TAURI_INTERNALS__: {
         invoke: async (command: string, args: unknown) => {
           invocations.push([command, args]);
+          if (command === 'render_svg') return '<svg/>';
           return command === 'get_python_settings' ? settings : refresh;
         },
       },
@@ -312,8 +335,9 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
         await tauri.getPythonSettings(),
         await tauri.setPythonSettings(config),
         await tauri.refreshPythonNodes(),
+        await tauri.renderSvg(renderRequest),
       ],
-      [settings, refresh, refresh],
+      [settings, refresh, refresh, '<svg/>'],
     );
     assert.deepEqual(
       invocations,
@@ -321,8 +345,9 @@ test('Python 节点管理：可选/只读宿主、异步刷新与缺依赖保护
         ['get_python_settings', {}],
         ['set_python_settings', { config }],
         ['refresh_python_nodes', {}],
+        ['render_svg', { request: renderRequest }],
       ],
-      'Tauri命令与config参数',
+      'Tauri命令与参数',
     );
     host.window = {
       __TAURI_INTERNALS__: {

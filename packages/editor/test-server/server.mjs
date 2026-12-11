@@ -49,9 +49,13 @@ const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-http-'));
 
 // ------------------------------------------------------------------ CLI
 
-function runCli(argv, { onLine } = {}) {
+function runCli(argv, { onLine, stdin } = {}) {
   return new Promise((resolve) => {
     const child = spawn(CLI, argv, { cwd: ROOT });
+    if (stdin !== undefined) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(stdin);
+    }
     let stdout = '';
     let stderr = '';
     let pending = '';
@@ -983,6 +987,14 @@ async function route(req, res, url) {
     if (out === null)
       throw Object.assign(new Error(r.stderr.trim() || '配方规则失败'), { status: 400 });
     return send(res, 200, out);
+  }
+
+  // SceneSpec 出 SVG 只在 Rust 里：请求经 stdin 交给 `lyflow render`，stdout 就是 SVG
+  if (req.method === 'POST' && p === '/lyflow/render') {
+    const r = await runCli(['render'], { stdin: await readBody(req) });
+    if (r.code !== 0)
+      throw Object.assign(new Error(r.stderr.trim() || '渲染失败'), { status: 400 });
+    return send(res, 200, { svg: r.stdout });
   }
 
   if (req.method === 'GET' && p === '/lyflow/files/recipes') {

@@ -83,17 +83,189 @@ fn input_paths(value: &Value, base: &Path, paths: &mut Vec<PathBuf>) -> Result<(
     Ok(())
 }
 
-/// 快照取舍（policy、选中的输出、单次与总量配额）。CLI 从 `--capture-*` 读，MCP 从工具参数读。
+/// 快照存储的总配额与保留天数。CLI 从 `--snapshot-max-total-bytes` / `--snapshot-retention-days` 读，
+/// 没给时看环境变量 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` / `LYFLOW_SNAPSHOT_RETENTION_DAYS`。
+#[derive(Clone, Copy)]
+pub(crate) struct StoreLimits {
+    pub max_total_bytes: u64,
+    /// 0 表示永久保留。
+    pub retention_days: f64,
+}
+
+impl StoreLimits {
+    pub(crate) const DEFAULT_MAX_TOTAL_BYTES: u64 = 10737418240;
+
+    pub(crate) fn of(parsed: &Parsed) -> Result<Self, String> {
+        let pick = |option: &str, var: &str| {
+            parsed
+                .one(option)
+                .map(str::to_string)
+                .or_else(|| std::env::var(var).ok())
+        };
+        let max_total_bytes = match pick(
+            "snapshot-max-total-bytes",
+            "LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES",
+        ) {
+            None => Self::DEFAULT_MAX_TOTAL_BYTES,
+            Some(v) => v.trim().parse::<u64>().map_err(|_| {
+                "snapshot-max-total-bytes must be a nonnegative integer".to_string()
+            })?,
+        };
+        let retention_days = match pick("snapshot-retention-days", "LYFLOW_SNAPSHOT_RETENTION_DAYS")
+        {
+            None => 0.0,
+            Some(v) => v
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|d| d.is_finite() && *d >= 0.0)
+                .ok_or("snapshot-retention-days 必须是非负数")?,
+        };
+        Ok(Self {
+            max_total_bytes,
+            retention_days,
+        })
+    }
+
+    fn retention(self) -> Option<std::time::Duration> {
+        // 大到换算不成时长的天数等于永久保留
+        std::time::Duration::try_from_secs_f64(self.retention_days * 86400.0)
+            .ok()
+            .filter(|d| !d.is_zero())
+    }
+}
+
+/// 读快照的失败，按 HTTP 契约的状态码分（docs/http-transport.md「持久运行快照」）。
+#[cfg(feature = "mcp")]
+#[derive(Debug)]
+pub(crate) enum SnapshotError {
+    /// 400：快照 ID 不合法
+    Invalid(String),
+    /// 404：没有这个快照
+    NotFound(String),
+    /// 410：快照已过保留期，或这个输出没有捕获
+    Gone(String),
+    /// 500：读盘或解析失败
+    Broken(String),
+}
+
+#[cfg(feature = "mcp")]
+impl SnapshotError {
+    pub(crate) fn status(&self) -> u16 {
+        match self {
+            SnapshotError::Invalid(_) => 400,
+            SnapshotError::NotFound(_) => 404,
+            SnapshotError::Gone(_) => 410,
+            SnapshotError::Broken(_) => 500,
+        }
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            SnapshotError::Invalid(m)
+            | SnapshotError::NotFound(m)
+            | SnapshotError::Gone(m)
+            | SnapshotError::Broken(m) => m,
+        }
+    }
+}
+
+/// 一个快照根目录：`<root>/<snapshotId>/snapshot.json` 加输出文件。过期清理与读取都在这里。
+pub(crate) struct SnapshotStore {
+    root: PathBuf,
+    limits: StoreLimits,
+}
+
+fn expired(manifest: &Path, retention: std::time::Duration) -> bool {
+    std::fs::metadata(manifest)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > retention)
+}
+
+fn snapshot_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+impl SnapshotStore {
+    pub(crate) fn new(root: PathBuf, limits: StoreLimits) -> Self {
+        SnapshotStore { root, limits }
+    }
+
+    #[cfg(feature = "mcp")]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    #[cfg(feature = "mcp")]
+    pub(crate) fn limits(&self) -> StoreLimits {
+        self.limits
+    }
+
+    /// 删掉过了保留期的快照（按 snapshot.json 的修改时间）。没设保留期时什么都不做；
+    /// 暂存目录（还没有 snapshot.json 的）不动。删不掉的（别的进程正在读）留到下一次。
+    pub(crate) fn prune(&self) {
+        let Some(retention) = self.limits.retention() else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.to_str().is_some_and(snapshot_id_ok)
+                || !entry.file_type().is_ok_and(|t| t.is_dir())
+            {
+                continue;
+            }
+            let manifest = entry.path().join("snapshot.json");
+            if manifest.is_file() && expired(&manifest, retention) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// 一个快照的目录与清单。
+    #[cfg(feature = "mcp")]
+    pub(crate) fn read(&self, id: &str) -> Result<(PathBuf, Value), SnapshotError> {
+        if !snapshot_id_ok(id) {
+            return Err(SnapshotError::Invalid(format!("不是有效的快照 ID：{id}")));
+        }
+        let dir = self.root.join(id);
+        let manifest = dir.join("snapshot.json");
+        if !manifest.is_file() {
+            return Err(SnapshotError::NotFound(format!("没有快照 {id}")));
+        }
+        if self
+            .limits
+            .retention()
+            .is_some_and(|r| expired(&manifest, r))
+        {
+            return Err(SnapshotError::Gone(format!("快照 {id} 已过保留期")));
+        }
+        let text = std::fs::read_to_string(&manifest)
+            .map_err(|e| SnapshotError::Broken(format!("读取 {} 失败：{e}", manifest.display())))?;
+        let value = serde_json::from_str(&text).map_err(|e| {
+            SnapshotError::Broken(format!("{} 不是合法 JSON：{e}", manifest.display()))
+        })?;
+        Ok((dir, value))
+    }
+}
+
+/// 快照取舍（policy、选中的输出、单次配额与存储上限）。CLI 从 `--capture-*` 读，MCP 从工具参数读。
 pub(crate) struct CaptureOptions {
     pub policy: String,
     pub selected: Vec<(String, String)>,
     pub max_bytes: u64,
-    pub max_total_bytes: u64,
+    pub limits: StoreLimits,
 }
 
 impl CaptureOptions {
     pub(crate) const DEFAULT_MAX_BYTES: u64 = 268435456;
-    pub(crate) const DEFAULT_MAX_TOTAL_BYTES: u64 = 10737418240;
 
     pub(crate) fn checked(self) -> Result<Self, String> {
         if !["all", "selected", "failures", "metrics"].contains(&self.policy.as_str()) {
@@ -105,18 +277,6 @@ impl CaptureOptions {
         Ok(self)
     }
 
-    /// `--snapshot-max-total-bytes`，没给时看环境变量 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES`，都没有用默认值。
-    pub(crate) fn max_total_bytes_of(parsed: &Parsed) -> Result<u64, String> {
-        let env = std::env::var("LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES").ok();
-        match parsed.one("snapshot-max-total-bytes").or(env.as_deref()) {
-            None => Ok(Self::DEFAULT_MAX_TOTAL_BYTES),
-            Some(v) => v
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| "snapshot-max-total-bytes must be a nonnegative integer".to_string()),
-        }
-    }
-
     fn from_parsed(parsed: &Parsed) -> Result<Self, String> {
         let max_bytes = match parsed.one("capture-max-bytes") {
             None => Self::DEFAULT_MAX_BYTES,
@@ -124,7 +284,7 @@ impl CaptureOptions {
                 .parse::<u64>()
                 .map_err(|_| "capture-max-bytes must be a nonnegative integer")?,
         };
-        let max_total_bytes = Self::max_total_bytes_of(parsed)?;
+        let limits = StoreLimits::of(parsed)?;
         let selected = parsed
             .many("capture-output")
             .iter()
@@ -139,7 +299,7 @@ impl CaptureOptions {
             policy: parsed.one("capture-policy").unwrap_or("all").to_string(),
             selected,
             max_bytes,
-            max_total_bytes,
+            limits,
         }
         .checked()
     }
@@ -246,6 +406,7 @@ impl Capture {
             .join(dir);
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            SnapshotStore::new(parent.to_path_buf(), options.limits).prune();
         }
         std::fs::create_dir(&dir)
             .map_err(|e| format!("snapshot directory must be new: {}: {e}", dir.display()))?;
@@ -254,7 +415,7 @@ impl Capture {
             policy: options.policy,
             selected: options.selected,
             max_bytes: options.max_bytes,
-            max_total_bytes: options.max_total_bytes,
+            max_total_bytes: options.limits.max_total_bytes,
             effective,
             inputs,
         })

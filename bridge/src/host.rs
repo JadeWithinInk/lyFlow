@@ -290,6 +290,7 @@ macro_rules! lyflow_handler {
             $crate::commands::delete_recipe_file,
             $crate::commands::rename_recipe_file,
             $crate::commands::recipe_rules,
+            $crate::commands::render_svg,
             $crate::commands::get_library_status,
             $crate::commands::refresh_library,
             $crate::commands::save_as_library,

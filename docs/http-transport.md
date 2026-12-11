@@ -64,6 +64,7 @@
 | GET / PUT / DELETE | `/lyflow/files/recipe?path=` | `readRecipeFile` / `writeRecipeFile` / `deleteRecipeFile` | 桥接层 |
 | POST | `/lyflow/files/recipe/rename` | `renameRecipeFile` | 桥接层 |
 | GET / POST | `/lyflow/recent` | `getRecentFiles` / `pushRecentFile` | 桥接层 |
+| POST | `/lyflow/render` | `renderSvg` | 桥接层（SceneSpec 出 SVG） |
 | WS | `/lyflow/events` | `onExecutionEvent` 等三个 | `lyflow_event_cb` |
 
 `/lyflow/runtime-capabilities` 是可选路由：后端没实现时回 404，编辑器视为没有任何运行时能力；其他失败
@@ -451,6 +452,20 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 
 ---
 
+### SceneSpec 渲染
+
+`POST /lyflow/render`，体是一个 RenderRequest，回包 `{ "svg": "<svg…>" }`。渲染只在 Rust 实现，编辑器的结构化结果、
+图像叠加和二维导出都经它取 SVG。参考实现把请求体经 stdin 交给 `lyflow render`，stdout 原样作为 `svg`；请求不合法时 CLI
+以非 0 退出，回 400 带它的报错。
+
+| `op` | 请求的其它字段 |
+|---|---|
+| `scene` | `scene`：一个 SceneSpec |
+| `overlay` | `scene`，`width`、`height`：叠到这个像素尺寸的原图上 |
+| `grid` | `scenes`：SceneSpec 数组，`options?`：`{columns?, width?, cellHeight?, title?, sharedBounds?}` |
+
+---
+
 ## 事件流（WebSocket）
 
 `ws(s)://<baseUrl>/lyflow/events`，服务端推**文本帧**，每帧一个 JSON 对象。
@@ -528,6 +543,6 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 
 快照 ID 对应真实执行 ID。服务必须从当次结果句柄保存输出，不能重新跑 `dump` 或运行图冒充旧结果。客户端不能仅根据 `run_finished` 事件断定保存已结束，必须等待快照接口。MCP `run_graph` 仅在清单验证成功后报告 `snapshotStatus:ready`。
 
-不存在的快照返回 404，过期或未捕获的输出返回 410，非法参数返回 400。兼容旧业务服务时，MCP 会分别报告执行结果与快照不可用，不声称具备持久结果。业务服务要启用新可视化工具，须实现这组端点。
+不存在（含已过期被清理）的快照返回 404，未捕获的输出返回 410，非法参数返回 400。兼容旧业务服务时，MCP 会分别报告执行结果与快照不可用，不声称具备持久结果。业务服务要启用新可视化工具，须实现这组端点。
 
-参考实现的 `LYFLOW_WORK_DIR` 保存 `snapshots/`。单次载荷默认限额 256 MiB；总存储默认 10 GiB，可通过 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` 配置。总配额包含 `pending-*` 暂存目录的实际占用；不足时拒绝新快照，不自动替换已有快照。异常退出的暂存目录需在停止捕获后检查并手动清理，服务不会误删活跃捕获。默认永久保留，可设置 `LYFLOW_SNAPSHOT_RETENTION_DAYS`；过期读取返回 410，后续捕获清理过期内容。CLI `run --snapshot-dir` 和 `eval/sweep --snapshot-root` 使用同一捕获实现，批量结果行包含 `snapshotId`。
+参考实现的 `LYFLOW_WORK_DIR` 保存 `snapshots/`。单次载荷默认限额 256 MiB；总存储默认 10 GiB，可通过 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` 配置。总配额包含 `pending-*` 暂存目录的实际占用；不足时拒绝新快照，不自动替换已有快照。异常退出的暂存目录需在停止捕获后检查并手动清理，服务不会误删活跃捕获。默认永久保留，可设置 `LYFLOW_SNAPSHOT_RETENTION_DAYS`，参考实现把它作为 `--snapshot-retention-days` 交给 CLI，由 CLI 在下一次捕获前清理快照根下的过期快照；`lyflow mcp` 读到过了保留期、尚未清理的快照时按 410 报告。CLI `run --snapshot-dir` 和 `eval/sweep --snapshot-root` 使用同一捕获实现，批量结果行包含 `snapshotId`。

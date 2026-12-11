@@ -61,14 +61,19 @@ fn describe(tool: &Tool) -> rmcp::model::Tool {
 }
 
 fn to_result(r: ToolResult) -> CallToolResult {
-    let content = vec![ContentBlock::text(r.text)];
-    let mut out = if r.is_error {
+    let mut content: Vec<ContentBlock> = r
+        .images
+        .into_iter()
+        .map(|data| ContentBlock::image(data, "image/png"))
+        .collect();
+    content.push(ContentBlock::text(r.body.to_string()));
+    if r.is_error {
         CallToolResult::error(content)
     } else {
-        CallToolResult::success(content)
-    };
-    out.structured_content = r.structured;
-    out
+        let mut out = CallToolResult::success(content);
+        out.structured_content = Some(r.body);
+        out
+    }
 }
 
 impl ServerHandler for Server {
