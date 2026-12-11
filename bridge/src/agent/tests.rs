@@ -604,11 +604,12 @@ fn board_graph(dir: &Path) {
     let mut pgm = b"P5\n8 8\n255\n".to_vec();
     pgm.extend([0u8; 64]);
     std::fs::write(dir.join("f.pgm"), &pgm).unwrap();
+    std::fs::write(dir.join("g.pgm"), &pgm).unwrap();
     let doc = json!({
         "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TUN", "name": "t",
         "nodes": [
             {"id": "l", "op": "io.load_image", "params": {"source": "file", "path": "f.pgm"}},
-            {"id": "c", "op": "image.board_calib", "params": {}}
+            {"id": "c", "op": "image.board_calib", "params": {"square": 5}}
         ],
         "edges": [{"id": "e1", "from": {"node": "l", "port": "image"}, "to": {"node": "c", "port": "image"}}]
     });
@@ -628,7 +629,8 @@ fn settled(all: &[Tool], session: &Session, job: &str) -> Value {
     panic!("任务 {job} 没有结束");
 }
 
-/// 角色锁定；预算到期停下、追加预算续跑到完成；冻结的输入变了拒绝续跑。
+/// 角色锁定；候选按覆盖后的生效基线生成；预算到期停下、追加预算续跑到完成；冻结的输入变了拒绝续跑；
+/// 输入不同的两个参数组不比较；被样本覆盖掉的基线路径不算依赖。
 #[test]
 fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let dir = workspace("tuning");
@@ -640,7 +642,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         .collect();
     let mut args = json!({
         "graphPath": "t.lyflow.json", "samples": samples, "split": { "groupTag": "workpiece" },
-        "space": { "c.square": [4, 6] },
+        "set": ["c.square=6"], "space": { "c.square": [5, 6] },
         "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
         "maxRuns": 1,
     });
@@ -663,7 +665,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
             &started["sampleCount"],
             &started["plannedRuns"]
         ),
-        (&json!(3), &json!(3), &json!(9)),
+        (&json!(2), &json!(3), &json!(6)),
         "{started}"
     );
     let job = started["jobId"].as_str().unwrap().to_string();
@@ -688,7 +690,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let image = dir.path().join("f.pgm");
     let original = std::fs::read(&image).unwrap();
     std::fs::write(&image, b"P5\n1 1\n255\n\x01").unwrap();
-    let resume = json!({ "jobId": job, "additionalRuns": 8 });
+    let resume = json!({ "jobId": job, "additionalRuns": 5 });
     let (is_error, drifted) = call(&all, &session, "resume_job", resume.clone());
     assert!(
         is_error && drifted["error"].as_str().unwrap().contains("f.pgm"),
@@ -700,12 +702,61 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let done = settled(&all, &session, &job);
     assert_eq!(
         (&done["status"], &done["rowCount"]),
-        (&json!("complete"), &json!(9)),
+        (&json!("complete"), &json!(6)),
         "{done}"
     );
-    assert_eq!(done["candidateCount"], 3, "{done}");
+    // 源图里的 5 被 set 覆盖成 6：基线 {} 跑的是 6，5 仍是候选
+    assert_eq!(
+        done["candidates"][1]["params"],
+        json!({ "c.square": 5 }),
+        "{done}"
+    );
     assert_eq!(done["sensitivity"][0]["param"], "c.square", "{done}");
     assert_eq!(done["validationArgs"], Value::Null, "{done}");
+
+    let (is_error, inputs) = call(
+        &all,
+        &session,
+        "eval",
+        json!({
+            "graphPath": "t.lyflow.json", "metric": ["run.durationMs"],
+            "params": [{}, { "l.path": "g.pgm" }],
+        }),
+    );
+    assert!(!is_error && inputs["status"] == "complete", "{inputs}");
+    let (is_error, mixed) = call(
+        &all,
+        &session,
+        "compare_evaluations",
+        json!({
+            "baselineId": inputs["evaluationId"], "candidateId": inputs["evaluationId"],
+            "candidateParamSet": 1,
+            "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
+        }),
+    );
+    assert!(
+        is_error
+            && mixed["error"]
+                .as_str()
+                .unwrap()
+                .contains("所选参数组的输入"),
+        "{mixed}"
+    );
+
+    // 图里的路径不存在，但每个样本都覆盖了它：不要求被覆盖的文件存在
+    let (is_error, covered) = call(
+        &all,
+        &session,
+        "eval",
+        json!({
+            "graphPath": "t.lyflow.json", "metric": ["run.durationMs"],
+            "set": ["l.path=\"missing.pgm\""], "samples": [{ "id": "a", "set": { "l.path": "f.pgm" } }],
+        }),
+    );
+    assert!(
+        !is_error && covered["status"] == "complete" && covered["rowCount"] == 1,
+        "{covered}"
+    );
     session.evaluations.shutdown();
 }
 

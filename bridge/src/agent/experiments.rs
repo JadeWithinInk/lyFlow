@@ -18,8 +18,7 @@ use super::evaluations::{
 use super::invoke::{diagnostics, graph_params_argv, invoke_collect, path_of, stderr_tail};
 use super::registry::{Call, Effect, Outcome, Tool, ok, output};
 use super::tuning::{
-    Constraint, Mode, Objective, Pair, Role, Scores, Tuning, check_objectives, compare,
-    generate_candidates, sensitivity,
+    Constraint, Mode, Objective, Pair, Role, Scores, Tuning, check_objectives, compare, sensitivity,
 };
 use crate::cli::{EXIT_OK, read_graph};
 use crate::recipe::{EntryInput, GraphInput, recipe_stem, serialize_recipe};
@@ -312,24 +311,7 @@ fn start_tuning(session: &Session, args: StartTuningInput, _: &Call) -> Outcome 
         (None, None) => return Err("调参需要带工件标签的样本集：samples 或 samplesPath".into()),
     };
     let graph_path = session.resolve(&args.graph_path)?;
-    let raw = read_graph(&graph_path)?;
-    let mut baseline = Map::new();
-    for key in args.space.keys() {
-        let value = match key.rsplit_once('.') {
-            None => raw.params.get(key).map(|d| d["default"].clone()),
-            Some((node, param)) => raw
-                .nodes
-                .iter()
-                .find(|n| n.id == node)
-                .and_then(|n| n.params.get(param).cloned()),
-        };
-        if let Some(v) = value {
-            baseline.insert(key.clone(), v);
-        }
-    }
     let mode = args.mode.unwrap_or_default();
-    // 生效的基线来自 core 默认值与配方；第 0 组 {} 就是它
-    let params = generate_candidates(&args.space, &baseline, mode)?;
     let mut metric = vec!["quality.executionOk".to_string()];
     for m in args
         .objectives
@@ -351,7 +333,6 @@ fn start_tuning(session: &Session, args: StartTuningInput, _: &Call) -> Outcome 
     };
     let max_runs = args.max_runs.map_or(DEFAULT_MAX_RUNS, NonZeroU64::get);
     let timeout_ms = args.timeout_ms.map_or(DEFAULT_TIMEOUT_MS, NonZeroU64::get);
-    let candidate_count = params.len();
     let request = Request {
         graph_path,
         base_dir: args
@@ -368,7 +349,8 @@ fn start_tuning(session: &Session, args: StartTuningInput, _: &Call) -> Outcome 
         samples,
         split: Some(args.split),
         partition: Partition::Train,
-        params,
+        // 候选在冻结时按生效的基线生成
+        params: Vec::new(),
         axes: Vec::new(),
         args: Args {
             metric,
@@ -411,8 +393,9 @@ fn start_tuning(session: &Session, args: StartTuningInput, _: &Call) -> Outcome 
         }
         Ok(())
     })?;
+    let snapshot = store.load(&id)?.snapshot;
+    let (candidate_count, sample_count) = (snapshot.param_sets.len(), snapshot.sample_count);
     store.launch(&id, Grant::default())?;
-    let sample_count = store.load(&id)?.snapshot.sample_count;
     Ok(ok(json!({
         "jobId": id, "evaluationId": id, "status": "running",
         "candidateCount": candidate_count, "sampleCount": sample_count,
