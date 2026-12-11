@@ -135,9 +135,8 @@ lyflow dump graph.lyflow.json nodeId:profile output.lypr --format profile
 | ------------- | ------------------------------------------------------------------ |
 | Tauri         | `get_output_profile({runId,nodeId,port})`，返回二进制 IPC Response |
 | HTTP 当前运行 | `GET /lyflow/runs/{runId}/profiles/{nodeId}/{port}`                |
-| HTTP 快照     | `GET /lyflow/snapshots/{snapshotId}/profiles/{nodeId}/{port}`      |
 
-HTTP 载荷使用 `application/octet-stream`，URL 路径段须分别编码。仓库中的 HTTP test-server 从捕获快照读取 LYPR，外部宿主需要自行实现相同接口；这些路由不意味着运行库自动启动 HTTP 服务。
+HTTP 载荷使用 `application/octet-stream`，URL 路径段须分别编码。仓库中的 HTTP test-server 从运行时保存的输出读取 LYPR，外部宿主需要自行实现相同接口；这些路由不意味着运行库自动启动 HTTP 服务。
 
 ## 验证范围
 

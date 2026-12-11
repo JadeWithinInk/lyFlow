@@ -76,7 +76,7 @@ label、单位、group、softMin/softMax、step、default、binds、doc 都**不
 ## 4. 四类失配
 
 加载时（以及之后 doc 或配方每变一次）对每个配方算一份报告。实现只有一份：`bridge/src/recipe.rs` 的 `recipe_report`。
-CLI、MCP（经 CLI）直接用它，编辑器经 transport 调（Tauri 的 `recipe_rules` 命令、HTTP 的 `POST /lyflow/recipes/rules`）。
+CLI 与 MCP 直接用它，编辑器经 transport 调（Tauri 的 `recipe_rules` 命令、HTTP 的 `POST /lyflow/recipes/rules`）。
 夹具在 [`schema/fixtures/recipes/`](../schema/fixtures/recipes/)（`graph.lyflow.json` + `graph.recipes/` 里每类一个配方文件 +
 `expected.json` 里期望的条目，连 `message` / `fixLabel` 的文案一起，`cargo test` 逐字比）。规则改了，与夹具一起改。
 
@@ -203,8 +203,8 @@ lyflow recipes 车门缝隙.lyflow.json --json        # 列配方目录：名字
 ## 9. MCP
 
 - `run_graph` 与 `get_params` 多一个 `recipe`（配方文件路径，`list_recipes` 给的 `file`）；`eval` 同样有 `recipe`（透传 `--recipe`）。
-  `run_graph` 带 `recipe` 时先经 `lyflow recipes --recipe` 查失配、取合成好的 `params`，再经 HTTP 信封的 `params` 交给后端
-  （判定只有 Rust 一份，MCP 不写第三份）；①–③ 时不碰后端、报错里带条目，④ 放在返回的 `recipe.warnings`。需要 `LYFLOW_CLI`。
+  `run_graph` 带 `recipe` 时在进程内按 `recipe_report` 查失配、合成取值后运行，与 `lyflow run --recipe` 同一份实现；
+  ①–③ 时不运行、报错里带条目，④ 放在返回的 `recipe.warnings`。
 - `list_recipes { graphPath }`：图旁配方目录里的每个配方（名字、`file`、值个数、`runnable`、四类各几条、条目与建议、默认星标）。
   只读；**不提供写配方的工具**（P4.2）。形状见 [mcp.md](mcp.md)。
 

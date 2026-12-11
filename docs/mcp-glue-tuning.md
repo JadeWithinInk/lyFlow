@@ -1,12 +1,12 @@
 # glue 的 MCP 调参与评估
 
-本流程基于已合并的 glue 包。检测和量测由 C++ core 执行，真值匹配由 Rust CLI 执行，MCP 管理冻结试验、搜索预算与呈现。先配置 [MCP 服务](mcp.md)，并用 `LYFLOW_PACKS=solution-glue` 构建 core 和 CLI。将 `LYFLOW_WORK_DIR` 设为持久目录，才能在 MCP 重启后续跑。
+本流程基于 glue 包。检测和量测由 C++ core 执行，真值匹配与评分由 Rust 的 eval 执行，`lyflow mcp` 在同一进程里管理冻结试验、搜索预算与呈现。先配置 [MCP 服务](mcp.md)，并用 `LYFLOW_PACKS=solution-glue` 构建 core 和 CLI。将 `LYFLOW_WORK_DIR` 设为持久目录，才能在 `lyflow mcp` 重启后续跑。
 
 ## 1. 确认环境与参数入口
 
-依次调用 `get_environment`、`inspect_graph {graphPath}`。前者比较 HTTP/CLI manifest 与构建指纹；`compatible` 只说明清单相同，`buildVerified` 才证明指纹相同。远端未提供指纹时会给提示，不能据此声称单图与离线性能可比。
+依次调用 `get_environment`、`inspect_graph {graphPath}`。前者报告进程内 core 的版本、ABI、构建身份（`buildIdentity`）、源码修订、DLL 路径与加载的算子包；确认 `packs` 里有 `solution-glue`。`buildIdentity` 为 `null` 的开发构建没有可核对的构建身份，不能据此声称与其他构建的单图或离线性能可比。每次评估另把 core 身份与本进程可执行文件的 SHA-256 冻结进记录（`build.executable`），比较和续跑时核对。
 
-`inspect_graph.params` 的值来自 `lyflow params`，同时给出 `role`、`graphParam`、`editPath`、单位与文件依赖。角色由算子 manifest 的 `tuningRole` 定义：
+`inspect_graph.params` 的值由 core 给出（与 `lyflow params` 同一份生效值），同时给出 `role`、`graphParam`、`editPath`、`unitResolution` 与文件依赖。`graphHash` 按应用 recipe / graphParams / set 之后的图计算。角色由算子 manifest 的 `tuningRole` 定义：
 
 | 角色 | glue 示例 | 搜索行为 |
 |---|---|---|
@@ -14,19 +14,19 @@
 | `geometry` | nozzle、zone、sector、模板 anchor | 默认固定；明确给 `allowedRoles:["detection","geometry"]` 才能搜索 |
 | `detection` | 对比度、搜索范围、边缘选择、断口最短长度 | 默认搜索入口 |
 | `acceptance` | judge 的宽度/边距限值、允许断口长度 | 搜索始终锁定，比较时要求相同 |
-| `unspecified` | 未声明角色的旧算子参数 | 搜索锁定，先补 manifest |
+| `unspecified` | 未声明角色的非路径参数（路径参数默认 `input`） | 搜索锁定，先补 manifest |
 
 绑定到顶层图参数的节点字段只通过 `graphParams` 修改。`n_breaks.minLength` 绑到 `breakMin` 时，搜索写 `space:{"breakMin":[8,12]}`；写节点字段返回 `param_conflict`，并给出顶层名。
 
-`validate_graph`、`plan_graph`、`run_graph` 使用相同的 `graphParams` / `set` / `recipe`。单图的 `set` 是解析过的对象；CLI 包装工具的 `set` 是 `node.param=<JSON>` 字符串数组。优先级为图默认值 → 配方 → 评估参数组 → 显式 graphParams → 样本 graphParams/set。扫描轴仍写 `param:["node.param=8:12:3"]`；顶层离散候选写 `params:[{"breakMin":8},{"breakMin":12}]`。
+`validate_graph`、`plan_graph`、`run_graph` 使用相同的 `graphParams` / `set` / `recipe`。单图工具（`inspect_graph`、`validate_graph`、`plan_graph`、`run_graph`）的 `set` 是解析过的对象；`eval`、`get_params`、`patch_graph`、`start_tuning` 等的 `set` 是 `node.param=<JSON>` 字符串数组，写法同 CLI `--set`。优先级为图默认值 → 配方 → 评估参数组 → 显式 graphParams → 样本 graphParams/set。扫描轴仍写 `param:["node.param=8:12:3"]`；顶层离散候选写 `params:[{"breakMin":8},{"breakMin":12}]`。
 
 冻结节点扫描轴时保留 CLI 的分量广播：例如 `voxel.leafSize=0.01:0.05:5` 每档冻结为三个相同分量，续跑、失败 replay 和导出均使用完整向量。分量数依次取图中当前数组、manifest 默认数组、局部子图参数默认数组。
 
-`unitSource` 表示参数单位取决于某个运行输出，例如 `bead.info.unit`。检查图时不假装已经解析成 mm；应先 full 运行，确认校准、输出单位和图像尺度。
+`unitSource` 表示参数单位取决于某个运行输出，例如 `bead.info.unit`；此时 `unitResolution` 是 `{source, resolved:null, requiresRun:true}`。检查图时不假装已经解析成 mm；应先 full 运行，确认校准、输出单位和图像尺度。
 
 ## 2. 给样本和真值
 
-`eval.samples` 可直接给样本数组，也可以给 `samplesPath` JSONL。目录与 glob 选择沿用 CLI；三种文件来源与内联数组互斥。每行 `id` 非空且唯一，`tags.workpiece` 标识工件。同一工件的多帧必须使用同一分组标签。
+`eval.samples` 可直接给样本数组，也可以给 `samplesPath` JSONL。目录与 glob 选择沿用 CLI；三种文件来源与内联数组互斥，路径都从工作区根解析。每行 `id` 非空且唯一，`tags.workpiece` 标识工件。同一工件的多帧必须使用同一分组标签。
 
 机器可读定义在 [`eval-sample.schema.json`](../schema/eval-sample.schema.json)，完整随动/飞拍样例在 [`eval-samples.example.json`](../schema/examples/eval-samples.example.json)。
 
@@ -77,7 +77,7 @@ glue 使用完整 u8 灰度/RGB/RGBA 图像和 `mode:"full"`；不从预览或�
 }
 ```
 
-调用 `start_tuning` 返回 jobId，立即用 `get_job` 查询。分组按 seed 和工件标签稳定划分，与样本顺序无关；同一工件不跨集合。比例总和必须为 1，每个正比例集合至少需要一个工件组。搜索只执行 train；validation 和 holdout 的完整样本文件在快照中保留。
+调用 `start_tuning` 返回 jobId（与 evaluationId 相同），任务在 `lyflow mcp` 进程的后台线程上运行，立即用 `get_job` 查询。分组按 seed 和工件标签稳定划分，与样本顺序无关；同一工件不跨集合。比例总和必须为 1，每个正比例集合至少需要一个工件组。搜索只执行 train；validation 和 holdout 的完整样本文件在快照中保留。
 
 `one_factor` 提供基线及逐参数候选和数值敏感度；`grid` 做有限笛卡尔组合。组合最多 10,000，用户的 `lockedParams` 额外锁定。评分是声明权重与方向的加权和；不同单位混合时需要自己给合理尺度。敏感度 slope 只针对该评分尺度，离散或复合参数不输出数值 slope。
 
@@ -85,23 +85,23 @@ glue 使用完整 u8 灰度/RGB/RGBA 图像和 `mode:"full"`；不从预览或�
 
 `get_job.validationArgs` 可直接交给 `eval`。另对相同 frozen graph / dataset / split 做一次 `params:[{}]` 基线验证，再 `compare_evaluations {baselineId,candidateId,objectives,constraints}`。默认比较 validation，给出满足约束情况、改善/退化/缺失样本和完整比较 artifact。同输入、构建、分组、缓存和验收规格是比较前提。
 
-使用 `groupBy` 或 CLI `holdout` 时，显式指定汇总中的完整 `group` 名，如 `A` 或 `holdout/A`；使用默认 split 分组时可指定 `validation`。逐样本计数、例子和 artifact 只包含该统计组，前后评估的分组规则也必须相同。比较 `quality.*` 时，未在原 eval 的 metric 中请求的指标仍读取每行自动保存的 `quality.metrics`；真实缺失保持 null。
+使用 `groupBy` 或 `holdout` 时，显式指定汇总中的完整 `group` 名，如 `A` 或 `holdout/A`；使用默认 split 分组时可指定 `validation`。逐样本计数、例子和 artifact 只包含该统计组，前后评估的分组规则也必须相同。比较 `quality.*` 时，未在原 eval 的 metric 中请求的指标仍读取每行自动保存的 `quality.metrics`；真实缺失保持 null。
 
 候选确定后将同一 eval 参数改成 `partition:"holdout"`，作为最后的独立验收。工具不会自动拿留出集排名；工作流中不应根据 holdout 结果再次挑参数。
 
 ## 4. 记录、预算与失败回放
 
-每个 evaluationId 保存图及原图、有效参数、配方、候选、样本/真值、划分、缓存策略、manifest、core 指纹、CLI 可执行文件 SHA-256 和外部文件 SHA-256。运行前后核对依赖，变化则评估失败；续跑和导出也重新核对。输入文件不复制，需保留其路径和内容。图/样本/配方快照和 artifact 位于 `LYFLOW_WORK_DIR`。
+每个 evaluationId 保存图及原图、各参数冻结时的生效值与角色（`parameters`）、配方、候选、样本/真值、划分、缓存策略、manifest、core 身份、本进程可执行文件的 SHA-256（`build.executable`）和外部文件 SHA-256。运行前后核对依赖，变化则评估失败；续跑和导出也重新核对。输入文件不复制，需保留其路径和内容。图/样本/配方快照和 artifact 位于 `LYFLOW_WORK_DIR`；评估记录、任务状态和 artifact 引用带 `schemaVersion`，版本不符的记录不读，需要重新评估。
 
-CLI 完整 JSON 行到达时立即追加 rows.jsonl，尾行没有换行也会处理。stderr 有大小上限。超时/取消保留已完成行，终止 CLI；HTTP 的取消返回 requested/acknowledged/executionFinished，确认接受取消和实际执行结束分别表示。
+eval 每交出一行就追加到评估目录的 rows.jsonl，并更新任务状态。`get_evaluation` 只回 stderr 的最后一段。超时或取消时停止这次评估起的全部运行，已完成的行保留，取消掉的行在续跑时重跑。
 
-`get_job` 给 startedRuns、runBudget、elapsedMs、timeBudgetMs。每次实际开始算一次尝试，取消后的重试也消耗预算；`maxRuns` 到期是 budget_exhausted。`cancel_job` 请求取消，随后查询收尾状态。`resume_job {jobId,additionalRuns?,additionalMs?}` 使用原候选和分组，跳过已完成行；对应预算用尽必须显式追加。MCP 正常关闭会取消后台子进程；进程意外中断后，遗留 running 状态会被识别为 interrupted。
+`get_job` 给 startedRuns、runBudget、elapsedMs、timeBudgetMs。每次实际开始算一次尝试，取消后的重试也消耗预算；`maxRuns` 到期是 budget_exhausted。`cancel_job` 请求取消，随后查询收尾状态。`resume_job {jobId,additionalRuns?,additionalMs?}` 使用原候选和分组，跳过已完成行；对应预算用尽必须显式追加。客户端断开时 `lyflow mcp` 取消后台任务、写完状态再退出；进程意外中断后，遗留 running 状态会被识别为 interrupted。两种情况都可以 `resume_job` 续跑。
 
-离线评估默认 `cachePolicy:"cold"`，传 CLI `--no-cache`。`warm` 明确允许缓存，但跨进程命中还需要配置 `LYFLOW_CACHE_DIR`。报告保留策略，两种策略不能互相比较；p50/p95 反映图运行时间，不包含 MCP 的快照和展示开销。
+离线评估默认 `cachePolicy:"cold"`，不用执行缓存。`warm` 明确允许缓存，跨 `lyflow mcp` 重启命中还需要配置 `--cache-dir` 或 `LYFLOW_CACHE_DIR`。报告保留策略，两种策略不能互相比较；p50/p95 反映图运行时间，不包含快照和出图开销。
 
-`get_evaluation {evaluationId,failuresOnly:true,offset:0,limit:10}` 同时列出执行失败和标注质量失败。汇总最多返回 100 条、每条最多 20 个组，并标记截断；get_evaluation 的 paramSet 可过滤更多摘要，完整 summariesArtifact 可按字段路径和数组分页读取。任务查询只返回有界候选与排名。每行 replay 可直接调用 `run_graph`；再用 `view_output_image` 的 overlays 引用同一个 run 的 overlay 输出，ROI 用原图 `[x,y,width,height]`。PNG 仅用于显示，原图坐标 = origin + PNG 像素 × pixelScale，编号的文字在 labels。
+`get_evaluation {evaluationId,failuresOnly:true,offset:0,limit:10}` 同时列出执行失败和标注质量失败。汇总最多返回 100 条、每条最多 20 个组，并标记截断；get_evaluation 的 paramSet 可过滤更多摘要，完整 summariesArtifact 可按字段路径和数组分页读取。任务查询只返回有界候选与排名。每行 replay 可直接调用 `run_graph`；再用 `view_output_image` 的 overlays 引用同一个 run 的 overlay 输出，ROI 用原图 `[x,y,width,height]`。PNG 仅用于显示，原图坐标 = origin + PNG 像素 × pixelScale；说明文字画在图上，带说明的项另列在 labels。
 
-Record/Bundle 用 `summarize_output {fields,offset,limit}` 读取；返回数值分布、缺失计数、类别分布和完整 artifact。外层分页不再裁掉内层点坐标。`read_artifact` 通过 artifactId 分页取已封存结果，任务续跑不会改变旧的 artifact。
+Record/Bundle 用 `summarize_output {fields,offset,limit}` 读取（只对进程内最近一次运行可用，更早的用快照）；返回数值分布、缺失计数、类别分布和完整 artifact。分页只裁外层数组，嵌套的坐标向量（不超过 4 个数）完整给出。`read_artifact` 通过 artifactId 分页取已封存结果，jsonl（如 rowsArtifact）按行分页；任务续跑不会改变旧的 artifact。
 
 ## 5. 导出与边界
 

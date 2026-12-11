@@ -56,6 +56,8 @@ lyflow patch    graph.lyflow.json [--remove-node id|glob]... [--add-node <json>]
                                   [--rewire 节点:端口=节点:端口]... [--connect 节点:输出=节点:输入]...
                                   [--set ...] [--recipe ...] [--param ...]
                                   [--dry-run] [-o out] [--json] [--base-dir d]
+lyflow render   < request.json    # SceneSpec 出 SVG，HTTP 宿主替编辑器调
+lyflow mcp      [--root 工作区] [--cache-dir d] [--snapshot-max-total-bytes n] [--snapshot-retention-days 天]
 
 <样本集> 三选一，eval 与 perturb 共用：
   --samples samples.jsonl
@@ -97,7 +99,7 @@ lyflow diff before.lyflow.json after.lyflow.json --json
 lyflow patch demo.lyflow.json --remove-node unused --dry-run --json
 ```
 
-`info` 给出当前 core 的版本、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
+`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
 
 ## 样本评估与灵敏度
 
@@ -121,7 +123,7 @@ lyflow perturb demo.lyflow.json --after n_frame_s:cloud --region '{"kind":"halfs
 
 ## 跨进程缓存
 
-`run`、`eval`、`sweep`、`perturb` 可显式指定 `--cache-dir <dir>`；MCP 将 `LYFLOW_CACHE_DIR` 传给 CLI。默认关闭，桌面编辑器不启用这层缓存。
+`run`、`eval`、`sweep`、`perturb` 与 `mcp` 可显式指定 `--cache-dir <dir>`，也认环境变量 `LYFLOW_CACHE_DIR`。默认关闭，桌面编辑器不启用这层缓存。
 
 ```powershell
 lyflow info
@@ -155,7 +157,7 @@ lyflow cache clear --cache-dir .cache/lyflow --stale
 | `3`    | 被 Ctrl+C 取消   |
 | `4`    | 命令参数错误     |
 
-CLI 当前的完整选项以 `lyflow --help` 为准。MCP 的对应工具和字段见 [MCP 服务](mcp.md)，冻结试验与预算搜索见 [glue 调参流程](mcp-glue-tuning.md)。
+CLI 当前的完整选项以 `lyflow --help` 为准。`lyflow mcp` 是 stdio 上的 MCP 服务，工具和字段见 [MCP 服务](mcp.md)，冻结试验与预算搜索见 [glue 调参流程](mcp-glue-tuning.md)。
 
 ## 原生帧录制、回放与发布
 

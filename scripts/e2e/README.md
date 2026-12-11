@@ -142,7 +142,7 @@ cargo build -p lyflow-app --bin lyflow --no-default-features
 （`pnpm check` 会顺手建好这一份。）
 
 可调的环境变量：`LYFLOW_HTTP_PORT`（默认 8788）、`LYFLOW_HOST_PORT`（5174）、
-`LYFLOW_HTTP_CDP_PORT`（9333）、`LYFLOW_BROWSER`（浏览器可执行文件）、
+`LYFLOW_HTTP_CDP_PORT`（9333）、`LYFLOW_E2E_BROWSER`（浏览器可执行文件）、
 `LYFLOW_E2E_HEADLESS=1`（无头，3D 那条要 SwiftShader 才过）。
 
 宿主侧的窗口桥是 `examples/host-react/src/bridge.ts`，形状与 app 的 devbridge 一样

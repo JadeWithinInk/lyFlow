@@ -1,6 +1,6 @@
 # MCP 可视化与离线复测
 
-[工具与配置](mcp.md#原生可视化) · [HTTP 快照契约](http-transport.md#持久运行快照mcp-可视化)
+[工具与配置](mcp.md#出图) · [HTTP 快照契约](http-transport.md#持久运行快照mcp-可视化)
 
 ## 从运行结果到图片
 
@@ -10,12 +10,13 @@
 |---|---|
 | 捕获一次运行 | `run_graph` 成功捕获后返回 `snapshotId`；`eval` 保存样本当次运行的可视化输出 |
 | 查看单帧 | `view_outputs` 指定快照及节点端口图层，返回 PNG 图片内容、高清 PNG、SVG 和 SceneSpec |
+| 看一个图像端口 | `view_output_image` 指定 `runId` 与 Image 端口，可叠画同次运行的 overlay2d 输出；先读快照，没有快照时读进程内最近一次运行 |
 | 比较 A/B | `compare_views` 指定两份快照与各自图层映射，核对输入身份并统一视口 |
 | 浏览批量结果 | `view_evaluation` 按指标或相对基线差值排序、筛选和分页，用记录中的 `snapshotId` 下钻 |
 
-仅在 `snapshotStatus=ready` 且 `snapshotId` 非空时读取持久快照。超时、取消或捕获失败可能返回 `snapshotId:null`、`snapshotStatus:pending/unavailable`，失败原因可见 `snapshotError`；不能直接拿 `runId` 冒充已经捕获的快照。
+仅在 `snapshotStatus=ready` 且 `snapshotId` 非空时读取持久快照。超时或取消的运行同样保存快照；捕获失败（例如超出快照总配额）时返回 `snapshotId:null`、`snapshotStatus:unavailable`，原因见 `snapshotError`。没有快照的运行只能在进程内还保留着它时读取（只保留最近一次），不能拿 `runId` 冒充已经捕获的快照。
 
-工具完整参数以 MCP schema 为准。PNG 使用共享 `@lyflow/visualization` 渲染器，由系统 Edge/Chrome/Chromium 的 headless 模式生成；可通过 `LYFLOW_BROWSER` 指定可执行文件。不依赖 Python 重画，也不在渲染时重新拟合几何。
+工具完整参数以 MCP schema 为准。SceneSpec 在进程内渲染成 SVG，再由 resvg 栅格化成 PNG，不需要浏览器，不依赖 Python 重画，也不在渲染时重新拟合几何。文字用系统字体（Windows 上加载系统字体库，中文可显示）；缺字体时 PNG 不画文字，返回里带 `fontsUnavailable: true`。编辑器的二维导图用同一份 Rust 渲染（Tauri 的 `render_svg` 命令，HTTP 宿主的 `POST /lyflow/render`）。
 
 ## 坐标、单位与真实性
 

@@ -55,42 +55,10 @@ export function snapshotStore(workDir) {
     }
   }
   return {
-    read,
-    prepare(capture = { policy: 'all' }) {
-      if (!capture || !['all', 'selected', 'failures', 'metrics'].includes(capture.policy))
-        throw error('Invalid capture policy', 400);
-      const maxBytes = capture.maxBytes ?? 268435456;
-      if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
-        throw error('capture.maxBytes must be a nonnegative integer', 400);
-      const outputs = capture.outputs ?? [];
-      if (
-        !Array.isArray(outputs) ||
-        outputs.some(
-          (o) =>
-            !o ||
-            typeof o.nodeId !== 'string' ||
-            !o.nodeId ||
-            o.nodeId.includes(':') ||
-            typeof o.port !== 'string' ||
-            !o.port,
-        )
-      )
-        throw error('Invalid capture.outputs', 400);
-      if (capture.policy === 'selected' && !outputs.length)
-        throw error('selected capture requires outputs', 400);
+    prepare() {
       const dir = path.join(root, `pending-${randomUUID()}`);
-      const argv = [
-        '--snapshot-dir',
-        dir,
-        '--capture-policy',
-        capture.policy,
-        '--capture-max-bytes',
-        String(maxBytes),
-        '--snapshot-max-total-bytes',
-        String(maxTotalBytes),
-      ];
+      const argv = ['--snapshot-dir', dir, '--snapshot-max-total-bytes', String(maxTotalBytes)];
       if (retentionDays > 0) argv.push('--snapshot-retention-days', String(retentionDays));
-      for (const o of outputs) argv.push('--capture-output', `${o.nodeId}:${o.port}`);
       return { dir, argv };
     },
     finish(pending, runId) {

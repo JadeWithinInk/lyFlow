@@ -141,9 +141,9 @@ jobs:
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings
       - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
-      - name: 校验 SDK、Rust、CLI 与 MCP（scripts/check.ps1）
+      - name: 校验 SDK、Rust（含 MCP）与 CLI（scripts/check.ps1）
         shell: pwsh
-        run: ./scripts/check.ps1 -Steps manifest,bridge,client,cli,mcp
+        run: ./scripts/check.ps1 -Steps manifest,bridge,client,cli
       - run: cargo build --locked -p lyflow-app --features custom-protocol --bin lyflow-app
       - name: 实际 WebView2 运行
         shell: pwsh

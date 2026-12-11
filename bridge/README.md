@@ -11,13 +11,15 @@ Tauri 桌面壳。职责：IPC、序列化、文件读写、进程生命周期�
 | `core_ffi.rs`                       | —         | C ABI 边界：加载 DLL、调用、把 C 的堆内存拷成 Rust 的（ADR-0004/0009）。                                                                                                |
 | `graph.rs`                          | —         | GraphDoc 的 Rust 表示与结构校验（三层校验的中间那层）。                                                                                                                 |
 | `cli.rs` / `eval.rs` / `perturb.rs` | —         | headless CLI（ADR-0012/0020）。一行 Tauri 都不碰。                                                                                                                      |
+| `scene/`                            | —         | SceneSpec 渲染成 SVG（编辑器导图与 MCP 出图共用）；`scene/raster.rs` 用 resvg 出 PNG，只在 `mcp` 下编译。 |
+| `agent/`                            | `mcp`     | MCP 工具层与 `lyflow mcp` 的 stdio 服务（[docs/mcp.md](../docs/mcp.md)、ADR-0033），不依赖 Tauri。 |
 | `commands.rs`                       | `host`    | 34 条 `#[tauri::command]`。每条都对 `R: tauri::Runtime` 泛型 —— 外部宿主与测试里的 `MockRuntime` 都不是 `Wry`。                                                         |
 | `execution.rs`                      | `host`    | `RunManager`：运行的生命周期、事件推流、二进制编码。                                                                                                                    |
 | `watcher.rs`                        | `host`    | 开发期热重载与库目录监视（ADR-0009/0010）。                                                                                                                             |
 | `host.rs`                           | `host`    | `attach()` / `lyflow_handler!` / `SceneProvider` / `resolve_path` —— 外部 Rust 宿主复用上面三个模块的入口（[docs/embedding.md](../docs/embedding.md#rusttauri-宿主)）。 |
 | `lib.rs::run()`                     | `desktop` | LyFlow 自己的桌面壳。只比宿主多一个窗口、一个 dialog 插件和 `generate_context!`，其余走同一份 `host::attach`。                                                          |
 
-`desktop = ["host", …]`，所以 `--no-default-features --features host` 编出来的 lib
+`desktop = ["host", "mcp", …]`，所以 `--no-default-features --features host` 编出来的 lib
 有完整 IPC 层，却不依赖 `tauri-build` 与 dialog 插件。
 
 ## 加载原生 SDK
@@ -200,7 +202,7 @@ lyflow recipes  g.lyflow.json --json                                          # 
 - `eval`：配方作用于所有样本；`--params` 的参数组里不含 `.` 的键写图参数，夹在配方与 `--param` 之间。
 - `patch --recipe`：把配方的值写回基础（落盘），动作顺序 remove → add → rewire → connect → set → recipe → param。
 - 失配 ①–③：`recipe_mismatch:`，退出码 4，一个节点都不跑、什么都不写；④ 只在 stderr 提示。读不出配方是 `bad_recipe:`（4）。
-- `lyflow recipes`：只读，不需要 core；给 `--recipe` 时每行带合成好的 `params`（MCP 的 `run_graph` 拿它交给后端）。
+- `lyflow recipes`：只读，不需要 core；给 `--recipe` 时每行带合成好的 `params`（给宿主用）。
 
 ## 批量评估（`lyflow eval`）
 

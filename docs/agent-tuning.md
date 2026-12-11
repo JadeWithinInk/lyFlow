@@ -198,14 +198,15 @@ lyflow params g.lyflow.json --only explicit --json | jq -r '"\(.node).\(.param)=
 
 ## 3. `eval`：一组样本 × 一组参数 → 一个标量 → 一组统计
 
-> **跨进程复用上游：`--cache-dir`。** 一次 `eval / sweep / perturb` 进程内本来就复用缓存；但调参循环每一轮是一个新进程
-> （MCP 尤其如此），读 PCD、预处理、ONNX 推理每轮从头算。给 `--cache-dir <dir>`（或环境变量 `LYFLOW_CACHE_DIR`）后，
+> **跨进程复用上游：`--cache-dir`。** 一次 `eval / sweep / perturb` 进程内本来就复用缓存；但调参循环每一轮是一个新进程，
+> 读 PCD、预处理、ONNX 推理每轮从头算。给 `--cache-dir <dir>`（或环境变量 `LYFLOW_CACHE_DIR`）后，
 > 确定性、耗时 ≥ 20 ms、输出全是点云或张量的节点落盘，下一个进程直接命中。重编 core 之后旧结果自动不再复用；
 > 改了**图文件以外**的输入（比如覆盖了同名 PCD 却保留了修改时间）才需要 `lyflow cache clear --cache-dir <dir>`。
+> `lyflow mcp` 同样认这两个设置；它的 `eval` 默认 `cachePolicy: "cold"` 不用执行缓存，给 `"warm"` 才命中。
 >
 > **样本多时：`--jobs <n>`（MCP 的 `jobs`）。** 默认一次接一次；`--jobs 4` 同时跑四次，行的顺序与内容不变
 > （除了 `durationMs`），停也停在同一行，内存大约是 n 倍。收益看图：全是单线程算子的图接近线性，统计离群点这种
-> 自己就吃满核的图有限。几十帧 × 几组参数的扫描值得开；MCP 这边调用被取消时子进程跟着结束，不会在后台接着跑。
+> 自己就吃满核的图有限。几十帧 × 几组参数的扫描值得开；MCP 这边调用被取消时，这次调用起的全部运行一起停下，不会在后台接着跑。
 > 没成的那几次，CLI 在 stderr（MCP 的 `stderrTail`）上归成一行：`没成的 10 次：failed 8（io × 5、bad_param × 3）`。
 
 样本集是一份 JSON Lines，一行一帧：
@@ -513,15 +514,15 @@ glue 图像的真值评分与冻结调参流程见 [mcp-glue-tuning.md](mcp-glue
 | `lyflow manifest` 里的 `types` | `list_port_types` | — |
 | `lyflow validate <g>` | `validate_graph` | 图可以给路径，也可以内联 |
 | `lyflow plan <g>` | `plan_graph` | — |
-| `lyflow run <g> --summary --set …` | `run_graph` | `set` 是对象不是字符串；返回**就是** summary（`status` / `outputs` / `decisions`），没有点云 |
-| `run` 之后看 `stats.outputs` | `get_node_outputs` | — |
-| `lyflow dump <g> n:port out.pcd` 再自己统计 | `summarize_output` | 不落 PCD，直接给包围盒、每通道 min/max/mean 与前几个点 |
+| `lyflow run <g> --summary --set …` | `run_graph` | `set` 是对象不是字符串；返回**就是** summary（`status` / `outputs` / `decisions`），没有点云；另带 `snapshotId` |
+| `run` 之后看 `stats.outputs` | `get_node_outputs` | 先读这次运行的快照，没有快照时读进程内最近一次运行 |
+| `lyflow dump <g> n:port out.pcd` 再自己统计 | `summarize_output` | 不落 PCD，直接给包围盒、每通道 min/max/mean 与前几个点；只对进程内最近一次运行可用 |
 | `lyflow eval <g> [样本集] --list-metrics` | `list_metrics` | 回 `{ sample, count, paths }`：用第一个样本跑一次，列出能写进 `metric` 的全部标量路径。样本集入参与 `eval` 相同 |
-| `lyflow eval …` | `eval` | 默认 `compact`：一组一行，只回 `paramSet/params/metric/group/n/ok/failCodes?/mean/std`；逐行 `eval_row` 落盘给 `rowsPath` |
+| `lyflow eval …` | `eval` | 先冻结图、样本与参数组，返回 `evaluationId`；默认 `compact`：一组一行，回 `paramSet/params/metric/group/n/ok/failCodes?/mean/std/…`；逐行 `eval_row` 落盘给 `rowsPath`，用 `get_evaluation` 分页看 |
 | `lyflow perturb …` | `perturb` | 只回 `perturb_summary` 与不通过的样本；**全部** `perturb_sample` 落盘给 `samplesPath` |
 | `lyflow diff a b --json` | `diff_graphs` | 原样 |
 | `lyflow patch <g> --remove-node … --rewire … --dry-run` | `patch_graph` | 五个动作是五个数组（`removeNode` / `addNode` / `rewire` / `connect` / `set`）；**`dryRun` 默认 true**，要真写得显式给 `dryRun: false`，`out` 必须配着它给 |
-| `lyflow params <g> --only … --set …` | `get_params` | 字段同名（`node` / `only` / `set` / `recipe` / `baseDir`），`--json` 由工具自己加；回 `{ count, params: [...] }`，一行一个参数。未知节点 / 未知参数 / 配方失配在 CLI 那边是退出码 4，工具据此报错并把诊断或 stderr 带回来 |
+| `lyflow params <g> --only … --set …` | `get_params` | 字段同名（`node` / `only` / `set` / `recipe` / `baseDir`），`--param` 写成 `graphParams` 对象，`--json` 由工具自己加；回 `{ count, params: [...] }`，一行一个参数。未知节点 / 未知参数 / 配方失配在 CLI 那边是退出码 4，工具据此报错并把诊断或 stderr 带回来 |
 | `lyflow recipes <g> --json` | `list_recipes` | 每个配方一项：`runnable`、四类失配各几条、`items`（`kind/param/message/fixLabel`）、默认星标；只读，没有写配方的工具 |
 | `lyflow run <g> --recipe <文件>` | `run_graph` 的 `recipe` | 失配 ①–③ 时不跑、报错带条目（CLI 是退出码 4）；跑成了返回里多一个 `recipe` |
 
@@ -531,7 +532,7 @@ CLI 上有的，MCP 上要么有同名字段，要么在这里写明不提供 �
 
 | CLI 选项 | `eval` 工具 | `perturb` 工具 | 差别 |
 |---|---|---|---|
-| `<graph>` | `graphPath` | `graphPath` | 只认路径，不收内联图（CLI 也只认路径） |
+| `<graph>` | `graphPath` | `graphPath` | 只认路径，不收内联图（CLI 也只认路径）；相对路径从 `lyflow mcp --root` 的工作区根解析，其余路径字段同 |
 | `--samples` | `samplesPath` | 同 | — |
 | `--samples-glob` / `--bind` | `samplesGlob` / `bind` | 同 | — |
 | `--samples-dir` | `samplesDir` | 同 | — |
@@ -540,20 +541,22 @@ CLI 上有的，MCP 上要么有同名字段，要么在这里写明不提供 �
 | `--sample-subdir` | `sampleSubdir` | 同 | — |
 | `--sort-by` | `sortBy` | 同 | 枚举 `name` / `mtime` |
 | `--split-half` | `splitHalf` | 同 | — |
-| `--samples-jsonl-out` | **MCP 不提供** | **MCP 不提供** | 要核对生成的样本集就跑一次 CLI；MCP 这边 `rowsPath` 里每行都带 `sample` 与 `tags` |
-| `--params <file>` | `params` | — | 直接给对象数组，MCP 自己落成临时文件 |
+| `--samples-jsonl-out` | **MCP 不提供** | **MCP 不提供** | 要核对生成的样本集就跑一次 CLI；MCP 这边 `rowsPath` 里每行都带 `sample` 与 `tags`，`eval` 冻结的样本集在评估目录的 `dataset.jsonl` |
+| `--params <file>` | `params` | — | 直接给对象数组，冻结进评估目录的 `paramsets.json` |
 | `--param` | `param` 扫描轴 / `graphParams` 顶层取值 | — | 轴是字符串数组，顶层值是 JSON 对象 |
 | `--metric` | `metric` | `metric` | 字符串数组 |
 | `--holdout` | `holdout` | — | `perturb` 不分组 |
 | `--group-by` | `groupBy` | — | 同上 |
-| `--csv` | `csv` | `csv` | 路径原样透传，返回里回 `csvPath` |
+| `--csv` | `csv` | `csv` | 会覆写该文件，返回里回 `csvPath` |
 | `--base-dir` | `baseDir` | `baseDir` | — |
 | `--set` | `set` | `set` | 字符串数组，写法与 CLI 完全一样 |
 | `--recipe` | `recipe` | **MCP 不提供** | 配方文件路径，作用于所有样本；`perturb` 测的是灵敏度，不按配方跑 |
-| `--no-cache` | `noCache` | `noCache` | 布尔 |
+| `--no-cache` | `cachePolicy` | `noCache` | `eval` 是枚举：`cold`（默认，等于 `--no-cache`）/ `warm`；`perturb` 是布尔 |
+| `--summary` | `summary` | — | 默认 false |
+| `--capture-policy` / `--capture-output` / `--capture-max-bytes` | `capture` | — | 对象 `{policy, outputs, maxBytes}`，默认 `all`；快照根固定为 `<工作目录>/snapshots`，总配额与保留期取 `lyflow mcp` 的设置 |
 | `--parallel` | **MCP 不提供** | **MCP 不提供** | 它是传给 core 的节点并行度，不在判断的关键路径上 |
 | `--jobs` | `jobs` | `jobs` | 同时跑几次（默认 1）；行的顺序与内容不变，只是更快 |
-| `--max-runs` | `maxRuns` | — | 本次新增尝试预算；后台搜索也使用它 |
+| `--max-runs` | `maxRuns` | — | 运行次数预算，默认 样本数 × 参数组数，用尽时 `status` 为 `budget_exhausted`；`start_tuning` 也有 |
 | `--resume-rows` | `resume_job` 自动生成 | — | 核对冻结内容后跳过已完成行，统计包括以前的行 |
 | `--progress-json` | 评估内部开启 | — | eval_started 逐次计数，不改变默认 CLI 的行序 |
 | `--after` | — | `after` | — |
@@ -561,6 +564,7 @@ CLI 上有的，MCP 上要么有同名字段，要么在这里写明不提供 �
 | `--axis` | — | `axis` | 位移是米 |
 | `--expect` / `--tolerance` | — | `expect` / `tolerance` | — |
 | 只在 MCP 这边 | `compact`（默认 `true`）、`failuresLimit`（默认 20） | `failuresLimit`（默认 20） | 都是为了裁上下文；`failuresLimit: 0` 表示一条都不回，只给路径 |
+| 只在 MCP 这边 | `samples`（内联样本）、`split` / `partition`（按工件冻结划分）、`timeoutMs`（时长预算，默认 600000） | — | 见 [mcp-glue-tuning.md](mcp-glue-tuning.md) |
 
 三条只在 MCP 这边成立的规矩：
 
@@ -568,4 +572,4 @@ CLI 上有的，MCP 上要么有同名字段，要么在这里写明不提供 �
   「这张图上可用的标量路径」在那里面。
 - **改图可审查。** patch_graph 默认 dryRun；export_candidate 写已评估的新图/配方与 provenance，不覆盖现有文件。
 - **大结果一律落盘。** `eval` 的 `rowsPath`、`perturb` 的 `samplesPath` 与 `rowsPath`
-  是本地文件路径，用 `jq` 去读；返回值里只有统计与被截断过的失败清单。
+  是本地文件路径，用 `jq` 去读，`eval` 另可用 `get_evaluation` 或 `read_artifact`（`rowsArtifact`）分页；返回值里只有统计与被截断过的失败清单。

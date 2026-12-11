@@ -9,7 +9,6 @@ import {
   profileDescriptor,
   poseScene2D,
   projectedPoseScene,
-  renderImageOverlaySvg,
   resultColor,
   resultSummary,
   structuredScene,
@@ -206,7 +205,7 @@ test('cloud group preview requires lossless actual cloud identity and exact orde
   );
 });
 
-test('instance masks bind NHW binary payload to ordered IDs and render to a safe shared pixel SVG', () => {
+test('instance masks bind NHW binary payload to ordered IDs; structured scenes accept only SceneSpec records', () => {
   const poses = pose(2);
   const value = {
     type: 'vision.Masks2D.v1',
@@ -256,12 +255,7 @@ test('instance masks bind NHW binary payload to ordered IDs and render to a safe
       ),
     /identities/,
   );
-  const scene = poseScene2D(pose(2, { name: '<script>alert(1)</script>' }));
-  const svg = renderImageOverlaySvg(scene, 100, 80);
-  assert.ok(svg.includes('M23.5,25.5'));
-  assert.ok(svg.includes('&lt;script&gt;'));
-  assert.ok(!svg.includes('<script>'));
-  assert.throws(() => renderImageOverlaySvg(scene, 100000, 100000), /16777216/);
+  const scene = poseScene2D(pose(2));
   assert.equal(structuredScene({ type: 'std.Value.v1', data: { value: '<svg/>' } }), null);
   assert.equal(structuredScene({ type: 'visualization.SceneSpec.v1', data: scene }), scene);
 });

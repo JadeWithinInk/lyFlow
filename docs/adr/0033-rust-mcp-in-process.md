@@ -1,6 +1,6 @@
 # ADR-0033：MCP 改由 Rust 在进程内实现，宿主可内嵌
 
-日期：2026-12-11　状态：已采纳，实施中（[实施计划](../mcp-rust-plan.md)）。取代 [ADR-0021](0021-mcp-as-transport-consumer.md)。切换完成前，`packages/mcp` 仍是现行实现。
+日期：2026-12-11　状态：已采纳并实现（工具层与 `lyflow mcp`，见 [MCP 服务](../mcp.md)）；第 2–4 条中的宿主内嵌与改在用图待实施，见[实施计划](../mcp-rust-plan.md)。取代 [ADR-0021](0021-mcp-as-transport-consumer.md)。
 
 ## 背景
 
@@ -41,7 +41,7 @@ bridge 执行 / eval / patch / recipe ── core
 - 改图入口与权限策略（见第 4 条）；
 - 工作区根。路径约束与 `HostConfig.workspace_root` 一致，越界即拒绝。
 
-`lyflow mcp` 自带一个只看磁盘的实现：没有"当前图"和运行历史，只读写文件，相当于现在 `local.mjs` 的能力。
+`lyflow mcp` 自带一个只看磁盘的实现：没有"当前图"和运行历史，只读写文件，相当于原 Node 版 `local.mjs` 的能力。
 
 ### 3. 传输与安全
 
@@ -62,13 +62,13 @@ bridge 执行 / eval / patch / recipe ── core
 
 ### 5. 出图：Rust 生成 SVG，resvg 栅格化
 
-- SceneSpec → SVG 的渲染（现在的 `renderSvg`、`renderImageOverlaySvg`、`renderGridSvg`）移到 Rust，PNG 用 resvg 生成，不再依赖浏览器，`LYFLOW_BROWSER` 废除。
+- SceneSpec → SVG 的渲染（原 JS 的 `renderSvg`、`renderImageOverlaySvg`、`renderGridSvg`）移到 Rust，PNG 用 resvg 生成，不再依赖浏览器，`LYFLOW_BROWSER` 废除。
 - 编辑器的二维导图和结果叠画改经 transport 调用 Rust 渲染，删除 JS 渲染器和 `render-node.js`。编辑器和 MCP 都要用的场景构建规则同样只在 Rust 实现一份；只服务编辑器交互的数据整理留在 TS。
 - 文字标签用系统字体（Windows 上加载系统字体库以支持中文）。缺字体时如实降级，不在包里附带字体。
 
 ### 6. 工具接口
 
-工具名、输入字段和返回形状以现有 [MCP 服务](../mcp.md) 为基础，仍然严格校验输入（多出或拼错的字段直接拒收）。确实需要改的地方在切换时一并写进文档和 CHANGELOG，不保留兼容别名。
+工具名、输入字段和返回形状以原 Node 版 MCP 服务为基础，仍然严格校验输入（多出或拼错的字段直接拒收）。确实需要改的地方在切换时一并写进文档和 CHANGELOG，不保留兼容别名。
 
 - 评估记录、调参任务和 artifact 的落盘格式由 Rust 重新定义并带版本号。TS 版写下的记录不做迁移，读取时报错并说明需要重新评估。
 - resources（schema、文档、示例图）在构建时嵌入二进制，不再依赖找到仓库根。
@@ -82,6 +82,6 @@ Rust 实现分几个 PR 叠在一起开发，中间层不合入 main；最上一
 - 工控机不再需要 Node 和浏览器；一个宿主进程就能同时服务编辑器和 MCP 客户端。
 - 工具逻辑、评估状态机、调参搜索和点云统计要用 Rust 重写，工作量集中在切换前。
 - 编辑器二维导图从同步的 JS 调用变为 transport 往返。Tauri 宿主是进程内 IPC；HTTP 宿主（test-server）要经 CLI 渲染，延迟更高，需要在实施时测量。
-- `packages/visualization` 只剩编辑器自用的数据整理；之后是否并回编辑器，在出图 PR 中决定。
+- `packages/visualization` 只剩编辑器自用的结果整理和 `geometryPaths`，唯一使用方是编辑器。
 - 外部客户端的配置从 `node …/local.mjs` 改为 `lyflow mcp`，CLI 随工具发布包提供。
 - ADR-0021 的 G13 中"读写图文件"不再作为边界，按第 4 条由宿主策略决定；"编辑器内的 AI 面板"和"core 里不放 Agent 逻辑"仍然成立。

@@ -59,19 +59,6 @@ export interface GeometryPath {
   loop: boolean;
 }
 export function geometryPaths(value: object, span: number): GeometryPath[];
-export function sceneBounds(scene: SceneSpec): Bounds;
-export function renderSvg(scene: SceneSpec): string;
-export function renderImageOverlaySvg(scene: SceneSpec, width: number, height: number): string;
-export function renderGridSvg(scenes: SceneSpec[], options?: GridOptions): string;
-export function sceneMetadata(scene: SceneSpec): {
-  bounds: Bounds;
-  layers: unknown[];
-  frame: Frame;
-  provenance?: unknown;
-};
-
-export function gridScenes(scenes: SceneSpec[], options?: GridOptions): SceneSpec[];
-
 export interface ResultOptions {
   selectedId?: string | null;
   showAxes?: boolean;

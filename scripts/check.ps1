@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-$allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend", "mcp")
+$allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend")
 $picked = @($Steps | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($s in $picked) {
   if ($allSteps -notcontains $s) { throw "不认识的步骤: $s（可选：$($allSteps -join '、')）" }
@@ -14,7 +14,7 @@ function Want($name) { return $picked.Count -eq 0 -or $picked -contains $name }
 
 function Step($name) { Write-Host "`n=== $name ===" -ForegroundColor Cyan }
 
-# CLI、MCP 冒烟与 cargo 测试都会读 app data（库目录设置、Python 设置）：本次检查用自己的临时目录，
+# CLI 与 cargo 测试都会读 app data（库目录设置、Python 设置）：本次检查用自己的临时目录，
 # 不读也不写开发者自己的那份，多个 worktree 同时跑 check 也不会互相踩。调用方已经设了就沿用它。
 $ownAppData = $null
 if (-not $env:LYFLOW_APP_DATA_DIR) {
@@ -130,7 +130,7 @@ if (Want "client") {
   } finally { Pop-Location }
 }
 
-if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
+if (Want "cli") {
   # cargo metadata 输出 UTF-8（包描述里有中文），控制台代码页不是 UTF-8 时（如 GBK）解码后 JSON 会被破坏
   $previousEncoding = [Console]::OutputEncoding
   [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -139,9 +139,7 @@ if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
     if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
   } finally { [Console]::OutputEncoding = $previousEncoding }
   $env:LYFLOW_CLI = Join-Path $metadata.target_directory "debug/lyflow.exe"
-}
 
-if (Want "cli") {
   Step "headless CLI（不带 Tauri）"
   # --no-default-features 是 F6 的证据：关掉 desktop 之后 tauri 一行都不该被编到；mcp 不依赖 Tauri。
   Push-Location $root
@@ -178,21 +176,6 @@ if (Want "frontend") {
     if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
     pnpm --filter lyflow-host-react build
     if ($LASTEXITCODE -ne 0) { throw "examples/host-react 构建失败" }
-  } finally { Pop-Location }
-}
-
-if (Want "mcp") {
-  Step "MCP 服务"
-  # 集成冒烟自己起 test-server，用的是前面刚构建好的 debug lyflow.exe；
-  # 那个 exe 不在时冒烟 skip 并打出原因，其余用例照跑。
-  Push-Location $root
-  try {
-    pnpm --filter "@lyflow/mcp" typecheck
-    if ($LASTEXITCODE -ne 0) { throw "@lyflow/mcp 类型检查失败" }
-    pnpm --filter "@lyflow/mcp" build
-    if ($LASTEXITCODE -ne 0) { throw "@lyflow/mcp 构建失败" }
-    pnpm --filter "@lyflow/mcp" test
-    if ($LASTEXITCODE -ne 0) { throw "@lyflow/mcp 测试失败" }
   } finally { Pop-Location }
 }
 

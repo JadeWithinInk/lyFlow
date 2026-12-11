@@ -369,13 +369,13 @@ const BROWSERS = [
   `${process.env['ProgramFiles']}\\Microsoft\\Edge\\Application\\msedge.exe`,
 ];
 
-/** 系统装的 Chrome 或 Edge。`LYFLOW_BROWSER` 指到可执行文件时直接用它。 */
+/** 系统装的 Chrome 或 Edge。`LYFLOW_E2E_BROWSER` 指到可执行文件时直接用它。 */
 export function findBrowser() {
-  if (process.env.LYFLOW_BROWSER) return process.env.LYFLOW_BROWSER;
+  if (process.env.LYFLOW_E2E_BROWSER) return process.env.LYFLOW_E2E_BROWSER;
   for (const exe of BROWSERS) {
     if (exe && fs.existsSync(exe)) return exe;
   }
-  throw new Error('找不到 Chrome 或 Edge。装一个，或用 LYFLOW_BROWSER 指到浏览器可执行文件。');
+  throw new Error('找不到 Chrome 或 Edge。装一个，或用 LYFLOW_E2E_BROWSER 指到浏览器可执行文件。');
 }
 
 // -------------------------------------------------------------- 临时工作区

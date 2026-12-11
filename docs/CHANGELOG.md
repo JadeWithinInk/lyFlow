@@ -3,6 +3,23 @@
 ## 开发中
 
 - 新增 `solutions/windshield-hole`：前风挡腰孔定位。用一张图加四个配方覆盖左右孔和 Photoneo、AL330 两种相机，并附带把现场按天落盘的深度图、内参和手眼外参转成 `lyflow eval` 样本的脚本，可用 `--jobs` 并行回放现场数据。需要 2.0.11 之后的引擎。
+- MCP 服务改为 CLI 子命令 `lyflow mcp`，随完整 SDK 的 `bin/lyflow.exe` 提供，不再需要 Node、浏览器和 HTTP 后端。Node 版 `@lyflow/mcp`（`lyflow-mcp`、`scripts/local.mjs`、`check:local`）已移除。客户端配置改为直接启动 CLI：Claude Code 的 `.mcp.json` 写 `"command": "C:/…/lyflow.exe", "args": ["mcp", "--root", "C:/work/data"]`，Codex 的 `config.toml` 写 `[mcp_servers.lyflow]` 下同样的 `command` 与 `args`，详见 [MCP 服务](mcp.md)。`LYFLOW_HTTP_BASE`、`LYFLOW_HTTP_TOKEN`、`LYFLOW_CLI`、`LYFLOW_BROWSER` 不再用于 MCP，从客户端配置里删掉；工作目录仍取 `LYFLOW_WORK_DIR`，缓存用 `--cache-dir` 或 `LYFLOW_CACHE_DIR`，快照总配额用 `--snapshot-max-total-bytes` 或 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES`，保留天数用 `--snapshot-retention-days` 或 `LYFLOW_SNAPSHOT_RETENTION_DAYS`。
+- MCP 的评估记录、调参任务和 artifact 改用新的落盘格式：旧版写下的记录读取时报错，需要重新评估或重新生成。`evaluationId`、`jobId`、`artifactId` 和出图文件名改为 ULID，记录里的时间改为 Unix 毫秒。
+- MCP 工具接口的不兼容变化：
+  - 输入不合法时返回 `isError` 的工具结果，报错改为中文；调用不存在的工具返回协议层的 `invalid_params`。`read_artifact`、`summarize_output` 的 `limit` 以及 `eval` 的 `maxRuns`、`timeoutMs` 不再设上限。
+  - 不再有子进程：去掉子进程超时（原来 `eval`、`perturb` 为 10 分钟，其余 120 秒）和 `exitCode: -1`；`eval` 的 `timedOut` 只表示超过了自己的 `timeoutMs`。长任务由客户端取消，取消后这次调用起的运行全部停止，不留后台执行；客户端带了 `progressToken` 才发进度通知。
+  - 路径：只给 `graphPath` 不给 `baseDir` 时，图里的相对路径以图所在目录为基准，与 CLI 一致；`eval`、`perturb` 等批量工具的路径参数按工作区根（`--root`）解析，越界拒绝。
+  - `get_environment` 只报告进程内 core 的版本、ABI、构建身份、源码修订和 DLL 路径，以及类型数、加载的包、工作区和工作目录，不再区分 HTTP 与 CLI 两端。
+  - `run_graph` 去掉 `assessments`、可视化提示和 `cancellation`，`snapshotStatus` 只有 `ready` 与 `unavailable`；超时会真正取消运行，取消或超时的运行也保存快照。`summarize_output` 去掉 `assessment`。定位、量测有效性和 OK/NG 按所属 solution 的记录契约从原样返回的记录值读取。
+  - `get_node_outputs`、`summarize_output` 只读本进程最近一次运行，更早的运行通过快照查看。
+  - `inspect_graph` 的 `graphHash` 按应用全部取值之后的图计算，去掉 `scope`。
+  - `eval` 一律冻结评估并返回 `evaluationId`；去掉 `noCache`，改用 `cachePolicy`（默认 `cold`）；返回里不再有 `rows`、`total`、`offset`，逐行结果用 `get_evaluation` 分页读取；`rowsPath` 指向评估目录里的逐行结果，`qualitySummaries` 不再截断；有失败行时评估仍是 `status: "complete"`，`exitCode` 为 2。评估记录里的构建身份在 `build.executable`（取代 `cliExecutable`），冻结快照存 `parameters`（取代 `manifest`、`effectiveParams`）。
+  - `read_artifact` 支持 jsonl 按行分页。
+  - 出图在进程内用 resvg 生成 PNG，中文标签使用系统字体，`view_outputs` 等出图工具在缺字体时返回 `fontsUnavailable`。`view_output_image` 改为矢量叠画：说明文字画在图上，颜色按调色板分配而不再按 `role`，不再限制 16 个 overlay，没有快照时读最近一次运行，RGBA 图像按不透明处理；`inputIdentity` 的摘要算法变化，与旧值不可比较。
+- 编辑器的结构化结果、图像叠加和二维导图导出改由后端渲染 SVG：Tauri 宿主经 `render_svg` 命令（已包含在 `lyflow_handler!` 中），HTTP 宿主需要实现 `POST /lyflow/render`，参考实现见 [HTTP 传输契约](http-transport.md#scenespec-渲染)。没有实现该端点的 HTTP 宿主无法显示这些视图。
+- HTTP 契约去掉只供旧 MCP 使用的部分：`GET /lyflow/runs/:runId/snapshot`、`GET /lyflow/snapshots/...`、`POST /lyflow/run` 的 `capture` 与响应里的 `snapshotId`，以及 `/lyflow/core-info` 的 `buildIdentity`。业务服务可以删掉这些实现。
+- CLI 新增子命令 `lyflow mcp`（stdio 上的 MCP 服务）与 `lyflow render`（stdin 读渲染请求，stdout 写 SVG，供 HTTP 宿主使用）。`lyflow info` 新增 `abiVersion`、`sourceRevision`。`run`、`eval` 的快照总配额在没给 `--snapshot-max-total-bytes` 时读 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES`，保留天数在没给 `--snapshot-retention-days` 时读 `LYFLOW_SNAPSHOT_RETENTION_DAYS`。
+- 端到端验收脚本指定浏览器的环境变量由 `LYFLOW_BROWSER` 改为 `LYFLOW_E2E_BROWSER`。
 
 ## 2.0.10
 
