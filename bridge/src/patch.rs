@@ -425,7 +425,8 @@ pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "graph".to_string());
-    let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", std::process::id()));
+    // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
+    let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", crate::ulid::new()));
     std::fs::write(&tmp, text).map_err(|e| format!("写 {} 失败: {e}", tmp.display()))?;
     match std::fs::rename(&tmp, dest) {
         Ok(()) => Ok(()),
