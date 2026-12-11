@@ -12,7 +12,9 @@ use super::catalog::artifact_ref;
 use super::graph::{Prepared, graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
-use super::summary::{Projection, indices_head, project_value, summarize_cloud, tensor_head};
+use super::summary::{
+    Projection, indices_head, merge, project_value, summarize_cloud, tensor_head,
+};
 use crate::cli::snapshot::{Capture, CaptureOptions, SnapshotError, StoreLimits};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
 use crate::core_ffi::{self, Core};
@@ -498,12 +500,6 @@ fn summarize_live(session: &Session, core: &std::sync::Arc<Core>, args: Summariz
     };
     merge(&mut body, extra);
     Ok(ok(body))
-}
-
-fn merge(into: &mut Value, from: Value) {
-    if let (Some(into), Value::Object(from)) = (into.as_object_mut(), from) {
-        into.extend(from);
-    }
 }
 
 pub(crate) fn tools() -> Vec<Tool> {

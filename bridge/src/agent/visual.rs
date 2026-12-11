@@ -14,6 +14,7 @@ use super::evaluations::{digest, each_row};
 use super::picture::{Picture, Raster, level_to_fit};
 use super::registry::{Call, Effect, Outcome, Tool, bad, images, ok, output};
 use super::session::is_id;
+use super::summary::merge;
 use super::tuning::row_metric;
 use crate::cli::snapshot::SnapshotError;
 use crate::core_ffi;
@@ -649,12 +650,6 @@ fn save(session: &Session, png: &[u8], scene: &Value, svg: &str) -> Result<Value
         out["fontsUnavailable"] = json!(true);
     }
     Ok(out)
-}
-
-fn merge(into: &mut Value, from: Value) {
-    if let (Some(into), Value::Object(from)) = (into.as_object_mut(), from) {
-        into.extend(from);
-    }
 }
 
 // ---------------------------------------------------------------- view_outputs
