@@ -197,9 +197,11 @@ fn export_candidate(session: &Session, args: ExportInput, _: &Call) -> Outcome {
                 argv.push(format!("{k}={v}"));
             }
             graph_params_argv(&mut argv, Some(&values));
-            argv.extend(["-o".into(), path_text(&out), "--json".into()]);
+            let patched = dir.join(format!("{}.patched.lyflow.json", crate::ulid::new()));
+            argv.extend(["-o".into(), path_text(&patched), "--json".into()]);
             let (invoked, lines) = invoke_collect(&argv, crate::patch::cmd_patch)?;
             if invoked.code != EXIT_OK {
+                let _ = std::fs::remove_file(&patched);
                 return Err(format!(
                     "lyflow patch 退出码 {}：{} {}",
                     invoked.code,
@@ -207,6 +209,10 @@ fn export_candidate(session: &Session, args: ExportInput, _: &Call) -> Outcome {
                     Value::from(diagnostics(&lines))
                 ));
             }
+            let bytes = std::fs::read(&patched)
+                .map_err(|e| format!("读取 {} 失败：{e}", patched.display()));
+            let _ = std::fs::remove_file(&patched);
+            write_new(&out, &bytes?)?;
         }
         Format::Recipe => {
             if !snapshot.source_overrides.set.is_empty() || !nodes.is_empty() {
