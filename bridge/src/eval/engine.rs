@@ -451,6 +451,11 @@ impl<'a> Engine<'a> {
         } else {
             let mut stopped = None;
             for &index in &indices[start..] {
+                // 校验没过的行不经过执行，取消要在起下一次之前看
+                if self.group.is_some_and(RunGroup::cancelled) {
+                    stopped = Some(EXIT_CANCELLED);
+                    break;
+                }
                 let (pi, si) = self.split(index);
                 let a = self
                     .attempt(pi, si, false, self.group)
