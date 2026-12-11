@@ -520,7 +520,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "在本进程里跑 lyflow perturb：在某个端口后插 edit.translate_region，对位移做轴扫描，\
              报 d(指标)/d(位移)。std 小不等于测对了缝 —— 调参之前先跑这个。\
              逐样本的 perturb_sample 全量落盘在 samplesPath，诊断「哪几帧不响应」要读它。\
-             扰动要插在被 camera 参数选中的那一路相机之后；camera=both 时两路各跑一次。",
+             after 要选这次运行实际经过的端口，图有多路输入时插在被选中的那一路上。",
             output(
                 with(json!({
                     "cancelled": { "type": "boolean" },
