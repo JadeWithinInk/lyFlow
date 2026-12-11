@@ -1,6 +1,8 @@
 //! LyFlow 桥接层：IPC、序列化、文件读写、进程生命周期、事件推流、崩溃隔离。
 //! 不理解算子语义，不改写图结构（docs/architecture.md）。
 
+#[cfg(feature = "mcp")]
+mod agent;
 pub mod cli;
 pub mod core_ffi;
 mod disk_cache;
@@ -15,6 +17,8 @@ pub mod profile_wire;
 pub mod python_settings;
 pub mod recipe;
 pub mod ulid;
+#[cfg(any(feature = "host", feature = "mcp"))]
+mod workspace;
 
 // IPC 层。关在 `host` 而不是 `desktop` 后面：外部 Rust/Tauri 宿主要把这几个模块挂到
 // 自己的 Builder 上（docs/embedding.md「Rust/Tauri 宿主」），所以它们必须 pub。

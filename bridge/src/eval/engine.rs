@@ -239,6 +239,8 @@ impl<'a> Engine<'a> {
                 graph_json: &loaded.json,
                 base_dir: &loaded.base_dir,
                 targets: &[],
+                force: &[],
+                isolate: &[],
                 parallel: self.parallel,
                 preview_points: 0,
                 preview: false,
@@ -251,7 +253,7 @@ impl<'a> Engine<'a> {
             },
         )?;
         let snapshot_id = match capture {
-            Some(c) => Some(c.save_eval(self.core, &loaded, &result)?),
+            Some(c) => Some(c.save_pending(self.core, &loaded, &result)?),
             None => None,
         };
         let wants_outputs = enumerate

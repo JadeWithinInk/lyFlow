@@ -282,6 +282,10 @@ pub(crate) struct RunRequest<'a> {
     pub graph_json: &'a str,
     pub base_dir: &'a str,
     pub targets: &'a [String],
+    /// 跳过缓存重算这些节点（C ABI 的 force）。
+    pub force: &'a [String],
+    /// 只执行这些节点，上游必须已有缓存（C ABI 的 isolate）。
+    pub isolate: &'a [String],
     pub parallel: i32,
     pub preview_points: u32,
     pub preview: bool,
@@ -328,6 +332,8 @@ pub(crate) fn read_cloud_file(
             graph_json: &graph,
             base_dir: "",
             targets: &[],
+            force: &[],
+            isolate: &[],
             parallel: 1,
             preview_points: 0,
             preview: false,
@@ -486,6 +492,8 @@ pub(super) fn execute_frame(
     spec.params_json = req.params_json;
     spec.inputs = req.inputs;
     spec.profile_inputs = profiles;
+    spec.force = req.force;
+    spec.isolate = req.isolate;
     if req.preview {
         spec.mode = 1;
         spec.preview_max_points = req.preview_points;

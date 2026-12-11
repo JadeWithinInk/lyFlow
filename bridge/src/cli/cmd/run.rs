@@ -80,6 +80,8 @@ pub(crate) fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             graph_json: &loaded.json,
             base_dir: &loaded.base_dir,
             targets: &targets,
+            force: &[],
+            isolate: &[],
             parallel,
             preview_points,
             preview: parsed.has("preview"),

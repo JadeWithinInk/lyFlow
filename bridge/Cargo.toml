@@ -33,6 +33,7 @@ lyflow-client = { workspace = true, features = ["test-util"] }
 # 而不是给 lib 加 feature：它只在编测试时生效，`--features host` 的产物里没有它。
 tauri = { version = "2", features = ["test"] }
 tempfile.workspace = true
+rmcp = { version = "3.13", default-features = false, features = ["client", "transport-io"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -51,6 +52,11 @@ notify = { version = "9.0.0", default-features = false, optional = true }
 # 配方的规格摘要（specDigest，docs/recipe.md §3）。Tauri 本来就间接依赖它，锁文件里的同一个版本。
 sha2 = "0.11"
 
+# MCP 服务（ADR-0033）：协议与传输用官方 SDK，工具逻辑在 src/agent。
+rmcp = { version = "3.13", default-features = false, features = ["server", "transport-io"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "sync", "macros"], optional = true }
+schemars = { version = "1", optional = true }
+
 # CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
@@ -60,8 +66,10 @@ default = ["desktop"]
 # IPC 层：commands / execution / watcher / host。外部 Rust 宿主（dts-check）只要这一份 ——
 # 它自己建 Builder、自己开窗，用不着 tauri-build 与 dialog 插件。
 host = ["dep:tauri", "dep:notify"]
+# MCP 工具层与 `lyflow mcp`。不依赖 Tauri；CLI 构建显式打开它。
+mcp = ["dep:rmcp", "dep:tokio", "dep:schemars"]
 # 桌面壳需要的一切。关掉它 `cargo build --bin lyflow` 就完全不碰 Tauri。
-desktop = ["host", "dep:tauri-build", "dep:tauri-plugin-dialog"]
+desktop = ["host", "mcp", "dep:tauri-build", "dep:tauri-plugin-dialog"]
 # Tauri 自定义协议，release 构建需要
 custom-protocol = ["tauri/custom-protocol"]
 

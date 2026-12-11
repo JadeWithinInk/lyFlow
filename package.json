@@ -15,7 +15,7 @@
     "sdk:restore": "pwsh -NoProfile -File scripts/restore-native-sdk.ps1 -Destination build/native-sdk",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint --max-warnings 0 app packages examples",
-    "cli:build": "cargo build --release -p lyflow-app --bin lyflow --no-default-features",
+    "cli:build": "cargo build --release -p lyflow-app --bin lyflow --no-default-features --features mcp",
     "package": "pwsh -NoProfile -File scripts/package-windows.ps1",
     "check": "pwsh -NoProfile -File scripts/check.ps1",
     "e2e": "node scripts/e2e/run.mjs",

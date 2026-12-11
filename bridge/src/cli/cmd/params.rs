@@ -14,6 +14,22 @@ fn pad(s: &str, width: usize) -> String {
     format!("{s}{}", " ".repeat(width - n))
 }
 
+/// core 参数视图里的一个参数，摊成 `{ node, op, param, value, source, graphParam?, unit?, min?, max? }`。
+pub(crate) fn param_row(node_id: &str, op: &str, p: &Value) -> Value {
+    let mut row = serde_json::Map::new();
+    row.insert("node".into(), json!(node_id));
+    row.insert("op".into(), json!(op));
+    row.insert("param".into(), p["param"].clone());
+    row.insert("value".into(), p["value"].clone());
+    row.insert("source".into(), p["source"].clone());
+    for key in ["graphParam", "unit", "min", "max"] {
+        if !p[key].is_null() {
+            row.insert(key.into(), p[key].clone());
+        }
+    }
+    Value::Object(row)
+}
+
 /// `lyflow params <graph>` —— 每节点每参数的生效值与来源。
 ///
 /// 稀疏存储是对的（GraphDoc 只存改过的键），但「这组 `--set` 之后到底跑的是什么值」
@@ -151,18 +167,7 @@ pub(crate) fn cmd_params(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             {
                 continue;
             }
-            let mut row = serde_json::Map::new();
-            row.insert("node".into(), json!(node_id));
-            row.insert("op".into(), json!(op));
-            row.insert("param".into(), p["param"].clone());
-            row.insert("value".into(), p["value"].clone());
-            row.insert("source".into(), json!(source));
-            for key in ["graphParam", "unit", "min", "max"] {
-                if !p[key].is_null() {
-                    row.insert(key.into(), p[key].clone());
-                }
-            }
-            rows.push(Value::Object(row));
+            rows.push(param_row(&node_id, &op, &p));
         }
     }
     let missing: Vec<&String> = wanted.iter().filter(|t| !hit.contains(*t)).collect();

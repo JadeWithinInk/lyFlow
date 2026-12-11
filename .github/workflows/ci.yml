@@ -135,10 +135,11 @@ jobs:
           name: app-dist
           path: app/dist
       # 每种 feature 组合编出来的代码不同，各跑一遍。check.ps1 的 bridge 步骤已经覆盖默认 feature 的
-      # clippy 与 cargo test；下面三条补其余组合。workspace 带 --all-targets 时，bridge 的 dev-dependency
+      # clippy 与 cargo test；下面几条补其余组合。workspace 带 --all-targets 时，bridge 的 dev-dependency
       # 会给 lyflow-client 打开 test-util；最后一条是宿主实际依赖的不带 test-util 的客户端。
       - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
+      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings
       - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
       - name: 校验 SDK、Rust、CLI 与 MCP（scripts/check.ps1）
         shell: pwsh
