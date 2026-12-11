@@ -1016,14 +1016,28 @@ fn view_evaluation(session: &Session, args: ViewEvaluationInput, _: &Call) -> Ou
                         .get(&as_text(&row["sample"]))
                         .and_then(|b| b["snapshotId"].as_str())
                     {
-                        let (_, old) = session
-                            .snapshots
-                            .read(old_id)
-                            .map_err(|e| e.message().to_string())?;
-                        if input_identity(&old)? != input_identity(&built.snapshot)? {
-                            return Err(format!("{} 与基线的输入不同", as_text(&row["sample"])));
-                        }
                         entry.insert("baselineSnapshotId".into(), json!(old_id));
+                        match session.snapshots.read(old_id) {
+                            Err(e @ (SnapshotError::NotFound(_) | SnapshotError::Gone(_))) => {
+                                entry.insert(
+                                    "baselineMissing".into(),
+                                    json!({
+                                        "reason": "snapshot_unavailable", "httpStatus": e.status(),
+                                        "message": e.message(),
+                                    }),
+                                );
+                                entry.insert("comparisonVerified".into(), json!(false));
+                            }
+                            Err(e) => return Err(e.message().to_string()),
+                            Ok((_, old)) => {
+                                if input_identity(&old)? != input_identity(&built.snapshot)? {
+                                    return Err(format!(
+                                        "{} 与基线的输入不同",
+                                        as_text(&row["sample"])
+                                    ));
+                                }
+                            }
+                        }
                     }
                     scenes.push(built.scene);
                     entry.insert("missing".into(), json!(built.missing));
