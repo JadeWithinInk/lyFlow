@@ -159,8 +159,9 @@ impl Walk<'_> {
 }
 
 /// `{value, arrays, truncated}`：每个数组都有界，数值与类别分布保留全量。
-pub(crate) fn project_value(value: &Value, projection: &Projection) -> Value {
-    let chosen = match &projection.fields {
+/// 只留 `fields` 里的值路径（点分），没给就是整个值。
+pub(crate) fn select(value: &Value, fields: Option<&[String]>) -> Value {
+    match fields {
         Some(fields) => Value::Object(
             fields
                 .iter()
@@ -173,7 +174,11 @@ pub(crate) fn project_value(value: &Value, projection: &Projection) -> Value {
                 .collect(),
         ),
         None => value.clone(),
-    };
+    }
+}
+
+pub(crate) fn project_value(value: &Value, projection: &Projection) -> Value {
+    let chosen = select(value, projection.fields.as_deref());
     let mut walk = Walk {
         projection,
         arrays: Map::new(),

@@ -204,7 +204,7 @@ pub(crate) struct ReadArtifact {
     fields: Option<Vec<String>>,
     /// json：每个数组从第几个开始；jsonl：从第几行开始。默认 0
     offset: Option<u32>,
-    /// json：每个数组给几个，默认 8；jsonl：给几行，默认 20
+    /// json：每个数组给几个，默认 8；jsonl：给几行（整行给出，行内数组不裁），默认 20
     limit: Option<NonZeroU32>,
 }
 
