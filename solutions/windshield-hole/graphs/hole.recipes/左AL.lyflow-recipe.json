@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "name": "左AL",
+  "graph": {
+    "id": "01JWNDSHHM0000000000000000",
+    "specDigest": "sha256:cdec0e1d9c57973418cda5809e7eff8d72f14e63de3824185bf66b6182b1ae35"
+  },
+  "values": {
+    "workspacePosition": [
+      -0.055501,
+      -3.479632,
+      -0.023222
+    ],
+    "workspaceQuaternion": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "cropMax": [
+      0.029,
+      0.04,
+      0.25
+    ],
+    "clusterMinPoints": 30000,
+    "holeLength": 0.015,
+    "holeWidth": 0.0092,
+    "priorPosition": [
+      -0.04244,
+      -3.484083,
+      0.069539
+    ],
+    "priorQuaternion": [
+      0.064727,
+      0.246332,
+      -0.081604,
+      0.963572
+    ],
+    "originOffset": [
+      -0.000314,
+      -0.00138,
+      -5.8e-05
+    ],
+    "originQuaternion": [
+      0.001469,
+      0.004513,
+      0.01481,
+      0.999879
+    ],
+    "xDirection": [
+      0.865637,
+      -0.076766,
+      -0.494752
+    ],
+    "yDirection": [
+      0.144454,
+      0.984447,
+      0.09999
+    ],
+    "zDirection": [
+      0.479382,
+      -0.158029,
+      0.86363
+    ],
+    "zTolerance": 0.08726646259971647,
+    "positionCenter": [
+      -0.047668,
+      -3.48794,
+      0.069867
+    ],
+    "positionTolerance": [
+      0.02,
+      0.02,
+      0.02
+    ]
+  },
+  "updatedAt": "2026-12-11T00:00:00.000Z"
+}

@@ -1,5 +1,9 @@
 # 版本变更
 
+## 开发中
+
+- 新增 `solutions/windshield-hole`：前风挡腰孔定位。用一张图加四个配方覆盖左右孔和 Photoneo、AL330 两种相机，并附带把现场按天落盘的深度图、内参和手眼外参转成 `lyflow eval` 样本的脚本，可用 `--jobs` 并行回放现场数据。需要 2.0.11 之后的引擎。
+
 ## 2.0.10
 
 - `@lyflow/editor` 自带 React Flow 13，`@xyflow/react` 不再是 peerDependency。只为编辑器安装它的宿主可以删掉这项依赖；自己也用 `@xyflow/react` 12 的宿主保留原来的版本和 Vite 去重配置即可，两份互不影响。

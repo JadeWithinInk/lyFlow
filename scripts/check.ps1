@@ -80,9 +80,12 @@ if (Want "schema") {
     Add-Check $snippet.FullName "schema/snippet.schema.json" "片段 $($snippet.Name) 不符合 schema"
   }
 
-  Add-Group "glue 图与像素叠画 vs schema"
-  foreach ($graph in Get-ChildItem (Join-Path $root "solutions/glue/graphs/*.lyflow.json")) {
-    Add-Check $graph.FullName "schema/graph-doc.schema.json" "glue 图 $($graph.Name) 不符合 schema"
+  Add-Group "solution 图、配方与像素叠画 vs schema"
+  foreach ($graph in Get-ChildItem (Join-Path $root "solutions/*/graphs/*.lyflow.json")) {
+    Add-Check $graph.FullName "schema/graph-doc.schema.json" "solution 图 $($graph.Name) 不符合 schema"
+  }
+  foreach ($recipe in Get-ChildItem (Join-Path $root "solutions/*/graphs/*.recipes/*.lyflow-recipe.json")) {
+    Add-Check $recipe.FullName "schema/recipe.schema.json" "solution 配方 $($recipe.Name) 不符合 schema"
   }
   Add-Check "schema/examples/overlay2d.example.json" "schema/overlay2d.schema.json" "像素叠画样例不符合 schema"
   Add-Check "schema/examples/overlay2d.invalid.json" "schema/overlay2d.schema.json" "像素叠画负例没有被拒绝" @("--expect-fail")
