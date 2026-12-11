@@ -592,6 +592,9 @@ struct Tracker {
     progress: Option<Progress>,
     budget: bool,
     error: Option<String>,
+    /// 这次开跑前已经用掉的时长与这次的起点：每次落盘都记上，进程中途退出后续跑不会白得预算
+    elapsed_before: u64,
+    started: Instant,
 }
 
 impl Tracker {
@@ -628,7 +631,12 @@ impl Tracker {
         }
     }
 
+    fn elapsed_ms(&self) -> u64 {
+        self.elapsed_before + self.started.elapsed().as_millis() as u64
+    }
+
     fn persist(&mut self) {
+        self.state.elapsed_ms = self.elapsed_ms();
         if let Err(e) = save(&self.state_path, &self.state) {
             self.error.get_or_insert(e);
         }
@@ -1123,6 +1131,7 @@ impl Evaluations {
                 .open(p)
                 .map_err(|e| format!("打开 {} 失败：{e}", p.display()))
         };
+        let elapsed_before = state.elapsed_ms;
         let tracker = Arc::new(Mutex::new(Tracker {
             state,
             state_path: state_path.clone(),
@@ -1134,9 +1143,10 @@ impl Evaluations {
             progress,
             budget: false,
             error: None,
+            elapsed_before,
+            started: Instant::now(),
         }));
         let sink = Arc::clone(&tracker);
-        let started = Instant::now();
         // 到点只取消这一次 eval；调用方或 cancel_job 取消的是外层的 group
         let run = group.child();
         let (invoked, timed_out) = cancel_after(&run, Duration::from_millis(remaining), || {
@@ -1154,6 +1164,7 @@ impl Evaluations {
         let total = (snapshot.sample_count * snapshot.param_sets.len()) as u64;
         let summaries = t.of_kind("eval_summary");
         let quality_summaries = t.of_kind("quality_summary");
+        let elapsed_ms = t.elapsed_ms();
         let mut state = t.state;
         state.row_count = t.seen.len() as u64;
         match invoked {
@@ -1201,7 +1212,7 @@ impl Evaluations {
         if !state.integrity.is_empty() {
             state.status = Status::Failed;
         }
-        state.elapsed_ms += started.elapsed().as_millis() as u64;
+        state.elapsed_ms = elapsed_ms;
         state.finished_at = Some(now_ms());
         save(&state_path, &state)?;
         Ok(state)
