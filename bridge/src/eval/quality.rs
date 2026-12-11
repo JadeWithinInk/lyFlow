@@ -30,6 +30,31 @@ pub(super) const METRICS: &[&str] = &[
     "productMissing",
 ];
 
+/// 一行 eval_row 算不算失败：执行没成，或标注评分里有漏检、误判、缺输出、超差。
+#[cfg(feature = "mcp")]
+pub(crate) fn row_failed(row: &Value) -> bool {
+    const COUNTS: &[&str] = &[
+        "poseFail",
+        "poseMissing",
+        "measurementMissing",
+        "defectFn",
+        "defectFp",
+        "productFalseAccept",
+        "productFalseReject",
+        "productMissing",
+        "breakOutputMissing",
+    ];
+    const RATES: &[&str] = &["measurementWithinTolerance", "breakWithinTolerance"];
+    let q = &row["quality"]["metrics"];
+    row["status"] != "ok"
+        || COUNTS
+            .iter()
+            .any(|k| q[*k].as_f64().is_some_and(|v| v > 0.0))
+        || RATES
+            .iter()
+            .any(|k| q[*k].as_f64().is_some_and(|v| v < 1.0))
+}
+
 fn array<'a>(v: &'a Value, name: &str) -> Result<&'a Vec<Value>, String> {
     v.get(name)
         .and_then(Value::as_array)

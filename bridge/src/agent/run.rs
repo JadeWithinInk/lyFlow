@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::Session;
 use super::catalog::artifact_ref;
 use super::graph::{Prepared, graph_input, prepare};
-use super::registry::{Effect, Outcome, Tool, bad, ok, output};
+use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
 use super::summary::{Projection, indices_head, project_value, summarize_cloud, tensor_head};
 use crate::cli::snapshot::{Capture, CaptureOptions};
@@ -87,7 +87,7 @@ graph_input!(RunInput {
     timeout_ms: Option<NonZeroU64>,
 });
 
-fn validate_graph(session: &Session, args: ValidateInput, _: &RunGroup) -> Outcome {
+fn validate_graph(session: &Session, args: ValidateInput, _: &Call) -> Outcome {
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -97,7 +97,7 @@ fn validate_graph(session: &Session, args: ValidateInput, _: &RunGroup) -> Outco
     Ok(ok(json!({ "diagnostics": diagnostics, "ok": valid })))
 }
 
-fn plan_graph(session: &Session, args: PlanInput, _: &RunGroup) -> Outcome {
+fn plan_graph(session: &Session, args: PlanInput, _: &Call) -> Outcome {
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -204,7 +204,8 @@ fn execute_within(
     (result, timed_out.load(Ordering::SeqCst))
 }
 
-fn run_graph(session: &Session, args: RunInput, group: &RunGroup) -> Outcome {
+fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
+    let group = &*call.group;
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -354,7 +355,7 @@ struct NodeRef {
     node_id: String,
 }
 
-fn get_node_outputs(session: &Session, args: NodeRef, _: &RunGroup) -> Outcome {
+fn get_node_outputs(session: &Session, args: NodeRef, _: &Call) -> Outcome {
     if !is_id(&args.run_id) {
         return Err(format!("不是有效的 runId：{}", args.run_id));
     }
@@ -413,7 +414,7 @@ struct SummarizeInput {
     limit: Option<NonZeroU32>,
 }
 
-fn summarize_output(session: &Session, args: SummarizeInput, _: &RunGroup) -> Outcome {
+fn summarize_output(session: &Session, args: SummarizeInput, _: &Call) -> Outcome {
     if !is_id(&args.run_id) {
         return Err(format!("不是有效的 runId：{}", args.run_id));
     }

@@ -1,18 +1,20 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use rmcp::model::{CallToolRequestParams, ReadResourceRequestParams};
-use rmcp::service::RunningService;
-use rmcp::{RoleClient, ServiceExt};
+use rmcp::model::{CallToolRequestParams, ProgressNotificationParam, ReadResourceRequestParams};
+use rmcp::service::{NotificationContext, RunningService};
+use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Session;
-use super::registry::{Tool, tools};
+use super::registry::{Call, Tool, tools};
 use super::server::Server;
 use crate::cli::RunGroup;
 use crate::cli::snapshot::CaptureOptions;
 use crate::cli::test_support::{recipe_chain, write_recipe};
 
-const TOOL_NAMES: [&str; 11] = [
+const TOOL_NAMES: [&str; 18] = [
     "get_environment",
     "list_operators",
     "get_operator",
@@ -24,6 +26,13 @@ const TOOL_NAMES: [&str; 11] = [
     "get_node_outputs",
     "summarize_output",
     "inspect_graph",
+    "eval",
+    "perturb",
+    "list_metrics",
+    "diff_graphs",
+    "get_params",
+    "list_recipes",
+    "patch_graph",
 ];
 
 fn workspace(name: &str) -> tempfile::TempDir {
@@ -44,7 +53,7 @@ fn session_in(dir: &Path) -> Session {
 /// 返回 (isError, 正文 JSON)。
 fn call(all: &[Tool], session: &Session, name: &str, args: Value) -> (bool, Value) {
     let tool = all.iter().find(|t| t.name == name).unwrap();
-    let r = tool.call(session, args, &RunGroup::default());
+    let r = tool.call(session, args, &Call::default());
     let body: Value = serde_json::from_str(&r.text).unwrap();
     if !r.is_error {
         assert_eq!(r.structured.as_ref(), Some(&body), "{name}");
@@ -118,8 +127,47 @@ fn graph_file(dir: &Path, seed: i64) {
     std::fs::write(dir.join("g.lyflow.json"), doc.to_string()).unwrap();
 }
 
+/// 收下服务端发来的进度通知。
+struct Client(UnboundedSender<ProgressNotificationParam>);
+
+impl ClientHandler for Client {
+    async fn on_progress(
+        &self,
+        params: ProgressNotificationParam,
+        _: NotificationContext<RoleClient>,
+    ) {
+        let _ = self.0.send(params);
+    }
+}
+
+/// 等到 `n` 条进度通知：通知在客户端另起任务处理，可能比工具结果晚到一点。
+async fn progress(
+    rx: &mut UnboundedReceiver<ProgressNotificationParam>,
+    n: usize,
+) -> Vec<ProgressNotificationParam> {
+    let mut got = Vec::new();
+    while got.len() < n {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await;
+        got.push(next.expect("等进度通知超时").unwrap());
+    }
+    got
+}
+
+/// `s.jsonl`：count 个样本 s0、s1…，各换一个 g.seed。
+fn samples_file(dir: &Path, count: usize) {
+    let lines: String = (0..count)
+        .map(|i| {
+            format!(
+                "{}\n",
+                json!({ "id": format!("s{i}"), "set": { "g.seed": 7310 + i } })
+            )
+        })
+        .collect();
+    std::fs::write(dir.join("s.jsonl"), lines).unwrap();
+}
+
 async fn call_remote(
-    client: &RunningService<RoleClient, ()>,
+    client: &RunningService<RoleClient, Client>,
     name: &str,
     args: Value,
 ) -> (bool, Value) {
@@ -139,7 +187,8 @@ async fn call_remote(
     (is_error, body)
 }
 
-/// 经 rmcp 客户端走一遍：握手、列工具、查算子、校验、运行、按 runId 回读输出与 artifact、读资源。
+/// 经 rmcp 客户端走一遍：握手、列工具、查算子、校验、运行、按 runId 回读输出与 artifact、读资源；
+/// eval / perturb 逐行报进度、结果落盘；patch_graph 默认只给差异，dryRun:false 才写文件。
 #[tokio::test]
 async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     let dir = workspace("client");
@@ -150,7 +199,8 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
         let running = Server::new(session).serve(server_io).await.unwrap();
         running.waiting().await.unwrap();
     });
-    let client = ().serve(client_io).await.unwrap();
+    let (sender, mut notes) = unbounded_channel();
+    let client = Client(sender).serve(client_io).await.unwrap();
 
     let info = client.peer_info().unwrap();
     let server_info = info.server_info.as_ref().unwrap();
@@ -171,6 +221,13 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     };
     assert_eq!(read_only("get_operator"), Some(true));
     assert_eq!(read_only("run_graph"), Some(false));
+    assert_eq!(read_only("list_recipes"), Some(true));
+    let destructive = |name: &str| {
+        let tool = listed.iter().find(|t| t.name == name).unwrap();
+        tool.annotations.as_ref().unwrap().destructive_hint
+    };
+    assert_eq!(destructive("eval"), Some(true));
+    assert_eq!(destructive("patch_graph"), Some(true));
 
     let (is_error, op) = call_remote(
         &client,
@@ -240,6 +297,76 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
             .is_some_and(|o| !o.is_empty())
     );
 
+    samples_file(dir.path(), 3);
+    let (is_error, evaluated) = call_remote(
+        &client,
+        "eval",
+        json!({ "graphPath": "g.lyflow.json", "samplesPath": "s.jsonl", "metric": ["nodes.v.elementCount"] }),
+    )
+    .await;
+    assert!(!is_error, "{evaluated}");
+    assert_eq!(evaluated["exitCode"], 0, "{evaluated}");
+    assert_eq!(evaluated["cancelled"], false);
+    let summary = &evaluated["summaries"][0];
+    assert_eq!(
+        (&summary["group"], &summary["n"], &summary["ok"]),
+        (&json!("all"), &json!(3), &json!(3)),
+        "{evaluated}"
+    );
+    assert!(summary["mean"].as_f64().unwrap() > 0.0, "{evaluated}");
+    assert_eq!(
+        (&evaluated["rowCount"], &evaluated["failureCount"]),
+        (&json!(3), &json!(0))
+    );
+    let rows = std::fs::read_to_string(evaluated["rowsPath"].as_str().unwrap()).unwrap();
+    assert_eq!(rows.matches(r#""kind":"eval_row""#).count(), 3, "{rows}");
+    let notes_of_eval = progress(&mut notes, 3).await;
+    assert_eq!(notes_of_eval[2].progress, 3.0);
+    assert_eq!(notes_of_eval[0].message.as_deref(), Some("第 1 行：s0 ok"));
+
+    let (is_error, perturbed) = call_remote(
+        &client,
+        "perturb",
+        json!({
+            "graphPath": "g.lyflow.json", "after": "g:cloud",
+            "region": { "kind": "halfspace", "point": [0, 0, 0], "normal": [1, 0, 0] },
+            "axis": "x=-0.04:0.04:3", "metric": ["nodes.v.elementCount"],
+        }),
+    )
+    .await;
+    assert!(!is_error && perturbed["exitCode"] == 0, "{perturbed}");
+    assert_eq!(perturbed["sampleCount"], 1, "{perturbed}");
+    assert_eq!(perturbed["summaries"][0]["kind"], "perturb_summary");
+    assert!(Path::new(perturbed["samplesPath"].as_str().unwrap()).is_file());
+    assert_eq!(progress(&mut notes, 3).await[2].progress, 3.0);
+
+    let original = std::fs::read_to_string(dir.path().join("g.lyflow.json")).unwrap();
+    let edit = json!({ "graphPath": "g.lyflow.json", "set": ["g.pointCount=4000"] });
+    let (is_error, dry) = call_remote(&client, "patch_graph", edit.clone()).await;
+    assert!(!is_error && dry["wrote"].is_null(), "{dry}");
+    assert_eq!(dry["diff"]["empty"], false, "{dry}");
+    let mut to_copy = edit.clone();
+    to_copy["out"] = json!("g2.lyflow.json");
+    let (is_error, refused) = call_remote(&client, "patch_graph", to_copy.clone()).await;
+    assert!(
+        is_error && refused["error"].as_str().unwrap().contains("dryRun:false"),
+        "{refused}"
+    );
+    to_copy["dryRun"] = json!(false);
+    let (is_error, wrote) = call_remote(&client, "patch_graph", to_copy).await;
+    assert!(!is_error && wrote["wrote"].is_string(), "{wrote}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("g.lyflow.json")).unwrap(),
+        original
+    );
+    let (_, diff) = call_remote(
+        &client,
+        "diff_graphs",
+        json!({ "a": "g.lyflow.json", "b": "g2.lyflow.json" }),
+    )
+    .await;
+    assert_eq!(diff["diff"], dry["diff"], "{diff}");
+
     let unknown = client
         .call_tool(CallToolRequestParams::new("no_such_tool"))
         .await;
@@ -249,7 +376,44 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     server.await.unwrap();
 }
 
-/// 取值顺序 default ← recipe ← graphParams；set 撞上绑定参数、配方阻塞失配都不跑。
+/// 调用方取消时 eval 停下：--jobs 的几个线程里在跑的一起取消、不再起新的，返回 cancelled。
+#[test]
+fn eval_stops_all_jobs_when_the_caller_cancels() {
+    let dir = workspace("cancel");
+    graph_file(dir.path(), 7320);
+    samples_file(dir.path(), 8);
+    let session = session_in(dir.path());
+    let group = Arc::new(RunGroup::default());
+    let cancel = Arc::clone(&group);
+    let call = Call {
+        group,
+        progress: Some(Arc::new(move |row, _| {
+            if row == 2 {
+                cancel.cancel();
+            }
+        })),
+    };
+    let all = tools();
+    let tool = all.iter().find(|t| t.name == "eval").unwrap();
+    let args = json!({
+        "graphPath": "g.lyflow.json", "samplesPath": "s.jsonl",
+        "metric": ["nodes.v.elementCount"], "jobs": 2,
+    });
+    let r = tool.call(&session, args, &call);
+    let body: Value = serde_json::from_str(&r.text).unwrap();
+    assert!(!r.is_error && body["cancelled"] == true, "{body}");
+    let rows = body["rowCount"].as_u64().unwrap();
+    assert!(rows < 8, "{body}");
+    let text = std::fs::read_to_string(body["rowsPath"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        text.matches(r#""kind":"eval_row""#).count() as u64,
+        rows,
+        "{text}"
+    );
+}
+
+/// 取值顺序 default ← recipe ← graphParams；set 撞上绑定参数、配方阻塞失配都不跑；
+/// list_recipes 标出不能跑的配方，get_params 给出按配方跑时的生效值。
 #[test]
 fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     let dir = workspace("recipe");
@@ -312,4 +476,32 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
         2,
         "{refused}"
     );
+
+    let (is_error, listed) = call(
+        &all,
+        &session,
+        "list_recipes",
+        json!({ "graphPath": graph }),
+    );
+    assert!(!is_error && listed["count"] == 2, "{listed}");
+    let runnable: Vec<(&Value, &Value)> = listed["recipes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (&r["name"], &r["runnable"]))
+        .collect();
+    assert!(runnable.contains(&(&json!("A"), &json!(true))), "{listed}");
+    assert!(
+        runnable.contains(&(&json!("坏"), &json!(false))),
+        "{listed}"
+    );
+    let (is_error, params) = call(
+        &all,
+        &session,
+        "get_params",
+        json!({ "graphPath": graph, "recipe": recipe, "only": "graph", "node": ["g"] }),
+    );
+    assert!(!is_error, "{params}");
+    assert_eq!(params["params"][0]["param"], "pointCount", "{params}");
+    assert_eq!(params["params"][0]["value"], 3000, "{params}");
 }

@@ -140,6 +140,7 @@ pub(crate) fn cmd_sweep(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         // sweep 的每一行只报一个标量，summary 在这里是纯体积
         summary: false,
         jobs,
+        group: None,
     };
 
     let mut csv_rows: Vec<String> = Vec::new();

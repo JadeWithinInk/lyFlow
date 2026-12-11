@@ -31,37 +31,68 @@ static ACTIVE_RUNS: Mutex<Vec<Arc<RunHandle>>> = Mutex::new(Vec::new());
 /// 一起收场的一批运行（`eval --jobs` 的那几个线程）。`cancel()` 取消已经在跑的，之后才登记上的
 /// 一登记就取消 —— Ctrl+C 的那一刻正好在两次运行之间的线程，起的下一次也逃不掉。
 /// 只管这一批：同一进程里别的运行（单测并行跑的别的用例）不受影响。
+/// `child()` 分出的子批随父批一起取消，子批自己取消不影响父批（`eval --jobs` 里一个出错只停这一批线程）。
 #[derive(Default)]
 pub(crate) struct RunGroup {
-    state: Mutex<(Vec<Arc<RunHandle>>, bool)>,
+    state: Arc<Mutex<GroupState>>,
+}
+
+#[derive(Default)]
+struct GroupState {
+    runs: Vec<Arc<RunHandle>>,
+    cancelled: bool,
+    children: Vec<std::sync::Weak<Mutex<GroupState>>>,
+}
+
+fn cancel_state(state: &Mutex<GroupState>) {
+    let children = match state.lock() {
+        Ok(mut st) => {
+            st.cancelled = true;
+            for run in &st.runs {
+                run.cancel();
+            }
+            std::mem::take(&mut st.children)
+        }
+        Err(_) => return,
+    };
+    for child in children.iter().filter_map(std::sync::Weak::upgrade) {
+        cancel_state(&child);
+    }
 }
 
 impl RunGroup {
     pub(crate) fn cancel(&self) {
-        if let Ok(mut st) = self.state.lock() {
-            st.1 = true;
-            for run in &st.0 {
-                run.cancel();
-            }
-        }
+        cancel_state(&self.state);
     }
 
     pub(crate) fn cancelled(&self) -> bool {
-        self.state.lock().map(|st| st.1).unwrap_or(true)
+        self.state.lock().map(|st| st.cancelled).unwrap_or(true)
+    }
+
+    pub(crate) fn child(&self) -> RunGroup {
+        let child = RunGroup::default();
+        match self.state.lock() {
+            Ok(mut st) if !st.cancelled => {
+                st.children.retain(|c| c.strong_count() > 0);
+                st.children.push(Arc::downgrade(&child.state));
+            }
+            _ => child.cancel(),
+        }
+        child
     }
 
     fn enter(&self, run: &Arc<RunHandle>) {
         if let Ok(mut st) = self.state.lock() {
-            if st.1 {
+            if st.cancelled {
                 run.cancel();
             }
-            st.0.push(Arc::clone(run));
+            st.runs.push(Arc::clone(run));
         }
     }
 
     fn leave(&self, run: &Arc<RunHandle>) {
         if let Ok(mut st) = self.state.lock() {
-            st.0.retain(|r| !Arc::ptr_eq(r, run));
+            st.runs.retain(|r| !Arc::ptr_eq(r, run));
         }
     }
 }
