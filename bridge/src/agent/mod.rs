@@ -10,6 +10,7 @@ mod graph;
 mod graph_tools;
 mod inspect;
 mod invoke;
+mod picture;
 mod registry;
 mod resources;
 mod run;
@@ -19,6 +20,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 mod tuning;
+mod visual;
 
 pub(crate) use server::serve_stdio;
 pub(crate) use session::{Session, work_dir_from_env};

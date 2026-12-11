@@ -52,7 +52,7 @@ pub(crate) use args::Parsed;
 use args::{USAGE, command_spec, parse_args, usage_of};
 use cmd::{
     MAX_EXPLAINED, cmd_dump, cmd_import, cmd_info, cmd_manifest, cmd_migrate, cmd_plan, cmd_python,
-    cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics, explain_line,
+    cmd_render, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics, explain_line,
     input_diagnostics,
 };
 pub(crate) use cmd::{
@@ -146,6 +146,7 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         "patch" => patch::cmd_patch(&parsed, out, err),
         "recipes" => recipe::cmd_recipes(&parsed, out, err),
         "recipe-rules" => recipe::cmd_recipe_rules(&parsed, out, err),
+        "render" => cmd_render(&parsed, out, err),
         "cache" => crate::disk_cache::cmd_cache(&parsed, out, err),
         #[cfg(feature = "mcp")]
         "mcp" => cmd_mcp(&parsed, err),

@@ -24,7 +24,7 @@ pub(crate) fn cmd_mcp(parsed: &Parsed, err: &Sink) -> i32 {
             EXIT_USAGE,
         );
     }
-    let quota = match snapshot::CaptureOptions::max_total_bytes_of(parsed) {
+    let limits = match snapshot::StoreLimits::of(parsed) {
         Ok(q) => q,
         Err(e) => return fail(err, &e, EXIT_USAGE),
     };
@@ -35,7 +35,7 @@ pub(crate) fn cmd_mcp(parsed: &Parsed, err: &Sink) -> i32 {
     if let Err(e) = crate::disk_cache::enable(parsed, &core, err) {
         return fail(err, &e, EXIT_USAGE);
     }
-    let session = agent::Session::new(root, agent::work_dir_from_env(), quota);
+    let session = agent::Session::new(root, agent::work_dir_from_env(), limits);
     line(
         err,
         &format!(

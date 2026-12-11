@@ -538,13 +538,6 @@ test(
           arguments: { evaluationId: swept['evaluationId'], limit: 10 },
         }),
       )['rows'] as { snapshotId: string }[];
-      const firstManifest = path.join(
-        workspace,
-        'mcp-work',
-        'snapshots',
-        snapshotRows[0]!.snapshotId,
-        'snapshot.json',
-      );
       const secondManifest = path.join(
         workspace,
         'mcp-work',
@@ -552,9 +545,6 @@ test(
         snapshotRows[1]!.snapshotId,
         'snapshot.json',
       );
-      const firstTimes = fs.statSync(firstManifest),
-        old = new Date(Date.now() - 2 * 86400000);
-      fs.utimesSync(firstManifest, old, old);
       fs.renameSync(secondManifest, `${secondManifest}.held`);
       try {
         const frame = { id: 'cloud', unit: 'm', axes: ['x', 'y'], yDirection: 'up' };
@@ -570,12 +560,11 @@ test(
         assert.notEqual(gallery.isError, true, JSON.stringify(gallery).slice(-1000));
         const entries = payload(gallery)['entries'] as { missing: unknown }[];
         assert.equal(entries.length, 3);
-        assert.equal((entries[0]!.missing as { httpStatus: number }).httpStatus, 410);
+        assert.deepEqual(entries[0]!.missing, []);
         assert.equal((entries[1]!.missing as { httpStatus: number }).httpStatus, 404);
         assert.deepEqual(entries[2]!.missing, []);
         assert.ok((gallery.content as { type: string }[]).some((c) => c.type === 'image'));
       } finally {
-        fs.utimesSync(firstManifest, firstTimes.atime, firstTimes.mtime);
         fs.renameSync(`${secondManifest}.held`, secondManifest);
       }
       // 下标（ADR-0019）：个数来自元数据；前几个下标走 indices 端点。参考桩服务器不实现它（501），

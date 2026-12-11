@@ -9,6 +9,7 @@ mod disk_cache;
 mod eval;
 pub mod graph;
 mod hex;
+mod js_number;
 pub mod library_settings;
 mod patch;
 pub mod pcd;
@@ -16,6 +17,7 @@ mod perturb;
 pub mod profile_wire;
 pub mod python_settings;
 pub mod recipe;
+pub mod scene;
 pub mod ulid;
 #[cfg(any(feature = "host", feature = "mcp"))]
 mod workspace;

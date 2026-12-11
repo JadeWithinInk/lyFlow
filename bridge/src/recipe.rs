@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cli::{EXIT_INVALID, EXIT_OK, EXIT_USAGE, Parsed, Sink, fail, json_line, line};
 use crate::graph::GraphDoc;
+use crate::js_number::js_num;
 
 pub const RECIPE_SCHEMA_VERSION: u64 = 1;
 pub const RECIPE_EXT: &str = ".lyflow-recipe.json";
@@ -26,37 +27,6 @@ pub const RECIPE_AUTOSAVE: &str = "autosave~.json";
 
 // ------------------------------------------------------------ 规格摘要的规范文本
 
-/// 规范形里的数（docs/recipe.md §3）：ECMAScript 的 Number::toString —— 最短往返的有效数字，
-/// 指数在 [-7, 21) 之外才写成 `1e+21` / `1e-7`。同一个数不论在 JSON 里写成 `1`、`1.0` 还是 `1e0`，
-/// 规范形都一样，摘要因此不随图文件的数字写法变。
-fn canonical_number(x: f64) -> String {
-    if x == 0.0 {
-        return "0".to_string();
-    }
-    let sci = format!("{:e}", x.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exp.parse::<i32>().unwrap_or(0) + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let e = n - 1;
-        let sign = if e >= 0 { '+' } else { '-' };
-        let (d0, rest) = digits.split_at(1);
-        if rest.is_empty() {
-            format!("{d0}e{sign}{}", e.abs())
-        } else {
-            format!("{d0}.{rest}e{sign}{}", e.abs())
-        }
-    };
-    if x < 0.0 { format!("-{body}") } else { body }
-}
-
 /// 对象里「数组下标」那样的键（0 .. 2^32-2 的规范十进制）排在其它键前面。
 fn index_key(k: &str) -> Option<u64> {
     if k.is_empty() || (k.len() > 1 && k.starts_with('0')) || !k.bytes().all(|b| b.is_ascii_digit())
@@ -66,7 +36,7 @@ fn index_key(k: &str) -> Option<u64> {
     k.parse::<u64>().ok().filter(|n| *n < 4_294_967_295)
 }
 
-/// 规范形的 JSON 文本：无空白，数按 [`canonical_number`]，字符串的转义与 serde_json 相同（控制字符
+/// 规范形的 JSON 文本：无空白，数按 ECMAScript 的 Number::toString（同一个数不论写成 `1`、`1.0` 还是 `1e0` 都一样），字符串的转义与 serde_json 相同（控制字符
 /// `\u00xx` 小写、非 ASCII 原样），对象的键序：下标键在前、按数值升序，其余按插入序。
 pub(crate) fn canonical_json(v: &Value) -> String {
     let mut out = String::new();
@@ -78,7 +48,7 @@ fn write_canonical_json(v: &Value, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&canonical_number(n.as_f64().unwrap_or(0.0))),
+        Value::Number(n) => out.push_str(&js_num(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap_or_default()),
         Value::Array(a) => {
             out.push('[');
@@ -1507,7 +1477,7 @@ mod tests {
             (f64::MAX, "1.7976931348623157e+308"),
             (5e-324, "5e-324"),
         ] {
-            assert_eq!(canonical_number(x), want, "{x:e}");
+            assert_eq!(crate::js_number::js_num(x), want, "{x:e}");
         }
         let v: Value =
             serde_json::from_str(r#"{"b":1,"10":2,"a":[1.0,"é\u0001"],"2":null,"01":3}"#).unwrap();

@@ -1,11 +1,6 @@
 import * as THREE from 'three';
-import {
-  renderSvg,
-  renderGridSvg,
-  type Frame,
-  type Layer,
-  type SceneSpec,
-} from '@lyflow/visualization';
+import type { Frame, Layer, SceneSpec } from '@lyflow/visualization';
+import { transport } from '../transport';
 import type { Scene } from './cloudScene';
 import type { RoiItem } from '../components/RoiLayer';
 
@@ -183,15 +178,20 @@ export async function profileCanvas(
   const specs = sceneSpecsOf(scene, titles, roiItems, identities);
   const width = scene.views === 2 && scene.split === 'lr' ? 1800 : 1100;
   const height = scene.views === 2 && scene.split === 'tb' ? 1400 : 700;
-  const svg =
+  const svg = await transport.renderSvg(
     specs.length === 1
-      ? renderSvg(specs[0]!)
-      : renderGridSvg(specs, {
-          columns: scene.split === 'lr' ? 2 : 1,
-          width,
-          cellHeight: 700,
-          sharedBounds: specs[0]!.view!.bounds!,
-        });
+      ? { op: 'scene', scene: specs[0]! }
+      : {
+          op: 'grid',
+          scenes: specs,
+          options: {
+            columns: scene.split === 'lr' ? 2 : 1,
+            width,
+            cellHeight: 700,
+            sharedBounds: specs[0]!.view!.bounds!,
+          },
+        },
+  );
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
   try {
     const image = new Image();

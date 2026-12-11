@@ -56,6 +56,9 @@ sha2 = "0.11"
 rmcp = { version = "3.13", default-features = false, features = ["server", "transport-io"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "io-std", "sync", "macros"], optional = true }
 schemars = { version = "1", optional = true }
+# MCP 出图：SVG 栅格化成 PNG（ADR-0033 第 5 条）。文字用系统字体，不随包带字体。
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"], optional = true }
+base64 = { version = "0.22", optional = true }
 
 # CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
 [target.'cfg(windows)'.dependencies]
@@ -67,7 +70,7 @@ default = ["desktop"]
 # 它自己建 Builder、自己开窗，用不着 tauri-build 与 dialog 插件。
 host = ["dep:tauri", "dep:notify"]
 # MCP 工具层与 `lyflow mcp`。不依赖 Tauri；CLI 构建显式打开它。
-mcp = ["dep:rmcp", "dep:tokio", "dep:schemars"]
+mcp = ["dep:rmcp", "dep:tokio", "dep:schemars", "dep:resvg", "dep:base64"]
 # 桌面壳需要的一切。关掉它 `cargo build --bin lyflow` 就完全不碰 Tauri。
 desktop = ["host", "mcp", "dep:tauri-build", "dep:tauri-plugin-dialog"]
 # Tauri 自定义协议，release 构建需要

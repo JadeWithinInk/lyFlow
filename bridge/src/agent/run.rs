@@ -13,7 +13,7 @@ use super::graph::{Prepared, graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
 use super::summary::{Projection, indices_head, project_value, summarize_cloud, tensor_head};
-use crate::cli::snapshot::{Capture, CaptureOptions};
+use crate::cli::snapshot::{Capture, CaptureOptions, SnapshotError, StoreLimits};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
 use crate::core_ffi::{self, Core};
 
@@ -153,9 +153,9 @@ fn finished_duration(events: &[Value]) -> Value {
         .map_or(Value::Null, |e| e["durationMs"].clone())
 }
 
-/// 快照取舍：`max_total_bytes` 是工作目录里快照的总配额。
+/// 快照取舍：`limits` 是工作目录里快照存储的总配额与保留期。
 pub(crate) fn capture_options(
-    max_total_bytes: u64,
+    limits: StoreLimits,
     capture: Option<&CaptureInput>,
 ) -> Result<CaptureOptions, String> {
     let policy = capture.map_or(Policy::All, |c| c.policy);
@@ -176,7 +176,7 @@ pub(crate) fn capture_options(
         max_bytes: capture
             .and_then(|c| c.max_bytes)
             .unwrap_or(CaptureOptions::DEFAULT_MAX_BYTES),
-        max_total_bytes,
+        limits,
     }
     .checked()
 }
@@ -219,9 +219,9 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
             "diagnostics": diagnostics,
         }))));
     }
-    let options = capture_options(session.snapshot_max_total_bytes(), args.capture.as_ref())?;
+    let options = capture_options(session.snapshots.limits(), args.capture.as_ref())?;
     let (capture, mut snapshot_error) =
-        match Capture::pending(&session.snapshots(), options, &[], &core, &p.loaded) {
+        match Capture::pending(session.snapshots.root(), options, &[], &core, &p.loaded) {
             Ok(c) => (Some(c), None),
             Err(e) => (None, Some(e)),
         };
@@ -355,21 +355,20 @@ fn get_node_outputs(session: &Session, args: NodeRef, _: &Call) -> Outcome {
     if !is_id(&args.run_id) {
         return Err(format!("不是有效的 runId：{}", args.run_id));
     }
-    let manifest = session.snapshots().join(&args.run_id).join("snapshot.json");
-    if manifest.is_file() {
-        let text = std::fs::read_to_string(&manifest)
-            .map_err(|e| format!("读取 {} 失败：{e}", manifest.display()))?;
-        let snapshot: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("{} 不是合法 JSON：{e}", manifest.display()))?;
-        let outputs: Vec<&Value> = snapshot["outputs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|o| o["nodeId"] == args.node_id.as_str())
-            .collect();
-        return Ok(ok(
-            json!({ "snapshotId": snapshot["snapshotId"], "outputs": outputs }),
-        ));
+    match session.snapshots.read(&args.run_id) {
+        Err(SnapshotError::NotFound(_)) => {}
+        Err(e) => return Err(e.message().to_string()),
+        Ok((_, snapshot)) => {
+            let outputs: Vec<&Value> = snapshot["outputs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|o| o["nodeId"] == args.node_id.as_str())
+                .collect();
+            return Ok(ok(
+                json!({ "snapshotId": snapshot["snapshotId"], "outputs": outputs }),
+            ));
+        }
     }
     let core = core_ffi::core()?;
     let live = session.with_run(&args.run_id, || {

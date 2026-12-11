@@ -12,10 +12,10 @@ use super::registry::{Call, Tool, tools};
 use super::server::Server;
 use super::tuning::{Constraint, Objective, Scores};
 use crate::cli::RunGroup;
-use crate::cli::snapshot::CaptureOptions;
+use crate::cli::snapshot::{SnapshotStore, StoreLimits};
 use crate::cli::test_support::{recipe_chain, write_recipe};
 
-const TOOL_NAMES: [&str; 25] = [
+const TOOL_NAMES: [&str; 29] = [
     "get_environment",
     "list_operators",
     "get_operator",
@@ -41,6 +41,10 @@ const TOOL_NAMES: [&str; 25] = [
     "get_job",
     "cancel_job",
     "resume_job",
+    "view_output_image",
+    "view_outputs",
+    "compare_views",
+    "view_evaluation",
 ];
 
 fn workspace(name: &str) -> tempfile::TempDir {
@@ -54,7 +58,10 @@ fn session_in(dir: &Path) -> Session {
     Session::new(
         dir.to_path_buf(),
         dir.join("work"),
-        CaptureOptions::DEFAULT_MAX_TOTAL_BYTES,
+        StoreLimits {
+            max_total_bytes: StoreLimits::DEFAULT_MAX_TOTAL_BYTES,
+            retention_days: 0.0,
+        },
     )
 }
 
@@ -62,11 +69,7 @@ fn session_in(dir: &Path) -> Session {
 fn call(all: &[Tool], session: &Session, name: &str, args: Value) -> (bool, Value) {
     let tool = all.iter().find(|t| t.name == name).unwrap();
     let r = tool.call(session, args, &Call::default());
-    let body: Value = serde_json::from_str(&r.text).unwrap();
-    if !r.is_error {
-        assert_eq!(r.structured.map(|s| s.to_string()), Some(r.text), "{name}");
-    }
-    (r.is_error, body)
+    (r.is_error, r.body)
 }
 
 #[test]
@@ -187,7 +190,18 @@ async fn call_remote(
         .await
         .unwrap();
     let r = serde_json::to_value(&r).unwrap();
-    let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+    let content = r["content"].as_array().unwrap();
+    let text = content.last().unwrap()["text"].as_str().unwrap();
+    let body: Value = serde_json::from_str(text).unwrap();
+    // 出图工具先给 PNG，再给元信息
+    for image in &content[..content.len() - 1] {
+        assert_eq!(image["type"], "image", "{name}");
+        assert_eq!(image["mimeType"], "image/png", "{name}");
+        assert!(
+            image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"),
+            "{name}"
+        );
+    }
     let is_error = r["isError"] == true;
     if !is_error {
         assert_eq!(r["structuredContent"], body, "{name}");
@@ -292,6 +306,56 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     let (is_error, page) =
         call_remote(&client, "read_artifact", json!({ "artifactId": artifact })).await;
     assert!(!is_error && page["value"].is_object(), "{page}");
+    let frame = json!({ "id": "sensor", "unit": "m", "axes": ["X", "Y"], "yDirection": "up" });
+    let layer = json!({ "nodeId": "v", "port": "cloud", "frame": frame, "axes": ["x", "y"] });
+    let (is_error, view) = call_remote(
+        &client,
+        "view_outputs",
+        json!({ "snapshotId": run_id, "frame": frame, "layers": [layer, { "nodeId": "v", "port": "nope", "frame": frame }] }),
+    )
+    .await;
+    assert!(!is_error, "{view}");
+    assert_eq!(view["missing"][0]["reason"], "output_unavailable", "{view}");
+    assert!(
+        view["statistics"][0]["displayedPoints"].as_u64() > Some(0),
+        "{view}"
+    );
+    let png = std::fs::read(view["imagePath"].as_str().unwrap()).unwrap();
+    assert_eq!(png.len() as u64, view["bytes"].as_u64().unwrap());
+    let svg = std::fs::read_to_string(view["svgPath"].as_str().unwrap()).unwrap();
+    assert!(
+        svg.contains("<circle") && svg.contains("X (m)"),
+        "{svg:.200}"
+    );
+    let (is_error, not_image) = call_remote(
+        &client,
+        "view_output_image",
+        json!({ "runId": run_id, "nodeId": "v", "port": "cloud" }),
+    )
+    .await;
+    assert!(
+        is_error && not_image["error"].as_str().unwrap().contains("不是 Image"),
+        "{not_image}"
+    );
+    // 过了保留期：读到 410 语义的错误，下一次清理删掉
+    let store = SnapshotStore::new(
+        dir.path().join("work").join("snapshots"),
+        StoreLimits {
+            max_total_bytes: StoreLimits::DEFAULT_MAX_TOTAL_BYTES,
+            retention_days: 1.0,
+        },
+    );
+    let manifest = store.root().join(&run_id).join("snapshot.json");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86400);
+    std::fs::File::options()
+        .write(true)
+        .open(&manifest)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert_eq!(store.read(&run_id).unwrap_err().status(), 410);
+    store.prune();
+    assert_eq!(store.read(&run_id).unwrap_err().status(), 404);
 
     let manifest = client
         .read_resource(ReadResourceRequestParams::new("lyflow://manifest"))
@@ -494,7 +558,7 @@ fn eval_stops_all_jobs_when_the_caller_cancels() {
         "metric": ["nodes.v.elementCount"], "jobs": 2,
     });
     let r = tool.call(&session, args, &call);
-    let body: Value = serde_json::from_str(&r.text).unwrap();
+    let body = r.body;
     assert!(!r.is_error && body["cancelled"] == true, "{body}");
     let rows = body["rowCount"].as_u64().unwrap();
     assert!(rows < 8, "{body}");

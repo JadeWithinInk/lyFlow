@@ -2246,6 +2246,7 @@ fn every_documented_option_is_accepted_by_its_command() {
             "capture-max-bytes",
             "capture-output",
             "snapshot-max-total-bytes",
+            "snapshot-retention-days",
         ] {
             let probe = vec![format!("--{option}"), "v".to_string()];
             assert!(

@@ -24,6 +24,7 @@ import type {
   RecentEntry,
   RecipeDirListing,
   RecipeRulesRequest,
+  RenderRequest,
   RecipeRulesResponse,
   RunOptions,
   SnippetScan,
@@ -412,6 +413,9 @@ export class HttpTransport implements Transport {
   }
   recipeRules<R extends RecipeRulesRequest>(request: R): Promise<RecipeRulesResponse[R['op']]> {
     return this.#send<RecipeRulesResponse[R['op']]>('POST', '/lyflow/recipes/rules', request);
+  }
+  async renderSvg(request: RenderRequest): Promise<string> {
+    return (await this.#send<{ svg: string }>('POST', '/lyflow/render', request)).svg;
   }
   // 配方文件（param-recipe P3.2）：path / dir 同样是相对工作区根的路径，逃出工作区一律 403
   listRecipeDir(dir: string): Promise<RecipeDirListing> {

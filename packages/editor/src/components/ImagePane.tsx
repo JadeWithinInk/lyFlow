@@ -138,6 +138,7 @@ export function ImagePane({
     canvasRef: imageCanvasRef,
     toolbar: imageResultsToolbar,
     exportPng: exportImagePng,
+    overlayPending: imageResultsPending,
     overlay: imageResultsOverlay,
   } = useImageResults(
     m?.ownerNodeId === node.id ? imageRun : null,
@@ -263,7 +264,11 @@ export function ImagePane({
             className="lyflow-viewer__btn"
             type="button"
             data-testid="viewer-image-export"
-            disabled={!imageEpochReady(m.key, renderedKey) || m.ownerNodeId !== node.id}
+            disabled={
+              !imageEpochReady(m.key, renderedKey) ||
+              m.ownerNodeId !== node.id ||
+              imageResultsPending
+            }
             onClick={() => void exportImagePng()}
           >
             PNG
