@@ -277,6 +277,8 @@ pub(crate) struct State {
     pub time_budget_ms: u64,
     /// Unix 毫秒
     pub started_at: Option<u64>,
+    /// 运行中 elapsedMs 最近一次记下的时刻
+    pub checkpoint_at: Option<u64>,
     pub finished_at: Option<u64>,
     pub exit_code: Option<i32>,
     pub argv: Option<Vec<String>>,
@@ -637,6 +639,7 @@ impl Tracker {
 
     fn persist(&mut self) {
         self.state.elapsed_ms = self.elapsed_ms();
+        self.state.checkpoint_at = Some(now_ms());
         if let Err(e) = save(&self.state_path, &self.state) {
             self.error.get_or_insert(e);
         }
@@ -958,6 +961,7 @@ impl Evaluations {
                 .unwrap_or((snapshot.sample_count * snapshot.param_sets.len()) as u64),
             time_budget_ms: timeout_ms.unwrap_or(DEFAULT_TIME_BUDGET_MS),
             started_at: None,
+            checkpoint_at: None,
             finished_at: None,
             exit_code: None,
             argv: None,
@@ -1097,6 +1101,7 @@ impl Evaluations {
         state.status = Status::Running;
         state.attempts += 1;
         state.started_at = Some(now_ms());
+        state.checkpoint_at = state.started_at;
         save(&state_path, &state)?;
 
         // 续跑：取消掉的行不算完成，同一参数组 × 样本只留第一行
@@ -1310,7 +1315,7 @@ impl Evaluations {
             total += 1;
         })?;
         let elapsed_ms = state.elapsed_ms
-            + match (state.status, state.started_at) {
+            + match (state.status, state.checkpoint_at) {
                 (Status::Running, Some(at)) => now_ms().saturating_sub(at),
                 _ => 0,
             };
