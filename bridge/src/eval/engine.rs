@@ -487,14 +487,20 @@ impl<'a> Engine<'a> {
             }
             Ok(a)
         };
-        ordered_parallel(
+        let mut emitted = 0;
+        let stopped = ordered_parallel(
             0..indices.len(),
             self.jobs,
             &group,
             &work,
-            &mut |a: Attempt| emit(&a.row),
+            &mut |a: Attempt| {
+                emitted += 1;
+                emit(&a.row)
+            },
         )
-        .map_err(EngineError::Failed)
+        .map_err(EngineError::Failed)?;
+        // 起池之前就已取消时没有哪一行回来是 cancelled，按没跑完的行数判定
+        Ok(stopped.or((emitted < indices.len() && group.cancelled()).then_some(EXIT_CANCELLED)))
     }
 }
 
