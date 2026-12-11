@@ -76,23 +76,43 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 | `LYFLOW_HTTP_TOKEN` | 否 | 有它就每个请求带 `Authorization: Bearer`，WebSocket 走 `lyflow-token.<token>` 子协议 |
 | `LYFLOW_CLI` | 否 | 本地 `lyflow.exe` 路径。`eval` / `perturb` / `diff_graphs` / `get_params` / `patch_graph` / `list_recipes` / `list_metrics`，以及带 `recipe` 的 `run_graph` 用它；缺了就返回一句说得清的错，其余工具不受影响 |
 | `LYFLOW_PACKS` | 否 | 透传给 CLI 子进程；可用原生算子由实际加载的 SDK 确定，可通过 `get_environment` 与 `list_operators` 核对 |
-| `LYFLOW_WORK_DIR` | 否 | 评估快照、任务状态、artifact 与逐行结果目录，默认 `os.tmpdir()/lyflow-mcp`；跨重启续跑应配置持久目录 |
+| `LYFLOW_WORK_DIR` | 否 | 评估快照、任务状态、artifact 与逐行结果目录，默认 `%LOCALAPPDATA%/lyflow/work`（没有 `LOCALAPPDATA` 时用用户主目录下的 `lyflow/work`）；跨重启续跑应配置持久目录 |
+| `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` | 否 | 评估逐样本快照（`<LYFLOW_WORK_DIR>/snapshots`）的总存储上限，非负整数字节，作为 `--snapshot-max-total-bytes` 交给 CLI；不设则用 CLI 的默认值，值不合法时评估直接报错 |
+| `LYFLOW_BROWSER` | 否 | `view_outputs` / `compare_views` / `view_evaluation` 渲染 PNG 用的 Edge/Chrome/Chromium 可执行文件；不设则在系统标准位置查找，找不到时渲染报错 |
 | `LYFLOW_CACHE_DIR` | 否 | 结果缓存落盘目录，原样传给每次起的 CLI 子进程（CLI 自己认这个变量，等价于 `--cache-dir`）：MCP 每次工具调用都是一个新进程，配了它，读盘、滤波、ONNX 推理这类贵的上游在第二次调用起直接命中。默认不设 = 关。按产品版本、源码修订和缓存格式组成的构建身份分目录；无有效构建身份的开发运行库不能启用；占用用 `lyflow cache info --cache-dir <dir>` 看（[当前指南](cli.md#跨进程缓存)） |
 
 ### 4. 在 Claude Code 里配
 
-仓库根的 `.mcp.json`：
+推荐走[本地独立调试入口](#本地独立调试入口)，它自己起 HTTP 桥接，不用先手动起后端。仓库根的 `.mcp.json`：
 
 ```json
 {
   "mcpServers": {
     "lyflow": {
       "command": "node",
-      "args": ["C:/Users/11601/project/LyFlow/packages/mcp/dist/index.js"],
+      "args": [
+        "C:/work/lyFlow/packages/mcp/scripts/local.mjs",
+        "--cli",
+        "C:/runtime/lyflow.exe",
+        "--root",
+        "C:/work/data"
+      ]
+    }
+  }
+}
+```
+
+已经按上文第 1 步起好后端、直接用 `dist/index.js` 时：
+
+```json
+{
+  "mcpServers": {
+    "lyflow": {
+      "command": "node",
+      "args": ["C:/work/lyFlow/packages/mcp/dist/index.js"],
       "env": {
         "LYFLOW_HTTP_BASE": "http://127.0.0.1:8787",
-        "LYFLOW_CLI": "C:/Users/11601/project/LyFlow/target/debug/lyflow.exe",
-        "LYFLOW_PACKS": "gap"
+        "LYFLOW_CLI": "C:/work/lyFlow/target/debug/lyflow.exe"
       }
     }
   }
@@ -130,7 +150,10 @@ pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
 | `run_graph` | 同上 + `targets?` `set?` `recipe?` `mode?` `timeoutMs?` | `POST /lyflow/run` + WS 等该 `runId` 的 `run_finished`；给了 `recipe` 先 `LYFLOW_CLI recipes --recipe` | core 的 run summary + `runId` / `runStatus` / `diagnostics`（见下），带 `recipe` 时另有 `recipe` |
 | `get_node_outputs` | `runId` `nodeId` | `GET /lyflow/runs/:id/nodes/:node/outputs` | `{outputs:[OutputInfo]}` 原样 |
 | `summarize_output` | `runId` `nodeId` `port` `maxPoints?` `head?` | 点云走 `GET …/clouds/:node/:port`，其余用 `OutputInfo.value` | 见下 |
-| `view_output_image` | `runId` `nodeId` `port` `maxEdge?`（默认 768） | `GET …/images/:node/:port?level=` 按段取齐 | **一张 PNG**（MCP 的 `image` 内容）+ 一段元信息 `{size, channels, depth, shown, range}`：u16 / f32 按这张图的有限值拉伸到 8 位，`range` 写明。`size` 是原图尺寸；预览运行（`run_graph` 的 `mode: "preview"`）里源头缩小过的图另带 `previewScale`（[ADR-0028](adr/0028-image-preview-pixel-scale.md)）。只收 Image 端口 —— 张量在图里先接 `tensor.to_image`（[当前指南](../packs/std-image/README.md) §5.5） |
+| `view_output_image` | `runId` `nodeId` `port` `overlays?` `roi?` `maxEdge?`（默认 768） | `GET …/images/:node/:port?level=` 按段取齐 | **一张 PNG**（MCP 的 `image` 内容）+ 一段元信息 `{size, channels, depth, shown, range}`：u16 / f32 按这张图的有限值拉伸到 8 位，`range` 写明。`size` 是原图尺寸；预览运行（`run_graph` 的 `mode: "preview"`）里源头缩小过的图另带 `previewScale`（[ADR-0028](adr/0028-image-preview-pixel-scale.md)）。只收 Image 端口 —— 张量在图里先接 `tensor.to_image`（[当前指南](../packs/std-image/README.md) §5.5） |
+| `view_outputs` | `snapshotId` `frame` `layers[]` `imageRange?` `view?` `maxPoints?`（默认 50000） | 运行快照（[http-transport.md](http-transport.md#持久运行快照mcp-可视化)）里保存的输出，进程内用 `@lyflow/visualization` 渲染 | **一张 PNG** + `{snapshotId, imagePath, scenePath, svgPath, bytes, missing, statistics, assessments, metadata?}`：高清 PNG、SVG、SceneSpec 落盘给路径；保存里没有的输出列在 `missing`。`frame`（`id` `unit` `axes` `yDirection`）与每个图层的 `frame` 必填，点云图层必须给 `axes` 投影轴；图层另有 `label?` `color?` `transform?` `kind?` `valuePath?` `fields?` `position?` |
+| `compare_views` | `a` `b`（各 `{snapshotId, layers[]}`）`frame` `view?` `imageRange?` `maxPoints?` `layout?`（`side-by-side` 默认 / `overlay`） | 两份快照 | **一张 PNG** + `{a, b, inputIdentity, imagePath, scenePath, svgPath, bytes, effectiveParams, summary, missing, statistics, assessments, bounds}`。先核对两份快照的输入内容身份，不同就报错；两边用统一的坐标范围，`overlay` 时 A 蓝 B 橙 |
+| `view_evaluation` | `evaluationId` `frame` `layers[]` `imageRange?` `view?` `maxPoints?` `metric?` `metricUnit?` `baselineEvaluationId?` `baselineParamSet?` `paramSet?` `failuresOnly?` `sample?` `order?` `offset?` `limit?`（默认 8） | 冻结评估的逐行结果 + 各行的运行快照，不补跑 | PNG 网格（给了 `metric` 另加一张指标图）+ `{evaluationId, status, total, offset, limit, nextOffset, metric, sortMeaning, entries[], imagePath?, scenePath?, svgPath?, bytes?, metricPlot?}`；`entries` 每条带 `snapshotId` 可直接交给 `view_outputs` 下钻，没有捕获快照的行在 `missing` 里说明 |
 | `eval` | `graphPath` 样本 参数 `metric[]` `recipe?` … | `LYFLOW_CLI eval …` | 压紧的统计（`compact`，默认开）+ 失败样本清单 + `rowsPath` |
 | `perturb` | `graphPath` `after` `region` `axis` `metric[]` … | `LYFLOW_CLI perturb …` | `perturb_summary` 数组 + 不通过样本 + `samplesPath` + `rowsPath` |
 | `diff_graphs` | `a` `b` | `LYFLOW_CLI diff a b --json` | `{exitCode, diff}` 原样 |
@@ -398,7 +421,7 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有直接同名 MCP 字段；e
 ## 不做的事
 
 - **自动替换在用图。** 搜索只写快照，候选通过 export_candidate 导出到新文件，采用候选由使用者决定。
-- **点云可视化。** 只给统计量；要图片用编辑器的 PNG 导出。
+- **交互式三维查看。** 点云经 `view_outputs` 按声明的投影轴出二维图，或由 `summarize_output` 给统计量；三维视口仍在编辑器里。
 - **自动修改验收规格。** start_tuning 提供受角色与预算限制的有限搜索；accuracy 的真值、质量限额、留出集验收和现场采用仍需任务定义。
 - **编辑器 UI。** MCP 与编辑器是同一份契约的两个消费方，互不依赖 ——
   `@lyflow/mcp` 不依赖 `@lyflow/editor`（那边带 React）。
