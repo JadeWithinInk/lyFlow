@@ -670,8 +670,13 @@ pub(crate) fn compare(
 
     let (gx, gy) = (grouping(x)?, grouping(y)?);
     let mut old: HashMap<String, Value> = HashMap::new();
+    let mut groups = BTreeSet::new();
     each_row(&store.dir(a.id)?.join("rows.jsonl"), |r, _| {
-        if r["paramSet"] == a.param_set as u64 && group_of(&gx, r) == selected {
+        if r["paramSet"] != a.param_set as u64 {
+            return;
+        }
+        let group = group_of(&gx, r);
+        if group == selected {
             old.insert(
                 r["sample"].as_str().unwrap_or_default().to_string(),
                 json!({
@@ -680,6 +685,7 @@ pub(crate) fn compare(
                 }),
             );
         }
+        groups.insert(group);
     })?;
     let evidence = |r: &Value| {
         project_value(
@@ -691,7 +697,13 @@ pub(crate) fn compare(
     let (mut improved, mut degraded, mut unchanged, mut unpaired) = (0, 0, 0, 0);
     let mut pairs = Vec::new();
     each_row(&store.dir(b.id)?.join("rows.jsonl"), |r, _| {
-        if r["paramSet"] != b.param_set as u64 || group_of(&gy, r) != selected {
+        if r["paramSet"] != b.param_set as u64 {
+            return;
+        }
+        let group = group_of(&gy, r);
+        let other = group != selected;
+        groups.insert(group);
+        if other {
             return;
         }
         let Some(prev) = old.remove(r["sample"].as_str().unwrap_or_default()) else {
@@ -734,6 +746,12 @@ pub(crate) fn compare(
         }));
     })?;
     unpaired += old.len();
+    if !groups.contains(&selected) {
+        return Err(format!(
+            "两次评估在组 {selected} 里都没有行；用 group 指定其中一个：{}",
+            groups.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
     let examples: Vec<&Value> = pairs
         .iter()
         .filter(|p| p["status"] != "unchanged")
@@ -746,7 +764,7 @@ pub(crate) fn compare(
         "baselineParamSet": a.param_set, "candidateParamSet": b.param_set,
         "group": selected, "baseline": baseline, "candidate": candidate,
         "improved": improved, "degraded": degraded, "unchanged": unchanged, "unpaired": unpaired,
-        "comparable": unpaired == 0 && complete,
+        "comparable": unpaired == 0 && !pairs.is_empty() && complete,
         "examples": examples,
         "artifact": store.artifacts().put(&json!(pairs))?,
     }))

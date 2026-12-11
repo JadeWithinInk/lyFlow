@@ -773,7 +773,23 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
             "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
         }),
     );
-    assert!(!is_error, "{same_inputs}");
+    assert!(
+        !is_error && same_inputs["comparable"] == true,
+        "{same_inputs}"
+    );
+    let (is_error, absent) = call(
+        &all,
+        &session,
+        "compare_evaluations",
+        json!({
+            "baselineId": plain["evaluationId"], "candidateId": inputs["evaluationId"], "group": "validation",
+            "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
+        }),
+    );
+    assert!(
+        is_error && absent["error"].as_str().unwrap().contains("都没有行"),
+        "{absent}"
+    );
 
     // 图里的路径不存在，但每个样本都覆盖了它：不要求被覆盖的文件存在
     let (is_error, covered) = call(

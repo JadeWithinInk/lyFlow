@@ -70,7 +70,7 @@ struct CompareInput {
     candidate_param_set: Option<u32>,
     objectives: Vec<Objective>,
     constraints: Option<Vec<Constraint>>,
-    /// 统计组名；默认取候选评估的划分（没划分时 all，划分过而跑的是 all 时 validation）
+    /// 统计组名；默认取候选评估的划分（没划分时 all，划分过而跑的是 all 时 validation）。两边都没有这个组时报错并列出有的组
     group: Option<String>,
 }
 
