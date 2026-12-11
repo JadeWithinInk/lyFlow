@@ -25,6 +25,7 @@ import type {
   RecentEntry,
   RecipeDirListing,
   RecipeRulesRequest,
+  RenderRequest,
   RecipeRulesResponse,
   RunOptions,
   SnippetScan,
@@ -254,6 +255,9 @@ export class TauriTransport implements Transport {
     request: R,
   ): Promise<RecipeRulesResponse[R['op']]> {
     return this.#invoke<RecipeRulesResponse[R['op']]>('recipe_rules', { request });
+  }
+  async renderSvg(request: RenderRequest): Promise<string> {
+    return this.#invoke<string>('render_svg', { request });
   }
   async listRecipeDir(dir: string): Promise<RecipeDirListing> {
     return this.#invoke<RecipeDirListing>('list_recipe_dir', { dir });

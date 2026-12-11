@@ -1,205 +1,217 @@
 # MCP 服务
 
-`@lyflow/mcp`（源码在 [`packages/mcp/`](../packages/mcp/)）把 LyFlow 包成一个 stdio 的
-[MCP](https://modelcontextprotocol.io) 服务，让只拿得到工具、拿不到仓库源码的 Agent
-能读算子、改图、跑图、批量评估。
+`lyflow mcp` 是 CLI 的一个子命令：在 stdio 上提供 [MCP](https://modelcontextprotocol.io) 服务，
+让只拿得到工具、拿不到仓库源码的 Agent 能读算子、改图、跑图、批量评估和出图。
 
-glue 调参入口见 [MCP 随动/飞拍流程](mcp-glue-tuning.md)：环境核对、统一图参数、标注评分、冻结评估、预算搜索、失败叠画与候选导出。
-
-一句话：**它是 [HTTP 传输契约](http-transport.md) 的又一个消费方，不是第四种传输。**
-描述、校验、执行这些走 `/lyflow/*`（test-server 或阶段 B 的业务服务都行）；
-`eval` / `perturb` / `diff_graphs` / `get_params` / `patch_graph` / `list_recipes` / `list_metrics` 起本地 `lyflow` 可执行文件
-（ADR-0020：它们是 CLI 子命令，MCP 只是另一张皮）。
-理由见 [ADR-0021](adr/0021-mcp-as-transport-consumer.md)。
+工具层在 bridge（[`bridge/src/agent/`](../bridge/src/agent/)），每个工具直接调用 bridge 已有的装载、校验、执行、
+评估、补丁、配方与快照实现，与 Tauri IPC 和 CLI 是同一套函数，不起子进程，也不经 HTTP。
+出图（SceneSpec → SVG → PNG）在 [`bridge/src/scene/`](../bridge/src/scene/)，与编辑器二维导图共用。
+决策见 [ADR-0033](adr/0033-rust-mcp-in-process.md)。
 
 ```
-Agent ── stdio ── @lyflow/mcp ──┬── HTTP + WS ── /lyflow/*（test-server 或业务服务）── core
-                                └── spawn ────── lyflow.exe eval / perturb / diff /
-                                                            params / patch / recipes ─ core
+MCP 客户端 ── stdio ── lyflow mcp ── bridge（工具层、执行、eval、patch、配方、快照、出图）── core
 ```
+
+glue 调参入口见 [MCP 随动/飞拍流程](mcp-glue-tuning.md)：环境核对、统一图参数、标注评分、冻结评估、预算搜索、
+失败叠画与候选导出。出图与离线复测见 [MCP 可视化与离线复测](mcp-visualization.md)。
+独立点云强度阈值探索见 [PCD 强度诊断页](../examples/intensity-bench/README.md)。
 
 ---
 
 ## 起它
 
-### 本地独立调试入口
+### 拿到 `lyflow.exe`
 
-业务仓库不需要复制 MCP 源码、HTTP 桥接或安装脚本。在 LyFlow 检出中执行一次：
+- 工具发布包 `lyflow-sdk-win-x64-vT.zip` 里的 `bin/lyflow.exe`（[发包指南](deployment/packaging.md)）；
+- 或本地构建：`pnpm cli:build`（`cargo build --release -p lyflow-app --bin lyflow --no-default-features --features mcp`），
+  产物在 `target/release/lyflow.exe`。
 
-```powershell
-pnpm install
-pnpm --filter @lyflow/mcp build
-```
+只有带 `mcp` feature 的构建才有这个子命令。应用的 runtime 包不保证包含 CLI。不需要 Node 或浏览器。
 
-将客户端 stdio 命令配置为：
-
-```powershell
-node C:/work/lyFlow/packages/mcp/scripts/local.mjs --cli C:/runtime/lyflow.exe --root C:/work/data
-```
-
-此入口直接复用仓库内现有 HTTP/CLI 桥接，使用系统分配的本地端口和随机鉴权令牌，启动 MCP 后仅向 stdout 写协议消息；客户端退出时回收两个子进程。`--cli` 可由 `LYFLOW_CLI` 提供，`--root` 可由 `LYFLOW_HTTP_ROOT` 提供，默认工作区是当前目录。CLI 必须来自可用的工具发布包或本地构建（`pnpm cli:build`），应用的 runtime 包不保证包含 CLI。桥接仍保留现有按请求调用 CLI 的限制，不是新的常驻引擎服务。
-
-验收安装与 HTTP/CLI 环境：
+### 命令行
 
 ```powershell
-pnpm --filter @lyflow/mcp check:local --cli C:/runtime/lyflow.exe --root C:/work/data
+lyflow mcp --root C:/work/data
 ```
 
-输出工具列表与 `get_environment` 结果，不绑定 `gap`、车型目录或任何业务算子。图执行、节点输出、评估比较直接使用下文现有 MCP 工具；现场样本发现、业务判定与报表仍由应用仓库负责。
+由 MCP 客户端拉起，客户端断开就退出。stdout 只写协议消息；启动时在 stderr 打一行工作区与工作目录，其余日志也写 stderr。
 
-独立点云强度阈值探索见 [PCD 强度诊断页](../examples/intensity-bench/README.md)。
+| 参数 / 环境变量 | 含义 |
+|---|---|
+| `--root <工作区>` | 工作区根。工具参数里的相对路径从它解析，解析后逃出工作区的路径直接拒绝。不给就是当前目录；不是目录时启动报用法错误 |
+| `LYFLOW_WORK_DIR` | 工作目录：`artifacts/`、`evaluations/`、`snapshots/`、`visualizations/` 与 perturb 的运行目录都在这里。默认 `%LOCALAPPDATA%/lyflow/work`，没有 `LOCALAPPDATA` 时用用户主目录下的 `lyflow/work`。要跨重启续跑调参任务，应配置持久目录 |
+| `--cache-dir <dir>` / `LYFLOW_CACHE_DIR` | 结果缓存落盘目录，与 `lyflow run` 相同：默认关，按构建身份分目录，无有效构建身份的开发运行库不能启用。占用用 `lyflow cache info --cache-dir <dir>` 看（[跨进程缓存](cli.md#跨进程缓存)） |
+| `--snapshot-max-total-bytes <n>` / `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` | `<工作目录>/snapshots` 的总配额（字节，非负整数），默认 10 GiB；`run_graph` 与 `eval` 的逐样本快照共用。值不合法时启动报错。CLI 的 `run` / `eval` 认同一个选项 |
+| `--snapshot-retention-days <天>` / `LYFLOW_SNAPSHOT_RETENTION_DAYS` | 快照保留天数，默认 0 = 永久保留。下一次捕获前删掉过了保留期的快照；读到已过期、尚未清理的快照时报错 |
 
-### 1. 后端
+命令行参数优先于环境变量。可用的原生算子由实际加载的 SDK 确定，用 `get_environment` 与 `list_operators` 核对。
 
-开发期用仓库自带的桩服务器（每个请求起一次 CLI，零依赖）：
+客户端断开时，`lyflow mcp` 取消还在后台跑的调参任务，等它们把状态写完再退出，之后可以 `resume_job` 续跑；
+进程意外中断时，遗留的 `running` 状态在下次读取时记为 `interrupted`。
 
-```bash
-node packages/editor/test-server/server.mjs --port 8787 \
-     --root <工作区根> --cli target/debug/lyflow.exe
-```
+### Claude Code
 
-`--root` 是工作区根：`baseDir` 这类相对路径都从它开始解析，逃出去的路径服务端会拒。
-阶段 B 的业务服务实现同一份契约，把 `LYFLOW_HTTP_BASE` 指过去即可，MCP 这边不用改。
-
-### 2. 构建 MCP
-
-```bash
-pnpm install
-pnpm --filter @lyflow/mcp build     # 产物 packages/mcp/dist/index.js
-```
-
-### 3. 环境变量
-
-| 变量 | 必填 | 含义 |
-|---|---|---|
-| `LYFLOW_HTTP_BASE` | 是 | `/lyflow/*` 的基址，例如 `http://127.0.0.1:8787`。缺了进程直接退出并说明 |
-| `LYFLOW_HTTP_TOKEN` | 否 | 有它就每个请求带 `Authorization: Bearer`，WebSocket 走 `lyflow-token.<token>` 子协议 |
-| `LYFLOW_CLI` | 否 | 本地 `lyflow.exe` 路径。`eval` / `perturb` / `diff_graphs` / `get_params` / `patch_graph` / `list_recipes` / `list_metrics`，以及带 `recipe` 的 `run_graph` 用它；缺了就返回一句说得清的错，其余工具不受影响 |
-| `LYFLOW_PACKS` | 否 | 透传给 CLI 子进程；可用原生算子由实际加载的 SDK 确定，可通过 `get_environment` 与 `list_operators` 核对 |
-| `LYFLOW_WORK_DIR` | 否 | 评估快照、任务状态、artifact 与逐行结果目录，默认 `%LOCALAPPDATA%/lyflow/work`（没有 `LOCALAPPDATA` 时用用户主目录下的 `lyflow/work`）；跨重启续跑应配置持久目录 |
-| `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` | 否 | 评估逐样本快照（`<LYFLOW_WORK_DIR>/snapshots`）的总存储上限，非负整数字节，作为 `--snapshot-max-total-bytes` 交给 CLI；不设则用 CLI 的默认值，值不合法时评估直接报错 |
-| `LYFLOW_BROWSER` | 否 | `view_outputs` / `compare_views` / `view_evaluation` 渲染 PNG 用的 Edge/Chrome/Chromium 可执行文件；不设则在系统标准位置查找，找不到时渲染报错 |
-| `LYFLOW_CACHE_DIR` | 否 | 结果缓存落盘目录，原样传给每次起的 CLI 子进程（CLI 自己认这个变量，等价于 `--cache-dir`）：MCP 每次工具调用都是一个新进程，配了它，读盘、滤波、ONNX 推理这类贵的上游在第二次调用起直接命中。默认不设 = 关。按产品版本、源码修订和缓存格式组成的构建身份分目录；无有效构建身份的开发运行库不能启用；占用用 `lyflow cache info --cache-dir <dir>` 看（[当前指南](cli.md#跨进程缓存)） |
-
-### 4. 在 Claude Code 里配
-
-推荐走[本地独立调试入口](#本地独立调试入口)，它自己起 HTTP 桥接，不用先手动起后端。仓库根的 `.mcp.json`：
+仓库根或项目根的 `.mcp.json`：
 
 ```json
 {
   "mcpServers": {
     "lyflow": {
-      "command": "node",
-      "args": [
-        "C:/work/lyFlow/packages/mcp/scripts/local.mjs",
-        "--cli",
-        "C:/runtime/lyflow.exe",
-        "--root",
-        "C:/work/data"
-      ]
-    }
-  }
-}
-```
-
-已经按上文第 1 步起好后端、直接用 `dist/index.js` 时：
-
-```json
-{
-  "mcpServers": {
-    "lyflow": {
-      "command": "node",
-      "args": ["C:/work/lyFlow/packages/mcp/dist/index.js"],
+      "command": "C:/runtime/lyflow-sdk/bin/lyflow.exe",
+      "args": ["mcp", "--root", "C:/work/data"],
       "env": {
-        "LYFLOW_HTTP_BASE": "http://127.0.0.1:8787",
-        "LYFLOW_CLI": "C:/work/lyFlow/target/debug/lyflow.exe"
+        "LYFLOW_WORK_DIR": "C:/work/lyflow-work"
       }
     }
   }
 }
 ```
 
-也可以走包里的 `bin`：`pnpm --filter @lyflow/mcp exec lyflow-mcp`，等价于 `node dist/index.js`。
+### Codex
+
+`~/.codex/config.toml`：
+
+```toml
+[mcp_servers.lyflow]
+command = "C:/runtime/lyflow-sdk/bin/lyflow.exe"
+args = ["mcp", "--root", "C:/work/data"]
+
+[mcp_servers.lyflow.env]
+LYFLOW_WORK_DIR = "C:/work/lyflow-work"
+```
+
+配好后先调一次 `get_environment`：它给出进程内 core 的版本、ABI、构建身份、源码修订与 DLL 路径，加载的算子包，
+以及工作区根与工作目录。现场样本发现、业务判定与报表仍由应用仓库负责，这里不绑定任何业务算子。
 
 ---
 
 ## 工具
 
-成功时返回压紧的 JSON 文本，并带同一份 structuredContent；出图工具另加 PNG。每个工具都声明 `outputSchema`（列出主要字段，允许附加字段）与 `annotations`：
-`run_graph`、`eval`、`perturb`、`patch_graph`、`export_candidate`、`start_tuning`、`cancel_job`、`resume_job` 是写工具，其余只读；
-`eval` / `perturb` 给了 `csv` 会覆写该文件、`patch_graph` 会覆写图文件，所以标为破坏性。Agent 每一次调用都在花上下文，
-点云、逐行结果这些大东西要么变成统计量，要么落盘给路径。
+共 29 个。成功时返回压紧的 JSON 文本，并带同一份 `structuredContent`；出图工具在 JSON 之前另给 PNG（MCP 的 `image` 内容）。
+失败时返回 `isError` 的工具结果，正文是 `{error, …}`（有的另带 `diagnostics`、`nearest`、`ports`、`recipe` 等）。
+每个工具都声明 `outputSchema`（列出主要字段，允许附加字段）与 `annotations`（全部 `openWorldHint: false`）：
 
-| 工具 | 输入 | 底下是什么 | 返回 |
-|---|---|---|---|
-| `get_environment` | — | HTTP core-info/manifest + CLI info/manifest | HTTP/CLI 清单与构建身份、包和一致性提示 |
-| `inspect_graph` | `graph \| graphPath` `baseDir?` `graphParams?` `set?` `recipe?` | CLI params/manifest | 生效值、角色、单位、绑定、拓扑、依赖与完整 artifact |
-| `read_artifact` | `artifactId` `fields?` `offset?` `limit?` | 封存本地文件 | 分页 JSON/JSONL 与全量数组分布 |
-| `get_evaluation` | `evaluationId` `offset?` `limit?` `failuresOnly?` `sample?` `paramSet?` | 冻结评估记录 | 身份、统计、分页样本与可直接运行的 replay |
-| `compare_evaluations` | `baselineId` `candidateId` `objectives` `constraints?` `group?` | CLI 评分结果 | 同身份/规格比较、质量约束与改善/退化样本 |
-| `export_candidate` | `evaluationId` `paramSet?` `format?` `out?` | CLI patch/recipes + 文件 | 新图/配方及 provenance，不覆盖已有文件 |
-| `start_tuning` | `graphPath` `samplesPath \| samples` `split` `space` `objectives` `constraints?` `maxRuns?` `timeoutMs?` | 后台 CLI eval | 冻结 train 搜索任务与 jobId |
-| `get_job` | `jobId` | 任务状态 | 预算、约束合格的训练候选、敏感度与 validationArgs |
-| `cancel_job` | `jobId` | 取消子进程 | 取消请求；随后查询收尾状态 |
-| `resume_job` | `jobId` `additionalRuns?` `additionalMs?` | 核对快照后 CLI resume-rows | 跳过完成行、保留候选与分组 |
-| `list_operators` | `pack?` `category?` `query?` | `GET /lyflow/manifest`（进程内缓存，`core-info.generation` 变了才重拉） | `{count, total, operators:[{id,label,category,pack?,doc}]}`，`doc` 只有第一句 |
-| `get_operator` | `id` | 同上 | 全量 `OperatorDesc`（含每个参数的 `doc` 与端口契约）；找不到时 `{error, nearest:[三个最接近的 id]}` |
-| `list_port_types` | — | 同上 | `{types:[…]}` |
-| `validate_graph` | `graph \| graphPath` `baseDir?` | `POST /lyflow/validate` | `{diagnostics:[…], ok}` |
-| `plan_graph` | 同上 + `targets?` | `POST /lyflow/plan` | `{plan:[{nodeId,cacheKey,cached,level,upstreamMissing,bypass,lazy,demandedBy}]}`，`lazy` = 只被惰性端口依赖、主路径成功时不跑 |
-| `run_graph` | 同上 + `targets?` `set?` `recipe?` `mode?` `timeoutMs?` | `POST /lyflow/run` + WS 等该 `runId` 的 `run_finished`；给了 `recipe` 先 `LYFLOW_CLI recipes --recipe` | core 的 run summary + `runId` / `runStatus` / `diagnostics`（见下），带 `recipe` 时另有 `recipe` |
-| `get_node_outputs` | `runId` `nodeId` | `GET /lyflow/runs/:id/nodes/:node/outputs` | `{outputs:[OutputInfo]}` 原样 |
-| `summarize_output` | `runId` `nodeId` `port` `maxPoints?` `head?` | 点云走 `GET …/clouds/:node/:port`，其余用 `OutputInfo.value` | 见下 |
-| `view_output_image` | `runId` `nodeId` `port` `overlays?` `roi?` `maxEdge?`（默认 768） | `GET …/images/:node/:port?level=` 按段取齐 | **一张 PNG**（MCP 的 `image` 内容）+ 一段元信息 `{size, channels, depth, shown, range}`：u16 / f32 按这张图的有限值拉伸到 8 位，`range` 写明。`size` 是原图尺寸；预览运行（`run_graph` 的 `mode: "preview"`）里源头缩小过的图另带 `previewScale`（[ADR-0028](adr/0028-image-preview-pixel-scale.md)）。只收 Image 端口 —— 张量在图里先接 `tensor.to_image`（[当前指南](../packs/std-image/README.md) §5.5） |
-| `view_outputs` | `snapshotId` `frame` `layers[]` `imageRange?` `view?` `maxPoints?`（默认 50000） | 运行快照（[http-transport.md](http-transport.md#持久运行快照mcp-可视化)）里保存的输出，进程内用 `@lyflow/visualization` 渲染 | **一张 PNG** + `{snapshotId, imagePath, scenePath, svgPath, bytes, missing, statistics, assessments, metadata?}`：高清 PNG、SVG、SceneSpec 落盘给路径；保存里没有的输出列在 `missing`。`frame`（`id` `unit` `axes` `yDirection`）与每个图层的 `frame` 必填，点云图层必须给 `axes` 投影轴；图层另有 `label?` `color?` `transform?` `kind?` `valuePath?` `fields?` `position?` |
-| `compare_views` | `a` `b`（各 `{snapshotId, layers[]}`）`frame` `view?` `imageRange?` `maxPoints?` `layout?`（`side-by-side` 默认 / `overlay`） | 两份快照 | **一张 PNG** + `{a, b, inputIdentity, imagePath, scenePath, svgPath, bytes, effectiveParams, summary, missing, statistics, assessments, bounds}`。先核对两份快照的输入内容身份，不同就报错；两边用统一的坐标范围，`overlay` 时 A 蓝 B 橙 |
-| `view_evaluation` | `evaluationId` `frame` `layers[]` `imageRange?` `view?` `maxPoints?` `metric?` `metricUnit?` `baselineEvaluationId?` `baselineParamSet?` `paramSet?` `failuresOnly?` `sample?` `order?` `offset?` `limit?`（默认 8） | 冻结评估的逐行结果 + 各行的运行快照，不补跑 | PNG 网格（给了 `metric` 另加一张指标图）+ `{evaluationId, status, total, offset, limit, nextOffset, metric, sortMeaning, entries[], imagePath?, scenePath?, svgPath?, bytes?, metricPlot?}`；`entries` 每条带 `snapshotId` 可直接交给 `view_outputs` 下钻，没有捕获快照的行在 `missing` 里说明 |
-| `eval` | `graphPath` 样本 参数 `metric[]` `recipe?` … | `LYFLOW_CLI eval …` | 压紧的统计（`compact`，默认开）+ 失败样本清单 + `rowsPath` |
-| `perturb` | `graphPath` `after` `region` `axis` `metric[]` … | `LYFLOW_CLI perturb …` | `perturb_summary` 数组 + 不通过样本 + `samplesPath` + `rowsPath` |
-| `diff_graphs` | `a` `b` | `LYFLOW_CLI diff a b --json` | `{exitCode, diff}` 原样 |
-| `get_params` | `graphPath` `node[]?` `only?` `set[]?` `recipe?` `baseDir?` | `LYFLOW_CLI params … --json` | `{exitCode, argv, count, params:[{node,op,param,value,source,graphParam?,unit?,min?,max?}], stderrTail}` |
-| `list_metrics` | `graphPath` 样本 `set[]?` `recipe?` | `LYFLOW_CLI eval <graph> … --list-metrics` | `{exitCode, sample, count, paths}`：第一个样本跑一次后能写进 `metric` 的全部标量路径 |
-| `list_recipes` | `graphPath` | `LYFLOW_CLI recipes <graph> --json` | `{dir, exists, default, count, recipes:[{name,file,default,values,runnable,blocking,mismatches,items}], problems}`（见下） |
-| `patch_graph` | `graphPath` `removeNode[]?` `addNode[]?` `rewire[]?` `connect[]?` `set[]?` `dryRun?` `out?` | `LYFLOW_CLI patch … --json` | `patch_result` 摊平：`{exitCode, argv, applied, noops, wrote, diff, stderrTail}` |
+- 写工具：`run_graph`、`eval`、`perturb`、`patch_graph`、`export_candidate`、`start_tuning`、`cancel_job`、`resume_job`，其余只读；
+- 标为破坏性：`eval` / `perturb`（给了 `csv` 会覆写该文件）与 `patch_graph`（会覆写图文件）；`patch_graph`、`cancel_job` 另标幂等。
 
-工具参数按各自的 inputSchema 严格校验：多出或拼错的参数名（例如把 `jobId` 写成 `jobid`）直接报 `Unrecognized key` 拒收，不会丢掉后按默认值照跑。`samples[]` 里的样本对象按 `lyflow://schema/eval-sample` 校验，除 `truth` 外可带额外字段，原样交给 CLI。
+**输入严格校验。** 每个工具的输入 Schema 与反序列化结构由同一份 Rust 定义生成，`additionalProperties: false`：
+多出或拼错的字段（例如把 `jobId` 写成 `jobid`、把 `timeoutMs` 写成 `timeout_ms`）返回 `输入不合法：…` 的工具错误，
+不会丢掉后按默认值照跑。调用不存在的工具是协议层的 `invalid_params` 错误。
+
+**路径。** 工具参数里的路径（`graphPath`、`baseDir`、`recipe`、`samplesPath`、`samplesDir`、`csv`、`out`、`a` / `b` 等）
+相对路径都从工作区根解析，逃出工作区的拒绝。
+
+**长任务。** 客户端在请求里带了 `progressToken` 时，`eval` / `perturb` 每交出一行发一条 `notifications/progress`
+（`progress` 是第几行，`message` 写着样本与状态；总数事先不知道，不给 `total`）；不带就不发。
+客户端取消一次调用时，这次调用起的全部运行（包括 `jobs` 并行的几路）一起停下，处理函数收尾后照常返回：
+`run_graph` 的 `status` 是 `cancelled`，`eval` / `perturb` 带 `cancelled: true`。不留后台执行。
+
+Agent 每一次调用都在花上下文：点云、逐行结果这些大东西要么变成统计量，要么落盘给路径或 artifact。
+
+下表 `*` 表示必填，`?` 表示可选；“图六字段”是 `graph | graphPath`、`baseDir?`、`graphParams?`、`set?`（对象）、`recipe?`，
+见[图怎么给](#图怎么给)。
+
+### 环境与算子
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `get_environment` | — | `core`（`version` / `abiVersion` / `sourceRevision` / `buildIdentity` / `corePath` / `operatorCount` / `generatedBy` / `libraryDirs`）、`typeCount`、`packs`、`root`、`workDir` |
+| `list_operators` | `pack?` `category?`（分类前缀）`query?`（在 id / label / keywords / doc 上子串匹配） | `{count, total, operators:[{id, label, category, pack?, doc}]}`，`doc` 只有第一句 |
+| `get_operator` | `id*`（也认别名） | 全量 `OperatorDesc`（含每个参数的 `doc` 与端口契约）；找不到时报错并带 `nearest`：三个最接近的 id |
+| `list_port_types` | — | `{types, bundles}`：端口类型表，以及 `Bundle<kind>` 的字段表 |
+
+### 图
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `inspect_graph` | 图六字段 | `id`、`graphHash`、`graphParams`（图里声明的顶层参数）、`nodes:[{id, op, capabilities}]`、`edges`、`outputs`、`params`（core 生效值加 `role` / `editPath` / `unitResolution` / 算子规格）、`dependencies:[{node, param, value, localPath, localExists}]`、`artifact`、`note`；图不合法时报错并带 `diagnostics` |
+| `validate_graph` | 图六字段 | `{diagnostics, ok}` |
+| `plan_graph` | 图六字段 + `targets?` | `{plan}`：每个节点的 `nodeId` / `cacheKey` / `cached` / `level` / `upstreamMissing` / `bypass` / `lazy` / `demandedBy`，`lazy` = 只被惰性端口依赖、主路径成功时不跑 |
+| `run_graph` | 图六字段 + `targets?` `force?` `isolate?` `capture?` `detail?` `mode?` `timeoutMs?` | `runId`、`status`、`executionStatus`、`runStatus`、`durationMs`、`outputs`、`nodes`、`decisions`、`contractViolations`、`diagnostics`、`snapshotId`、`snapshotStatus`、`snapshotError?`、`artifact?`、`recipe?`，见[下文](#run_graph-的返回) |
+| `get_params` | `graphPath*` `node?` `only?` `set?`（字符串数组）`recipe?` `graphParams?` `baseDir?` | `{exitCode, argv, count, params:[{node, op, param, value, source, graphParam?, unit?, min?, max?}], stderrTail}` |
+| `list_recipes` | `graphPath*` | `{exitCode, dir, exists, default, count, recipes, problems, graphId, specDigest}`，见[配方](#配方recipe-与-list_recipes) |
+| `diff_graphs` | `a*` `b*`（旧图、新图路径） | `{exitCode, diff}`，`diff` 是 `lyflow diff --json` 的原样输出 |
+| `patch_graph` | `graphPath*` `removeNode?` `addNode?` `rewire?` `connect?` `set?` `graphParams?` `recipe?` `dryRun?`（默认 true）`out?` `baseDir?` | `{exitCode, argv, applied, noops, wrote, diff, stderrTail}`，见[下文](#patch_graphdryrun-默认-true) |
+
+### 运行结果
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `get_node_outputs` | `runId*` `nodeId*` | `{snapshotId, outputs:[OutputInfo]}`：类型、元素数、字节数与非点云的值。先读这次运行的快照，没有快照时读进程内保留的最近一次运行（`snapshotId: null`） |
+| `summarize_output` | `runId*` `nodeId*` `port*` `maxPoints?`（默认 200000）`head?`（默认 8）`fields?` `offset?` `limit?`（默认 8） | `{runId, nodeId, port, type, elementCount, kind, …, artifact?}`，按类型不同，见[下文](#summarize_output-的返回)。只对进程内最近一次运行可用 |
+| `read_artifact` | `artifactId*` `fields?` `offset?` `limit?` | `{artifactId, path, kind, bytes, sha256}` 加一页内容：json 是 `{value, arrays, truncated}`，jsonl 是 `{rows, offset, total, truncated}` |
+
+### 出图
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `view_output_image` | `runId*` `nodeId*` `port*` `overlays?` `roi?` `maxEdge?`（16..4096，默认 768） | **一张 PNG** + `{runId, nodeId, port, size, previewScale?, channels, depth, shown, range, origin, pixelScale, overlayItems, labels, note}`，见[下文](#view_output_image) |
+| `view_outputs` | `snapshotId*` `frame*` `layers*` `imageRange?` `view?` `maxPoints?`（默认 50000） | **一张 PNG** + `{snapshotId, imagePath, scenePath, svgPath, bytes, missing, statistics, assessments, metadata?, fontsUnavailable?}` |
+| `compare_views` | `a*` `b*`（各 `{snapshotId, layers}`）`frame*` `view?` `imageRange?` `maxPoints?` `layout?`（`side-by-side` 默认 / `overlay`） | **一张 PNG** + `{a, b, inputIdentity, effectiveParams, summary, missing, statistics, assessments, bounds, imagePath, scenePath, svgPath, bytes, fontsUnavailable?}` |
+| `view_evaluation` | `evaluationId*` `frame*` `layers*` `metric?` `metricUnit?` `baselineEvaluationId?` `baselineParamSet?` `paramSet?` `failuresOnly?` `sample?` `order?` `offset?` `limit?`（默认 8）`imageRange?` `view?` `maxPoints?` | PNG 网格（给了 `metric` 另加一张指标图）+ `{evaluationId, status, total, offset, limit, nextOffset, metric, sortMeaning, entries, imagePath?, scenePath?, svgPath?, bytes?, metricPlot?, fontsUnavailable?}` |
+
+### 批量评估
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `eval` | `graphPath*` `metric*` 样本集（`samples` / `samplesPath` / `samplesGlob`+`bind` / `samplesDir`+…）`params?` `param?` `graphParams?` `recipe?` `set?` `baseDir?` `holdout?` `groupBy?` `split?` `partition?` `cachePolicy?` `capture?` `summary?` `jobs?` `maxRuns?` `timeoutMs?` `csv?` `compact?` `failuresLimit?` | `{evaluationId, status, exitCode, timedOut, cancelled, argv, compact, summaries, qualitySummaries, rowCount, rowsPath, rowsArtifact?, failureCount, failures, failuresTruncated, stderrTail, stderr?, csvPath?}`，见[下文](#eval-的返回) |
+| `perturb` | `graphPath*` `after*` `region*` `axis*` `metric*` 样本集 `expect?` `tolerance?` `set?` `baseDir?` `noCache?` `jobs?` `csv?` `failuresLimit?` | `{exitCode, argv, summaries, sampleCount, samplesPath, rowsPath, failureCount, failures, failuresTruncated, stderrTail, cancelled?, stderr?, csvPath?}`，见[下文](#perturb-的返回) |
+| `list_metrics` | `graphPath*` 样本集 `set?` `recipe?` `graphParams?` `baseDir?` | `{exitCode, sample, count, paths}`：用第一个样本跑一次后能写进 `metric` 的全部标量路径；不给样本集就按图本身跑 |
+| `get_evaluation` | `evaluationId*` `offset?` `limit?`（默认 10）`failuresOnly?` `sample?` `paramSet?` | `evaluationId`、`status`、身份（`snapshot`）、预算、有界的统计、`snapshotArtifact` / `summariesArtifact` / `rowsArtifact`，以及一页样本行 `{rows, total, offset, truncated}`，每行带可直接交给 `run_graph` 的 `replay` |
+| `compare_evaluations` | `baselineId*` `candidateId*` `objectives*` `constraints?` `baselineParamSet?` `candidateParamSet?` `group?` | `{baselineId, candidateId, baselineParamSet, candidateParamSet, group, baseline, candidate, improved, degraded, unchanged, unpaired, comparable, examples, artifact}` |
+| `export_candidate` | `evaluationId*` `paramSet?`（默认 0）`format?`（`graph` 默认 / `recipe`）`out?` | `{out, provenancePath, baseDir, targetGraph, artifact}`；只写新文件，已存在就拒绝 |
+
+### 调参任务
+
+| 工具 | 输入 | 返回 |
+|---|---|---|
+| `start_tuning` | `graphPath*` `split*` `space*` `objectives*` `samples \| samplesPath` `constraints?` `mode?`（`one_factor` 默认 / `grid`）`allowedRoles?` `lockedParams?` `recipe?` `graphParams?` `set?` `baseDir?` `maxRuns?`（默认 1000）`timeoutMs?`（默认 600000）`jobs?` | `{jobId, evaluationId, status, candidateCount, sampleCount, plannedRuns, maxRuns, timeoutMs, partition}`；任务在本进程的后台线程上跑 |
+| `get_job` | `jobId*` | `evaluationId`、`status`、预算（`startedRuns` / `runBudget` / `elapsedMs` / `timeBudgetMs` / `remainingRuns` / `remainingMs`）、`candidates`、`candidateCount`、`ranking`、`sensitivity`、`validationArgs` |
+| `cancel_job` | `jobId*` | `{jobId, cancellationRequested, status}`；随后用 `get_job` 确认收尾 |
+| `resume_job` | `jobId*` `additionalRuns?` `additionalMs?` | `{jobId, status, resumed}`；核对冻结内容后跳过已完成的行 |
+
+`jobId` 与 `evaluationId` 是同一个 ID。`evaluationId`、`artifactId`、落盘出图的文件名都是 ULID；`runId` 与 `snapshotId` 也是 ULID，
+且快照 ID 就是那次运行的 ID。记录里的时间戳是 Unix 毫秒。评估记录、任务状态与 artifact 引用都带 `schemaVersion`，
+版本不符的记录读取时报错，提示重新评估或重新生成。
 
 ### 图怎么给
 
-`graph`（内联 GraphDoc）与 `graphPath`（本地图文件，MCP 进程读它）二选一。
-`patch_graph` 显式 `dryRun:false` 可写图，`export_candidate` 写新的已评估候选图/配方与 provenance。其余图工具只读原图；评估的冻结副本与结果写入工作目录。
+`graph`（内联 GraphDoc）与 `graphPath`（图文件）二选一，只给图六字段的工具是 `inspect_graph`、`validate_graph`、`plan_graph`、`run_graph`。
+内联的图先按 GraphDoc 反序列化并检查结构，不合法时报错并指向 `lyflow://schema/graph-doc`。
 
-图工具都接受 `graphParams` 和 `recipe`。显式 graphParams 覆盖配方；绑定的节点参数不能通过 `set` 修改。CLI 包装工具用 `--param name=<JSON>` 表达同一个 graphParams，样本覆盖最后生效。完整优先级和字段对照见 [glue 流程](mcp-glue-tuning.md)。
+取值顺序与 CLI 的 `--recipe` / `--param` / `--set` 一致：图里的 default ← `recipe` ← `graphParams` ← `set`。
+`set` 是对象，键是 `<节点>.<参数>`，值是已经解析好的 JSON；命中被顶层参数绑定的参数时报 `param_conflict`，并给出该用的 `graphParams.<名字>`。
+
+`baseDir` 是图里相对路径参数的基准目录，相对工作区根解析。没给时：`graphPath` 的图以图文件所在目录为基准，内联的图以工作区根为基准。
+
+`eval`、`perturb`、`list_metrics`、`get_params`、`patch_graph`、`start_tuning` 只收 `graphPath`；它们的 `set` 是 `<节点>.<参数>=<JSON>`
+字符串数组，与 CLI `--set` 写法完全一样，顶层参数走 `graphParams`。样本覆盖最后生效。完整优先级见 [glue 流程](mcp-glue-tuning.md)。
+
+`patch_graph` 显式 `dryRun:false` 才写图，`export_candidate` 写新的已评估候选图 / 配方与 provenance。其余工具只读原图；
+评估的冻结副本与结果写入工作目录。
 
 ### `patch_graph`：`dryRun` 默认 **true**
 
-改图结构的四个动作（[ADR-0023](adr/0023-patch-as-idempotent-structural-edit.md)），
-顺序定死 remove → add → rewire → connect → set，与传参顺序无关。默认只算差异不写文件；
-要真写就给 `dryRun: false`，写到别的路径再加 `out`（`out` 必须配 `dryRun: false`，
-否则当场报错 ——「我以为它写了」是这套工具里最贵的误解）。
+改图结构的动作（[ADR-0023](adr/0023-patch-as-idempotent-structural-edit.md)）顺序定死
+remove → add → rewire → connect → set → recipe → graphParams，与传参顺序无关；`recipe` 把配方的值写回图参数的 default，
+`graphParams` 改顶层参数的 default。每步之后过形状校验，最后过 validate。
 
-幂等：删不存在的 id、左端口没有出边的 rewire、同值的 set 都进 `noops[]`
-（`{action, spec, reason, message}`），这时 `applied` 全空、`diff.empty` 为 true、`wrote` 是 `null`。
-改完不合法时整体不写，返回 `{error, exitCode: 1, diagnostics: […]}`，诊断是 core 的原话。
+默认只算差异不写文件；要真写就给 `dryRun: false`，写到别的路径再加 `out`。给了 `out` 而没写 `dryRun: false` 时当场报错 ——
+「我以为它写了」是这套工具里最贵的误解。
 
-`graphPath` 是给 MCP 进程读的本地路径；`baseDir` 是给**后端**解析相对路径参数的目录，
-相对后端工作区根。给了 `baseDir` 就以它为准；没给而 `graphPath` 是相对路径时拿它当基准；
-`graphPath` 是绝对路径又没给 `baseDir` 时，基准是后端的工作区根。
-
-送出去之前 MCP 只查 GraphDoc 的顶层必填字段（`schemaVersion` / `id` / `nodes` / `edges`）：
-core 校验会把它们的缺失当默认值放过。节点缺 `id` / `op`、`set` 命中被顶层参数绑定的参数（`param_conflict`）
-等由后端校验报出，MCP 原样转交诊断。
+幂等：删不存在的 id、左端口没有出边的 rewire、已经在的边、同值的 set 都进 `noops[]`（`{action, spec, reason, message}`），
+这时 `applied` 全空、`diff.empty` 为 true、`wrote` 是 `null`。
+改完不合法时整体不写，返回错误 `{error, exitCode, argv, diagnostics, stderr}`，诊断是 core 的原话。
 
 ### `run_graph` 的返回
 
-返回值**就是 core 的 run summary**（[ADR-0022](adr/0022-run-summary-as-core-output.md)），
-MCP 只在外面套了 `runId` / `runStatus` / `diagnostics`。
-`status` / `nodes` / `outputs` / `decisions` / `contractViolations` 原样来自 core ——
-这一层一个字都不重建。
+返回值**就是 core 的 run summary**（[ADR-0022](adr/0022-run-summary-as-core-output.md)），外面套了 `runId` / `runStatus` / `diagnostics`
+与快照信息。`nodes` / `outputs` / `decisions` / `contractViolations` 原样来自 core，这一层一个字都不重建。
+输出里的记录值原样返回：业务字段按对应 solution 的输出契约读取，bridge 不解读 solution 的记录。
 
 ```jsonc
 {"runId":"01M2K43FJE4C9NJ7QEYHXP89WW",
- "status":"degraded", "runStatus":"ok", "durationMs":2.03,
+ "status":"degraded", "executionStatus":"degraded", "runStatus":"ok", "durationMs":2.03,
  "outputs":{
    "gap":   {"state":"value","node":"n_gap","port":"gap","type":"Measurement",
              "elementCount":1,"value":{"kind":"Measurement","value":3.52,"ok":true,"unit":"mm"}},
@@ -213,45 +225,43 @@ MCP 只在外面套了 `runId` / `runStatus` / `diagnostics`。
  "decisions":{"n_fb_line":{"choice":"b","reason":"io: 主路径没有产出",
                            "port":"choice","type":"FallbackChoice"}},
  "contractViolations":[],
- "diagnostics":[]}
+ "diagnostics":[],
+ "snapshotId":"01M2K43FJE4C9NJ7QEYHXP89WW", "snapshotStatus":"ready"}
 ```
 
-- **`status` 三态**：`ok`（零个节点出错）/ `degraded`（有节点坏了，但每一维声明输出
-  要么拿到了值、要么本来就不要）/ `failed`（有一维本该有却崩了）。
-  另有两个只属于这一层的值：校验没过（后端 400）时是 `invalid`，`runId` 为 `null`、
-  `diagnostics` 里是诊断；等不到 `run_finished` 时是 `timeout`（默认等 300 s，`timeoutMs` 可改）。
-  请求取消时是 `cancelled`。timeout/cancelled 的 cancellation 分开报告后端确认接受与执行结束。
-- **`runStatus`** 是 `run_finished` 那个 `ok` / `error` / `cancelled`，与 `status` 不是一回事，
-  所以两个都留着：带 fallback 的图「主路径炸了、备用接住了」是
+- **`status`**：core 的三态 `ok`（零个节点出错）/ `degraded`（有节点坏了，但每一维声明输出要么拿到了值、要么本来就不要）/
+  `failed`（有一维本该有却崩了）。另有只属于这一层的值：校验没过时是 `invalid`（`runId` 为 `null`，`diagnostics` 里是诊断，不运行）；
+  到了 `timeoutMs`（默认 300000）时是 `timeout`，这次运行被真正取消；客户端取消调用时是 `cancelled`。
+  `executionStatus` 始终是 core 给的三态。
+- **`runStatus`** 是 `run_finished` 的 `ok` / `error` / `cancelled`，与 `status` 不是一回事：带 fallback 的图「主路径炸了、备用接住了」是
   `runStatus: ok` + `status: degraded`。**判成败读 `status`。**
-- **`outputs` 每一维三态**：`value` / `inactive`（这一维本来就没有，`reason` 说明为什么）/
-  `failed`（本该有、崩了，`from` 是沿边回溯到的**最近**的出错节点，`root` 是沿失败链继续
-  往上追到的、拓扑序最早的那个）。带 fallback 的图里 `from` 常常是 fallback 自己，
-  要查的根因看 `root`。别把 `inactive` 当失败 —— 它就是「这个点位不量这一维」。
-  `node` / `port` 照旧给着，直接拿去喂 `summarize_output`。
-- **`decisions`** 是全图每一个 `FallbackChoice`，条数等于图里 `flow.fallback` + `flow.select`
-  的节点数。按 Record 的类型收，不按算子 id。
-- `nodes` 是 `id → 收尾状态` 的**对象**（M5 那一版是数组）。`state=skipped` 不代表没有输出，
-  看 `outputsAvailable`；`reason=not_demanded` 才是真的什么都没有。
-  节点的完整诊断列表仍在事件流里，summary 每个节点只给一个 `code`。
+- **`outputs` 每一维三态**：`value` / `inactive`（这一维本来就没有，`reason` 说明为什么）/ `failed`（本该有、崩了，`from` 是沿边回溯到的
+  **最近**的出错节点，`root` 是沿失败链继续往上追到的、拓扑序最早的那个）。带 fallback 的图里 `from` 常常是 fallback 自己，
+  要查的根因看 `root`。别把 `inactive` 当失败 —— 它就是「这个点位不量这一维」。`node` / `port` 直接拿去喂 `summarize_output`。
+- **`decisions`** 是全图每一个 `FallbackChoice`，条数等于图里 `flow.fallback` + `flow.select` 的节点数。按 Record 的类型收，不按算子 id。
+- `nodes` 是 `id → 收尾状态` 的对象。`state=skipped` 不代表没有输出，看 `outputsAvailable`；`reason=not_demanded` 才是真的什么都没有。
 - 图级输出是点云时不带 `value`，**这里永远不返回点云本身**。
-- `detail:"full"` 默认保留原返回；`detail:"compact"` 裁复杂数组并保存完整 artifact。assessment 单列定位/量测有效性和产品 OK/NG；core 执行成功不能替代产品合格。
-- 超时、被取消，或宿主在交给 core 之前就拒绝了这次运行时没有 summary，返回退回事件流的形状：
-  `nodes` 是数组、没有 `decisions` / `contractViolations`，`status` 是 `cancelled`、`timeout` 或等于 `runStatus`。
-- `set` 的语义与 CLI `--set` 完全一样：键是 `<节点>.<参数>`，在发给后端之前改 doc。
-  与 `--set` 的差别只有一处：值是已经解析好的 JSON 值，不用再写成字符串。
+- `detail:"full"`（默认）给完整 summary；`detail:"compact"` 裁 `outputs` 里的数组，完整 summary 存成 `artifact`。
+- 运行没交到 core 手里就结束时没有 summary，返回退回事件流的形状：`nodes` 是数组，没有 `decisions` / `contractViolations`。
+- **快照**：默认 `capture: {policy: "all"}` 保存当次运行的全部输出（`metrics` 不保留点云 / 图像 / Profile，`selected` 只存 `outputs`
+  里列的，`failures` 只在运行不是 ok 时保存；`maxBytes` 是单次载荷上限，默认 256 MiB）。超时或取消的运行同样保存快照。
+  `snapshotStatus` 只有 `ready`（`snapshotId` 非空）与 `unavailable`（`snapshotId: null`，原因在 `snapshotError`，例如超出总配额）。
+- `targets` 只跑到这些节点；`force` 让这些节点跳过缓存重算；`isolate` 只执行这些节点，上游要已有当前参数的缓存；
+  `mode:"preview"` 让源算子先抽稀，量测类结论只用 full 运行。
+- 进程内只保留最近一次运行的结果仓；更早的运行经快照查看。
 
 ### 配方：`recipe` 与 `list_recipes`
 
 配方是顶层图参数的一组取值，存在图旁的 `<图名>.recipes/<名字>.lyflow-recipe.json`（[recipe.md](recipe.md)）。
-MCP 只读配方，**不提供写配方的工具**（param-recipe P4.2）—— 配方由工程师在编辑器里维护。
+MCP 只读配方，**不提供写配方的工具**（`patch_graph` 的 `recipe` 是把配方值写回图的 default，`export_candidate` 可导出新的配方文件）。
+失配判定只有 `bridge/src/recipe.rs` 一份。
 
-- **`list_recipes { graphPath }`**：图旁目录里的每个配方。`runnable: false` 表示有 ①–③ 失配、不能跑；`mismatches` 是四类
-  各几条（`extra` 多出 / `type` 类型不符 / `range` 越界 / `spec` 规格变了，最后一类只提示）；`items` 每条
-  `{kind, param, message, fixLabel}`，与编辑器「配方管理」页、CLI 的 stderr 同一套用语；`default` 是 `index.json` 的默认配方。
+- **`list_recipes { graphPath }`**：图旁目录里的每个配方。`runnable: false` 表示有 ①–③ 失配、不能跑；`mismatches` 是四类各几条
+  （`extra` 多出 / `type` 类型不符 / `range` 越界 / `spec` 规格变了，最后一类只提示）；`items` 每条 `{kind, param, message, fixLabel}`，
+  与编辑器「配方管理」页、CLI 的 stderr 同一套用语；`default` 是 `index.json` 的默认配方。
 
   ```jsonc
-  {"dir":"D:/work/车门缝隙.recipes","exists":true,"default":"车型A","count":2,
+  {"exitCode":0,"dir":"D:/work/车门缝隙.recipes","exists":true,"default":"车型A","count":2,
    "recipes":[
      {"name":"车型A","file":"D:/work/车门缝隙.recipes/车型A.lyflow-recipe.json","default":true,"values":2,
       "runnable":true,"blocking":0,"mismatches":{"extra":0,"type":0,"range":0,"spec":0},"items":[]},
@@ -262,27 +272,18 @@ MCP 只读配方，**不提供写配方的工具**（param-recipe P4.2）—— 
    "problems":[], "graphId":"…", "specDigest":"sha256:…"}
   ```
 
-- **`run_graph { …, recipe }`**：按这个配方跑，与 `lyflow run --recipe` 是同一个结果（验收 28 在冒烟测试里对过点数）。
-  MCP 先起 `lyflow recipes <图> --recipe <文件> --json` 查失配、取合成好的图参数取值，再经 HTTP 信封的 `params` 交给后端
-  （判定只有 `bridge/src/recipe.rs` 一份）。内联的 `graph` 也行，MCP 把它落成工作目录里的临时文件给 CLI。
-  有 ①–③ 时**不碰后端**，返回错误 `{error: "配方「坏」有 2 处失配，不能运行", recipe: {name, file, blocking, items}}`；
-  跑成了返回里多一个 `recipe: {name, file, values, warnings?}`，`warnings` 是 ④ 的提示。需要 `LYFLOW_CLI`。
+- **图工具的 `recipe`**（`run_graph`、`validate_graph`、`plan_graph`、`inspect_graph`）：按这个配方取值，`run_graph` 与 `lyflow run --recipe`
+  是同一个结果。内联的 `graph` 也行。有 ①–③ 时一个节点都不跑，返回错误 `{error: "配方「坏」有 2 处失配，不能运行", recipe: {name, file, blocking, items}}`；
+  成功时返回里多一个 `recipe: {name, file, values, warnings?}`，`warnings` 是 ④ 的提示。
 - **`get_params { …, recipe }`**：「按这个配方跑时每个参数的生效值」，被图参数写入的行 `source: "graph"`、另带 `graphParam`；
-  失配时 CLI 退出码 4，工具报错并带回 stderr（条目在里面）。`only` 多了 `"graph"`。
-- **`eval { …, recipe }`**：透传 `--recipe`，作用于所有样本；叠加顺序 基础 → 配方 → `params` 里的参数组 → `param`。
-
-### `view_output_image`
-
-MCP 第一次返回非文本内容：调用方拿到的是一张能直接看的图，而不是一串数。
-选的级别是「长边不超过 `maxEdge`」的最小一级（core 的块均值缩小）；HTTP 桩只给 level 0，
-这时 MCP 自己再按最近邻缩到 `maxEdge` 以内。PNG 在 MCP 进程里用 Node 自带的 zlib 编，不加依赖。
-坐标约定写在元信息的 `note` 里：左上角原点、y 向下，原图像素 —— 与图像算子输出的几何（`unit: "px"`）同一套。
-
-`overlays:[{nodeId,port}]` 引用同一 run 的 `lyflow.overlay2d` 输出；`roi:[x,y,width,height]` 使用原图坐标。返回 origin/pixelScale、overlayItems 和编号 labels，按 `原图 = origin + PNG 像素 × pixelScale` 换算。缩放只用于显示。
+  未知节点 / 未知参数 / 配方失配时 `lyflow params` 退出码 4，工具报错并带回 `diagnostics` 与 `stderr`。`only` 可取 `"graph"`。
+- **`eval { …, recipe }`**：作用于所有样本；叠加顺序 基础 → 配方 → `params` 里的参数组 → `param`。
 
 ### `summarize_output` 的返回
 
-点云（`maxPoints` 是抽稀上限，`0` 表示不抽稀；`bbox` 用的是**全量**点算的包围盒）：
+只读进程内保留的最近一次运行；更早的运行先 `run_graph` 重跑，或用 `get_node_outputs` / `view_outputs` 读快照。
+
+点云（`maxPoints` 是抽稀上限，`0` 表示不抽稀；`bbox` 用全量点算）：
 
 ```jsonc
 {"runId":"…","nodeId":"voxel","port":"cloud","type":"PointCloud","elementCount":5779,
@@ -293,22 +294,36 @@ MCP 第一次返回非文本内容：调用方拿到的是一张能直接看的�
  "head":[{"x":-0.8474,"y":-0.5459,"z":0.0029,"intensity":0.2725}]}
 ```
 
-带法线时 `channels` 多 `nx` / `ny` / `nz`，`head` 的每个点多一个 `normal`。
-统计全在 MCP 进程里算，core 一行没改。
+带法线时 `channels` 多 `nx` / `ny` / `nz`，`head` 的每个点多一个 `normal`；带颜色时多 `r` / `g` / `b` 与 `rgb`。
 
-其余类型：`Tensor` 给 `{kind:"tensor", shape, count, min, max, mean, head}`；`Indices` 给
-`{kind:"indices", count, sourceCloudId, head}`。`head` 走契约的 `tensors` / `indices` 切片端点
-（ADR-0019），只取前 `head` 个；后端没实现这两个端点时（参考桩服务器返回 501）没有 `head`，
-换成一句 `headUnavailable` 说明原因。`Measurement` 这类小值给 `{kind:"value", value}` 原样。
+其余类型：`Tensor` 给 `{kind:"tensor", shape, count, min, max, mean, head}`；`Indices` 给 `{kind:"indices", count, sourceCloudId, head}`
+（`sourceCloudId` 是十进制字符串）；取不到切片时没有 `head`，换成一句 `headUnavailable`。
+`Image` 给 `{kind:"image", width, height, channels, depth, min, max, mean}`，不搬像素。`Measurement` 这类小值给 `{kind:"value", value}` 原样。
 
-Record/Bundle 支持 `fields` 点路径、`offset`、`limit`，返回有界数组、全量数值/类别分布、assessment 与完整 artifact。数组归约支持 count/valid/missing/min/max/mean/std/p50/p95；后续通过 `read_artifact` 分页读取封存值。
+Record / Bundle 支持 `fields` 点路径（`data` 可省略）、`offset`、`limit`：每个数组只给 `offset` 起的 `limit` 个，
+嵌套的坐标向量（不超过 4 个数）完整给出，更深的嵌套列表从头取 `limit` 个；返回 `{value, arrays, truncated}`，`arrays` 里是每个数组的全量分布
+（数值数组的 count/valid/missing/min/max/mean/std/p50/p95，类别数组的计数），另给完整值的 `artifact`，之后用 `read_artifact` 分页读。
+
+### `view_output_image`
+
+调用方拿到的是一张能直接看的图：二值化分得对不对、框落在哪里、推理的掩膜长什么样。
+先读这次运行的快照，没有快照时读进程内保留的最近一次运行。只收 Image 端口；张量在图里先接 `tensor.to_image`
+（[std-image 指南](../packs/std-image/README.md) §5.5）。
+
+- 进程内运行取「长边不超过 `maxEdge`」的最小一级（core 的块均值缩小），给了 `roi` 时取原图级；快照里只存原图。之后再按最近邻缩到 `maxEdge` 以内。
+- u8 原样显示；u16 / f32 按这张图的有限值拉伸到 8 位，`range` 写明。RGBA 按不透明处理（显示像素值，不做合成）。
+- `size` 是原图尺寸；预览运行（`mode: "preview"`）里源头缩小过的图另带 `previewScale`（[ADR-0028](adr/0028-image-preview-pixel-scale.md)）。
+- 坐标：左上角原点、y 向下，原图像素 —— 与图像算子输出的几何（`unit: "px"`）同一套。`roi:[x, y, width, height]` 用原图坐标；
+  返回 `origin` / `pixelScale`，按 `原图 = origin + PNG 像素 × pixelScale` 换算。缩放只用于显示。
+- `overlays:[{nodeId, port}]` 引用同一次运行的 `lyflow.overlay2d` 输出（frame=image），与图像一起画成 SVG 再栅格化；
+  说明文字直接画在图上，颜色按图层顺序从调色板分配。`overlayItems` 是叠画项总数，`labels` 列出带说明的项（编号、`role`、文字、锚点）。
 
 ### `eval` / `perturb` 的样本集
 
-样本集三选一，与 CLI 一一对应（[agent-tuning.md](agent-tuning.md) §3）：
+样本集与 CLI 一一对应（[agent-tuning.md](agent-tuning.md) §3），几种来源互斥：
 `samplesPath`（手写的 JSON Lines）、`samplesGlob` + `bind`（单文件一步生成）、
-`samplesDir` + `bindPair`/`bind` + `pattern`（一帧一目录，工具自己配对）。
-后者还认 `sampleSubdir`、`sortBy`（`name` / `mtime`）、`splitHalf`：
+`samplesDir` + `bindPair`/`bind` + `pattern`（一帧一目录，工具自己配对）；`eval` 另可内联 `samples`（与 JSONL 的一行相同，
+按 `lyflow://schema/eval-sample`）。`samplesDir` 还认 `sampleSubdir`、`sortBy`（`name` / `mtime`）、`splitHalf`：
 
 ```jsonc
 {"graphPath":"…/4.lyflow.json",
@@ -322,134 +337,142 @@ Record/Bundle 支持 `fields` 点路径、`offset`、`limit`，返回有界数�
 
 样本多时给 `jobs`（CLI `--jobs`）同时跑几次：行的顺序与内容不变，只是更快，内存大约是 `jobs` 倍。
 
-`eval` / `perturb` 跑得久：客户端带了 `progressToken` 时，CLI 每交出一行就发一条 `notifications/progress`
-（`progress` 是第几行，`message` 写着样本与状态；总数事先不知道，不给 `total`）。客户端取消这次调用时
-子进程跟着结束（以前会在后台一直跑完，最长 10 分钟），返回里带 `cancelled: true`。
-`run_graph` 同样：客户端取消时替它发 `POST /lyflow/cancel`，不再等 `run_finished`。
+`eval` 先冻结再跑：图（已写进 `set` / `recipe` / `graphParams`）、完整样本集与划分、参数组、manifest、构建身份
+（core 身份加本进程可执行文件的 SHA-256，记在 `build.executable`）、外部依赖文件与每个参数冻结时的生效值（`parameters`）落进
+`<工作目录>/evaluations/<evaluationId>/`。`split` 按工件标签冻结 train / validation / holdout，`partition` 只跑其中一个划分。
+`cachePolicy` 默认 `cold`（不用执行缓存），`warm` 允许命中缓存，两种策略的结果不能互相比较。
+`maxRuns` 默认 样本数 × 参数组数，到了停下、`status` 为 `budget_exhausted`；`timeoutMs` 默认 600000，到点取消、`status` 为 `timeout`。
+`capture` 决定每次运行保存哪些输出快照，默认 `all`，`view_evaluation` 用它们出图。
 
-`eval` 还接受内联 `samples`、truth、固定 `split`/`partition`、`cachePolicy`、`timeoutMs`、`maxRuns`。默认 cold；完整数据集与划分进入快照，`get_evaluation` 可以核对。长搜索使用 start_tuning/get_job/cancel_job/resume_job。
-
-CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有直接同名 MCP 字段；eval 的冻结 snapshotArtifact 保留生成样本，逐条对照见
-[agent-tuning.md](agent-tuning.md) §7。
+CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有对应的 MCP 字段；冻结的样本集在评估目录的 `dataset.jsonl`（全部样本）与 `samples.jsonl`（本次划分）里，冻结快照本身是 `get_evaluation` 的 `snapshotArtifact`。逐条对照见
+[agent-tuning.md](agent-tuning.md) §7。长搜索用 `start_tuning` / `get_job` / `cancel_job` / `resume_job`。
 
 ### `eval` 的返回
 
 默认 `compact: true`，每个（参数组 × 指标 × 分组）压成一行：
 
 ```jsonc
-{"exitCode":0,"timedOut":false,
- "argv":["eval","…/4.lyflow.json","--samples-dir","…","--metric","outputs.gap","--holdout","half=b"],
+{"evaluationId":"01JZ8Q6W4R7Y2C5B9N3K1M0PXT","status":"complete",
+ "exitCode":0,"timedOut":false,"cancelled":false,
+ "argv":["eval","…/evaluations/01JZ8Q…/graph.lyflow.json","--base-dir","…","--samples","…/samples.jsonl", "…"],
  "compact":true,
  "summaries":[{"paramSet":0,"params":{},"metric":"outputs.gap","group":"holdout",
                "n":25,"ok":25,"mean":1.04935,"std":0.05318},
               {"paramSet":0,"params":{},"metric":"outputs.gap","group":"train",
                "n":26,"ok":26,"mean":1.08380,"std":0.07507}],
- "rowCount":51,"rowsPath":"…/lyflow-mcp/eval-…/rows.jsonl",
- "csvPath":"…/p4.csv",
+ "qualitySummaries":[],
+ "rowCount":51,"rowsPath":"…/evaluations/01JZ8Q…/rows.jsonl",
+ "rowsArtifact":{"artifactId":"…","path":"…","kind":"jsonl","bytes":…,"sha256":"…"},
  "failureCount":0,"failures":[],"failuresTruncated":false,
  "stderrTail":"1 组参数 × 51 个样本 = 51 次运行，51 次 ok"}
 ```
 
-- `compact` 的字段是 `{paramSet, params, metric, group, n, ok, missing, failCodes（非空才带）, mean, std, min, max, p50, p95}`。
-  `compact: false` 回原样的 `eval_summary`（`groups` 嵌套，带 `min` / `max` / `p2p`）。
-  8 组参数 × 5 个指标 × 2 组在盲测里是 31 KB，压紧之后是它的几分之一。
-- 逐行的 `eval_row` **不进返回值**，整份写在 `rowsPath` 指的 JSON Lines 文件里。
-  51 帧 × 8 组参数就是 408 行，那是给 `jq` 看的，不是给上下文窗口看的。
-- `csv` 给了路径就原样透给 CLI 的 `--csv`，返回里回一个 `csvPath`。
-- `failures` 包含执行失败和标注质量失败，最多 `failuresLimit` 条（默认 20，`0` 表示一条都不回、
-  只给 `rowsPath`），超了 `failuresTruncated` 为 `true`。每条带
-  `{sample, paramSet, status, errors, summaryStatus, outputs}` ——
-  后两个来自那次运行的 run summary（[ADR-0022](adr/0022-run-summary-as-core-output.md)），
-  `outputs` 是每一维的三态。**没有它就得回头翻 `rowsPath` 才分得清
-  「这一维本来就没有」和「本该有、崩了」。** `summary:true` 才在 rowsPath 中保存完整 summary（默认 false），truth 评分和 replay 不依赖这个开关。
-- **读 summary 的顺序是先 `ok/n` 与 `failCodes`，再 `std`**，理由见
-  [agent-tuning.md](agent-tuning.md) §3。
-- 退出码 4（用法错，比如指标路径拼错）或者根本起不来时，额外带一个 `stderr` 字段放**全文** ——
-  那里面有「这张图上可用的标量路径」这样必须看全的东西。其余情况只给 `stderrTail`。
-  有没成的那几次时，`stderrTail` 是 CLI 归好类的那一行：`没成的 10 次：failed 8（io × 5、bad_param × 3）、…`。
+- `status` 是评估状态：`complete` / `failed` / `cancelled` / `timeout` / `budget_exhausted`（后台任务另有 `running` / `interrupted`）。
+  有失败行时仍是 `complete`，`exitCode` 为 2；`timedOut` 与 `cancelled` 分别等于 `status` 是 `timeout` / `cancelled`。
+- `argv` 是在本进程里执行的 `lyflow eval` 参数，作用于冻结的副本。
+- `compact` 的字段是 `{paramSet, params, metric, group, n, ok, failCodes?, mean, std, min, max, p50, p95, missing, unit?, units?, incomparableReason?}`。
+  `compact: false` 回原样的 `eval_summary`（`groups` 嵌套）。`qualitySummaries` 是标注评分的 `quality_summary`，全量返回。
+- 逐行的 `eval_row` **不进返回值**，写在 `rowsPath`（每个参数组 × 样本一行），封存的副本是 `rowsArtifact`，可用 `read_artifact` 按行分页，
+  或用 `get_evaluation` 按条件筛选分页。`summary: true` 才在每行保存完整 run summary（默认 false），标注评分和 replay 不依赖这个开关。
+- `csv` 给了路径就写一份逐行 CSV，返回里回 `csvPath`。
+- `failures` 包含执行失败和标注质量失败，最多 `failuresLimit` 条（默认 20，`0` 表示一条都不回），超了 `failuresTruncated` 为 `true`。
+  每条是那一行的 `eval_row`（`sample`、`paramSet`、`status`、`errors`、`metrics`、`quality`、`snapshotId` 等）加一份 `replay`。
+- **读 summary 的顺序是先 `ok/n` 与 `failCodes`，再 `std`**，理由见 [agent-tuning.md](agent-tuning.md) §3。
+- 退出码 4（用法错，比如指标路径拼错）时额外带 `stderr` **全文** —— 那里面有「这张图上可用的标量路径」这样必须看全的东西。
+  其余情况只给 `stderrTail`；有没成的那几次时，它是 CLI 归好类的那一行：`没成的 10 次：failed 8（io × 5、bad_param × 3）、…`。
 
 ### `perturb` 的返回
 
-同构，另有一个 `samplesPath`：
-
 ```jsonc
-{"exitCode":2,"timedOut":false,"argv":[…],
+{"exitCode":2,"argv":[…],
  "summaries":[{"kind":"perturb_summary","metric":"outputs.gap","axis":"x=-0.0003:0.0003:5",
                "expect":1000,"tolerance":100,"samples":51,"pass":49,
                "slopeMean":983.06,"slopeStd":39.44,"slopeMin":795.93,"slopeMax":1060.17,
                "nonResponsive":0,"signFold":0}],
  "sampleCount":51,
- "samplesPath":"…/lyflow-mcp/perturb-…/samples.jsonl",
- "rowsPath":"…/lyflow-mcp/perturb-…/rows.jsonl",
+ "samplesPath":"…/perturb-01JZ8R…/samples.jsonl",
+ "rowsPath":"…/perturb-01JZ8R…/rows.jsonl",
  "failureCount":2,"failures":[{"kind":"perturb_sample","sample":"…","n":5,"slope":795.93,
                                "slopeNeg":990.91,"slopePos":990.91,"pass":false}],
  "failuresTruncated":false,
  "stderrTail":"在 n_frame_s:cloud 之后插入 __perturb；5 个位移 × 51 个样本 = 255 次运行"}
 ```
 
-- **`samplesPath` 里是全量的 `perturb_sample`**，每样本每指标一行，不受 `failuresLimit` 影响。
+- 运行目录是 `<工作目录>/perturb-<ULID>/`。**`samplesPath` 里是全量的 `perturb_sample`**，每样本每指标一行，不受 `failuresLimit` 影响。
   「不响应的帧是不是缝位置偏得最远的那些」这类诊断要读它 —— 只看被截断的 `failures` 做不完。
 - `failures` 是 `pass:false` 的那些，最多 `failuresLimit` 条（默认 20，`0` 表示只给路径）。
-- `rowsPath` 里是全量的 `perturb_row` + `perturb_sample` + summary。
-- `region` 的 `point` / `min` / `max` 与 `axis` 的位移都是**米**；`outputs.*` 是**毫米**，
-  所以 `expect` 常写 ±1000。`after` 要插在被图里 `camera` 参数选中的那一路相机之后
-  （[agent-tuning.md](agent-tuning.md) §4）。
+- `rowsPath` 是命令 stdout 的全部行：`perturb_row`、`perturb_sample`、`perturb_summary`，给了锚点时还有 `perturb_anchor`。
+- `perturb` 不冻结评估，用 `noCache: true` 跳过执行缓存。
+- `region` 的 `point` / `min` / `max` 与 `axis` 的位移都是**米**；`outputs.*` 是**毫米**，所以 `expect` 常写 ±1000。
+  `after` 要插在被图里 `camera` 参数选中的那一路相机之后（[agent-tuning.md](agent-tuning.md) §4）。
+
+---
+
+## 出图
+
+见 [MCP 可视化与离线复测](mcp-visualization.md) 和 [HTTP 快照契约](http-transport.md#持久运行快照mcp-可视化)。
+
+- `run_graph` 返回 `snapshotId` 与 `snapshotStatus`；`eval` 默认保存每个样本当次运行的输出，逐行带 `snapshotId`。
+- `view_outputs` 接受快照与节点端口图层，返回 PNG 图片内容，并把高清 PNG、SVG、SceneSpec 落到 `<工作目录>/visualizations/`（文件名是 ULID）。
+  `frame`（`id` `unit` `axes` `yDirection`）与每个图层的 `frame` 必填，点云图层必须给 `axes` 投影轴；图层另有 `label?` `color?`
+  `transform?` `kind?` `valuePath?` `fields?` `position?`。快照里没有的输出列在 `missing`；`assessments` 列出图层里 Measurement 的有效性、数值与单位。
+- `compare_views` 先核对两份快照的输入内容身份，不同就报错；两边用统一的坐标范围。并排图保持各自图层配色，`overlay` 时 A 蓝 B 橙。
+- `view_evaluation` 按指标值或相对基线评估的绝对差值排序，支持样本、参数组、失败筛选和分页。每条 `entries` 带 `snapshotId`，可直接交给
+  `view_outputs` 下钻；没有捕获快照的行在 `missing` 里说明，不补跑。
+- `view_output_image` 直接读一次运行的图像端口，见[上文](#view_output_image)。
+
+PNG 由 resvg 在进程内栅格化 SVG 生成，不依赖浏览器，也不通过 Python 重画或重新拟合几何。文字用系统字体（Windows 上加载系统字体库，中文可显示）；
+系统里没有可用字体时 PNG 里不画文字（SVG 里仍在），`view_outputs` / `compare_views` / `view_evaluation` 的返回带 `fontsUnavailable: true`。
+渲染出错时报中文错误。SceneSpec → SVG 与编辑器二维导图是同一份 Rust 实现。
 
 ---
 
 ## resources
 
+schema、文档与示例图在构建时嵌入二进制，不依赖找到仓库根；算子清单从进程内 core 现取。
+
 | URI | 是什么 |
 |---|---|
-| `lyflow://manifest` | 后端当前这一份完整 `OperatorManifestBundle` |
+| `lyflow://manifest` | 进程内 core 当前这一份完整 `OperatorManifestBundle` |
 | `lyflow://schema/operator-manifest` | `schema/operator-manifest.schema.json` |
 | `lyflow://schema/graph-doc` | `schema/graph-doc.schema.json` —— 手写图之前先看它 |
 | `lyflow://schema/execution-event` | `schema/execution-event.schema.json` |
-| `lyflow://schema/eval-sample` | 标注样本 JSONL 的每行契约 |
-| `lyflow://schema/overlay2d` | 原图像素叠画契约 |
+| `lyflow://schema/eval-sample` | 标注样本 JSONL 的每行契约（`schema/eval-sample.schema.json`） |
+| `lyflow://schema/overlay2d` | 原图像素叠画契约（`schema/overlay2d.schema.json`） |
 | `lyflow://examples/graph` | `schema/examples/graph.example.lyflow.json` |
 | `lyflow://docs/agent-tuning` | [agent-tuning.md](agent-tuning.md) |
 | `lyflow://docs/http-transport` | [http-transport.md](http-transport.md) |
 | `lyflow://docs/mcp-glue-tuning` | [随动/飞拍调参与验收](mcp-glue-tuning.md) |
-| `lyflow://packs/<name>/readme` | `packs/<name>/README.md`，可枚举 |
+| `lyflow://packs/<name>/readme` | `packs/<name>/README.md`，构建时列出全部包：`std-geometry`、`std-image`、`std-metrology`、`std-ml`、`std-pointcloud`、`std-profile`、`std-value`；另有资源模板 `lyflow://packs/{name}/readme` |
 
-除 `lyflow://manifest` 以外都读仓库里的文件（沿着模块路径往上找 `schema/operator-manifest.schema.json`
-定位仓库根）。把 `dist/` 单独拷到仓库外跑时这些 resource 会返回一句说清楚的错，工具不受影响。
+读不存在的 URI 返回协议层的 `resource_not_found`。
 
 ---
 
 ## 不做的事
 
-- **自动替换在用图。** 搜索只写快照，候选通过 export_candidate 导出到新文件，采用候选由使用者决定。
+- **自动替换在用图。** 搜索只写快照，候选通过 `export_candidate` 导出到新文件，采用候选由使用者决定。
 - **交互式三维查看。** 点云经 `view_outputs` 按声明的投影轴出二维图，或由 `summarize_output` 给统计量；三维视口仍在编辑器里。
-- **自动修改验收规格。** start_tuning 提供受角色与预算限制的有限搜索；accuracy 的真值、质量限额、留出集验收和现场采用仍需任务定义。
-- **编辑器 UI。** MCP 与编辑器是同一份契约的两个消费方，互不依赖 ——
-  `@lyflow/mcp` 不依赖 `@lyflow/editor`（那边带 React）。
-- **第四种传输语义。** 没有新的端点、新的事件、新的错误码。契约变了，改的是
-  [http-transport.md](http-transport.md)，不是这里。
+- **自动修改验收规格。** `start_tuning` 提供受角色与预算限制的有限搜索；真值、质量限额、留出集验收和现场采用仍需任务定义。
+- **写配方。** 配方由工程师在编辑器里维护。
+- **AI 助手本身。** 这里只提供 MCP 能力，没有 LLM 客户端、对话循环和对话界面。
+- **解读 solution 的业务记录。** 记录值原样返回，业务字段按对应 solution 的契约读取。
 
 ## 测试
 
-```bash
-pnpm --filter @lyflow/mcp test
-```
+工具层的测试在 [`bridge/src/agent/tests.rs`](../bridge/src/agent/tests.rs)，出图在 [`bridge/src/scene/tests.rs`](../bridge/src/scene/tests.rs)，
+随 `cargo test --locked -p lyflow-app`（默认 feature 含 `mcp`）运行，`./scripts/check.ps1 -Steps bridge` 与 CI 里也是这一步：
 
-`node:test` 直接跑 `test/*.test.ts`（Node ≥ 24 自带类型剥离，不先编译）；源码里的相对 import 写 `.ts`，
-`build` 时由 `tsc` 改写成 `.js`。不需要后端的那些（输入 schema、`set` 应用到 doc、eval/perturb 的 argv 映射、
-点云统计、JSON Lines 解析容错）总是跑；集成冒烟自己起 test-server 与 MCP 子进程，跑
-`list_operators → get_operator → validate_graph → run_graph → get_node_outputs → summarize_output`，
-另一条走配方：`list_recipes → run_graph recipe`（点数与 `lyflow run --recipe --outputs` 相同）→ 失配的配方被拦 → 内联图带 recipe →
-`get_params recipe`。glue 构建还覆盖环境核对、绑定入口、规格锁定、预算耗尽/续跑、输入漂移拒绝、验证与留出评估、基线比较、失败叠画、候选图/配方导出与后台取消。没有 `target/debug/lyflow.exe` 时集成测试 skip 并打出原因；显式 LYFLOW_PACKS=solution-glue 时缺 glue 算子视为失败。`pnpm check` 里带着这一步。
+- 注册表：工具名不重复且与预期清单一致；每个工具的输入 Schema `additionalProperties: false`，带未知字段、snake_case 拼法或逃出工作区路径的调用被拒收。
+- 协议：rmcp 客户端经内存双工管道与服务握手，核对服务名、版本与 instructions，列工具（annotations 与 outputSchema）、查算子、
+  运行并按 `runId` 回读输出、读 artifact 与 resources；`eval` / `perturb` 逐行发进度通知。
+- 取消：调用方取消时 `eval` 的并行运行全部停下并返回 `cancelled`。
+- 配方：`run_graph` 按 default ← 配方 ← graphParams 取值，`set` 撞上绑定参数或配方有阻塞失配时不运行；`list_recipes` 标出不能运行的配方，
+  `get_params` 给出按配方运行时的生效值。
+- 评估与调参：冻结后返回 `evaluationId`，`get_evaluation` 与 jsonl artifact 按行分页，同身份的两次评估可比较，`export_candidate` 写出新图、
+  目标已存在时拒绝；调参任务在后台线程运行，角色锁定的参数拒收，预算用尽后停下，追加预算续跑到完成，冻结的输入变了拒绝续跑；
+  `schemaVersion` 不符的评估记录与 artifact 引用不读。
+- 改图与出图：`patch_graph` 默认只给差异，`out` 不配 `dryRun:false` 时报错；`view_outputs` 先给 PNG 再给元信息，图像工具拒收非图像端口；
+  过了保留期的快照读取报错。
 
-## 原生可视化
-
-见 [MCP 可视化与离线复测](mcp-visualization.md) 和 [HTTP 快照契约](http-transport.md#持久运行快照mcp-可视化)。
-
-- `run_graph` 成功捕获时返回非空 `snapshotId` 和 `snapshotStatus=ready`；超时、取消或捕获失败会返回 pending/unavailable 及可能的 `snapshotError`，不能假定每次都有快照。`eval` 默认保存每个样本当次运行的可视化输出。
-- `view_outputs` 接受快照与节点端口图层，返回 PNG 图片内容及高清 PNG、SVG、SceneSpec 文件。点云必须声明投影轴，全部图层必须声明坐标系、单位和纵轴方向。
-- `compare_views` 接受 A/B 快照和各自图层映射，核对输入内容身份并统一视口。并排图保持对应图层配色；叠加图使用 A/B 颜色。
-- `view_evaluation` 按指标或相对基线的绝对差值排序，支持样本、参数组、失败筛选和分页。每条记录包含 `snapshotId`，可直接下钻；旧评估没有捕获的输出会明确说明，不会补跑冒充旧结果。
-
-PNG 使用共享 `@lyflow/visualization` 渲染，由系统 Edge/Chrome/Chromium 的 headless 模式生成，使用 `--disable-gpu`。可通过 `LYFLOW_BROWSER` 指定浏览器可执行文件。不会通过 Python 重画或重新拟合几何。原有 `view_output_image` 仍保留像素 ROI/overlay 兼容入口。
-
-编辑器二维导图（主预览与 Peek）和 MCP 共用 SceneSpec/SVG 渲染器；三维视口继续使用原截图方式。编辑器发布采用 `pnpm --filter @lyflow/editor pack:release --pack-destination <目录>`，暂存包内联共享源码，消费方不需要安装未发布的 workspace 包；Windows 发布入口已使用此命令对应脚本。
+测试地图与各层分工见[测试地图](testing.md)。

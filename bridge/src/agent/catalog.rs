@@ -5,9 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Session;
-use super::registry::{Effect, Outcome, Tool, bad, ok, output};
-use super::summary::Projection;
-use crate::cli::RunGroup;
+use super::artifacts::Page;
+use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use crate::core_ffi;
 
 /// 进程内 core 当前那一份 OperatorManifestBundle。
@@ -89,7 +88,7 @@ fn matches(query: &str, fields: &[&str]) -> bool {
 #[serde(deny_unknown_fields)]
 pub(crate) struct NoInput {}
 
-fn get_environment(session: &Session, _: NoInput, _: &RunGroup) -> Outcome {
+fn get_environment(session: &Session, _: NoInput, _: &Call) -> Outcome {
     let core = core_ffi::core()?;
     let core_info = crate::cli::core_info(&core)?;
     let manifest = manifest()?;
@@ -120,7 +119,7 @@ pub(crate) struct ListOperators {
     query: Option<String>,
 }
 
-fn list_operators(_: &Session, args: ListOperators, _: &RunGroup) -> Outcome {
+fn list_operators(_: &Session, args: ListOperators, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let all = operators(&manifest);
     let rows: Vec<Value> = all
@@ -161,7 +160,7 @@ pub(crate) struct GetOperator {
     id: String,
 }
 
-fn get_operator(_: &Session, args: GetOperator, _: &RunGroup) -> Outcome {
+fn get_operator(_: &Session, args: GetOperator, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let all = operators(&manifest);
     let found = all
@@ -186,7 +185,7 @@ fn get_operator(_: &Session, args: GetOperator, _: &RunGroup) -> Outcome {
     })
 }
 
-fn list_port_types(_: &Session, _: NoInput, _: &RunGroup) -> Outcome {
+fn list_port_types(_: &Session, _: NoInput, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let bundles = match &manifest["bundles"] {
         Value::Null => json!([]),
@@ -201,25 +200,21 @@ fn list_port_types(_: &Session, _: NoInput, _: &RunGroup) -> Outcome {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ReadArtifact {
     artifact_id: String,
-    /// 只取这些值路径（点分）
+    /// 只取这些值路径（点分）；jsonl 作用在每一行上
     fields: Option<Vec<String>>,
-    /// 每个数组从第几个开始，默认 0
+    /// json：每个数组从第几个开始；jsonl：从第几行开始。默认 0
     offset: Option<u32>,
-    /// 每个数组给几个，默认 8
+    /// json：每个数组给几个，默认 8；jsonl：给几行（整行给出，行内数组不裁），默认 20
     limit: Option<NonZeroU32>,
 }
 
-fn read_artifact(session: &Session, args: ReadArtifact, _: &RunGroup) -> Outcome {
-    let projection = Projection {
+fn read_artifact(session: &Session, args: ReadArtifact, _: &Call) -> Outcome {
+    let page = Page {
         fields: args.fields,
-        offset: args.offset.unwrap_or(0) as usize,
-        limit: args
-            .limit
-            .map_or(Projection::default().limit, |n| n.get() as usize),
+        offset: args.offset.map(|n| n as usize),
+        limit: args.limit.map(|n| n.get() as usize),
     };
-    Ok(ok(session
-        .artifacts
-        .read(&args.artifact_id, &projection)?))
+    Ok(ok(session.artifacts.read(&args.artifact_id, page)?))
 }
 
 pub(crate) fn artifact_ref() -> Value {
@@ -227,7 +222,7 @@ pub(crate) fn artifact_ref() -> Value {
         "type": "object",
         "properties": {
             "artifactId": { "type": "string" }, "path": { "type": "string" },
-            "kind": { "enum": ["json"] }, "bytes": { "type": "number" }, "sha256": { "type": "string" },
+            "kind": { "enum": ["json", "jsonl"] }, "bytes": { "type": "number" }, "sha256": { "type": "string" },
         },
         "required": ["artifactId", "path", "kind", "bytes", "sha256"],
     })
@@ -254,7 +249,8 @@ pub(crate) fn tools() -> Vec<Tool> {
         Tool::new(
             "read_artifact",
             "分页读取完整结果",
-            "用返回的 artifactId 读取完整结果；嵌套数组按 offset/limit 分页，fields 选择值路径。",
+            "用返回的 artifactId 读取完整结果。json 的嵌套数组按 offset/limit 分页；jsonl（如评估的逐行结果）\
+             按行分页，返回 rows/offset/total/truncated。fields 选择值路径。",
             artifact_ref(),
             Effect::ReadOnly,
             read_artifact,

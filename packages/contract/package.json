@@ -3,7 +3,7 @@
   "version": "2.0.10",
   "private": true,
   "type": "module",
-  "description": "由 schema/*.schema.json 生成的契约类型，编辑器与 MCP 共用",
+  "description": "由 schema/*.schema.json 生成的契约类型，供编辑器使用",
   "exports": {
     ".": {
       "types": "./index.d.ts"

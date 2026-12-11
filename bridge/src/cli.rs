@@ -51,15 +51,16 @@ pub(crate) mod snapshot;
 pub(crate) use args::Parsed;
 use args::{USAGE, command_spec, parse_args, usage_of};
 use cmd::{
-    MAX_EXPLAINED, cmd_diff, cmd_dump, cmd_import, cmd_info, cmd_manifest, cmd_migrate, cmd_params,
-    cmd_plan, cmd_python, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics,
-    explain_line, input_diagnostics,
+    MAX_EXPLAINED, cmd_dump, cmd_import, cmd_info, cmd_manifest, cmd_migrate, cmd_plan, cmd_python,
+    cmd_render, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics, explain_line,
+    input_diagnostics,
+};
+pub(crate) use cmd::{
+    cmd_diff, cmd_params, component_count, defaults_by_op, diagnostics_of, diff_docs, has_errors,
+    parse_axis, render_diff,
 };
 #[cfg(feature = "mcp")]
 pub(crate) use cmd::{cmd_mcp, core_info, param_row};
-pub(crate) use cmd::{
-    component_count, defaults_by_op, diagnostics_of, diff_docs, has_errors, parse_axis, render_diff,
-};
 pub(crate) use load::{
     Loaded, apply_graph_param, axis_param_specs, graph_param_specs, jobs_of, load_exit, load_graph,
     parallel_of, set_conflict, uint_opt,
@@ -79,6 +80,13 @@ pub(crate) use run::{EventHook, RunGroup, RunRequest, RunResult, execute, stderr
 pub(crate) fn fail(err: &Sink, message: &str, code: i32) -> i32 {
     line(err, message);
     code
+}
+
+/// 按子命令自己的选项表解析参数（MCP 工具先把输入写成命令行参数，再在进程内调对应命令）。
+#[cfg(feature = "mcp")]
+pub(crate) fn parse_command(command: &str, args: &[String]) -> Result<Parsed, String> {
+    let spec = command_spec(command).ok_or_else(|| format!("不认识的子命令 {command}"))?;
+    parse_args(spec, args)
 }
 
 pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
@@ -132,12 +140,13 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         "import" => cmd_import(&parsed, out, err),
         "dump" => cmd_dump(&parsed, out, err),
         "sweep" => cmd_sweep(&parsed, out, err),
-        "eval" => eval::cmd_eval(&parsed, out, err),
-        "perturb" => perturb::cmd_perturb(&parsed, out, err),
+        "eval" => eval::cmd_eval(&parsed, out, err, None),
+        "perturb" => perturb::cmd_perturb(&parsed, out, err, None),
         "diff" => cmd_diff(&parsed, out, err),
         "patch" => patch::cmd_patch(&parsed, out, err),
         "recipes" => recipe::cmd_recipes(&parsed, out, err),
         "recipe-rules" => recipe::cmd_recipe_rules(&parsed, out, err),
+        "render" => cmd_render(&parsed, out, err),
         "cache" => crate::disk_cache::cmd_cache(&parsed, out, err),
         #[cfg(feature = "mcp")]
         "mcp" => cmd_mcp(&parsed, err),
@@ -174,8 +183,8 @@ pub fn load_library(dirs: &[String]) -> Vec<String> {
 }
 
 /// stderr 是终端、stdout 不是（`lyflow eval … > rows.jsonl`）：这时 eval / sweep / perturb 才在 stderr 上
-/// 画一行进度（eval::Progress）。只有真正的 `lyflow` 进程（main）会打开：run_cli 的测试、MCP 的管道里
-/// 永远是关的；stdout 也在终端上时 JSON 行本身就在滚，再插一行进度只会把两者搅在一起。
+/// 画一行进度（eval::Progress）。只有真正的 `lyflow` 进程（main）会打开：run_cli 的测试、MCP 的管道、
+/// `lyflow mcp` 进程内跑的命令里永远是关的；stdout 也在终端上时 JSON 行本身就在滚，再插一行进度只会把两者搅在一起。
 static PROGRESS_LINE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn progress_line() -> bool {
@@ -186,7 +195,9 @@ pub fn main() -> i32 {
     use std::io::IsTerminal;
     let args: Vec<String> = std::env::args().skip(1).collect();
     PROGRESS_LINE.store(
-        std::io::stderr().is_terminal() && !std::io::stdout().is_terminal(),
+        std::io::stderr().is_terminal()
+            && !std::io::stdout().is_terminal()
+            && args.first().is_none_or(|a| a != "mcp"),
         Ordering::Relaxed,
     );
     let out = sink_of(std::io::stdout());

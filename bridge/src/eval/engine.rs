@@ -82,6 +82,8 @@ pub(crate) struct Engine<'a> {
     pub summary: bool,
     /// `--jobs`：同时跑几次。1 = 一次接一次。多于 1 时行仍按顺序交出（run_jobs）。
     pub jobs: usize,
+    /// 调用方的取消范围（MCP 的一次工具调用）。None 时只有 Ctrl+C 能停。
+    pub group: Option<&'a RunGroup>,
 }
 
 /// 一行的状态对应的退出码。
@@ -354,7 +356,7 @@ impl<'a> Engine<'a> {
         if self.param_sets.is_empty() || self.samples.is_empty() {
             return Err("没有参数组或样本，跑不了第一次运行".to_string());
         }
-        let a = self.attempt(0, 0, true, None)?;
+        let a = self.attempt(0, 0, true, self.group)?;
         Ok((a.row, a.available))
     }
 
@@ -382,7 +384,7 @@ impl<'a> Engine<'a> {
         if let Some(&k) = indices.first() {
             let (pi, si) = self.split(k);
             let a = self
-                .attempt(pi, si, true, None)
+                .attempt(pi, si, true, self.group)
                 .map_err(EngineError::Failed)?;
             if a.row.status == "ok" {
                 let missing: Vec<String> = self
@@ -449,9 +451,14 @@ impl<'a> Engine<'a> {
         } else {
             let mut stopped = None;
             for &index in &indices[start..] {
+                // 校验没过的行不经过执行，取消要在起下一次之前看
+                if self.group.is_some_and(RunGroup::cancelled) {
+                    stopped = Some(EXIT_CANCELLED);
+                    break;
+                }
                 let (pi, si) = self.split(index);
                 let a = self
-                    .attempt(pi, si, false, None)
+                    .attempt(pi, si, false, self.group)
                     .map_err(EngineError::Failed)?;
                 stopped = emit(&a.row);
                 if stopped.is_some() {
@@ -471,7 +478,7 @@ impl<'a> Engine<'a> {
         indices: &[usize],
         emit: &mut dyn FnMut(&Row) -> Option<i32>,
     ) -> Result<Option<i32>, EngineError> {
-        let group = RunGroup::default();
+        let group = self.group.map_or_else(RunGroup::default, RunGroup::child);
         let work = |k: usize| -> Result<Attempt, String> {
             let (pi, si) = self.split(indices[k]);
             let a = self.attempt(pi, si, false, Some(&group))?;
@@ -480,14 +487,20 @@ impl<'a> Engine<'a> {
             }
             Ok(a)
         };
-        ordered_parallel(
+        let mut emitted = 0;
+        let stopped = ordered_parallel(
             0..indices.len(),
             self.jobs,
             &group,
             &work,
-            &mut |a: Attempt| emit(&a.row),
+            &mut |a: Attempt| {
+                emitted += 1;
+                emit(&a.row)
+            },
         )
-        .map_err(EngineError::Failed)
+        .map_err(EngineError::Failed)?;
+        // 起池之前就已取消时没有哪一行回来是 cancelled，按没跑完的行数判定
+        Ok(stopped.or((emitted < indices.len() && group.cancelled()).then_some(EXIT_CANCELLED)))
     }
 }
 

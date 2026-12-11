@@ -64,7 +64,7 @@ pnpm cli:build
 
 `my-flow.lyflow.json` 是用编辑器保存的图。stdout 输出 JSON Lines，stderr 输出诊断；完整选项见 [CLI 指南](docs/cli.md)。
 
-MCP 同时使用 HTTP 后端与本地 CLI；配置完成后，先调用 `get_environment` 核对两侧环境，再用 `inspect_graph` 查看参数入口。
+MCP 服务随 CLI 提供，由 MCP 客户端以 `lyflow mcp --root <工作区>` 拉起，不需要 Node、浏览器或 HTTP 后端，配置见 [MCP 服务](docs/mcp.md)。连上后先调用 `get_environment` 核对 core 版本与构建身份，再用 `inspect_graph` 查看参数入口。
 
 ## 算子包
 
@@ -72,7 +72,7 @@ Windows x64 正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包
 
 ## 开发与验证
 
-`pnpm check` 检查 SDK 契约、Rust、前端、CLI 与 MCP。`pnpm e2e:packaged` 验证桌面构建产物，`pnpm e2e:http` 验证浏览器宿主。`pnpm run package` 组装含 CLI 的完整 SDK 和编辑器 tarball。见[测试地图](docs/testing.md)与[发包指南](docs/deployment/packaging.md)。
+`pnpm check` 检查 SDK 契约、Rust（含 MCP）、前端与 CLI。`pnpm e2e:packaged` 验证桌面构建产物，`pnpm e2e:http` 验证浏览器宿主。`pnpm run package` 组装含 CLI 的完整 SDK 和编辑器 tarball。见[测试地图](docs/testing.md)与[发包指南](docs/deployment/packaging.md)。
 
 ## 仓库导航
 
@@ -80,9 +80,8 @@ Windows x64 正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包
 packs/                 标准包说明
 solutions/             场景包说明、图与示例
 crates/lyflow-client/   Rust C ABI 客户端
-bridge/                Rust 桥接、Tauri 宿主支持与 headless CLI
+bridge/                Rust 桥接、Tauri 宿主支持、headless CLI 与 MCP 服务
 packages/editor/       可嵌入的 React 节点编辑器
-packages/mcp/          Agent 使用的 MCP 服务
 app/                   Tauri 桌面前端
 examples/              React 宿主与 C++ 消费示例
 schema/                图、算子、事件、配方与样本等 JSON Schema

@@ -113,7 +113,7 @@ M4d-1 先行；M4d-2 与 M4d-4 互不依赖可并行；M4d-5b 改变端口契约
 
 **按变更选择验证。** 纯实现迁移复用对应包的测试，图级只检查连线与输出契约。改变选边、候选、补缝或有效性规则时，回放受影响链路的录制帧，对照逐站结果与宿主判定。[Glue 专项脚本](https://github.com/JadeWithinInk/lyFlow/blob/v2.0.3/scripts/check-glue.ps1) 在配置 `LYFLOW_GLUE_DATA` 后执行灰度实帧评估。[彩色评估工具](../solutions/glue/tools/glue_color_eval.py) 使用 `LYFLOW_GLUE_COLOR_DATA` 和相应的示教配置。缺少相应数据时，在该切片标记回放待验。精简构建在包依赖定型时验证，依赖再次变化才重验。完整 SDK、桌面和发布矩阵归 M7 及发布门禁。
 
-公开 ID、参数或 Record 变化时，同片更新受影响的随包图和读取方。保存到磁盘的旧图需要改写时，由 `lyflow migrate` 调用所属包的离线规则。影响 GlueSight 时，在改变契约的切片用配对运行库验证受影响的内置模板、启动所需 ID、彩色节点的 `widthPolicy=extent` 或已有配方的模型 JSON，并注明宿主可接入的版本。类型或状态字段影响 MCP 时验证相应摘要。读取方见 [GlueSight 启动检查](https://github.com/STL-TECHNOLOGY/gluesight/blob/main/src-tauri/src/vision.rs)、[内置图模板](https://github.com/STL-TECHNOLOGY/gluesight/tree/main/src-tauri/graphs)和 [MCP 摘要](../packages/mcp/src/summary.ts)。
+公开 ID、参数或 Record 变化时，同片更新受影响的随包图和读取方。保存到磁盘的旧图需要改写时，由 `lyflow migrate` 调用所属包的离线规则。影响 GlueSight 时，在改变契约的切片用配对运行库验证受影响的内置模板、启动所需 ID、彩色节点的 `widthPolicy=extent` 或已有配方的模型 JSON，并注明宿主可接入的版本。类型或状态字段影响 MCP 时验证相应摘要。读取方见 [GlueSight 启动检查](https://github.com/STL-TECHNOLOGY/gluesight/blob/main/src-tauri/src/vision.rs)、[内置图模板](https://github.com/STL-TECHNOLOGY/gluesight/tree/main/src-tauri/graphs)和 [MCP 摘要](../bridge/src/agent/summary.rs)。
 
 ### M6 标准算子职责拆分
 
@@ -264,7 +264,7 @@ M4d-1 先行；M4d-2 与 M4d-4 互不依赖可并行；M4d-5b 改变端口契约
 | 2 · 统一正式包 | 以一份发布配置交付标准算子包及 `solution-gap`、`solution-dts`、`solution-glue`。在现行正式组合中加入 DTS，移除已退役模块，保留现用导入、模板、模型能力与 OpenCV、PCL 等标准依赖。三个场景继续由各自的包注册。同步安装资产、依赖缓存身份和发包文档。[发布清单](https://github.com/JadeWithinInk/lyFlow/blob/v2.0.3/packaging/release.json) | 从同一暂存运行库读取 manifest，核对三个场景的关键能力和所属包，以及已退役的 Gap、DTS 入口缺席。用安装后的 CLI 分别运行 StandardGap 导入图、[DTS 轮廓图](../solutions/dts/graphs/default-profile.lyflow.json)和 [Glue 测量图](../solutions/glue/graphs/measure.lyflow.json)，为各图提供对应输入。用现有源码树外 SDK 消费工程验证安装路径与资源解析。 |
 | 3 · 验证 Agent 使用发布契约搭图 | Agent 从旧资料中提取输入、目标输出、参数绑定、单位和帧；通过 MCP 查询新版节点并生成单独的候选图。对公开端口或参数已变化的用户组合，在当前编辑器保存组合后，用外层图验证绑定。[MCP 图工具](mcp.md) | 在切片 2 的同一候选版本上，以一条 M6 拆分过的业务链完成下述端到端验证。发布说明给出新版搭图示例、退役入口和已知语义差异。 |
 
-**Agent 搭图验收示例。** 以“读取测点附近的高度，必要时按高度更新工件位姿”为任务。用 `get_environment` 确认 HTTP 运行库与 CLI 的版本和能力一致，再用 `list_operators`、`get_operator` 读取实际 ID、端口、单位及有效性约定。Agent 按用户需要搭出只读高度的图，或接上下游位姿更新节点，将候选图另存。再从标准窗口或原始彩色卡尺中选一条已交付链，验证 Agent 可以只取公共观测，也可接入场景策略。使用同一组图参数、配方和样本执行 `validate_graph`、`plan_graph`、`run_graph`，读取命名输出，核对高度单位、无效测量的表达及需要时的位姿结果。数据不足以确定单位、坐标帧或判据时，向使用者指出缺项。验收以新版业务结果为准。[高度测量示例](../examples/p2-height-rules.lyflow.json)
+**Agent 搭图验收示例。** 以“读取测点附近的高度，必要时按高度更新工件位姿”为任务。用 `get_environment` 确认 core 的版本、构建身份和加载的包，再用 `list_operators`、`get_operator` 读取实际 ID、端口、单位及有效性约定。Agent 按用户需要搭出只读高度的图，或接上下游位姿更新节点，将候选图另存。再从标准窗口或原始彩色卡尺中选一条已交付链，验证 Agent 可以只取公共观测，也可接入场景策略。使用同一组图参数、配方和样本执行 `validate_graph`、`plan_graph`、`run_graph`，读取命名输出，核对高度单位、无效测量的表达及需要时的位姿结果。数据不足以确定单位、坐标帧或判据时，向使用者指出缺项。验收以新版业务结果为准。[高度测量示例](../examples/p2-height-rules.lyflow.json)
 
 统一发行验收使用同一候选修订运行现有 Windows 完整打包门禁，检查场景与标准节点在暂存产物中的实际归属，记录已验证的图和样本。正式 tag、Release 与业务宿主采用该版本分别按各自发布流程执行。
 

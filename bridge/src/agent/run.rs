@@ -4,16 +4,18 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::Session;
 use super::catalog::artifact_ref;
 use super::graph::{Prepared, graph_input, prepare};
-use super::registry::{Effect, Outcome, Tool, bad, ok, output};
+use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
-use super::summary::{Projection, indices_head, project_value, summarize_cloud, tensor_head};
-use crate::cli::snapshot::{Capture, CaptureOptions};
+use super::summary::{
+    Projection, indices_head, merge, project_value, summarize_cloud, tensor_head,
+};
+use crate::cli::snapshot::{Capture, CaptureOptions, SnapshotError, StoreLimits};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
 use crate::core_ffi::{self, Core};
 
@@ -28,7 +30,7 @@ graph_input!(PlanInput {
     targets: Option<Vec<String>>,
 });
 
-#[derive(Deserialize, JsonSchema, Clone, Copy, Default, PartialEq)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone, Copy, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Policy {
     #[default]
@@ -38,16 +40,16 @@ enum Policy {
     Metrics,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OutputRef {
     node_id: String,
     port: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct CaptureInput {
+pub(crate) struct CaptureInput {
     /// 默认 all；metrics 不保留点云 / 图像 / Profile；selected 只存 outputs 里列的
     #[serde(default)]
     policy: Policy,
@@ -87,7 +89,7 @@ graph_input!(RunInput {
     timeout_ms: Option<NonZeroU64>,
 });
 
-fn validate_graph(session: &Session, args: ValidateInput, _: &RunGroup) -> Outcome {
+fn validate_graph(session: &Session, args: ValidateInput, _: &Call) -> Outcome {
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -97,7 +99,7 @@ fn validate_graph(session: &Session, args: ValidateInput, _: &RunGroup) -> Outco
     Ok(ok(json!({ "diagnostics": diagnostics, "ok": valid })))
 }
 
-fn plan_graph(session: &Session, args: PlanInput, _: &RunGroup) -> Outcome {
+fn plan_graph(session: &Session, args: PlanInput, _: &Call) -> Outcome {
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -153,8 +155,9 @@ fn finished_duration(events: &[Value]) -> Value {
         .map_or(Value::Null, |e| e["durationMs"].clone())
 }
 
-fn capture_options(
-    session: &Session,
+/// 快照取舍：`limits` 是工作目录里快照存储的总配额与保留期。
+pub(crate) fn capture_options(
+    limits: StoreLimits,
     capture: Option<&CaptureInput>,
 ) -> Result<CaptureOptions, String> {
     let policy = capture.map_or(Policy::All, |c| c.policy);
@@ -175,18 +178,17 @@ fn capture_options(
         max_bytes: capture
             .and_then(|c| c.max_bytes)
             .unwrap_or(CaptureOptions::DEFAULT_MAX_BYTES),
-        max_total_bytes: session.snapshot_max_total_bytes(),
+        limits,
     }
     .checked()
 }
 
-/// 跑完返回：timeout 时 `timed_out` 为 true。到点和客户端取消都经 `group` 取消这次运行，不留后台执行。
-fn execute_within(
-    core: &std::sync::Arc<Core>,
-    req: RunRequest<'_>,
+/// 做 `f`，到 `timeout` 还没做完就取消 `group`。返回 `f` 的结果与是否到点；不留后台执行。
+pub(crate) fn cancel_after<T>(
     group: &RunGroup,
     timeout: Duration,
-) -> (Result<RunResult, String>, bool) {
+    f: impl FnOnce() -> T,
+) -> (T, bool) {
     let timed_out = AtomicBool::new(false);
     let (done, wait) = mpsc::channel::<()>();
     let result = std::thread::scope(|scope| {
@@ -197,14 +199,15 @@ fn execute_within(
                 group.cancel();
             }
         });
-        let result = execute(core, req);
+        let result = f();
         drop(done);
         result
     });
     (result, timed_out.load(Ordering::SeqCst))
 }
 
-fn run_graph(session: &Session, args: RunInput, group: &RunGroup) -> Outcome {
+fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
+    let group = &*call.group;
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),
@@ -218,9 +221,9 @@ fn run_graph(session: &Session, args: RunInput, group: &RunGroup) -> Outcome {
             "diagnostics": diagnostics,
         }))));
     }
-    let options = capture_options(session, args.capture.as_ref())?;
+    let options = capture_options(session.snapshots.limits(), args.capture.as_ref())?;
     let (capture, mut snapshot_error) =
-        match Capture::pending(&session.snapshots(), options, &[], &core, &p.loaded) {
+        match Capture::pending(session.snapshots.root(), options, &[], &core, &p.loaded) {
             Ok(c) => (Some(c), None),
             Err(e) => (None, Some(e)),
         };
@@ -231,27 +234,23 @@ fn run_graph(session: &Session, args: RunInput, group: &RunGroup) -> Outcome {
         args.timeout_ms
             .map_or(DEFAULT_RUN_TIMEOUT_MS, NonZeroU64::get),
     );
-    let (result, timed_out) = execute_within(
-        &core,
-        RunRequest {
-            graph_json: &p.loaded.json,
-            base_dir: &p.loaded.base_dir,
-            targets: &targets,
-            force: &force,
-            isolate: &isolate,
-            parallel: 0,
-            preview_points: 0,
-            preview: args.mode == Some(Mode::Preview),
-            no_cache: false,
-            stream: None,
-            params_json: None,
-            inputs: &[],
-            group: Some(group),
-            on_event: None,
-        },
-        group,
-        timeout,
-    );
+    let request = RunRequest {
+        graph_json: &p.loaded.json,
+        base_dir: &p.loaded.base_dir,
+        targets: &targets,
+        force: &force,
+        isolate: &isolate,
+        parallel: 0,
+        preview_points: 0,
+        preview: args.mode == Some(Mode::Preview),
+        no_cache: false,
+        stream: None,
+        params_json: None,
+        inputs: &[],
+        group: Some(group),
+        on_event: None,
+    };
+    let (result, timed_out) = cancel_after(group, timeout, || execute(&core, request));
     let result = result?;
     let mut snapshot_id = None;
     if let Some(capture) = capture {
@@ -354,25 +353,24 @@ struct NodeRef {
     node_id: String,
 }
 
-fn get_node_outputs(session: &Session, args: NodeRef, _: &RunGroup) -> Outcome {
+fn get_node_outputs(session: &Session, args: NodeRef, _: &Call) -> Outcome {
     if !is_id(&args.run_id) {
         return Err(format!("不是有效的 runId：{}", args.run_id));
     }
-    let manifest = session.snapshots().join(&args.run_id).join("snapshot.json");
-    if manifest.is_file() {
-        let text = std::fs::read_to_string(&manifest)
-            .map_err(|e| format!("读取 {} 失败：{e}", manifest.display()))?;
-        let snapshot: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("{} 不是合法 JSON：{e}", manifest.display()))?;
-        let outputs: Vec<&Value> = snapshot["outputs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|o| o["nodeId"] == args.node_id.as_str())
-            .collect();
-        return Ok(ok(
-            json!({ "snapshotId": snapshot["snapshotId"], "outputs": outputs }),
-        ));
+    match session.snapshots.read(&args.run_id) {
+        Err(SnapshotError::NotFound(_)) => {}
+        Err(e) => return Err(e.message().to_string()),
+        Ok((_, snapshot)) => {
+            let outputs: Vec<&Value> = snapshot["outputs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|o| o["nodeId"] == args.node_id.as_str())
+                .collect();
+            return Ok(ok(
+                json!({ "snapshotId": snapshot["snapshotId"], "outputs": outputs }),
+            ));
+        }
     }
     let core = core_ffi::core()?;
     let live = session.with_run(&args.run_id, || {
@@ -413,7 +411,7 @@ struct SummarizeInput {
     limit: Option<NonZeroU32>,
 }
 
-fn summarize_output(session: &Session, args: SummarizeInput, _: &RunGroup) -> Outcome {
+fn summarize_output(session: &Session, args: SummarizeInput, _: &Call) -> Outcome {
     if !is_id(&args.run_id) {
         return Err(format!("不是有效的 runId：{}", args.run_id));
     }
@@ -502,12 +500,6 @@ fn summarize_live(session: &Session, core: &std::sync::Arc<Core>, args: Summariz
     };
     merge(&mut body, extra);
     Ok(ok(body))
-}
-
-fn merge(into: &mut Value, from: Value) {
-    if let (Some(into), Value::Object(from)) = (into.as_object_mut(), from) {
-        into.extend(from);
-    }
 }
 
 pub(crate) fn tools() -> Vec<Tool> {

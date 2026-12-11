@@ -2,7 +2,7 @@
 
 `@lyflow/editor` 的 `HttpTransport` 与后端之间的协议。宿主服务按本文提供接口，实际类型定义见[Transport](../packages/editor/src/transport/types.ts)。
 
-`Transport` 将编辑器需要的执行、文件与结果能力映射为 REST 和 WebSocket；执行接口基于当前产品版本系列兼容的 C ABI，文件、快照等能力由宿主实现。
+`Transport` 将编辑器需要的执行、文件与结果能力映射为 REST 和 WebSocket；执行接口基于当前产品版本系列兼容的 C ABI，文件等能力由宿主实现。
 当前 C ABI 签名以 [`c_api.h`](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/main/core/include/lyflow/c_api.h) 为准；版本兼容与输入注入见[嵌入指南](embedding.md)。张量/下标读回与 summary 的设计依据分别保留在 [ADR-0019](adr/0019-output-tensor-and-indices-over-abi.md) 和 [ADR-0022](adr/0022-run-summary-as-core-output.md)。局部运行的 `targets`、`isolate`、`force` 与顶层参数取值必须在传输层和执行端保持一致。
 
 - **基址**：构造时给的 `baseUrl`，例如 `http://127.0.0.1:8787`。所有路径都挂在 `/lyflow/` 下。
@@ -15,9 +15,7 @@
   真正大的那一样（点云）走二进制。
 
 参考实现：[`packages/editor/test-server/`](../packages/editor/test-server/)（Node，零依赖，起 `lyflow` CLI）。
-客户端这一侧除了 `@lyflow/editor`，还有 [`packages/mcp`](../packages/mcp/) —— 给 Agent 用的 MCP 服务，
-按这一份独立实现了一遍（[mcp.md](mcp.md)、[ADR-0021](adr/0021-mcp-as-transport-consumer.md)）。
-所以这份契约有两个互不依赖的消费方盯着，写歪了会有人先撞上。
+MCP 服务（`lyflow mcp`，见 [mcp.md](mcp.md)）在进程内直接调用 bridge，不经这份契约。
 
 ---
 
@@ -64,6 +62,7 @@
 | GET / PUT / DELETE | `/lyflow/files/recipe?path=` | `readRecipeFile` / `writeRecipeFile` / `deleteRecipeFile` | 桥接层 |
 | POST | `/lyflow/files/recipe/rename` | `renameRecipeFile` | 桥接层 |
 | GET / POST | `/lyflow/recent` | `getRecentFiles` / `pushRecentFile` | 桥接层 |
+| POST | `/lyflow/render` | `renderSvg` | 桥接层（SceneSpec 出 SVG） |
 | WS | `/lyflow/events` | `onExecutionEvent` 等三个 | `lyflow_event_cb` |
 
 `/lyflow/runtime-capabilities` 是可选路由：后端没实现时回 404，编辑器视为没有任何运行时能力；其他失败
@@ -91,8 +90,6 @@ Python 设置 GET 返回 `{supported, editable, config, status}`，PUT 接受 `{
 ```
 
 `generation` 是热重载换代计数（ADR-0009）。后端不支持热重载就恒为 0、`hotReload: false`。
-
-后端可另给 `buildIdentity`，与本地 `lyflow info` 的 core 构建身份核对。参考 test-server 返回其实际调用的 CLI 构建身份；旧后端省略时 MCP 报告 buildVerified:false，manifest 相同不视为构建实现相同。
 
 ---
 
@@ -451,6 +448,20 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 
 ---
 
+### SceneSpec 渲染
+
+`POST /lyflow/render`，体是一个 RenderRequest，回包 `{ "svg": "<svg…>" }`。渲染只在 Rust 实现，编辑器的结构化结果、
+图像叠加和二维导出都经它取 SVG。参考实现把请求体经 stdin 交给 `lyflow render`，stdout 原样作为 `svg`；请求不合法时 CLI
+以非 0 退出，回 400 带它的报错。
+
+| `op` | 请求的其它字段 |
+|---|---|
+| `scene` | `scene`：一个 SceneSpec |
+| `overlay` | `scene`，`width`、`height`：叠到这个像素尺寸的原图上 |
+| `grid` | `scenes`：SceneSpec 数组，`options?`：`{columns?, width?, cellHeight?, title?, sharedBounds?}` |
+
+---
+
 ## 事件流（WebSocket）
 
 `ws(s)://<baseUrl>/lyflow/events`，服务端推**文本帧**，每帧一个 JSON 对象。
@@ -507,27 +518,6 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 
 这些都是桩的省略，不是契约的一部分。
 
-## 持久运行快照（MCP 可视化）
+### 参考实现的结果存储
 
-`POST /lyflow/run` 可带 `capture`：
-
-```json
-{"capture":{"policy":"selected","outputs":[{"nodeId":"load","port":"cloud"}],"maxBytes":268435456}}
-```
-
-`policy` 支持 `all`（默认）、`selected`、`failures`、`metrics`；`selected` 必须给非空输出列表。`metrics` 不保存点云和图像载荷。保存策略影响可查看的输出，不改变算法的执行结果。
-
-| 方法 | 路径 | 返回 |
-| --- | --- | --- |
-| GET | `/lyflow/runs/:runId/snapshot` | 等待当次执行及快照持久化完成后返回清单 |
-| GET | `/lyflow/snapshots/:snapshotId` | 持久快照清单；无需原进程内存中的 run |
-| GET | `/lyflow/snapshots/:snapshotId/clouds/:nodeId/:port?maxPoints=` | 已保存点云的 LYCP 二进制 |
-| GET | `/lyflow/snapshots/:snapshotId/images/:nodeId/:port?row=&rows=` | 已保存图像的 LYIM 二进制（level 0） |
-
-清单 `schemaVersion:1` 包含 `snapshotId`、`runId`、`status`、执行图 `graph`、`effectiveParams`、`engine`、`inputs`、`outputs`、`summary` 和 `capture`。输出项保留端口类型、数目及值，额外包含 `nodeId`，二进制输出使用清单内的相对 `file`；未保存的输出带 `missing` 原因。文件名不是客户端可随意读取的路径。
-
-快照 ID 对应真实执行 ID。服务必须从当次结果句柄保存输出，不能重新跑 `dump` 或运行图冒充旧结果。客户端不能仅根据 `run_finished` 事件断定保存已结束，必须等待快照接口。MCP `run_graph` 仅在清单验证成功后报告 `snapshotStatus:ready`。
-
-不存在的快照返回 404，过期或未捕获的输出返回 410，非法参数返回 400。兼容旧业务服务时，MCP 会分别报告执行结果与快照不可用，不声称具备持久结果。业务服务要启用新可视化工具，须实现这组端点。
-
-参考实现的 `LYFLOW_WORK_DIR` 保存 `snapshots/`。单次载荷默认限额 256 MiB；总存储默认 10 GiB，可通过 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` 配置。总配额包含 `pending-*` 暂存目录的实际占用；不足时拒绝新快照，不自动替换已有快照。异常退出的暂存目录需在停止捕获后检查并手动清理，服务不会误删活跃捕获。默认永久保留，可设置 `LYFLOW_SNAPSHOT_RETENTION_DAYS`；过期读取返回 410，后续捕获清理过期内容。CLI `run --snapshot-dir` 和 `eval/sweep --snapshot-root` 使用同一捕获实现，批量结果行包含 `snapshotId`。
+桩服务器每次运行经 CLI `run --snapshot-dir` 把输出存到工作目录（`LYFLOW_WORK_DIR`，默认 `%LOCALAPPDATA%/lyflow/work`）的 `snapshots/<runId>/`，点云、图像、Profile 端点从这里读。单次运行的载荷上限 256 MiB；总配额默认 10 GiB，可用 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES` 修改，总配额包含 `pending-*` 暂存目录的实际占用，不足时这次运行不保存，取数端点返回 507。默认永久保留；设置 `LYFLOW_SNAPSHOT_RETENTION_DAYS` 后，CLI 在下一次保存前清理过期的运行。异常退出留下的 `pending-*` 暂存目录需手动清理。

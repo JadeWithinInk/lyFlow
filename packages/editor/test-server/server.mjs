@@ -49,9 +49,13 @@ const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'lyflow-http-'));
 
 // ------------------------------------------------------------------ CLI
 
-function runCli(argv, { onLine } = {}) {
+function runCli(argv, { onLine, stdin } = {}) {
   return new Promise((resolve) => {
     const child = spawn(CLI, argv, { cwd: ROOT });
+    if (stdin !== undefined) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(stdin);
+    }
     let stdout = '';
     let stderr = '';
     let pending = '';
@@ -272,10 +276,7 @@ async function manifest() {
 
 async function coreInfo() {
   const m = await manifest();
-  const result = await runCli(['info']);
-  const info = lastJson(result.lines);
   return {
-    ...(info?.kind === 'core_info' ? { buildIdentity: info.buildIdentity } : {}),
     version: (m.generatedBy ?? 'unknown').split('/')[1] ?? 'unknown',
     operatorCount: m.operators.length,
     typeCount: m.types.length,
@@ -386,7 +387,7 @@ async function startRun(body) {
     verdict = await isolateVerdict(body, file, baseDir);
     if (verdict && verdict.missing.length > 0) return rejectNotReady(body, verdict);
   }
-  const capture = snapshots.prepare(body.capture);
+  const capture = snapshots.prepare();
   const argv = [
     'run',
     file,
@@ -491,7 +492,7 @@ async function startRun(body) {
     const detail = state.diagnostics ? JSON.stringify(state.diagnostics) : '校验失败，没有执行';
     throw Object.assign(new Error(detail), { status: 400 });
   }
-  return { runId: id, snapshotId: id };
+  return { runId: id };
 }
 
 /** run summary（ADR-0022）就挂在最后一条 run_finished 上，不必再起一次 CLI。 */
@@ -591,12 +592,14 @@ function nonnegativeInteger(value, name) {
   return value;
 }
 
+function outputFile(state, nodeId, port, type) {
+  if (state.snapshotError) throw state.snapshotError;
+  return snapshots.output(state.snapshotId ?? state.id, nodeId, port, type);
+}
+
 async function cloudOf(state, nodeId, port, maxPoints) {
   nonnegativeInteger(maxPoints, 'maxPoints');
-  return encodeCloudFromPcd(
-    snapshots.output(state.snapshotId ?? state.id, nodeId, port, 'PointCloud'),
-    maxPoints,
-  );
+  return encodeCloudFromPcd(outputFile(state, nodeId, port, 'PointCloud'), maxPoints);
 }
 
 // 图像（docs/http-transport.md「图像」）：快照保存 .lyim（LYIM 载荷、level 0、全部行），
@@ -604,7 +607,7 @@ async function cloudOf(state, nodeId, port, maxPoints) {
 async function imageOf(state, nodeId, port, row, rows) {
   nonnegativeInteger(row, 'row');
   nonnegativeInteger(rows, 'rows');
-  const file = snapshots.output(state.snapshotId ?? state.id, nodeId, port, 'Image');
+  const file = outputFile(state, nodeId, port, 'Image');
   const whole = fs.readFileSync(file);
   const head = Uint32Array.from({ length: 12 }, (_, i) => whole.readUInt32LE(i * 4));
   const height = head[2];
@@ -698,41 +701,6 @@ async function route(req, res, url) {
     return send(res, 200, {});
   }
 
-  let snapshotMatch =
-    /^\/lyflow\/(runs|snapshots)\/([^/]+)(?:\/(snapshot|clouds|images|profiles)(?:\/([^/]+)\/([^/]+))?)?$/.exec(
-      p,
-    );
-  if (
-    req.method === 'GET' &&
-    snapshotMatch &&
-    (snapshotMatch[1] === 'snapshots' || snapshotMatch[3] === 'snapshot')
-  ) {
-    const [, , rawId, resource, rawNode, rawPort] = snapshotMatch;
-    const id = decodeURIComponent(rawId);
-    const pending = runs.get(id);
-    if (pending) {
-      await pending.done;
-      if (pending.snapshotError) throw pending.snapshotError;
-    }
-    const { manifest } = snapshots.read(id);
-    if (!resource || resource === 'snapshot') return send(res, 200, manifest);
-    const state = { id, snapshotId: id };
-    const node = decodeURIComponent(rawNode ?? '');
-    const port = decodeURIComponent(rawPort ?? '');
-    const buf =
-      resource === 'profiles'
-        ? fs.readFileSync(snapshots.output(state.snapshotId ?? state.id, node, port, 'Profile'))
-        : resource === 'clouds'
-          ? await cloudOf(state, node, port, Number(q.get('maxPoints') ?? 0))
-          : await imageOf(state, node, port, Number(q.get('row') ?? 0), Number(q.get('rows') ?? 0));
-    res.writeHead(200, {
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': buf.length,
-      'Access-Control-Allow-Origin': '*',
-    });
-    return res.end(buf);
-  }
-
   let m = /^\/lyflow\/runs\/([^/]+)\/outputs$/.exec(p);
   if (req.method === 'GET' && m) {
     const state = runOf(decodeURIComponent(m[1]));
@@ -744,10 +712,9 @@ async function route(req, res, url) {
   // 没有就是 404 —— 不能压成 {}。
   m = /^\/lyflow\/runs\/([^/]+)\/summary$/.exec(p);
   if (req.method === 'GET' && m) {
-    const id = decodeURIComponent(m[1]);
-    const state = runs.get(id);
-    if (state) await state.done;
-    const summary = state ? summaryOf(state) : snapshots.read(id).manifest.summary;
+    const state = runOf(decodeURIComponent(m[1]));
+    await state.done;
+    const summary = summaryOf(state);
     if (!summary) {
       return send(res, 404, { error: '这次运行没有 run summary' });
     }
@@ -765,12 +732,7 @@ async function route(req, res, url) {
   if (req.method === 'GET' && m) {
     const state = runOf(decodeURIComponent(m[1]));
     await state.done;
-    const file = snapshots.output(
-      state.snapshotId ?? state.id,
-      decodeURIComponent(m[2]),
-      decodeURIComponent(m[3]),
-      'Profile',
-    );
+    const file = outputFile(state, decodeURIComponent(m[2]), decodeURIComponent(m[3]), 'Profile');
     const bytes = fs.readFileSync(file);
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
@@ -983,6 +945,14 @@ async function route(req, res, url) {
     if (out === null)
       throw Object.assign(new Error(r.stderr.trim() || '配方规则失败'), { status: 400 });
     return send(res, 200, out);
+  }
+
+  // SceneSpec 出 SVG 只在 Rust 里：请求经 stdin 交给 `lyflow render`，stdout 就是 SVG
+  if (req.method === 'POST' && p === '/lyflow/render') {
+    const r = await runCli(['render'], { stdin: await readBody(req) });
+    if (r.code !== 0)
+      throw Object.assign(new Error(r.stderr.trim() || '渲染失败'), { status: 400 });
+    return send(res, 200, { svg: r.stdout });
   }
 
   if (req.method === 'GET' && p === '/lyflow/files/recipes') {

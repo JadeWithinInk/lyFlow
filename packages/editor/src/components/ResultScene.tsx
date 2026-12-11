@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   poseCollection,
   poseScene2D,
-  renderSvg,
   structuredScene,
   type SceneSpec,
 } from '@lyflow/visualization';
 import { exportCanvasPng } from '../lib/exportPng';
 import type { OutputValue } from '../types/execution';
+import type { RenderRequest } from '../transport/types';
+import { useRenderedSvg } from '../hooks/useRenderedSvg';
 import { clamp } from '../lib/math';
 
 export function ResultScene({ value }: { value: OutputValue }) {
@@ -24,21 +25,16 @@ export function ResultScene({ value }: { value: OutputValue }) {
         (poses?.dimension === 2
           ? poseScene2D(value, { selectedId, showAxes: axes, showLabels: labels })
           : null);
-      return { poses, scene, svg: scene ? renderSvg(scene) : '', error: '' };
+      return { poses, scene, error: '' };
     } catch (error) {
-      return { poses: null, scene: null, svg: '', error: String(error) };
+      return { poses: null, scene: null, error: String(error) };
     }
   }, [value, selectedId, axes, labels]);
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    if (!result.svg) {
-      setUrl('');
-      return;
-    }
-    const next = URL.createObjectURL(new Blob([result.svg], { type: 'image/svg+xml' }));
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [result.svg]);
+  const request = useMemo<RenderRequest | null>(
+    () => (result.scene ? { op: 'scene', scene: result.scene } : null),
+    [result.scene],
+  );
+  const { url, pending, error } = useRenderedSvg(request, value);
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.scene) return null;
   const scene: SceneSpec = result.scene;
@@ -119,18 +115,30 @@ export function ResultScene({ value }: { value: OutputValue }) {
             </label>
           </>
         )}
-        <a className="lyflow-viewer__btn" href={url} download="result-scene.svg">
+        {pending && <span role="status">渲染中…</span>}
+        <a
+          className="lyflow-viewer__btn"
+          href={url && !pending ? url : undefined}
+          aria-disabled={!url || pending}
+          download="result-scene.svg"
+        >
           SVG
         </a>
-        <button className="lyflow-viewer__btn" type="button" onClick={() => void png()}>
+        <button
+          className="lyflow-viewer__btn"
+          type="button"
+          disabled={!url || pending}
+          onClick={() => void png()}
+        >
           PNG
         </button>
       </div>
-      <div className="lyflow-result-scene__viewport">
+      <div className="lyflow-result-scene__viewport" aria-busy={pending}>
+        {error ? <p role="alert">{error}</p> : null}
         {url ? (
           <img
             src={url}
-            style={{ width: `${zoom * 100}%` }}
+            style={{ width: `${zoom * 100}%`, opacity: pending ? 0.5 : 1 }}
             alt={`结构化结果 ${scene.frame.id}，单位 ${scene.frame.unit}`}
           />
         ) : null}

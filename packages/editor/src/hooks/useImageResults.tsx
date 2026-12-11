@@ -6,12 +6,13 @@ import {
   poseCollection,
   poseScene2D,
   projectedPoseScene,
-  renderImageOverlaySvg,
   type SceneSpec,
   type ResultOptions,
 } from '@lyflow/visualization';
 import { decodeCloud, decodeIndices, decodeTensor, type OutputStat } from '../types/execution';
 import { transport } from '../transport';
+import type { RenderRequest } from '../transport/types';
+import { useRenderedSvg } from './useRenderedSvg';
 import { useResultBindings } from './useResultBindings';
 import { useRuntimeCapabilities } from './useRuntimeCapabilities';
 import { exportCanvasPng } from '../lib/exportPng';
@@ -262,7 +263,7 @@ export function useImageResults(
   const render = useMemo(() => {
     try {
       if (options.error) throw new Error(options.error);
-      if (!frame || width < 1 || height < 1) return { svg: '', error: '' };
+      if (!frame || width < 1 || height < 1) return { request: null, error: '' };
       let scene: SceneSpec = {
         schemaVersion: 1,
         frame: { id: frame, unit: 'px', axes: ['u', 'v'], yDirection: 'down' },
@@ -292,21 +293,14 @@ export function useImageResults(
           bounds: [0, 0, width, height],
         });
       if (cloudLayer) scene.layers.push(cloudLayer);
-      return { svg: renderImageOverlaySvg(scene, width, height), error: '' };
+      const request: RenderRequest = { op: 'overlay', scene, width, height };
+      return { request, error: '' };
     } catch (error) {
-      return { svg: '', error: String(error) };
+      return { request: null, error: String(error) };
     }
   }, [frame, width, height, parsed, poseOutput, camera, options, maskUrl, cloudLayer]);
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    if (!render.svg) {
-      setUrl('');
-      return;
-    }
-    const next = URL.createObjectURL(new Blob([render.svg], { type: 'image/svg+xml' }));
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [render.svg]);
+  const overlaySvg = useRenderedSvg(render.request, `${runId ?? ''}|${nodeId}`);
+  const url = overlaySvg.url;
   const exportPng = async () => {
     if (!canvasRef.current) return;
     const canvas = document.createElement('canvas');
@@ -520,8 +514,10 @@ export function useImageResults(
           <span role="status">
             {parsed.error ||
               render.error ||
+              overlaySvg.error ||
               loadError ||
               related.error ||
+              (overlaySvg.pending ? '叠加图渲染中…' : '') ||
               (group ? '点云投影上限 10 万点，按身份着色' : '')}
           </span>
         </div>
@@ -531,6 +527,7 @@ export function useImageResults(
     toolbar,
     canvasRef,
     exportPng,
+    overlayPending: overlaySvg.pending,
     overlay: (view: ImageOverlayView) => {
       if (!runId || !url || view.isCurrent === false) return null;
       const [left, top] = view.toStage(0, 0);
@@ -545,6 +542,7 @@ export function useImageResults(
             width: width * view.scale,
             height: height * view.scale,
             pointerEvents: 'none',
+            opacity: overlaySvg.pending ? 0.5 : 1,
           }}
         />
       );

@@ -5,17 +5,17 @@ use std::sync::Arc;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig, ToolAnnotations,
+    ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    Resource, ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig,
+    ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
 use super::Session;
-use super::registry::{Effect, Tool, ToolResult, tools};
+use super::registry::{Call, Effect, Progress, Tool, ToolResult, tools};
 use super::resources;
-use crate::cli::RunGroup;
 
 const INSTRUCTIONS: &str = "LyFlow 算子图平台。先 get_environment 核对 core 版本与加载的算子包，\
 inspect_graph 查看生效参数与绑定，validate_graph、plan_graph、run_graph 使用同一组 graphParams/recipe/set。\
@@ -61,14 +61,19 @@ fn describe(tool: &Tool) -> rmcp::model::Tool {
 }
 
 fn to_result(r: ToolResult) -> CallToolResult {
-    let content = vec![ContentBlock::text(r.text)];
-    let mut out = if r.is_error {
+    let mut content: Vec<ContentBlock> = r
+        .images
+        .into_iter()
+        .map(|data| ContentBlock::image(data, "image/png"))
+        .collect();
+    content.push(ContentBlock::text(r.body.to_string()));
+    if r.is_error {
         CallToolResult::error(content)
     } else {
-        CallToolResult::success(content)
-    };
-    out.structured_content = r.structured;
-    out
+        let mut out = CallToolResult::success(content);
+        out.structured_content = Some(r.body);
+        out
+    }
 }
 
 impl ServerHandler for Server {
@@ -105,19 +110,47 @@ impl ServerHandler for Server {
             ));
         };
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let group = Arc::new(RunGroup::default());
-        let (server, running) = (self.clone(), Arc::clone(&group));
+        let token = context.meta.get_progress_token();
+        let (sender, mut progress) = tokio::sync::mpsc::unbounded_channel::<(u64, String)>();
+        let call = Call {
+            group: Arc::default(),
+            progress: token.is_some().then(|| -> Progress {
+                Arc::new(move |step, message| {
+                    let _ = sender.send((step, message));
+                })
+            }),
+        };
+        let group = Arc::clone(&call.group);
+        let server = self.clone();
         let mut job = tokio::task::spawn_blocking(move || {
-            server.tools[index].call(&server.session, args, &running)
+            server.tools[index].call(&server.session, args, &call)
         });
-        // 客户端取消：取消这次调用起的运行，等处理函数收尾，不留后台执行
-        let joined = tokio::select! {
-            r = &mut job => r,
-            () = context.ct.cancelled() => {
-                group.cancel();
-                job.await
+        let notify = |(step, message): (u64, String)| {
+            let token = token.clone();
+            let peer = context.peer.clone();
+            async move {
+                if let Some(token) = token {
+                    let param =
+                        ProgressNotificationParam::new(token, step as f64).with_message(message);
+                    let _ = peer.notify_progress(param).await;
+                }
             }
         };
+        // 客户端取消：取消这次调用起的运行，等处理函数收尾，不留后台执行
+        let mut cancelled = false;
+        let joined = loop {
+            tokio::select! {
+                r = &mut job => break r,
+                Some(step) = progress.recv() => notify(step).await,
+                () = context.ct.cancelled(), if !cancelled => {
+                    cancelled = true;
+                    group.cancel();
+                }
+            }
+        };
+        while let Ok(step) = progress.try_recv() {
+            notify(step).await;
+        }
         let result = joined.map_err(|e| {
             ErrorData::internal_error(format!("工具 {} 中途崩溃：{e}", request.name), None)
         })?;
@@ -171,14 +204,15 @@ impl ServerHandler for Server {
 }
 
 /// 在 stdio 上服务到客户端断开。stdout 只写协议消息。
+/// 断开后取消还在跑的后台任务，等它们把状态写完再退出，resume_job 才能接着跑。
 pub(crate) async fn serve_stdio(session: Session) -> Result<(), String> {
+    let evaluations = session.evaluations.clone();
     let running = Server::new(session)
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|e| format!("MCP 握手失败：{e}"))?;
-    running
-        .waiting()
-        .await
-        .map_err(|e| format!("MCP 服务异常退出：{e}"))?;
+    let waited = running.waiting().await;
+    let _ = tokio::task::spawn_blocking(move || evaluations.shutdown()).await;
+    waited.map_err(|e| format!("MCP 服务异常退出：{e}"))?;
     Ok(())
 }

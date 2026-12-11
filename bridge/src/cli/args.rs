@@ -3,12 +3,12 @@ use super::*;
 #[cfg(feature = "mcp")]
 macro_rules! mcp_usage {
     () => {
-        "  lyflow mcp       [--root <工作区>] [--cache-dir <dir>] [--snapshot-max-total-bytes <n>]
+        "  lyflow mcp       [--root <工作区>] [--cache-dir <dir>] [--snapshot-max-total-bytes <n>] [--snapshot-retention-days <天>]
         stdio 上的 MCP 服务（docs/adr/0033-rust-mcp-in-process.md），由 MCP 客户端拉起。stdout 只写协议消息。
         --root：工具参数里的相对路径从它解析，逃出去的拒绝；默认当前目录。
         工作目录（artifact、运行快照）取 LYFLOW_WORK_DIR，默认 %LOCALAPPDATA%/lyflow/work。
         --cache-dir 同 run（也认 LYFLOW_CACHE_DIR）；--snapshot-max-total-bytes 是运行快照的总配额，
-        也认 LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES，默认 10 GiB。
+        也认 LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES，默认 10 GiB；--snapshot-retention-days 同 run。
 "
     };
 }
@@ -28,7 +28,10 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
                           [--preview] [--preview-points <n>] [--outputs] [--summary] [--events all|errors|none]
                           [--snapshot-dir <new-dir>] [--capture-policy all|selected|failures|metrics]
                           [--capture-output node:port] [--capture-max-bytes <n>]
+                          [--snapshot-max-total-bytes <n>] [--snapshot-retention-days <天>]
                           [--input <nodeId>.<port>=<file.pcd|file.lypr>]...
+        --snapshot-retention-days（也认 LYFLOW_SNAPSHOT_RETENTION_DAYS，默认 0 = 永久保留）：捕获前删掉
+                 快照根目录（--snapshot-dir 的上一级；eval/sweep 是它们的快照根）里过了保留期的快照。
         --input：把点云或完整 LYPR Profile 注入这个端口（与宿主经 C ABI 的 run inputs 同一条路）。端口是输出时
                  整节点注入、compute 不跑；只是输入时是输入注入，例如 --input n_scan.primary=a.lypr
                  --input n_in.profile=scan.lypr 直接提供给 profile.input。
@@ -151,6 +154,9 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
   lyflow recipe-rules <请求.json>
         配方规则（HTTP 宿主替编辑器调）：请求 {\"op\": \"dir\"|\"report\"|\"parse\"|\"serialize\", …}，stdout 一行 JSON。
         形状见 docs/http-transport.md「配方规则」。
+  lyflow render
+        SceneSpec 渲染成 SVG（HTTP 宿主替编辑器调）：stdin 读一个请求 {\"op\": \"scene\"|\"overlay\"|\"grid\", …}，
+        stdout 写 SVG 文本。形状见 docs/http-transport.md「SceneSpec 渲染」。
   lyflow patch    <graph> [--remove-node <id|glob>]... [--add-node <json>]...
                           [--rewire <节点>:<端口>=<节点>:<端口>]... [--connect <节点>:<输出>=<节点>:<输入>]...
                           [--set <nodeId>.<param>=<json>]... [--recipe <配方文件>] [--param <名字>=<json>]...
@@ -240,6 +246,7 @@ const CAPTURE: &[&str] = &[
     "capture-max-bytes",
     "capture-output",
     "snapshot-max-total-bytes",
+    "snapshot-retention-days",
 ];
 /// 读录制目录（`delivery` 的 `Recording::open` 与 `max_bytes`）。
 const RECORDING: &[&str] = &[
@@ -395,6 +402,11 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
         flags: &[],
     },
     CommandSpec {
+        name: "render",
+        values: &[],
+        flags: &[],
+    },
+    CommandSpec {
         name: "cache",
         values: &[CACHE],
         flags: &["stale"],
@@ -402,7 +414,14 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     #[cfg(feature = "mcp")]
     CommandSpec {
         name: "mcp",
-        values: &[&["root", "snapshot-max-total-bytes"], CACHE],
+        values: &[
+            &[
+                "root",
+                "snapshot-max-total-bytes",
+                "snapshot-retention-days",
+            ],
+            CACHE,
+        ],
         flags: &[],
     },
     CommandSpec {

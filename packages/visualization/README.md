@@ -1,37 +1,10 @@
-# Shared visualization
+# @lyflow/visualization
 
-`@lyflow/visualization` describes immutable output scenes and renders them as SVG. The editor uses the same `geometryPaths` function for algorithm geometry; the Node entry renders SVG through a local headless Edge/Chrome/Chromium process with GPU rendering disabled.
+编辑器读取结果记录时用到的纯函数，没有渲染器。唯一使用方是 `@lyflow/editor`；编辑器发布包把它连同 `.d.ts` 一起复制进 tarball，宿主不需要单独安装。
 
-```js
-import { renderPng } from '@lyflow/visualization/node';
-const frame = { id: 'profile', unit: 'mm', axes: ['u', 'h'], yDirection: 'down' };
-const result = await renderPng({
-  schemaVersion: 1,
-  frame,
-  layers: [
-    {
-      id: 'output',
-      frame,
-      kind: 'points',
-      points: [
-        [0, 1],
-        [2, 3],
-      ],
-    },
-  ],
-});
-```
+- `geometryPaths`：把 `Box2D`、`Line2D`、`Circle2D`、`Point2D` 展开成折线，像素单位的几何不展开。
+- `results.js`：`profileDescriptor`、`poseCollection`、`poseGeometry`、`poseScene2D`、`projectedPoseScene`、`cameraProjector`、`cloudGroupPreview`、`maskPreview`、`structuredScene`、`resultSummary`、`asText`。它们只读取 LyFlow 带版本的结果记录，不修改输入；点云组要求真实的 `sourceCloudId` 和确定的采样步长，投影要求相机标定以及帧不同时显式给出的刚体变换，场景、点、成员和像素超出预算时直接报错。
 
-All layers declare frame, unit and projected axes. A layer in another frame requires an explicit affine transform `[a,b,c,d,e,f]`, mapping `(x,y)` to `(a*x+c*y+e,b*x+d*y+f)`. Bounds and geometry are never inferred by fitting. Nonfinite points are excluded and counted. Images must be embedded data URLs; the renderer has no network content access.
+`SceneSpec` 等类型在 `index.d.ts` 中声明。SceneSpec 渲染成 SVG 只在 Rust 实现（`bridge/src/scene/`），编辑器经 transport 调用：Tauri 的 `render_svg` 命令，或 HTTP 的 `POST /lyflow/render`（见 [HTTP 传输契约](../../docs/http-transport.md)）。MCP 出图用同一份实现。
 
-Geometry uses equal axis scales by default. Metric plots can declare `view.equalAspect: false` and separate `frame.axisUnits`. `annotations` show actual measurements without changing spatial bounds. `renderGridPng` shares bounds and aligns plot areas when requested; paginate grids rather than rendering more than 100 scenes at once. Returned metadata contains the actual rendered bounds, source references, point counts and annotations.
-
-Set `LYFLOW_BROWSER` or pass `browserPath` if a supported browser is not installed in a standard location. Rendering has a 30-second default timeout and cleans up its temporary browser profile. The returned PNG, SVG and metadata can be persisted with the source snapshot.
-
-The editor release entry `pnpm --filter @lyflow/editor pack:release --pack-destination <directory>` stages the shared source into the TypeScript tarball. Consumers do not need a separately published visualization package. Development continues to use the workspace package as the single source.
-
-Run `pnpm --filter @lyflow/visualization test` for pure scene/coordinate/geometry checks. Actual PNG rendering should also be inspected on supported deployment platforms.
-
-`poseCollection`, `poseGeometry`, `poseScene2D`, `projectedPoseScene`, `cloudGroupPreview` and `maskPreview` consume LyFlow's versioned result records without changing their inputs. `structuredScene` accepts only a `visualization.SceneSpec.v1` Record. This is a structured plotting contract, not an arbitrary SVG document reader. `renderImageOverlaySvg` keeps pixel coordinates and image extent exactly, including the pixel-centre half-pixel conversion; it does not add plot axes or margins.
-
-Cloud groups require the actual native `sourceCloudId` string and a proven ordered sampling stride. Projection requires camera calibration and an explicit source-to-camera rigid transform when frames differ. Scene, point, membership and pixel budgets fail explicitly. See [the P6 analysis](../../docs/p6-analysis-visualization.md) for the identity, units, distortion, masks, viewer controls, export and legacy-host boundaries.
+测试：`pnpm --filter @lyflow/visualization test`。身份、单位、畸变、掩码和导出的边界见 [P6 分析](../../docs/p6-analysis-visualization.md)。

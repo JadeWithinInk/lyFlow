@@ -17,7 +17,7 @@ export const RESULT_LIMITS = Object.freeze({
   layers: 16384,
 });
 
-/** 把结果里的任意值写成文本：对象与数组写 JSON，其余走 String。编辑器与 MCP 共用。 */
+/** 把结果里的任意值写成文本：对象与数组写 JSON，其余走 String。 */
 export function asText(value) {
   return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
 }

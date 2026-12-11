@@ -31,7 +31,11 @@ pub(crate) use metric::{
 use metric::{descend, quantile};
 use params::split_target;
 pub(crate) use params::{ParamSet, axis_param_sets, combine_param_sets, parse_param_file};
+#[cfg(feature = "mcp")]
+pub(crate) use quality::{ERROR_COUNTS, MISSING_COUNTS, TOLERANCE_RATES, row_failed};
 pub(crate) use report::{Progress, csv_text, failure_digest, progress_text};
+#[cfg(feature = "mcp")]
+pub(crate) use samples::parse_samples;
 pub(crate) use samples::{Sample, collect_samples, samples_jsonl, wildcard_match_cs};
 use stats::quality_groups;
 pub(crate) use stats::{Grouping, parse_holdout, summarize};
@@ -87,7 +91,8 @@ fn list_metric_paths(engine: &Engine, samples: &[Sample], out: &Sink, err: &Sink
     EXIT_OK
 }
 
-pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
+/// `group`：调用方的取消范围（MCP 的一次工具调用），命令行上是 None。
+pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&RunGroup>) -> i32 {
     let Some(path) = parsed.positional.first().cloned() else {
         line(
             err,
@@ -283,6 +288,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         // `--no-summary` 留着当 no-op：老脚本照样跑得过。
         summary: parsed.has("summary"),
         jobs,
+        group,
     };
 
     if list_only {

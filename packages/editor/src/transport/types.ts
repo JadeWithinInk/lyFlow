@@ -1,6 +1,7 @@
 // 传输层抽象：让 UI 代码不知道自己跑在 Tauri 里、浏览器里还是 HTTP 后端上。
 // 三个实现（tauri / http / static）各自一个文件，这里只有契约。
 
+import type { GridOptions, SceneSpec } from '@lyflow/visualization';
 import type { CoreInfo, OperatorManifestBundle, SnippetDesc } from '../types/manifest';
 import type { GraphDoc, SubgraphDef } from '../types/graph';
 import type { Mismatch, ParsedRecipe, RecipeGraphRef } from '../lib/recipes';
@@ -222,6 +223,13 @@ export interface RecipeRulesResponse {
   serialize: { recipes: string[]; index: string | null };
 }
 
+/** SceneSpec 出 SVG。渲染只在 Rust 实现一份：Tauri 的 `render_svg` 命令，
+ *  HTTP 的 `POST /lyflow/render`（宿主经 `lyflow render`）。 */
+export type RenderRequest =
+  | { op: 'scene'; scene: SceneSpec }
+  | { op: 'overlay'; scene: SceneSpec; width: number; height: number }
+  | { op: 'grid'; scenes: SceneSpec[]; options?: GridOptions | undefined };
+
 export interface Transport {
   readonly kind: TransportKind;
   getRuntimeCapabilities?(): Promise<RuntimeCapabilities>;
@@ -324,6 +332,9 @@ export interface Transport {
   deleteRecipeFile(path: string): Promise<void>;
   /** 同一个配方目录里改名。目标已经存在时报错（只差大小写的改名除外）。 */
   renameRecipeFile(from: string, to: string): Promise<void>;
+
+  /** 按 RenderRequest 出 SVG 文本。 */
+  renderSvg(request: RenderRequest): Promise<string>;
 
   /** 写一段二进制到磁盘。3D 视图导出 PNG 用它（M3 尾巴 b）。 */
   writeFileBytes(path: string, contents: Uint8Array): Promise<void>;

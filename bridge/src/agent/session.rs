@@ -2,24 +2,34 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::artifacts::ArtifactStore;
+use super::evaluations::Evaluations;
 use crate::cli::RunResult;
+use crate::cli::snapshot::{SnapshotStore, StoreLimits};
 
 /// 一个 MCP 连接看到的状态：工作区根、工作目录、artifact 与进程内保留的运行结果。
 pub(crate) struct Session {
     root: PathBuf,
     work_dir: PathBuf,
     pub artifacts: ArtifactStore,
-    snapshot_max_total_bytes: u64,
+    pub evaluations: Evaluations,
+    pub snapshots: SnapshotStore,
     /// core 的结果仓按运行持有全部节点输出（点云、图像），一次运行就可能上百 MB。与桌面宿主同一口径
     /// （bridge/README.md「内存上界」：留着上一次完成的那份），只保留最近一次运行；更早的运行经快照查看。
     latest: Mutex<Option<RunResult>>,
 }
 
 impl Session {
-    pub(crate) fn new(root: PathBuf, work_dir: PathBuf, snapshot_max_total_bytes: u64) -> Self {
+    pub(crate) fn new(root: PathBuf, work_dir: PathBuf, limits: StoreLimits) -> Self {
+        let artifacts = ArtifactStore::new(&work_dir);
         Session {
-            artifacts: ArtifactStore::new(&work_dir),
-            snapshot_max_total_bytes,
+            evaluations: Evaluations::new(
+                &work_dir,
+                artifacts.clone(),
+                work_dir.join("snapshots"),
+                limits,
+            ),
+            artifacts,
+            snapshots: SnapshotStore::new(work_dir.join("snapshots"), limits),
             root,
             work_dir,
             latest: Mutex::new(None),
@@ -37,15 +47,6 @@ impl Session {
     /// 工具参数里的路径：相对路径从工作区根解析，逃出去的拒绝（与 `HostConfig.workspace_root` 同一条规则）。
     pub(crate) fn resolve(&self, path: &str) -> Result<PathBuf, String> {
         crate::workspace::resolve_in(&self.root, path)
-    }
-
-    /// run_graph 的快照目录，每次运行一个 `<runId>/` 子目录。
-    pub(crate) fn snapshots(&self) -> PathBuf {
-        self.work_dir.join("snapshots")
-    }
-
-    pub(crate) fn snapshot_max_total_bytes(&self) -> u64 {
-        self.snapshot_max_total_bytes
     }
 
     pub(crate) fn keep_run(&self, result: RunResult) {
