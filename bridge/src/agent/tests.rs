@@ -855,6 +855,34 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "{absent}"
     );
 
+    // 基线这一样本的快照没了：只把这一项标成无法核对，图照常出
+    let rows = std::fs::read_to_string(plain["rowsPath"].as_str().unwrap()).unwrap();
+    let first: Value = serde_json::from_str(rows.lines().next().unwrap()).unwrap();
+    let lost = first["snapshotId"].as_str().unwrap();
+    let frame = json!({ "id": "pixel", "unit": "px", "axes": ["u", "v"], "yDirection": "down" });
+    let gallery = json!({
+        "evaluationId": inputs["evaluationId"], "paramSet": 0, "baselineEvaluationId": plain["evaluationId"],
+        "frame": frame, "layers": [{ "nodeId": "l", "port": "image", "frame": frame }],
+    });
+    let (is_error, verified) = call(&all, &session, "view_evaluation", gallery.clone());
+    assert!(
+        !is_error && verified["entries"][0]["comparisonVerified"].is_null(),
+        "{verified}"
+    );
+    std::fs::remove_dir_all(dir.path().join("work").join("snapshots").join(lost)).unwrap();
+    let (is_error, unverified) = call(&all, &session, "view_evaluation", gallery);
+    assert!(!is_error, "{unverified}");
+    let entry = &unverified["entries"][0];
+    assert_eq!(
+        (
+            &entry["comparisonVerified"],
+            &entry["baselineSnapshotId"],
+            &entry["baselineMissing"]["httpStatus"]
+        ),
+        (&json!(false), &json!(lost), &json!(404)),
+        "{unverified}"
+    );
+
     // 图里的路径不存在，但每个样本都覆盖了它：不要求被覆盖的文件存在
     let (is_error, covered) = call(
         &all,
