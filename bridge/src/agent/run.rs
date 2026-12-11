@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::Session;
@@ -28,7 +28,7 @@ graph_input!(PlanInput {
     targets: Option<Vec<String>>,
 });
 
-#[derive(Deserialize, JsonSchema, Clone, Copy, Default, PartialEq)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone, Copy, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Policy {
     #[default]
@@ -38,16 +38,16 @@ enum Policy {
     Metrics,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OutputRef {
     node_id: String,
     port: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct CaptureInput {
+pub(crate) struct CaptureInput {
     /// 默认 all；metrics 不保留点云 / 图像 / Profile；selected 只存 outputs 里列的
     #[serde(default)]
     policy: Policy,
@@ -153,8 +153,9 @@ fn finished_duration(events: &[Value]) -> Value {
         .map_or(Value::Null, |e| e["durationMs"].clone())
 }
 
-fn capture_options(
-    session: &Session,
+/// 快照取舍：`max_total_bytes` 是工作目录里快照的总配额。
+pub(crate) fn capture_options(
+    max_total_bytes: u64,
     capture: Option<&CaptureInput>,
 ) -> Result<CaptureOptions, String> {
     let policy = capture.map_or(Policy::All, |c| c.policy);
@@ -175,18 +176,17 @@ fn capture_options(
         max_bytes: capture
             .and_then(|c| c.max_bytes)
             .unwrap_or(CaptureOptions::DEFAULT_MAX_BYTES),
-        max_total_bytes: session.snapshot_max_total_bytes(),
+        max_total_bytes,
     }
     .checked()
 }
 
-/// 跑完返回：timeout 时 `timed_out` 为 true。到点和客户端取消都经 `group` 取消这次运行，不留后台执行。
-fn execute_within(
-    core: &std::sync::Arc<Core>,
-    req: RunRequest<'_>,
+/// 做 `f`，到 `timeout` 还没做完就取消 `group`。返回 `f` 的结果与是否到点；不留后台执行。
+pub(crate) fn cancel_after<T>(
     group: &RunGroup,
     timeout: Duration,
-) -> (Result<RunResult, String>, bool) {
+    f: impl FnOnce() -> T,
+) -> (T, bool) {
     let timed_out = AtomicBool::new(false);
     let (done, wait) = mpsc::channel::<()>();
     let result = std::thread::scope(|scope| {
@@ -197,7 +197,7 @@ fn execute_within(
                 group.cancel();
             }
         });
-        let result = execute(core, req);
+        let result = f();
         drop(done);
         result
     });
@@ -219,7 +219,7 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
             "diagnostics": diagnostics,
         }))));
     }
-    let options = capture_options(session, args.capture.as_ref())?;
+    let options = capture_options(session.snapshot_max_total_bytes(), args.capture.as_ref())?;
     let (capture, mut snapshot_error) =
         match Capture::pending(&session.snapshots(), options, &[], &core, &p.loaded) {
             Ok(c) => (Some(c), None),
@@ -232,27 +232,23 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
         args.timeout_ms
             .map_or(DEFAULT_RUN_TIMEOUT_MS, NonZeroU64::get),
     );
-    let (result, timed_out) = execute_within(
-        &core,
-        RunRequest {
-            graph_json: &p.loaded.json,
-            base_dir: &p.loaded.base_dir,
-            targets: &targets,
-            force: &force,
-            isolate: &isolate,
-            parallel: 0,
-            preview_points: 0,
-            preview: args.mode == Some(Mode::Preview),
-            no_cache: false,
-            stream: None,
-            params_json: None,
-            inputs: &[],
-            group: Some(group),
-            on_event: None,
-        },
-        group,
-        timeout,
-    );
+    let request = RunRequest {
+        graph_json: &p.loaded.json,
+        base_dir: &p.loaded.base_dir,
+        targets: &targets,
+        force: &force,
+        isolate: &isolate,
+        parallel: 0,
+        preview_points: 0,
+        preview: args.mode == Some(Mode::Preview),
+        no_cache: false,
+        stream: None,
+        params_json: None,
+        inputs: &[],
+        group: Some(group),
+        on_event: None,
+    };
+    let (result, timed_out) = cancel_after(group, timeout, || execute(&core, request));
     let result = result?;
     let mut snapshot_id = None;
     if let Some(capture) = capture {

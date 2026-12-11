@@ -106,19 +106,18 @@ impl Grouping {
         }
     }
     pub(crate) fn name_of(&self, s: &Sample) -> String {
-        let side = self.holdout.as_ref().map(|_| {
-            if self.is_holdout(s) {
-                "holdout"
-            } else {
-                "train"
-            }
-        });
-        let group = self.group_by.as_ref().map(|k| {
-            s.tags
-                .get(k)
-                .cloned()
-                .unwrap_or_else(|| "(none)".to_string())
-        });
+        self.name_with(self.is_holdout(s), &s.tags)
+    }
+    /// 组名：`holdout` 是这个样本是否进留出组，`tags` 是它的标签。
+    pub(crate) fn name_with(&self, holdout: bool, tags: &BTreeMap<String, String>) -> String {
+        let side = self
+            .holdout
+            .as_ref()
+            .map(|_| if holdout { "holdout" } else { "train" });
+        let group = self
+            .group_by
+            .as_ref()
+            .map(|k| tags.get(k).cloned().unwrap_or_else(|| "(none)".to_string()));
         match (side, group) {
             (Some(a), Some(b)) => format!("{a}/{b}"),
             (Some(a), None) => a.to_string(),

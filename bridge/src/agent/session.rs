@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::artifacts::ArtifactStore;
+use super::evaluations::Evaluations;
 use crate::cli::RunResult;
 
 /// 一个 MCP 连接看到的状态：工作区根、工作目录、artifact 与进程内保留的运行结果。
@@ -9,6 +10,7 @@ pub(crate) struct Session {
     root: PathBuf,
     work_dir: PathBuf,
     pub artifacts: ArtifactStore,
+    pub evaluations: Evaluations,
     snapshot_max_total_bytes: u64,
     /// core 的结果仓按运行持有全部节点输出（点云、图像），一次运行就可能上百 MB。与桌面宿主同一口径
     /// （bridge/README.md「内存上界」：留着上一次完成的那份），只保留最近一次运行；更早的运行经快照查看。
@@ -17,8 +19,15 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new(root: PathBuf, work_dir: PathBuf, snapshot_max_total_bytes: u64) -> Self {
+        let artifacts = ArtifactStore::new(&work_dir);
         Session {
-            artifacts: ArtifactStore::new(&work_dir),
+            evaluations: Evaluations::new(
+                &work_dir,
+                artifacts.clone(),
+                work_dir.join("snapshots"),
+                snapshot_max_total_bytes,
+            ),
+            artifacts,
             snapshot_max_total_bytes,
             root,
             work_dir,

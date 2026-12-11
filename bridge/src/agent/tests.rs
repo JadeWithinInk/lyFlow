@@ -14,7 +14,7 @@ use crate::cli::RunGroup;
 use crate::cli::snapshot::CaptureOptions;
 use crate::cli::test_support::{recipe_chain, write_recipe};
 
-const TOOL_NAMES: [&str; 18] = [
+const TOOL_NAMES: [&str; 25] = [
     "get_environment",
     "list_operators",
     "get_operator",
@@ -33,6 +33,13 @@ const TOOL_NAMES: [&str; 18] = [
     "get_params",
     "list_recipes",
     "patch_graph",
+    "get_evaluation",
+    "compare_evaluations",
+    "export_candidate",
+    "start_tuning",
+    "get_job",
+    "cancel_job",
+    "resume_job",
 ];
 
 fn workspace(name: &str) -> tempfile::TempDir {
@@ -324,6 +331,92 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     assert_eq!(notes_of_eval[2].progress, 3.0);
     assert_eq!(notes_of_eval[0].message.as_deref(), Some("第 1 行：s0 ok"));
 
+    // 冻结的评估：按 evaluationId 分页回读，逐行结果的 artifact 按行分页
+    assert_eq!(evaluated["status"], "complete", "{evaluated}");
+    let baseline = evaluated["evaluationId"].as_str().unwrap().to_string();
+    let (is_error, page) = call_remote(
+        &client,
+        "get_evaluation",
+        json!({ "evaluationId": baseline, "offset": 1, "limit": 1 }),
+    )
+    .await;
+    assert!(!is_error, "{page}");
+    assert_eq!(
+        (
+            &page["total"],
+            &page["truncated"],
+            &page["rows"][0]["sample"]
+        ),
+        (&json!(3), &json!(true), &json!("s1")),
+        "{page}"
+    );
+    assert_eq!(page["rows"][0]["replay"]["set"]["g.seed"], 7311, "{page}");
+    let (is_error, lines) = call_remote(
+        &client,
+        "read_artifact",
+        json!({ "artifactId": evaluated["rowsArtifact"]["artifactId"], "offset": 2 }),
+    )
+    .await;
+    assert!(!is_error && lines["kind"] == "jsonl", "{lines}");
+    assert_eq!(
+        (
+            &lines["total"],
+            &lines["rows"][0]["sample"],
+            &lines["truncated"]
+        ),
+        (&json!(3), &json!("s2"), &json!(false)),
+        "{lines}"
+    );
+
+    let (is_error, second) = call_remote(
+        &client,
+        "eval",
+        json!({
+            "graphPath": "g.lyflow.json", "samplesPath": "s.jsonl", "metric": ["nodes.v.elementCount"],
+            "params": [{}, { "g.pointCount": 4000 }], "failuresLimit": 0,
+        }),
+    )
+    .await;
+    assert!(!is_error && second["status"] == "complete", "{second}");
+    progress(&mut notes, 6).await;
+    let (is_error, compared) = call_remote(
+        &client,
+        "compare_evaluations",
+        json!({
+            "baselineId": baseline, "candidateId": second["evaluationId"],
+            "objectives": [{ "metric": "nodes.v.elementCount", "direction": "maximize" }],
+        }),
+    )
+    .await;
+    assert!(!is_error, "{compared}");
+    assert_eq!(
+        (
+            &compared["comparable"],
+            &compared["unchanged"],
+            &compared["group"]
+        ),
+        (&json!(true), &json!(3), &json!("all")),
+        "{compared}"
+    );
+    let export =
+        json!({ "evaluationId": second["evaluationId"], "paramSet": 1, "out": "cand.lyflow.json" });
+    let (is_error, exported) = call_remote(&client, "export_candidate", export.clone()).await;
+    assert!(!is_error, "{exported}");
+    let written: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("cand.lyflow.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        written["nodes"][0]["params"]["pointCount"], 4000,
+        "{written}"
+    );
+    assert!(Path::new(exported["provenancePath"].as_str().unwrap()).is_file());
+    let (is_error, refused) = call_remote(&client, "export_candidate", export).await;
+    assert!(
+        is_error && refused["error"].as_str().unwrap().contains("已存在"),
+        "{refused}"
+    );
+
     let (is_error, perturbed) = call_remote(
         &client,
         "perturb",
@@ -504,4 +597,176 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     assert!(!is_error, "{params}");
     assert_eq!(params["params"][0]["param"], "pointCount", "{params}");
     assert_eq!(params["params"][0]["value"], 3000, "{params}");
+}
+
+/// io.load_image → image.board_calib，读一张没有标定板的小图：每次运行都很快地失败，够走完调参的流程。
+fn board_graph(dir: &Path) {
+    let mut pgm = b"P5\n8 8\n255\n".to_vec();
+    pgm.extend([0u8; 64]);
+    std::fs::write(dir.join("f.pgm"), &pgm).unwrap();
+    let doc = json!({
+        "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TUN", "name": "t",
+        "nodes": [
+            {"id": "l", "op": "io.load_image", "params": {"source": "file", "path": "f.pgm"}},
+            {"id": "c", "op": "image.board_calib", "params": {}}
+        ],
+        "edges": [{"id": "e1", "from": {"node": "l", "port": "image"}, "to": {"node": "c", "port": "image"}}]
+    });
+    std::fs::write(dir.join("t.lyflow.json"), doc.to_string()).unwrap();
+}
+
+/// 轮询到任务不在跑。
+fn settled(all: &[Tool], session: &Session, job: &str) -> Value {
+    for _ in 0..3000 {
+        let (is_error, body) = call(all, session, "get_job", json!({ "jobId": job }));
+        assert!(!is_error, "{body}");
+        if body["status"] != "running" && body["status"] != "prepared" {
+            return body;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("任务 {job} 没有结束");
+}
+
+/// 角色锁定；预算到期停下、追加预算续跑到完成；冻结的输入变了拒绝续跑。
+#[test]
+fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
+    let dir = workspace("tuning");
+    board_graph(dir.path());
+    let session = session_in(dir.path());
+    let all = tools();
+    let samples: Vec<Value> = (0..5)
+        .map(|i| json!({ "id": format!("s{i}"), "tags": { "workpiece": format!("w{i}") } }))
+        .collect();
+    let mut args = json!({
+        "graphPath": "t.lyflow.json", "samples": samples, "split": { "groupTag": "workpiece" },
+        "space": { "c.square": [4, 6] },
+        "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
+        "maxRuns": 1,
+    });
+    let (is_error, locked) = call(&all, &session, "start_tuning", args.clone());
+    assert!(
+        is_error
+            && locked["error"]
+                .as_str()
+                .unwrap()
+                .contains("geometry 已锁定"),
+        "{locked}"
+    );
+
+    args["allowedRoles"] = json!(["geometry"]);
+    let (is_error, started) = call(&all, &session, "start_tuning", args);
+    assert!(!is_error, "{started}");
+    assert_eq!(
+        (
+            &started["candidateCount"],
+            &started["sampleCount"],
+            &started["plannedRuns"]
+        ),
+        (&json!(3), &json!(3), &json!(9)),
+        "{started}"
+    );
+    let job = started["jobId"].as_str().unwrap().to_string();
+    let first = settled(&all, &session, &job);
+    assert_eq!(
+        (
+            &first["status"],
+            &first["rowCount"],
+            &first["remainingRuns"]
+        ),
+        (&json!("budget_exhausted"), &json!(1), &json!(0)),
+        "{first}"
+    );
+    let (_, cancel) = call(&all, &session, "cancel_job", json!({ "jobId": job }));
+    assert_eq!(cancel["cancellationRequested"], false, "{cancel}");
+    let (is_error, refused) = call(&all, &session, "resume_job", json!({ "jobId": job }));
+    assert!(
+        is_error && refused["error"].as_str().unwrap().contains("预算"),
+        "{refused}"
+    );
+
+    let image = dir.path().join("f.pgm");
+    let original = std::fs::read(&image).unwrap();
+    std::fs::write(&image, b"P5\n1 1\n255\n\x01").unwrap();
+    let resume = json!({ "jobId": job, "additionalRuns": 8 });
+    let (is_error, drifted) = call(&all, &session, "resume_job", resume.clone());
+    assert!(
+        is_error && drifted["error"].as_str().unwrap().contains("f.pgm"),
+        "{drifted}"
+    );
+    std::fs::write(&image, original).unwrap();
+    let (is_error, resumed) = call(&all, &session, "resume_job", resume);
+    assert!(!is_error && resumed["resumed"] == true, "{resumed}");
+    let done = settled(&all, &session, &job);
+    assert_eq!(
+        (&done["status"], &done["rowCount"]),
+        (&json!("complete"), &json!(9)),
+        "{done}"
+    );
+    assert_eq!(done["candidateCount"], 3, "{done}");
+    assert_eq!(done["sensitivity"][0]["param"], "c.square", "{done}");
+    assert_eq!(done["validationArgs"], Value::Null, "{done}");
+    session.evaluations.shutdown();
+}
+
+/// 旧版写下的评估记录、旧 id、没有格式版本的 artifact 引用都不读，提示重新评估或重新生成。
+#[test]
+fn records_in_an_older_format_are_refused() {
+    let dir = workspace("legacy");
+    let session = session_in(dir.path());
+    let all = tools();
+    let id = crate::ulid::new();
+    let record = dir.path().join("work").join("evaluations").join(&id);
+    std::fs::create_dir_all(&record).unwrap();
+    std::fs::write(
+        record.join("snapshot.json"),
+        json!({ "id": id, "graphHash": "x" }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        record.join("state.json"),
+        json!({ "status": "complete" }).to_string(),
+    )
+    .unwrap();
+    let (is_error, old) = call(
+        &all,
+        &session,
+        "get_evaluation",
+        json!({ "evaluationId": id }),
+    );
+    assert!(
+        is_error && old["error"].as_str().unwrap().contains("重新评估"),
+        "{old}"
+    );
+    let (is_error, uuid) = call(
+        &all,
+        &session,
+        "get_job",
+        json!({ "jobId": "4f9a3c1e-8b2d-4e5f-9a7b-1c2d3e4f5a6b" }),
+    );
+    assert!(
+        is_error && uuid["error"].as_str().unwrap().contains("重新评估"),
+        "{uuid}"
+    );
+
+    let artifacts = dir.path().join("work").join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let artifact = crate::ulid::new();
+    let data = artifacts.join(format!("{artifact}.json"));
+    std::fs::write(&data, "{}").unwrap();
+    std::fs::write(
+        artifacts.join(format!("{artifact}.meta.json")),
+        json!({ "artifactId": artifact, "path": data, "kind": "json" }).to_string(),
+    )
+    .unwrap();
+    let (is_error, stale) = call(
+        &all,
+        &session,
+        "read_artifact",
+        json!({ "artifactId": artifact }),
+    );
+    assert!(
+        is_error && stale["error"].as_str().unwrap().contains("重新生成"),
+        "{stale}"
+    );
 }

@@ -133,5 +133,6 @@ pub(crate) fn tools() -> Vec<Tool> {
     all.push(super::inspect::tool());
     all.extend(super::batch::tools());
     all.extend(super::graph_tools::tools());
+    all.extend(super::experiments::tools());
     all
 }

@@ -4,6 +4,8 @@
 mod artifacts;
 mod batch;
 mod catalog;
+mod evaluations;
+mod experiments;
 mod graph;
 mod graph_tools;
 mod inspect;
@@ -16,6 +18,7 @@ mod session;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod tuning;
 
 pub(crate) use server::serve_stdio;
 pub(crate) use session::{Session, work_dir_from_env};

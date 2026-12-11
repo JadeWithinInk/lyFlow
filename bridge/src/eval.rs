@@ -32,8 +32,10 @@ use metric::{descend, quantile};
 use params::split_target;
 pub(crate) use params::{ParamSet, axis_param_sets, combine_param_sets, parse_param_file};
 #[cfg(feature = "mcp")]
-pub(crate) use quality::row_failed;
+pub(crate) use quality::{ERROR_COUNTS, MISSING_COUNTS, TOLERANCE_RATES, row_failed};
 pub(crate) use report::{Progress, csv_text, failure_digest, progress_text};
+#[cfg(feature = "mcp")]
+pub(crate) use samples::parse_samples;
 pub(crate) use samples::{Sample, collect_samples, samples_jsonl, wildcard_match_cs};
 use stats::quality_groups;
 pub(crate) use stats::{Grouping, parse_holdout, summarize};
