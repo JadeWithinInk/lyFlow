@@ -299,7 +299,7 @@ export function useImageResults(
       return { request: null, error: String(error) };
     }
   }, [frame, width, height, parsed, poseOutput, camera, options, maskUrl, cloudLayer]);
-  const overlaySvg = useRenderedSvg(render.request);
+  const overlaySvg = useRenderedSvg(render.request, `${runId ?? ''}|${nodeId}`);
   const url = overlaySvg.url;
   const exportPng = async () => {
     if (!canvasRef.current) return;
