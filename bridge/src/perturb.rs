@@ -1,8 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::cli::{
-    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_USAGE, Loaded, Parsed, Sink, json_line, line,
-    load_graph, parse_axis,
+    EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_USAGE, Loaded, Parsed, RunGroup, Sink,
+    json_line, line, load_graph, parse_axis,
 };
 use crate::eval::{
     Engine, Grouping, MetricPath, ParamSet, Row, Sample, collect_samples, csv_text, parse_metric,
@@ -421,7 +421,13 @@ fn num(v: Option<f64>) -> Value {
     v.map(|x| json!(x)).unwrap_or(Value::Null)
 }
 
-pub(crate) fn cmd_perturb(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
+/// `group`：调用方的取消范围（MCP 的一次工具调用），命令行上是 None。
+pub(crate) fn cmd_perturb(
+    parsed: &Parsed,
+    out: &Sink,
+    err: &Sink,
+    group: Option<&RunGroup>,
+) -> i32 {
     let Some(path) = parsed.positional.first().cloned() else {
         line(
             err,
@@ -590,6 +596,7 @@ pub(crate) fn cmd_perturb(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             no_cache: parsed.has("no-cache"),
             summary: false,
             jobs,
+            group,
         };
         let mut read: Vec<Vec<Option<f64>>> = vec![Vec::new(); samples.len()];
         match pre.run(&mut |row: &Row| read[row.sample] = row.metrics.clone()) {
@@ -652,6 +659,7 @@ pub(crate) fn cmd_perturb(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         // perturb 报的是斜率，逐样本行不带 summary（要看收尾状态用 eval）
         summary: false,
         jobs,
+        group,
     };
 
     let mut rows: Vec<Row> = Vec::new();

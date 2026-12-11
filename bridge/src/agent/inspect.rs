@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use super::Session;
 use super::catalog::{artifact_ref, manifest};
 use super::graph::{graph_input, prepare};
-use super::registry::{Effect, Outcome, Tool, bad, ok, output};
-use crate::cli::{RunGroup, param_row};
+use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
+use crate::cli::param_row;
 use crate::core_ffi;
 
 graph_input!(InspectInput {});
@@ -47,7 +47,7 @@ fn annotate(row: Value, spec: &Value) -> Value {
     Value::Object(out)
 }
 
-fn inspect_graph(session: &Session, args: InspectInput, _: &RunGroup) -> Outcome {
+fn inspect_graph(session: &Session, args: InspectInput, _: &Call) -> Outcome {
     let p = match prepare(session, &args.source()) {
         Ok(p) => p,
         Err(r) => return Ok(r),

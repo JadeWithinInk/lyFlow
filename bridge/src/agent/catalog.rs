@@ -5,9 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Session;
-use super::registry::{Effect, Outcome, Tool, bad, ok, output};
+use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::summary::Projection;
-use crate::cli::RunGroup;
 use crate::core_ffi;
 
 /// 进程内 core 当前那一份 OperatorManifestBundle。
@@ -89,7 +88,7 @@ fn matches(query: &str, fields: &[&str]) -> bool {
 #[serde(deny_unknown_fields)]
 pub(crate) struct NoInput {}
 
-fn get_environment(session: &Session, _: NoInput, _: &RunGroup) -> Outcome {
+fn get_environment(session: &Session, _: NoInput, _: &Call) -> Outcome {
     let core = core_ffi::core()?;
     let core_info = crate::cli::core_info(&core)?;
     let manifest = manifest()?;
@@ -120,7 +119,7 @@ pub(crate) struct ListOperators {
     query: Option<String>,
 }
 
-fn list_operators(_: &Session, args: ListOperators, _: &RunGroup) -> Outcome {
+fn list_operators(_: &Session, args: ListOperators, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let all = operators(&manifest);
     let rows: Vec<Value> = all
@@ -161,7 +160,7 @@ pub(crate) struct GetOperator {
     id: String,
 }
 
-fn get_operator(_: &Session, args: GetOperator, _: &RunGroup) -> Outcome {
+fn get_operator(_: &Session, args: GetOperator, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let all = operators(&manifest);
     let found = all
@@ -186,7 +185,7 @@ fn get_operator(_: &Session, args: GetOperator, _: &RunGroup) -> Outcome {
     })
 }
 
-fn list_port_types(_: &Session, _: NoInput, _: &RunGroup) -> Outcome {
+fn list_port_types(_: &Session, _: NoInput, _: &Call) -> Outcome {
     let manifest = manifest()?;
     let bundles = match &manifest["bundles"] {
         Value::Null => json!([]),
@@ -209,7 +208,7 @@ pub(crate) struct ReadArtifact {
     limit: Option<NonZeroU32>,
 }
 
-fn read_artifact(session: &Session, args: ReadArtifact, _: &RunGroup) -> Outcome {
+fn read_artifact(session: &Session, args: ReadArtifact, _: &Call) -> Outcome {
     let projection = Projection {
         fields: args.fields,
         offset: args.offset.unwrap_or(0) as usize,

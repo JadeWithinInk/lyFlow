@@ -2,6 +2,8 @@
 //! 输入用 serde 结构严格反序列化（`deny_unknown_fields`），拼错或多出的字段直接拒收；
 //! 输入 Schema 由 schemars 从同一个结构生成，两者不会漂开。
 
+use std::sync::Arc;
+
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -47,7 +49,17 @@ pub(crate) enum Effect {
 /// 处理函数的返回：`Err(文本)` 变成 `bad(文本)`；需要带附加字段的错误直接返回 `Ok(bad(..))`。
 pub(crate) type Outcome = Result<ToolResult, String>;
 
-type Handler = Box<dyn Fn(&Session, Value, &RunGroup) -> ToolResult + Send + Sync>;
+/// 进度回调：第几步、一句说明。由适配层转成协议的进度通知，发不出去不影响调用。
+pub(crate) type Progress = Arc<dyn Fn(u64, String) + Send + Sync>;
+
+/// 一次调用的上下文：`group` 在客户端取消时被取消；客户端要进度时才有 `progress`。
+#[derive(Default)]
+pub(crate) struct Call {
+    pub group: Arc<RunGroup>,
+    pub progress: Option<Progress>,
+}
+
+type Handler = Box<dyn Fn(&Session, Value, &Call) -> ToolResult + Send + Sync>;
 
 pub(crate) struct Tool {
     pub name: &'static str,
@@ -60,14 +72,14 @@ pub(crate) struct Tool {
 }
 
 impl Tool {
-    /// `output` 列主要字段，允许附加字段。`run` 在 `spawn_blocking` 的线程上跑；`group` 在客户端取消时被取消。
+    /// `output` 列主要字段，允许附加字段。`run` 在 `spawn_blocking` 的线程上跑。
     pub(crate) fn new<I>(
         name: &'static str,
         title: &'static str,
         description: &'static str,
         output: Value,
         effect: Effect,
-        run: fn(&Session, I, &RunGroup) -> Outcome,
+        run: fn(&Session, I, &Call) -> Outcome,
     ) -> Self
     where
         I: DeserializeOwned + JsonSchema + 'static,
@@ -82,18 +94,18 @@ impl Tool {
             input_schema: input_schema::<I>(),
             output_schema,
             effect,
-            handler: Box::new(move |session, args, group| {
+            handler: Box::new(move |session, args, call| {
                 let input = match serde_json::from_value::<I>(args) {
                     Ok(input) => input,
                     Err(e) => return bad(&format!("输入不合法：{e}"), Value::Null),
                 };
-                run(session, input, group).unwrap_or_else(|e| bad(&e, Value::Null))
+                run(session, input, call).unwrap_or_else(|e| bad(&e, Value::Null))
             }),
         }
     }
 
-    pub(crate) fn call(&self, session: &Session, args: Value, group: &RunGroup) -> ToolResult {
-        (self.handler)(session, args, group)
+    pub(crate) fn call(&self, session: &Session, args: Value, call: &Call) -> ToolResult {
+        (self.handler)(session, args, call)
     }
 }
 
@@ -119,5 +131,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     let mut all = super::catalog::tools();
     all.extend(super::run::tools());
     all.push(super::inspect::tool());
+    all.extend(super::batch::tools());
+    all.extend(super::graph_tools::tools());
     all
 }
