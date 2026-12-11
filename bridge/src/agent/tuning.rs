@@ -2,7 +2,7 @@
 //! 两次评估的同身份比较。统计量取 `lyflow eval` 给出的 eval_summary / quality_summary，不重算；
 //! 默认的标注质量门槛与 eval 判定失败行用同一组指标。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -491,6 +491,47 @@ fn pinned(
     Ok(digest(&Value::Array(rows)))
 }
 
+/// 参数组 `index` 真正读的文件及其哈希：只有别的参数组才引用的路径参数文件不算，库算子目录里的都算。
+fn read_files(snapshot: &Snapshot, dataset: &[Value], index: usize) -> Vec<String> {
+    let empty = Map::new();
+    let (mut used, mut others) = (BTreeSet::new(), BTreeSet::new());
+    for sample in dataset {
+        let of = |k: &str| sample[k].as_object().unwrap_or(&empty);
+        for (key, p) in snapshot.parameters.iter().filter(|(k, _)| k.contains('.')) {
+            for (i, candidate) in snapshot.param_sets.iter().enumerate() {
+                let pinned = &snapshot.args.graph_params;
+                let value = applied(key, p, pinned, candidate, of("set"), of("graphParams"));
+                if let Some(v) = value.as_str().filter(|v| !v.is_empty()) {
+                    let path = input_path(&snapshot.base_dir, v);
+                    if i == index {
+                        used.insert(path)
+                    } else {
+                        others.insert(path)
+                    };
+                }
+            }
+        }
+    }
+    let library: Vec<&str> = snapshot.build["libraryDirs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut files: Vec<String> = snapshot
+        .dependencies
+        .iter()
+        .filter(|f| {
+            used.contains(&f.path)
+                || !others.contains(&f.path)
+                || library.iter().any(|l| f.path.starts_with(l))
+        })
+        .map(|f| format!("{}:{}", f.path.display(), f.sha256))
+        .collect();
+    files.sort();
+    files
+}
+
 /// 单因素搜索里每个参数：基线与只动它的候选，参数值对得分的最小二乘斜率。
 pub(crate) fn sensitivity(
     snapshot: &Snapshot,
@@ -611,18 +652,7 @@ pub(crate) fn compare(
     if !before.state.integrity.is_empty() || !after.state.integrity.is_empty() {
         return Err("评估期间输入或构建改变过，结果不可比较".into());
     }
-    let deps = |s: &Snapshot| {
-        let mut d: Vec<(String, &str)> = s
-            .dependencies
-            .iter()
-            .map(|f| (f.path.display().to_string(), f.sha256.as_str()))
-            .collect();
-        d.sort();
-        d.into_iter()
-            .map(|(p, h)| format!("{p}:{h}"))
-            .collect::<Vec<_>>()
-    };
-    if deps(x) != deps(y) {
+    if read_files(x, &dataset, a.param_set) != read_files(y, &dataset, b.param_set) {
         return Err("输入、模板、标定或库文件的哈希不同".into());
     }
     let selected = group.unwrap_or_else(|| {

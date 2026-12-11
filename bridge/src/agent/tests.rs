@@ -743,6 +743,24 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
                 .contains("所选参数组的输入"),
         "{mixed}"
     );
+    // 另一边只有参数组 0：同样的输入，别的参数组才读的 g.pgm 不妨碍比较
+    let (is_error, plain) = call(
+        &all,
+        &session,
+        "eval",
+        json!({ "graphPath": "t.lyflow.json", "metric": ["run.durationMs"] }),
+    );
+    assert!(!is_error && plain["status"] == "complete", "{plain}");
+    let (is_error, same_inputs) = call(
+        &all,
+        &session,
+        "compare_evaluations",
+        json!({
+            "baselineId": plain["evaluationId"], "candidateId": inputs["evaluationId"],
+            "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
+        }),
+    );
+    assert!(!is_error, "{same_inputs}");
 
     // 图里的路径不存在，但每个样本都覆盖了它：不要求被覆盖的文件存在
     let (is_error, covered) = call(
