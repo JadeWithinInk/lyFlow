@@ -199,14 +199,15 @@ impl ServerHandler for Server {
 }
 
 /// 在 stdio 上服务到客户端断开。stdout 只写协议消息。
+/// 断开后取消还在跑的后台任务，等它们把状态写完再退出，resume_job 才能接着跑。
 pub(crate) async fn serve_stdio(session: Session) -> Result<(), String> {
+    let evaluations = session.evaluations.clone();
     let running = Server::new(session)
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|e| format!("MCP 握手失败：{e}"))?;
-    running
-        .waiting()
-        .await
-        .map_err(|e| format!("MCP 服务异常退出：{e}"))?;
+    let waited = running.waiting().await;
+    let _ = tokio::task::spawn_blocking(move || evaluations.shutdown()).await;
+    waited.map_err(|e| format!("MCP 服务异常退出：{e}"))?;
     Ok(())
 }

@@ -30,27 +30,37 @@ pub(super) const METRICS: &[&str] = &[
     "productMissing",
 ];
 
+/// 标注评分里「图没给出真值对应的输出」的计数。
+#[cfg(feature = "mcp")]
+pub(crate) const MISSING_COUNTS: &[&str] = &[
+    "poseMissing",
+    "measurementMissing",
+    "productMissing",
+    "breakOutputMissing",
+];
+/// 标注评分里「判错」的计数：定位失败、缺陷漏检 / 误检、产品误收 / 误判。
+#[cfg(feature = "mcp")]
+pub(crate) const ERROR_COUNTS: &[&str] = &[
+    "poseFail",
+    "defectFn",
+    "defectFp",
+    "productFalseAccept",
+    "productFalseReject",
+];
+/// 应当为 1 的容差内比例。
+#[cfg(feature = "mcp")]
+pub(crate) const TOLERANCE_RATES: &[&str] = &["measurementWithinTolerance", "breakWithinTolerance"];
+
 /// 一行 eval_row 算不算失败：执行没成，或标注评分里有漏检、误判、缺输出、超差。
 #[cfg(feature = "mcp")]
 pub(crate) fn row_failed(row: &Value) -> bool {
-    const COUNTS: &[&str] = &[
-        "poseFail",
-        "poseMissing",
-        "measurementMissing",
-        "defectFn",
-        "defectFp",
-        "productFalseAccept",
-        "productFalseReject",
-        "productMissing",
-        "breakOutputMissing",
-    ];
-    const RATES: &[&str] = &["measurementWithinTolerance", "breakWithinTolerance"];
     let q = &row["quality"]["metrics"];
     row["status"] != "ok"
-        || COUNTS
+        || MISSING_COUNTS
             .iter()
+            .chain(ERROR_COUNTS)
             .any(|k| q[*k].as_f64().is_some_and(|v| v > 0.0))
-        || RATES
+        || TOLERANCE_RATES
             .iter()
             .any(|k| q[*k].as_f64().is_some_and(|v| v < 1.0))
 }

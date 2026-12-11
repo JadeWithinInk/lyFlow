@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::Session;
 use super::catalog::{artifact_ref, manifest};
+use super::evaluations::digest;
 use super::graph::{graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use crate::cli::param_row;
@@ -12,17 +12,22 @@ use crate::core_ffi;
 
 graph_input!(InspectInput {});
 
+/// 参数的调参角色：算子描述里的 tuningRole；没写时路径参数算 input，其余算 unspecified。
+pub(crate) fn tuning_role(spec: &Value) -> String {
+    match spec["tuningRole"].as_str() {
+        Some(role) => role.to_string(),
+        None if spec["type"] == "path" => "input".to_string(),
+        None => "unspecified".to_string(),
+    }
+}
+
 /// 参数行补上算子描述里的规格、调参角色、改它该走哪条路，以及单位从哪来。
 fn annotate(row: Value, spec: &Value) -> Value {
     let mut out = spec.as_object().cloned().unwrap_or_default();
     if let Value::Object(row) = &row {
         out.extend(row.clone());
     }
-    let role = match &spec["tuningRole"] {
-        Value::Null if spec["type"] == "path" => json!("input"),
-        Value::Null => json!("unspecified"),
-        r => r.clone(),
-    };
+    let role = tuning_role(spec);
     let edit = match row["graphParam"].as_str() {
         Some(name) => format!("graphParams.{name}"),
         None => format!(
@@ -41,7 +46,7 @@ fn annotate(row: Value, spec: &Value) -> Value {
     } else {
         json!({ "source": spec["unitSource"], "resolved": null, "requiresRun": true })
     };
-    out.insert("role".into(), role);
+    out.insert("role".into(), json!(role));
     out.insert("editPath".into(), json!(edit));
     out.insert("unitResolution".into(), unit);
     Value::Object(out)
@@ -106,9 +111,7 @@ fn inspect_graph(session: &Session, args: InspectInput, _: &Call) -> Outcome {
         })
         .collect();
     let doc = serde_json::to_value(&p.loaded.doc).map_err(|e| e.to_string())?;
-    let graph_hash = crate::hex::lower(Sha256::digest(
-        crate::recipe::canonical_json(&doc).as_bytes(),
-    ));
+    let graph_hash = digest(&doc);
     let nodes: Vec<Value> = p
         .loaded
         .doc

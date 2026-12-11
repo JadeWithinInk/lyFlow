@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use super::Session;
+use super::registry::Progress;
 use crate::cli::{Parsed, Sink, parse_command, sink_of};
 
 /// 按行切开写进来的字节，每满一行交给 `on_line`（不含换行符）。
@@ -110,6 +111,24 @@ pub(crate) fn diagnostics(lines: &[Line]) -> Vec<Value> {
         })
         .flatten()
         .collect()
+}
+
+/// 批量命令逐行的进度：第几行、哪个样本、什么状态。
+pub(crate) fn row_progress(report: &Progress, n: u64, row: &Value) {
+    let field = |key: &str| match &row[key] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    };
+    let sample = Some(field("sample")).filter(|s| !s.is_empty());
+    report(
+        n,
+        format!(
+            "第 {n} 行：{} {}",
+            sample.as_deref().unwrap_or("-"),
+            field("status")
+        ),
+    );
 }
 
 /// stderr 最后一行非空的文字。
