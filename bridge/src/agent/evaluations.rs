@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 use super::artifacts::ArtifactStore;
 use super::catalog::manifest;
 use super::invoke::{
-    Line, classify, diagnostics, graph_params_argv, invoke, invoke_collect, push_opt, repeated,
-    row_progress, stderr_tail,
+    Line, classify, diagnostics, graph_params_argv, invoke, invoke_collect, objects, of_kind,
+    push_opt, repeated, row_progress, stderr_tail,
 };
 use super::registry::Progress;
 use super::run::{CaptureInput, cancel_after, capture_options};
@@ -492,16 +492,6 @@ fn frozen(ps: &crate::eval::ParamSet) -> Map<String, Value> {
     out
 }
 
-fn objects(lines: &[Line]) -> Vec<Value> {
-    lines
-        .iter()
-        .filter_map(|l| match l {
-            Line::Object(v) => Some(v.clone()),
-            Line::Other(_) => None,
-        })
-        .collect()
-}
-
 pub(crate) fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -673,14 +663,6 @@ impl Tracker {
         if let Err(e) = save(&self.state_path, &self.state) {
             self.error.get_or_insert(e);
         }
-    }
-
-    fn of_kind(&self, kind: &str) -> Vec<Value> {
-        self.lines
-            .iter()
-            .filter(|l| l["kind"] == kind)
-            .cloned()
-            .collect()
     }
 }
 
@@ -877,7 +859,7 @@ impl Evaluations {
                 Value::from(diagnostics(&lines))
             ));
         }
-        let effective = objects(&lines);
+        let effective: Vec<Value> = objects(&lines).cloned().collect();
 
         let parameters = parameter_roles(&effective, &manifest);
         let requested = match &req.tuning {
@@ -1201,8 +1183,8 @@ impl Evaluations {
             .into_inner()
             .unwrap_or_else(|e| e.into_inner());
         let total = (snapshot.sample_count * snapshot.param_sets.len()) as u64;
-        let summaries = t.of_kind("eval_summary");
-        let quality_summaries = t.of_kind("quality_summary");
+        let summaries = of_kind(&t.lines, "eval_summary");
+        let quality_summaries = of_kind(&t.lines, "quality_summary");
         let elapsed_ms = t.elapsed_ms();
         let mut state = t.state;
         state.row_count = t.seen.len() as u64;

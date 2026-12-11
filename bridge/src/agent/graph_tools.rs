@@ -7,18 +7,11 @@ use serde_json::{Map, Value, json};
 
 use super::Session;
 use super::invoke::{
-    Line, diagnostics, graph_params_argv, invoke_collect, path_of, push_opt, repeated, resolved,
+    diagnostics, graph_params_argv, invoke_collect, objects, path_of, push_opt, repeated, resolved,
     stderr_tail,
 };
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use crate::cli::{EXIT_OK, cmd_diff, cmd_params};
-
-fn objects(lines: &[Line]) -> impl Iterator<Item = &Value> {
-    lines.iter().filter_map(|l| match l {
-        Line::Object(v) => Some(v),
-        Line::Other(_) => None,
-    })
-}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

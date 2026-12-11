@@ -14,8 +14,8 @@ use super::Session;
 use super::catalog::artifact_ref;
 use super::evaluations::{Args, CachePolicy, Partition, Query, Request, Samples, Split, Status};
 use super::invoke::{
-    Line, classify, graph_params_argv, invoke, invoke_collect, path_of, push_opt, repeated,
-    resolved, row_progress, stderr_tail,
+    Line, classify, graph_params_argv, invoke, invoke_collect, of_kind, path_of, push_opt,
+    repeated, resolved, row_progress, stderr_tail,
 };
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::run::CaptureInput;
@@ -243,14 +243,6 @@ fn stream(
         rows_path,
         collected,
     })
-}
-
-fn of_kind(lines: &[Value], kind: &str) -> Vec<Value> {
-    lines
-        .iter()
-        .filter(|l| l["kind"] == kind)
-        .cloned()
-        .collect()
 }
 
 /// eval_summary 的每个分组压成一行。

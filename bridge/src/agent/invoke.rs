@@ -70,6 +70,23 @@ pub(crate) enum Line {
     Other(String),
 }
 
+/// 对象行里 kind 为 `kind` 的那些。
+pub(crate) fn of_kind(lines: &[Value], kind: &str) -> Vec<Value> {
+    lines
+        .iter()
+        .filter(|l| l["kind"] == kind)
+        .cloned()
+        .collect()
+}
+
+/// CLI 输出里的 JSON 对象行。
+pub(crate) fn objects(lines: &[Line]) -> impl Iterator<Item = &Value> {
+    lines.iter().filter_map(|l| match l {
+        Line::Object(v) => Some(v),
+        Line::Other(_) => None,
+    })
+}
+
 pub(crate) fn classify(text: &str) -> Option<Line> {
     let text = text.trim();
     if text.is_empty() {
