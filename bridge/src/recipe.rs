@@ -68,7 +68,7 @@ fn index_key(k: &str) -> Option<u64> {
 
 /// 规范形的 JSON 文本：无空白，数按 [`canonical_number`]，字符串的转义与 serde_json 相同（控制字符
 /// `\u00xx` 小写、非 ASCII 原样），对象的键序：下标键在前、按数值升序，其余按插入序。
-fn canonical_json(v: &Value) -> String {
+pub(crate) fn canonical_json(v: &Value) -> String {
     let mut out = String::new();
     write_canonical_json(v, &mut out);
     out

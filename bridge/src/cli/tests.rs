@@ -1680,6 +1680,8 @@ fn abi_params_json_and_cli_param_agree() {
             graph_json: &text,
             base_dir: &dir.path().to_string_lossy(),
             targets: &[],
+            force: &[],
+            isolate: &[],
             parallel: 0,
             preview_points: 0,
             preview: false,
@@ -1704,6 +1706,8 @@ fn abi_params_json_and_cli_param_agree() {
             graph_json: &text,
             base_dir: &dir.path().to_string_lossy(),
             targets: &[],
+            force: &[],
+            isolate: &[],
             parallel: 0,
             preview_points: 0,
             preview: false,
@@ -1726,46 +1730,6 @@ fn abi_params_json_and_cli_param_agree() {
 }
 
 // ------------------------------------------------------------ 配方
-
-/// g → v 的直链外加 h；count 绑 g.pointCount，leaf 绑 v.leafSize，都有完整规格。
-/// 返回图路径；配方写进旁边的 `r.recipes/`（目录约定，`lyflow recipes` 列它）。
-fn recipe_chain(dir: &Path, seed: i64) -> String {
-    let doc = json!({
-        "schemaVersion": 1,
-        "id": "01J8XQZ4K7N3M2R5V8W1YB6RCP",
-        "name": "cli-recipe",
-        "params": {
-            "count": {"type": "int", "default": 20000, "binds": ["g.pointCount"], "min": 1, "max": 100000},
-            "leaf": {"type": "vec3f", "default": [0.02, 0.02, 0.02], "binds": ["v.leafSize"],
-                     "min": 0.001, "max": 1}
-        },
-        "nodes": [
-            {"id": "g", "op": "gen.synthetic", "params": {"seed": seed}},
-            {"id": "v", "op": "filter.voxel_grid"},
-            {"id": "h", "op": "gen.synthetic", "params": {"pointCount": 500, "seed": seed + 1}}
-        ],
-        "edges": [
-            {"id": "e1", "from": {"node": "g", "port": "cloud"}, "to": {"node": "v", "port": "cloud"}}
-        ]
-    });
-    let file = dir.join("r.lyflow.json");
-    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
-    file.to_string_lossy().into_owned()
-}
-
-/// 在图旁的配方目录里写一个配方文件。graph_ref = None 时记成当前图（id 与摘要都对）。
-fn write_recipe(graph: &str, name: &str, values: Value, graph_ref: Option<Value>) -> String {
-    let doc: GraphDoc = serde_json::from_str(&std::fs::read_to_string(graph).unwrap()).unwrap();
-    let dir = recipe::recipe_dir_of(Path::new(graph));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(format!("{name}.lyflow-recipe.json"));
-    let g = graph_ref
-        .unwrap_or_else(|| json!({"id": doc.id, "specDigest": recipe::spec_digest(&doc.params)}));
-    let body = json!({"schemaVersion": 1, "name": name, "graph": g, "values": values,
-                      "updatedAt": "2026-09-25T00:00:00.000Z"});
-    std::fs::write(&file, serde_json::to_string_pretty(&body).unwrap()).unwrap();
-    file.to_string_lossy().into_owned()
-}
 
 /// CLI 这一半：`--recipe` 与把同一组值写成 `--param` 是同一个结果（cacheKey 与点数），
 /// 同名的 `--param` 覆盖配方；为别的图写的配方（规格变了）只提示。编辑器那一半在 scripts/e2e/params-cli.mjs（真实 gap 图逐位比）。

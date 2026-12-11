@@ -33,7 +33,35 @@ fn main() {
         stage_examples(&examples, &bundle.join("flow-examples")).expect("暂存桌面示例失败");
     }
     utf8_manifest_step(&sdk.join("examples/lyflow-utf8.manifest"));
+    if std::env::var_os("CARGO_FEATURE_MCP").is_some() {
+        pack_readmes_step().expect("列出算子包 README 失败");
+    }
     tauri_step();
+}
+
+/// MCP 的 `lyflow://packs/<name>/readme`：`packs/*/README.md` 在构建时嵌入，运行时不找仓库根。
+fn pack_readmes_step() -> io::Result<()> {
+    let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs");
+    println!("cargo:rerun-if-changed={}", packs.display());
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&packs)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.path().join("README.md").is_file() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    let mut code = String::from("&[\n");
+    for name in names {
+        let readme = packs.join(&name).join("README.md");
+        code.push_str(&format!(
+            "    ({name:?}, include_str!({:?})),\n",
+            readme.to_string_lossy()
+        ));
+    }
+    code.push(']');
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out.join("pack_readmes.rs"), code)
 }
 
 /// python/ 总是与 SDK 对齐，删掉 SDK 里已经没有的文件；

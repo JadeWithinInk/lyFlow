@@ -85,6 +85,15 @@ pub(crate) fn apply_graph_param(doc: &mut GraphDoc, spec: &str) -> Result<bool, 
         .split_once('=')
         .ok_or_else(|| format!("--param 的写法是 <名字>=<json>，收到 {spec}"))?;
     let value: Value = serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+    set_graph_param(doc, name, value)
+}
+
+/// 把 `value` 写成顶层参数 `name` 的 default。图没声明这个名字时报 `unknown_param:`。返回是否真的改了。
+pub(crate) fn set_graph_param(
+    doc: &mut GraphDoc,
+    name: &str,
+    value: Value,
+) -> Result<bool, String> {
     let Some(decl) = doc.params.get_mut(name).and_then(Value::as_object_mut) else {
         let known: Vec<&String> = doc.params.keys().collect();
         return Err(format!(
@@ -127,6 +136,16 @@ fn apply_set(doc: &mut GraphDoc, spec: &str) -> Result<(), String> {
         return Err(conflict);
     }
     let value: Value = serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+    set_node_param(doc, node_id, param, value)
+}
+
+/// 改一个节点参数。调用方先查过它没被顶层参数绑定（`binding_graph_param`）。
+pub(crate) fn set_node_param(
+    doc: &mut GraphDoc,
+    node_id: &str,
+    param: &str,
+    value: Value,
+) -> Result<(), String> {
     let node = doc
         .nodes
         .iter_mut()
@@ -136,15 +155,35 @@ fn apply_set(doc: &mut GraphDoc, spec: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 读图文件并过结构校验。
+pub(crate) fn read_graph(path: &Path) -> Result<GraphDoc, String> {
+    let shown = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| format!("读取 {shown} 失败: {e}"))?;
+    let doc: GraphDoc =
+        serde_json::from_str(&text).map_err(|e| format!("{shown} 不是合法的 GraphDoc: {e}"))?;
+    doc.validate_structure().map_err(|e| e.to_string())?;
+    Ok(doc)
+}
+
+impl Loaded {
+    /// 取值都应用完之后的图，连同交给 core 的 JSON 文本。
+    pub(crate) fn new(doc: GraphDoc, path: PathBuf, base_dir: String) -> Result<Self, String> {
+        let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+        Ok(Loaded {
+            doc,
+            json,
+            base_dir,
+            path,
+        })
+    }
+}
+
 /// 读图并应用取值选项，顺序定死：基础（图里的 default）→ `--recipe` → `--param` → `--set`。
 /// `--recipe` 与 `--param` 都落成图参数的 default，后写的赢，所以 `--param` 覆盖配方里的同名值。
 /// 配方的失配 ①–③ 在这里就拦下（退出码 4），④ 只在 err 上提示。
 pub(crate) fn load_graph(parsed: &Parsed, path: &str, err: &Sink) -> Result<Loaded, String> {
     let file = PathBuf::from(path);
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("读取 {path} 失败: {e}"))?;
-    let mut doc: GraphDoc =
-        serde_json::from_str(&text).map_err(|e| format!("{path} 不是合法的 GraphDoc: {e}"))?;
-    doc.validate_structure().map_err(|e| e.to_string())?;
+    let mut doc = read_graph(&file)?;
     recipe::apply_recipe_option(&mut doc, parsed, err)?;
     for spec in graph_param_specs(parsed) {
         apply_graph_param(&mut doc, spec)?;
@@ -159,11 +198,5 @@ pub(crate) fn load_graph(parsed: &Parsed, path: &str, err: &Sink) -> Result<Load
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default(),
     };
-    let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-    Ok(Loaded {
-        doc,
-        json,
-        base_dir,
-        path: file,
-    })
+    Loaded::new(doc, file, base_dir)
 }

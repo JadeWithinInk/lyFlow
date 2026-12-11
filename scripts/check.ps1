@@ -143,10 +143,10 @@ if ((Want "cli") -or ((Want "mcp") -and !$env:LYFLOW_CLI)) {
 
 if (Want "cli") {
   Step "headless CLI（不带 Tauri）"
-  # --no-default-features 是 F6 的证据：关掉 desktop 之后 tauri 一行都不该被编到。
+  # --no-default-features 是 F6 的证据：关掉 desktop 之后 tauri 一行都不该被编到；mcp 不依赖 Tauri。
   Push-Location $root
   try {
-    cargo build --quiet --locked -p lyflow-app --bin lyflow --no-default-features
+    cargo build --quiet --locked -p lyflow-app --bin lyflow --no-default-features --features mcp
     if ($LASTEXITCODE -ne 0) { throw "CLI 构建失败" }
     & $env:LYFLOW_CLI manifest --check | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "lyflow manifest --check 失败" }

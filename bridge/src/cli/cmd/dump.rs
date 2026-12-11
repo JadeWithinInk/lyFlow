@@ -43,6 +43,8 @@ pub(crate) fn cmd_dump(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
             graph_json: &loaded.json,
             base_dir: &loaded.base_dir,
             targets: &targets,
+            force: &[],
+            isolate: &[],
             parallel: 0,
             preview_points: 0,
             preview: false,

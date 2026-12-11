@@ -1,0 +1,123 @@
+//! 与协议无关的工具注册表：名字、说明、输入输出 Schema、annotations 与同步处理函数。
+//! 输入用 serde 结构严格反序列化（`deny_unknown_fields`），拼错或多出的字段直接拒收；
+//! 输入 Schema 由 schemars 从同一个结构生成，两者不会漂开。
+
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use super::Session;
+use crate::cli::RunGroup;
+
+/// 一次工具调用的结果：一段 JSON 文本，成功时另带同一份 structuredContent。
+pub(crate) struct ToolResult {
+    pub text: String,
+    pub structured: Option<Value>,
+    pub is_error: bool,
+}
+
+pub(crate) fn ok(value: Value) -> ToolResult {
+    ToolResult {
+        text: value.to_string(),
+        structured: Some(value),
+        is_error: false,
+    }
+}
+
+/// `{error, ...extra}`，isError = true。
+pub(crate) fn bad(message: &str, extra: Value) -> ToolResult {
+    let mut body = json!({ "error": message });
+    if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
+        body.extend(extra);
+    }
+    ToolResult {
+        text: body.to_string(),
+        structured: None,
+        is_error: true,
+    }
+}
+
+/// 工具对环境的影响，映射成 MCP 的 annotations。
+#[derive(Clone, Copy)]
+pub(crate) enum Effect {
+    ReadOnly,
+    Writes { destructive: bool, idempotent: bool },
+}
+
+/// 处理函数的返回：`Err(文本)` 变成 `bad(文本)`；需要带附加字段的错误直接返回 `Ok(bad(..))`。
+pub(crate) type Outcome = Result<ToolResult, String>;
+
+type Handler = Box<dyn Fn(&Session, Value, &RunGroup) -> ToolResult + Send + Sync>;
+
+pub(crate) struct Tool {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub input_schema: Map<String, Value>,
+    pub output_schema: Map<String, Value>,
+    pub effect: Effect,
+    handler: Handler,
+}
+
+impl Tool {
+    /// `output` 列主要字段，允许附加字段。`run` 在 `spawn_blocking` 的线程上跑；`group` 在客户端取消时被取消。
+    pub(crate) fn new<I>(
+        name: &'static str,
+        title: &'static str,
+        description: &'static str,
+        output: Value,
+        effect: Effect,
+        run: fn(&Session, I, &RunGroup) -> Outcome,
+    ) -> Self
+    where
+        I: DeserializeOwned + JsonSchema + 'static,
+    {
+        let Value::Object(output_schema) = output else {
+            panic!("{name} 的输出 Schema 不是对象");
+        };
+        Tool {
+            name,
+            title,
+            description,
+            input_schema: input_schema::<I>(),
+            output_schema,
+            effect,
+            handler: Box::new(move |session, args, group| {
+                let input = match serde_json::from_value::<I>(args) {
+                    Ok(input) => input,
+                    Err(e) => return bad(&format!("输入不合法：{e}"), Value::Null),
+                };
+                run(session, input, group).unwrap_or_else(|e| bad(&e, Value::Null))
+            }),
+        }
+    }
+
+    pub(crate) fn call(&self, session: &Session, args: Value, group: &RunGroup) -> ToolResult {
+        (self.handler)(session, args, group)
+    }
+}
+
+fn input_schema<I: JsonSchema>() -> Map<String, Value> {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<I>();
+    let Ok(Value::Object(mut schema)) = serde_json::to_value(schema) else {
+        unreachable!("schemars 生成的 Schema 总是对象");
+    };
+    schema.remove("title");
+    schema.remove("description");
+    schema
+}
+
+/// 输出 Schema：`properties` 列主要字段，`required` 是一定在的那些，其余字段允许出现。
+pub(crate) fn output(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": required })
+}
+
+/// 全部工具，同一个名字只注册一次。
+pub(crate) fn tools() -> Vec<Tool> {
+    let mut all = super::catalog::tools();
+    all.extend(super::run::tools());
+    all.push(super::inspect::tool());
+    all
+}

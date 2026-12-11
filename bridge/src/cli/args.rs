@@ -1,6 +1,25 @@
 use super::*;
 
-pub(super) const USAGE: &str = "\
+#[cfg(feature = "mcp")]
+macro_rules! mcp_usage {
+    () => {
+        "  lyflow mcp       [--root <工作区>] [--cache-dir <dir>] [--snapshot-max-total-bytes <n>]
+        stdio 上的 MCP 服务（docs/adr/0033-rust-mcp-in-process.md），由 MCP 客户端拉起。stdout 只写协议消息。
+        --root：工具参数里的相对路径从它解析，逃出去的拒绝；默认当前目录。
+        工作目录（artifact、运行快照）取 LYFLOW_WORK_DIR，默认 %LOCALAPPDATA%/lyflow/work。
+        --cache-dir 同 run（也认 LYFLOW_CACHE_DIR）；--snapshot-max-total-bytes 是运行快照的总配额，
+        也认 LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES，默认 10 GiB。
+"
+    };
+}
+#[cfg(not(feature = "mcp"))]
+macro_rules! mcp_usage {
+    () => {
+        ""
+    };
+}
+
+pub(super) const USAGE: &str = concat!("\
 lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给人看）
 
   lyflow run      <graph> [--to <nodeId>]... [--set <nodeId>.<param>=<json>]...
@@ -143,7 +162,7 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
         （这一遍不落盘，免得白白动 mtime；给了 -o 就照写）。
         --dry-run 不写文件，stdout 是与 `lyflow diff` 逐字相同的差异。
         -o 省略时原地覆写（先写临时文件再改名）。
-
+", mcp_usage!(), "
 顶层图参数（GraphDoc 顶层 params）：--param <名字>=<json> 给它传值，值的写法同 --set。
   eval / sweep 的 --param 另有扫描轴写法 <节点>.<参数>=<start>:<end>:<steps>：
   「=」左边含「.」的是扫描轴，不含的是顶层参数。图没声明的名字报 unknown_param；
@@ -153,7 +172,7 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
   与 --param 叠加时 --param 优先。失配 ①多出 ②类型不符 ③越界 时不跑、退出码 4，stderr 列出每一条与建议；
   ④规格变了 只在 stderr 提示，不改退出码。
 
-退出码：0 成功，1 校验失败，2 执行失败，3 被取消（Ctrl+C），4 参数错。";
+退出码：0 成功，1 校验失败，2 执行失败，3 被取消（Ctrl+C），4 参数错。");
 
 // ------------------------------------------------------------------ 参数解析
 
@@ -379,6 +398,12 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
         name: "cache",
         values: &[CACHE],
         flags: &["stale"],
+    },
+    #[cfg(feature = "mcp")]
+    CommandSpec {
+        name: "mcp",
+        values: &[&["root", "snapshot-max-total-bytes"], CACHE],
+        flags: &[],
     },
     CommandSpec {
         name: "record",

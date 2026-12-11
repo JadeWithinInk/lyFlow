@@ -55,6 +55,8 @@ use cmd::{
     cmd_plan, cmd_python, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics,
     explain_line, input_diagnostics,
 };
+#[cfg(feature = "mcp")]
+pub(crate) use cmd::{cmd_mcp, core_info, param_row};
 pub(crate) use cmd::{
     component_count, defaults_by_op, diagnostics_of, diff_docs, has_errors, parse_axis, render_diff,
 };
@@ -62,6 +64,8 @@ pub(crate) use load::{
     Loaded, apply_graph_param, axis_param_specs, graph_param_specs, jobs_of, load_exit, load_graph,
     parallel_of, set_conflict, uint_opt,
 };
+#[cfg(feature = "mcp")]
+pub(crate) use load::{binding_graph_param, read_graph, set_graph_param, set_node_param};
 #[cfg(feature = "host")]
 pub(crate) use run::read_cloud_file;
 use run::{
@@ -135,6 +139,8 @@ pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
         "recipes" => recipe::cmd_recipes(&parsed, out, err),
         "recipe-rules" => recipe::cmd_recipe_rules(&parsed, out, err),
         "cache" => crate::disk_cache::cmd_cache(&parsed, out, err),
+        #[cfg(feature = "mcp")]
+        "mcp" => cmd_mcp(&parsed, err),
         other => unreachable!("COMMANDS 里有 {other}，这里却没有分发"),
     }
 }
@@ -206,6 +212,7 @@ pub fn main() -> i32 {
                 | "recipes"
                 | "diff"
                 | "migrate"
+                | "mcp"
         )
     }) && !args
         .iter()
@@ -230,7 +237,7 @@ pub fn main() -> i32 {
     run_cli(&args, &out, &err)
 }
 
-/// 进程内跑一遍 `run_cli`、把 stdout / stderr 收进字符串。cli 与 patch 的测试共用这一份。
+/// cli、patch 与 agent 的测试共用：进程内跑一遍 `run_cli` 收下 stdout / stderr，以及带配方的示例图。
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -296,6 +303,52 @@ pub(crate) mod test_support {
             out: out_text,
             err: err_text,
         }
+    }
+
+    /// g → v 的直链外加 h；count 绑 g.pointCount，leaf 绑 v.leafSize，都有完整规格。
+    /// 返回图路径；配方写进旁边的 `r.recipes/`（目录约定，`lyflow recipes` 列它）。
+    pub(crate) fn recipe_chain(dir: &Path, seed: i64) -> String {
+        let doc = json!({
+            "schemaVersion": 1,
+            "id": "01J8XQZ4K7N3M2R5V8W1YB6RCP",
+            "name": "cli-recipe",
+            "params": {
+                "count": {"type": "int", "default": 20000, "binds": ["g.pointCount"], "min": 1, "max": 100000},
+                "leaf": {"type": "vec3f", "default": [0.02, 0.02, 0.02], "binds": ["v.leafSize"],
+                         "min": 0.001, "max": 1}
+            },
+            "nodes": [
+                {"id": "g", "op": "gen.synthetic", "params": {"seed": seed}},
+                {"id": "v", "op": "filter.voxel_grid"},
+                {"id": "h", "op": "gen.synthetic", "params": {"pointCount": 500, "seed": seed + 1}}
+            ],
+            "edges": [
+                {"id": "e1", "from": {"node": "g", "port": "cloud"}, "to": {"node": "v", "port": "cloud"}}
+            ]
+        });
+        let file = dir.join("r.lyflow.json");
+        std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        file.to_string_lossy().into_owned()
+    }
+
+    /// 在图旁的配方目录里写一个配方文件。graph_ref = None 时记成当前图（id 与摘要都对）。
+    pub(crate) fn write_recipe(
+        graph: &str,
+        name: &str,
+        values: Value,
+        graph_ref: Option<Value>,
+    ) -> String {
+        let doc: GraphDoc = serde_json::from_str(&std::fs::read_to_string(graph).unwrap()).unwrap();
+        let dir = recipe::recipe_dir_of(Path::new(graph));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{name}.lyflow-recipe.json"));
+        let g = graph_ref.unwrap_or_else(
+            || json!({"id": doc.id, "specDigest": recipe::spec_digest(&doc.params)}),
+        );
+        let body = json!({"schemaVersion": 1, "name": name, "graph": g, "values": values,
+                          "updatedAt": "2026-09-25T00:00:00.000Z"});
+        std::fs::write(&file, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        file.to_string_lossy().into_owned()
     }
 }
 

@@ -5,7 +5,7 @@
 //! LyFlow 自己的 `run()` 走的是同一对东西 —— 分叉的实现会长出只在其中一边出现的 bug。
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::core_ffi::{self, RunInput, RunProfileInput};
@@ -141,28 +141,6 @@ pub fn startup_self_check() -> Result<(), String> {
 
 // ------------------------------------------------------------------ 路径
 
-/// 纯文本地消掉 `.` 与 `..`，不碰文件系统。
-///
-/// 不用 `canonicalize()`：它要求路径存在（save_graph 写的是还不存在的文件），
-/// 而且在 Windows 上会带出 `\\?\` 扩展长度前缀，`starts_with` 立刻就对不上了。
-fn lexically_normal(p: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in p.components() {
-        match comp {
-            Component::CurDir => {}
-            // 弹不动（已经到根，或者开头就是一串 `..`）时保留它，
-            // 这样下面的 starts_with 一定判它逃逸，而不是悄悄吃掉。
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
-                }
-            }
-            c => out.push(c.as_os_str()),
-        }
-    }
-    out
-}
-
 /// 把前端给的路径参数解析成真正要读写的路径。
 ///
 /// - `workspace_root` 是 `None`：原样。LyFlow 自己的壳走系统文件对话框，
@@ -170,21 +148,10 @@ fn lexically_normal(p: &Path) -> PathBuf {
 /// - `workspace_root` 是 `Some`：相对路径 join 到根上并消掉 `..`，结果不在根下就拒绝。
 ///   绝对路径原样放行 —— 宿主自己的 webview 是可信的，限制它只会让「另存到 D 盘」失败。
 pub fn resolve_path(cfg: &HostConfig, s: &str) -> Result<PathBuf, String> {
-    let raw = PathBuf::from(s);
-    let Some(root) = cfg.workspace_root.as_deref() else {
-        return Ok(raw);
-    };
-    if raw.is_absolute() {
-        return Ok(raw);
+    match cfg.workspace_root.as_deref() {
+        None => Ok(PathBuf::from(s)),
+        Some(root) => crate::workspace::resolve_in(root, s),
     }
-    let root = lexically_normal(root);
-    // 注意 `root.join("D:x")`：带盘符前缀的「相对」路径会把 root 整个换掉，
-    // 于是它自然落到下面这条 starts_with 上被拒 —— 不用单独判一次盘符。
-    let joined = lexically_normal(&root.join(&raw));
-    if !joined.starts_with(&root) {
-        return Err(format!("路径逃出了工作区: {s}"));
-    }
-    Ok(joined)
 }
 
 /// `resolve_path` 的 String 版，给那些把路径原样交给 core 的地方（base_dir）用。
