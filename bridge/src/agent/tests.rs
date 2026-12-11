@@ -698,6 +698,19 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "{drifted}"
     );
     std::fs::write(&image, original).unwrap();
+    // 上次退出时最后一行只写了一半：续跑丢掉它，照常补齐
+    let rows = dir
+        .path()
+        .join("work")
+        .join("evaluations")
+        .join(&job)
+        .join("rows.jsonl");
+    let mut partial = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&rows)
+        .unwrap();
+    std::io::Write::write_all(&mut partial, br#"{"kind":"eval_row","paramSet":"#).unwrap();
+    drop(partial);
     let (is_error, resumed) = call(&all, &session, "resume_job", resume);
     assert!(!is_error && resumed["resumed"] == true, "{resumed}");
     let done = settled(&all, &session, &job);

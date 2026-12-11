@@ -448,19 +448,31 @@ fn snapshot_hash(snapshot: &Snapshot) -> Result<String, String> {
 }
 
 /// 文件里的每一行 eval_row：`visit(行, 原文)`。文件还没有时什么都不做。
+/// 没有换行结尾的末行是追加到一半（进程中途退出或正在写）的，不算；续跑重写文件时随之丢掉。
 pub(crate) fn each_row(path: &Path, mut visit: impl FnMut(&Value, &str)) -> Result<(), String> {
     let Ok(file) = File::open(path) else {
         return Ok(());
     };
-    for (i, line) in std::io::BufReader::new(file).lines().enumerate() {
-        let line = line.map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut bytes = Vec::new();
+    for i in 0.. {
+        bytes.clear();
+        reader
+            .read_until(b'\n', &mut bytes)
+            .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+        let Some(complete) = bytes.strip_suffix(b"\n") else {
+            break;
+        };
+        let line = std::str::from_utf8(complete)
+            .map_err(|e| format!("{} 第 {} 行不是 UTF-8：{e}", path.display(), i + 1))?;
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if line.trim().is_empty() {
             continue;
         }
-        let row: Value = serde_json::from_str(&line)
+        let row: Value = serde_json::from_str(line)
             .map_err(|e| format!("{} 第 {} 行不是合法 JSON：{e}", path.display(), i + 1))?;
         if row["kind"] == "eval_row" {
-            visit(&row, &line);
+            visit(&row, line);
         }
     }
     Ok(())
