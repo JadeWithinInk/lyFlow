@@ -586,6 +586,23 @@ struct Active {
     store: Evaluations,
     id: String,
     group: Arc<RunGroup>,
+    _lock: File,
+}
+
+/// 评估目录里的运行锁：跑它的进程一直拿着，进程退出时由系统放掉。拿不到（`None`）说明另一个进程正在跑它。
+fn run_lock(dir: &Path) -> Result<Option<File>, String> {
+    let path = dir.join("run.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("打开 {} 失败：{e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("锁 {} 失败：{e}", path.display())),
+    }
 }
 
 impl Drop for Active {
@@ -710,7 +727,7 @@ impl Evaluations {
         Ok(self.0.root.join(id))
     }
 
-    /// 读一条记录，核对快照哈希。记着 running 却不在本进程里跑的（进程退出过）改成 interrupted。
+    /// 读一条记录，核对快照哈希。记着 running、本进程没在跑、也没有别的进程拿着运行锁的（跑它的进程退出过）改成 interrupted。
     pub(crate) fn load(&self, id: &str) -> Result<Record, String> {
         let dir = self.dir(id)?;
         if !dir.join("state.json").is_file() {
@@ -723,7 +740,8 @@ impl Evaluations {
         if snapshot_hash(&snapshot)? != state.snapshot_hash {
             return Err(format!("评估 {id} 的快照已改变；拒绝续跑、比较与导出"));
         }
-        if state.status == Status::Running && !active.contains_key(id) {
+        if state.status == Status::Running && !active.contains_key(id) && run_lock(&dir)?.is_some()
+        {
             state.status = Status::Interrupted;
             save(&dir.join("state.json"), &state)?;
         }
@@ -1018,12 +1036,15 @@ impl Evaluations {
         if active.contains_key(id) {
             return Err(format!("评估 {id} 已经在运行"));
         }
+        let lock =
+            run_lock(&self.dir(id)?)?.ok_or_else(|| format!("评估 {id} 正在另一个进程里运行"))?;
         let group = Arc::new(parent.map(RunGroup::child).unwrap_or_default());
         active.insert(id.to_string(), Arc::clone(&group));
         Ok(Active {
             store: self.clone(),
             id: id.to_string(),
             group,
+            _lock: lock,
         })
     }
 

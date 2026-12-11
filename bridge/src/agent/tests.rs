@@ -64,7 +64,7 @@ fn call(all: &[Tool], session: &Session, name: &str, args: Value) -> (bool, Valu
     let r = tool.call(session, args, &Call::default());
     let body: Value = serde_json::from_str(&r.text).unwrap();
     if !r.is_error {
-        assert_eq!(r.structured.as_ref(), Some(&body), "{name}");
+        assert_eq!(r.structured.map(|s| s.to_string()), Some(r.text), "{name}");
     }
     (r.is_error, body)
 }
@@ -840,6 +840,35 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
             json!(partial)
         );
     }
+
+    // 另一个进程拿着运行锁时：记着 running 的不改成 interrupted，也不续跑
+    let record = dir.path().join("work").join("evaluations").join(&job);
+    let mut running: Value =
+        serde_json::from_str(&std::fs::read_to_string(record.join("state.json")).unwrap()).unwrap();
+    running["status"] = json!("running");
+    std::fs::write(record.join("state.json"), running.to_string()).unwrap();
+    let other = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(record.join("run.lock"))
+        .unwrap();
+    other.lock().unwrap();
+    let (_, owned) = call(&all, &session, "get_job", json!({ "jobId": job }));
+    assert_eq!(owned["status"], "running", "{owned}");
+    let (is_error, refused) = call(
+        &all,
+        &session,
+        "resume_job",
+        json!({ "jobId": job, "additionalRuns": 1 }),
+    );
+    assert!(
+        is_error && refused["error"].as_str().unwrap().contains("另一个进程"),
+        "{refused}"
+    );
+    drop(other);
+    let (_, released) = call(&all, &session, "get_job", json!({ "jobId": job }));
+    assert_eq!(released["status"], "interrupted", "{released}");
     session.evaluations.shutdown();
 }
 
