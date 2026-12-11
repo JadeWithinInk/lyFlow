@@ -34,7 +34,7 @@ export function ResultScene({ value }: { value: OutputValue }) {
     () => (result.scene ? { op: 'scene', scene: result.scene } : null),
     [result.scene],
   );
-  const { url, pending, error } = useRenderedSvg(request);
+  const { url, pending, error } = useRenderedSvg(request, value);
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.scene) return null;
   const scene: SceneSpec = result.scene;
