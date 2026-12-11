@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "name": "右AL",
+  "graph": {
+    "id": "01JWNDSHHM0000000000000000",
+    "specDigest": "sha256:cdec0e1d9c57973418cda5809e7eff8d72f14e63de3824185bf66b6182b1ae35"
+  },
+  "values": {
+    "workspacePosition": [
+      -0.061649,
+      -2.212337,
+      -0.126237
+    ],
+    "workspaceQuaternion": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "cropMin": [
+      -0.032,
+      -0.04,
+      0.0
+    ],
+    "cropMax": [
+      0.032,
+      0.04,
+      0.25
+    ],
+    "clusterMinPoints": 30000,
+    "holeLength": 0.0155,
+    "holeWidth": 0.0094,
+    "priorPosition": [
+      -0.04472,
+      -2.213016,
+      0.064663
+    ],
+    "priorQuaternion": [
+      -0.058713,
+      0.244054,
+      0.093822,
+      0.963425
+    ],
+    "originOffset": [
+      4.4e-05,
+      0.0016,
+      7.9e-05
+    ],
+    "originQuaternion": [
+      -0.003832,
+      0.003533,
+      -0.032525,
+      0.999457
+    ],
+    "xDirection": [
+      0.861765,
+      0.120525,
+      -0.492785
+    ],
+    "yDirection": [
+      -0.19073,
+      0.977078,
+      -0.09457
+    ],
+    "zDirection": [
+      0.46922,
+      0.17814,
+      0.864924
+    ],
+    "zTolerance": 0.08726646259971647,
+    "positionCenter": [
+      -0.0479,
+      -2.21424,
+      0.064668
+    ],
+    "positionTolerance": [
+      0.02,
+      0.02,
+      0.02
+    ]
+  },
+  "updatedAt": "2026-12-11T00:00:00.000Z"
+}

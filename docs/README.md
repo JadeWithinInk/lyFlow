@@ -47,6 +47,7 @@
 | 间隙与段差                             | [gap 包](../solutions/gap/README.md) · [原生迁移](gap-profile-migration.md) · [宿主接入](gap-inspector-integration-design.md)               |
 | 原生轮廓选择、稳健拟合及公共度量       | [公共Profile算子](profile-public-operators.md) · [Profile包](../packs/std-profile/README.md) · [度量包](../packs/std-metrology/README.md)   |
 | 车门胶条面差                           | [solution-dts 包](../solutions/dts/README.md)                                                                                               |
+| 前风挡腰孔定位与现场数据回放           | [windshield-hole](../solutions/windshield-hole/README.md)                                                                                   |
 | 开发新算子或外部包                     | [算子包机制](op-packs.md) · [core 开发指南](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/main/core/README.md)                                                                              |
 | 算子资源与性能约束                     | [缓存、结果读取与推理资源](operator-optimization.md)                                                                                        |
 | 算子包边界重整                         | [目标边界](operator-package-boundaries.md) · [逐算子审计](operator-package-audit.md) · [迁移进度与验收](operator-package-migration-plan.md) |

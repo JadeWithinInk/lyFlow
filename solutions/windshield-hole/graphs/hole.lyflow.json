@@ -1,0 +1,776 @@
+{
+  "schemaVersion": 1,
+  "id": "01JWNDSHHM0000000000000000",
+  "name": "前风挡腰孔定位（示教先验 + 孔特征定位）",
+  "meta": {
+    "note": "现场深度图按样本逐帧注入：n_depth.path、n_cloud 内参、n_camera 位姿（相机在世界系，手眼外参已合成），由 tools/make_samples.py 生成。四个流程用 graphs/hole.recipes 下的配方区分。"
+  },
+  "nodes": [
+    {
+      "id": "n_depth",
+      "op": "io.load_image",
+      "params": {
+        "source": "file"
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "title": "深度图"
+      }
+    },
+    {
+      "id": "n_cloud",
+      "op": "cloud.from_depth",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 150
+        },
+        "title": "深度转点云"
+      }
+    },
+    {
+      "id": "n_camera",
+      "op": "pose.construct_3d",
+      "params": {
+        "id": "camera"
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 0
+        },
+        "title": "相机位姿（世界系）"
+      }
+    },
+    {
+      "id": "n_camera_t",
+      "op": "pose.to_transform",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 150
+        },
+        "title": "相机→世界"
+      }
+    },
+    {
+      "id": "n_world",
+      "op": "transform.apply",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 150,
+          "y": 300
+        },
+        "title": "点云转世界系"
+      }
+    },
+    {
+      "id": "n_workspace",
+      "op": "pose.construct_3d",
+      "params": {
+        "id": "workspace"
+      },
+      "ui": {
+        "position": {
+          "x": 450,
+          "y": 300
+        },
+        "title": "工作空间位姿（世界系，底面中心）"
+      }
+    },
+    {
+      "id": "n_workspace_t",
+      "op": "pose.to_transform",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 450,
+          "y": 450
+        },
+        "title": "工作空间→世界"
+      }
+    },
+    {
+      "id": "n_crop",
+      "op": "filter.crop_box",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 150,
+          "y": 450
+        },
+        "title": "工作空间裁剪"
+      }
+    },
+    {
+      "id": "n_cluster",
+      "op": "segment.euclidean_clusters",
+      "params": {
+        "tolerance": 0.0009,
+        "maxPoints": 300000
+      },
+      "ui": {
+        "position": {
+          "x": 150,
+          "y": 600
+        },
+        "title": "聚类滤波"
+      }
+    },
+    {
+      "id": "n_prior",
+      "op": "pose.construct_3d",
+      "params": {
+        "id": "hole",
+        "name": "hole"
+      },
+      "ui": {
+        "position": {
+          "x": 450,
+          "y": 600
+        },
+        "title": "示教先验"
+      }
+    },
+    {
+      "id": "n_hole",
+      "op": "cloud.locate_hole",
+      "params": {
+        "sizeTolerance": 0.002
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 750
+        },
+        "title": "孔特征定位"
+      }
+    },
+    {
+      "id": "n_origin",
+      "op": "pose.offset_3d",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 900
+        },
+        "title": "孔心→模板原点"
+      }
+    },
+    {
+      "id": "n_filter_x",
+      "op": "pose.filter",
+      "params": {
+        "mode": "rotation",
+        "axis": "X"
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 1050
+        },
+        "title": "X 方向过滤"
+      }
+    },
+    {
+      "id": "n_filter_y",
+      "op": "pose.filter",
+      "params": {
+        "mode": "rotation",
+        "axis": "Y"
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 1200
+        },
+        "title": "Y 方向过滤"
+      }
+    },
+    {
+      "id": "n_filter_z",
+      "op": "pose.filter",
+      "params": {
+        "mode": "rotation",
+        "axis": "Z"
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 1350
+        },
+        "title": "Z 方向过滤"
+      }
+    },
+    {
+      "id": "n_filter_p",
+      "op": "pose.filter",
+      "params": {
+        "mode": "position"
+      },
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 1500
+        },
+        "title": "位置过滤"
+      }
+    },
+    {
+      "id": "n_first",
+      "op": "pose.get",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 300,
+          "y": 1650
+        },
+        "title": "取第一个"
+      }
+    },
+    {
+      "id": "n_check_cut",
+      "op": "cloud.query_primitives",
+      "params": {
+        "shape": "cylinder",
+        "dimensions": "override",
+        "size": [
+          0.008,
+          0.008,
+          0.01
+        ]
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 1800
+        },
+        "title": "孔内圆柱"
+      }
+    },
+    {
+      "id": "n_check_pick",
+      "op": "segment.extract_indices",
+      "params": {},
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 1950
+        },
+        "title": "取孔内点"
+      }
+    },
+    {
+      "id": "n_check",
+      "op": "filter.radius_outlier",
+      "params": {
+        "radius": 0.005,
+        "minNeighbors": 1
+      },
+      "ui": {
+        "position": {
+          "x": 0,
+          "y": 2100
+        },
+        "title": "孔内点去噪"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": {
+        "node": "n_depth",
+        "port": "image"
+      },
+      "to": {
+        "node": "n_cloud",
+        "port": "depth"
+      }
+    },
+    {
+      "id": "e1",
+      "from": {
+        "node": "n_camera",
+        "port": "pose"
+      },
+      "to": {
+        "node": "n_camera_t",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e2",
+      "from": {
+        "node": "n_cloud",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_world",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e3",
+      "from": {
+        "node": "n_camera_t",
+        "port": "transform"
+      },
+      "to": {
+        "node": "n_world",
+        "port": "transform"
+      }
+    },
+    {
+      "id": "e4",
+      "from": {
+        "node": "n_world",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_crop",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e5",
+      "from": {
+        "node": "n_workspace_t",
+        "port": "transform"
+      },
+      "to": {
+        "node": "n_crop",
+        "port": "pose"
+      }
+    },
+    {
+      "id": "e6",
+      "from": {
+        "node": "n_crop",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_cluster",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e7",
+      "from": {
+        "node": "n_cluster",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_hole",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e8",
+      "from": {
+        "node": "n_prior",
+        "port": "pose"
+      },
+      "to": {
+        "node": "n_hole",
+        "port": "priors"
+      }
+    },
+    {
+      "id": "e9",
+      "from": {
+        "node": "n_hole",
+        "port": "holes"
+      },
+      "to": {
+        "node": "n_origin",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e10",
+      "from": {
+        "node": "n_origin",
+        "port": "poses"
+      },
+      "to": {
+        "node": "n_filter_x",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e11",
+      "from": {
+        "node": "n_filter_x",
+        "port": "matched"
+      },
+      "to": {
+        "node": "n_filter_y",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e12",
+      "from": {
+        "node": "n_filter_y",
+        "port": "matched"
+      },
+      "to": {
+        "node": "n_filter_z",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e13",
+      "from": {
+        "node": "n_filter_z",
+        "port": "matched"
+      },
+      "to": {
+        "node": "n_filter_p",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e14",
+      "from": {
+        "node": "n_filter_p",
+        "port": "matched"
+      },
+      "to": {
+        "node": "n_first",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e15",
+      "from": {
+        "node": "n_cluster",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_check_cut",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e16",
+      "from": {
+        "node": "n_first",
+        "port": "pose"
+      },
+      "to": {
+        "node": "n_check_cut",
+        "port": "poses"
+      }
+    },
+    {
+      "id": "e17",
+      "from": {
+        "node": "n_cluster",
+        "port": "cloud"
+      },
+      "to": {
+        "node": "n_check_pick",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e18",
+      "from": {
+        "node": "n_check_cut",
+        "port": "innerIndices"
+      },
+      "to": {
+        "node": "n_check_pick",
+        "port": "indices"
+      }
+    },
+    {
+      "id": "e19",
+      "from": {
+        "node": "n_check_pick",
+        "port": "selected"
+      },
+      "to": {
+        "node": "n_check",
+        "port": "cloud"
+      }
+    },
+    {
+      "id": "e20",
+      "from": {
+        "node": "n_workspace",
+        "port": "pose"
+      },
+      "to": {
+        "node": "n_workspace_t",
+        "port": "poses"
+      }
+    }
+  ],
+  "outputs": {
+    "pose": {
+      "node": "n_first",
+      "port": "pose",
+      "label": "孔位姿（模板原点，世界系）"
+    },
+    "holes": {
+      "node": "n_hole",
+      "port": "holes",
+      "label": "孔特征定位结果"
+    },
+    "checkCloud": {
+      "node": "n_check",
+      "port": "cloud",
+      "label": "孔内残留点（超过 300 判失败）"
+    }
+  },
+  "params": {
+    "workspacePosition": {
+      "type": "vec3f",
+      "label": "工作空间位置",
+      "default": [
+        -0.05188,
+        -3.474221,
+        -0.010289
+      ],
+      "binds": [
+        "n_workspace.position"
+      ],
+      "doc": "工作空间底面中心在世界系下的位置（现场工作空间标定）。",
+      "unit": "m"
+    },
+    "workspaceQuaternion": {
+      "type": "vec4f",
+      "label": "工作空间姿态",
+      "default": [
+        0.0,
+        0.0,
+        -0.0620328,
+        0.9980741
+      ],
+      "binds": [
+        "n_workspace.quaternion"
+      ],
+      "doc": "工作空间在世界系下的姿态，xyzw。"
+    },
+    "cropMin": {
+      "type": "vec3f",
+      "label": "裁剪下界",
+      "default": [
+        -0.029,
+        -0.04,
+        0.0
+      ],
+      "binds": [
+        "n_crop.min"
+      ],
+      "doc": "工作空间坐标（原点在底面中心）下保留盒的下界：x、y 为 -尺寸/2 + 边距，z 为底部边距。",
+      "unit": "m"
+    },
+    "cropMax": {
+      "type": "vec3f",
+      "label": "裁剪上界",
+      "default": [
+        0.029,
+        0.04,
+        0.18
+      ],
+      "binds": [
+        "n_crop.max"
+      ],
+      "doc": "工作空间坐标下保留盒的上界：x、y 为 尺寸/2 - 边距，z 为 高度 - 顶部边距。",
+      "unit": "m"
+    },
+    "clusterMinPoints": {
+      "type": "int",
+      "label": "最小簇点数",
+      "default": 50000,
+      "binds": [
+        "n_cluster.minPoints"
+      ],
+      "doc": "点数少于它的簇整体剔除。"
+    },
+    "holeLength": {
+      "type": "float",
+      "label": "腰孔长",
+      "default": 0.0146,
+      "binds": [
+        "n_hole.length"
+      ],
+      "doc": "腰孔沿长轴的总长，现场实测中位值。",
+      "unit": "m"
+    },
+    "holeWidth": {
+      "type": "float",
+      "label": "腰孔宽",
+      "default": 0.0089,
+      "binds": [
+        "n_hole.width"
+      ],
+      "doc": "腰孔总宽，现场实测中位值。",
+      "unit": "m"
+    },
+    "priorPosition": {
+      "type": "vec3f",
+      "label": "示教先验位置",
+      "default": [
+        -0.044422,
+        -3.480188,
+        0.066148
+      ],
+      "binds": [
+        "n_prior.position"
+      ],
+      "doc": "孔心在世界系下的示教位置。",
+      "unit": "m"
+    },
+    "priorQuaternion": {
+      "type": "vec4f",
+      "label": "示教先验姿态",
+      "default": [
+        0.068308,
+        0.252539,
+        -0.066169,
+        0.962902
+      ],
+      "binds": [
+        "n_prior.quaternion"
+      ],
+      "doc": "孔在世界系下的示教姿态，xyzw。"
+    },
+    "originOffset": {
+      "type": "vec3f",
+      "label": "孔心→模板原点平移",
+      "default": [
+        -0.000243,
+        -0.001084,
+        -0.000145
+      ],
+      "binds": [
+        "n_origin.offset"
+      ],
+      "doc": "在孔的局部系下，从孔心到原模板原点的平移。",
+      "unit": "m"
+    },
+    "originQuaternion": {
+      "type": "vec4f",
+      "label": "孔心→模板原点旋转",
+      "default": [
+        0.00226,
+        -0.004118,
+        0.005606,
+        0.999973
+      ],
+      "binds": [
+        "n_origin.quaternion"
+      ],
+      "doc": "在孔的局部系下的旋转偏置，xyzw。"
+    },
+    "xDirection": {
+      "type": "vec3f",
+      "label": "X 轴基准方向",
+      "default": [
+        0.845195,
+        -0.086843,
+        -0.527356
+      ],
+      "binds": [
+        "n_filter_x.direction"
+      ],
+      "doc": "世界系下位姿 X 轴应指向的方向。"
+    },
+    "xTolerance": {
+      "type": "float",
+      "label": "X 轴夹角上限",
+      "default": 0.17453292519943295,
+      "binds": [
+        "n_filter_x.angleTolerance"
+      ],
+      "doc": "位姿 X 轴与基准方向的夹角上限。",
+      "unit": "rad"
+    },
+    "yDirection": {
+      "type": "vec3f",
+      "label": "Y 轴基准方向",
+      "default": [
+        0.165639,
+        0.980691,
+        0.103974
+      ],
+      "binds": [
+        "n_filter_y.direction"
+      ],
+      "doc": "世界系下位姿 Y 轴应指向的方向。"
+    },
+    "yTolerance": {
+      "type": "float",
+      "label": "Y 轴夹角上限",
+      "default": 0.17453292519943295,
+      "binds": [
+        "n_filter_y.angleTolerance"
+      ],
+      "doc": "位姿 Y 轴与基准方向的夹角上限。",
+      "unit": "rad"
+    },
+    "zDirection": {
+      "type": "vec3f",
+      "label": "Z 轴基准方向",
+      "default": [
+        0.508144,
+        -0.175228,
+        0.843259
+      ],
+      "binds": [
+        "n_filter_z.direction"
+      ],
+      "doc": "世界系下位姿 Z 轴（孔所在平面法向）应指向的方向。"
+    },
+    "zTolerance": {
+      "type": "float",
+      "label": "Z 轴夹角上限",
+      "default": 0.10471975511965978,
+      "binds": [
+        "n_filter_z.angleTolerance"
+      ],
+      "doc": "位姿 Z 轴与基准方向的夹角上限。",
+      "unit": "rad"
+    },
+    "positionCenter": {
+      "type": "vec3f",
+      "label": "位置中心",
+      "default": [
+        -0.0474,
+        -3.48369,
+        0.064864
+      ],
+      "binds": [
+        "n_filter_p.center"
+      ],
+      "doc": "世界系下输出位置的标准值。",
+      "unit": "m"
+    },
+    "positionTolerance": {
+      "type": "vec3f",
+      "label": "位置容差",
+      "default": [
+        0.01,
+        0.01,
+        0.02
+      ],
+      "binds": [
+        "n_filter_p.tolerance"
+      ],
+      "doc": "各轴相对位置中心的允许偏差。",
+      "unit": "m"
+    }
+  }
+}
