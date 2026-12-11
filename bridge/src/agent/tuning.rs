@@ -325,7 +325,17 @@ impl<'a> Scores<'a> {
         value.as_f64().filter(|v| v.is_finite())
     }
 
-    /// 候选是否合格与得分：评估要完整、执行全部成功、约束都满足、没有缺输出；没显式放宽时
+    /// 所选汇总里执行成功却缺这个指标的样本数（failCodes.metric_missing）：它们被排除在统计之外，
+    /// 统计量只代表其余样本，不能拿来判合格或打分。
+    fn uncovered(&self, set: u64, group: &str, metric: &str) -> u64 {
+        self.summaries.get(&(set, metric)).map_or(0, |s| {
+            s["groups"][group]["failCodes"]["metric_missing"]
+                .as_u64()
+                .unwrap_or(0)
+        })
+    }
+
+    /// 候选是否合格与得分：评估要完整、执行全部成功、目标与约束的指标覆盖全部样本、约束都满足、没有缺输出；没显式放宽时
     /// 判错计数要为 0、容差内比例要为 1。得分 = Σ 目标值 × 权重 × 方向（maximize 为正）。
     pub(crate) fn assess(
         &self,
@@ -344,7 +354,19 @@ impl<'a> Scores<'a> {
             max: None,
             stat: Stat::Mean,
         };
+        let covered = |metric: &str, violations: &mut Vec<Value>| {
+            let missing = self.uncovered(set, group, metric);
+            if missing > 0 {
+                violations.push(
+                    json!({ "metric": metric, "missing": missing, "reason": "metric_missing" }),
+                );
+            }
+            missing == 0
+        };
         for c in std::iter::once(&guard).chain(constraints) {
+            if !covered(&c.metric, &mut violations) {
+                continue;
+            }
             let value = self.value(set, group, &c.metric, c.stat);
             let fails =
                 value.is_none_or(|v| c.min.is_some_and(|m| v < m) || c.max.is_some_and(|m| v > m));
@@ -406,11 +428,15 @@ impl<'a> Scores<'a> {
         let values = objectives
             .iter()
             .map(|o| {
-                let value = self.value(set, group, &o.metric, o.stat);
+                let full = covered(&o.metric, &mut violations);
+                let value = full
+                    .then(|| self.value(set, group, &o.metric, o.stat))
+                    .flatten();
                 match value {
                     Some(v) => score += v * o.weight * sign(o.direction),
-                    None => violations
+                    None if full => violations
                         .push(json!({ "metric": o.metric, "reason": "objective_missing" })),
+                    None => {}
                 }
                 let mut out = json!(o);
                 out["value"] = json!(value);

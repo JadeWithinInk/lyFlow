@@ -10,6 +10,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::Session;
 use super::registry::{Call, Tool, tools};
 use super::server::Server;
+use super::tuning::{Constraint, Objective, Scores};
 use crate::cli::RunGroup;
 use crate::cli::snapshot::CaptureOptions;
 use crate::cli::test_support::{recipe_chain, write_recipe};
@@ -757,6 +758,41 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         !is_error && covered["status"] == "complete" && covered["rowCount"] == 1,
         "{covered}"
     );
+
+    // 有样本缺目标或约束的指标时，其余样本算出的统计量不拿来判合格或打分
+    let mut state = session.evaluations.load(&job).unwrap().state;
+    let summary = |fail_codes: Value| {
+        json!({ "paramSet": 0, "metric": "run.durationMs",
+                "groups": { "train": { "n": 3, "ok": 2, "mean": 1.0, "max": 1.0, "failCodes": fail_codes } } })
+    };
+    state.quality_summaries = vec![json!({
+        "paramSet": 0, "groups": { "train": { "metrics": { "executionOk": { "mean": 1.0 } } } },
+    })];
+    let objectives: Vec<Objective> =
+        serde_json::from_value(json!([{ "metric": "run.durationMs", "direction": "minimize" }]))
+            .unwrap();
+    let constraints: Vec<Constraint> =
+        serde_json::from_value(json!([{ "metric": "run.durationMs", "max": 5, "stat": "max" }]))
+            .unwrap();
+    state.summaries = vec![summary(json!({}))];
+    assert!(
+        Scores::new(&state)
+            .assess(0, "train", &objectives, &constraints)
+            .qualified
+    );
+    state.summaries = vec![summary(json!({ "metric_missing": 1 }))];
+    for constraints in [&constraints[..], &[]] {
+        let partial = Scores::new(&state).assess(0, "train", &objectives, constraints);
+        assert!(partial.score.is_none(), "{}", json!(partial));
+        assert!(
+            partial
+                .violations
+                .iter()
+                .all(|v| v["reason"] == "metric_missing"),
+            "{}",
+            json!(partial)
+        );
+    }
     session.evaluations.shutdown();
 }
 
