@@ -874,4 +874,22 @@ fn records_in_an_older_format_are_refused() {
         is_error && stale["error"].as_str().unwrap().contains("重新生成"),
         "{stale}"
     );
+
+    // jsonl 按行分页，行内的数组整份给出
+    let rows = dir.path().join("rows.jsonl");
+    let errors: Vec<u32> = (0..10).collect();
+    std::fs::write(
+        &rows,
+        format!("{}\n", json!({ "sample": "a", "errors": errors })),
+    )
+    .unwrap();
+    let reference = session.artifacts.put_jsonl(&rows).unwrap();
+    let (is_error, page) = call(
+        &all,
+        &session,
+        "read_artifact",
+        json!({ "artifactId": reference["artifactId"], "fields": ["errors"] }),
+    );
+    assert!(!is_error, "{page}");
+    assert_eq!(page["rows"], json!([{ "errors": errors }]), "{page}");
 }

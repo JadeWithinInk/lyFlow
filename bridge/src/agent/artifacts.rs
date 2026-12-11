@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::session::is_id;
-use super::summary::{Projection, project_value};
+use super::summary::{Projection, project_value, select};
 
 /// 引用文件（`<id>.meta.json`）的格式版本。版本不符的引用不读，要重新生成。
 const SCHEMA_VERSION: u64 = 1;
 /// jsonl 一页默认几行。
 const DEFAULT_ROWS: usize = 20;
 
-/// 读一页：json 的嵌套数组、jsonl 的行都按 offset / limit 分页，fields 选值路径。
+/// 读一页：json 的嵌套数组、jsonl 的行都按 offset / limit 分页（jsonl 的行整行给出），fields 选值路径。
 #[derive(Default)]
 pub(crate) struct Page {
     pub fields: Option<Vec<String>>,
@@ -124,10 +124,6 @@ impl ArtifactStore {
 fn read_rows(path: &str, page: Page) -> Result<Value, String> {
     let offset = page.offset.unwrap_or(0);
     let limit = page.limit.unwrap_or(DEFAULT_ROWS);
-    let projection = Projection {
-        fields: page.fields,
-        ..Projection::default()
-    };
     let file = std::fs::File::open(path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
     let mut rows = Vec::new();
     let mut total = 0usize;
@@ -139,7 +135,7 @@ fn read_rows(path: &str, page: Page) -> Result<Value, String> {
         if total >= offset && rows.len() < limit {
             let row: Value = serde_json::from_str(&line)
                 .map_err(|e| format!("{path} 第 {} 行不是合法 JSON：{e}", total + 1))?;
-            rows.push(project_value(&row, &projection)["value"].take());
+            rows.push(select(&row, page.fields.as_deref()));
         }
         total += 1;
     }
