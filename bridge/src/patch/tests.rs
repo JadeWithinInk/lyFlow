@@ -263,6 +263,17 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
         .collect();
     assert_eq!(left, vec!["out.lyflow.json".to_string()], "{left:?}");
 
+    // 同一进程里并发写同一个目标：各用各的临时文件，都成功，结果是其中一份完整内容
+    let texts: Vec<String> = (0..8).map(|i| format!("{i}\n").repeat(4096)).collect();
+    std::thread::scope(|s| {
+        for text in &texts {
+            let dest = &dest;
+            s.spawn(move || write_atomic(dest, text).unwrap());
+        }
+    });
+    assert!(texts.contains(&std::fs::read_to_string(&dest).unwrap()));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
     // 目标目录还不存在时也要能写（-o 指到新目录下）
     let nested = dir.path().join("sub").join("deep.lyflow.json");
     write_atomic(&nested, "x").unwrap();
