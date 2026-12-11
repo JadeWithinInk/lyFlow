@@ -8,7 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::evaluations::{Evaluations, Record, Snapshot, State, Status, digest, each_row};
+use super::evaluations::{
+    Evaluations, Record, Snapshot, State, Status, applied, digest, each_row, input_path,
+};
 use super::inspect::tuning_role;
 use super::summary::{Projection, project_value};
 use crate::eval::{ERROR_COUNTS, Grouping, MISSING_COUNTS, TOLERANCE_RATES, parse_holdout};
@@ -431,29 +433,35 @@ fn sign(d: Direction) -> f64 {
     }
 }
 
-/// 验收规格（acceptance 参数）在某个候选下的取值摘要；两次评估的不同就不能当成检测参数的优化结果比较。
-fn locked_specs(snapshot: &Snapshot, index: usize) -> Result<String, String> {
+/// 某个角色的节点参数在某个候选下、逐个样本实际取的值（含样本覆盖），路径值连同冻结时那个文件的哈希。
+/// 验收规格（acceptance）或输入（input）不同的两组结果，不能当成检测参数的优化结果比较。
+fn pinned(
+    snapshot: &Snapshot,
+    dataset: &[Value],
+    index: usize,
+    role: &str,
+) -> Result<String, String> {
     let candidate = snapshot
         .param_sets
         .get(index)
         .ok_or_else(|| format!("没有参数组 {index}"))?;
-    let rows: Vec<Value> = snapshot
-        .parameters
-        .iter()
-        .filter(|(_, p)| p.role == "acceptance")
-        .map(|(key, p)| {
-            let value = match &p.bound {
-                Some(b) => snapshot
-                    .args
-                    .graph_params
-                    .get(b)
-                    .or_else(|| candidate.get(b))
-                    .unwrap_or(&p.value),
-                None => candidate.get(key).unwrap_or(&p.value),
-            };
-            json!([key, value])
-        })
-        .collect();
+    let empty = Map::new();
+    let mut rows = Vec::new();
+    for sample in dataset {
+        let of = |k: &str| sample[k].as_object().unwrap_or(&empty);
+        for (key, p) in &snapshot.parameters {
+            if p.role != role || !key.contains('.') {
+                continue;
+            }
+            let pinned = &snapshot.args.graph_params;
+            let value = applied(key, p, pinned, candidate, of("set"), of("graphParams"));
+            let file = value.as_str().and_then(|v| {
+                let path = input_path(&snapshot.base_dir, v);
+                snapshot.dependencies.iter().find(|d| d.path == path)
+            });
+            rows.push(json!([sample["id"], key, value, file.map(|f| &f.sha256)]));
+        }
+    }
     Ok(digest(&Value::Array(rows)))
 }
 
@@ -563,8 +571,16 @@ pub(crate) fn compare(
     {
         return Err("评估不可比较：构建或样本分组不同".into());
     }
-    if locked_specs(x, a.param_set)? != locked_specs(y, b.param_set)? {
+    // datasetHash 相同，两边的样本一样
+    let dataset = store.dataset(a.id)?;
+    let same = |role: &str| -> Result<bool, String> {
+        Ok(pinned(x, &dataset, a.param_set, role)? == pinned(y, &dataset, b.param_set, role)?)
+    };
+    if !same("acceptance")? {
         return Err("验收规格不同；不能作为检测参数的优化结果比较".into());
+    }
+    if !same("input")? {
+        return Err("所选参数组的输入（输入参数的取值或文件内容）不同；结果不可比较".into());
     }
     if !before.state.integrity.is_empty() || !after.state.integrity.is_empty() {
         return Err("评估期间输入或构建改变过，结果不可比较".into());

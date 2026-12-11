@@ -26,7 +26,7 @@ use super::registry::Progress;
 use super::run::{CaptureInput, cancel_after, capture_options};
 use super::session::is_id;
 use super::summary::{Projection, project_value};
-use super::tuning::{Parameter, Tuning, param_spec, parameter_roles};
+use super::tuning::{Parameter, Tuning, generate_candidates, param_spec, parameter_roles};
 use crate::cli::{EXIT_OK, EXIT_USAGE, RunGroup, core_info, defaults_by_op, read_graph, sink_of};
 use crate::eval::{
     Sample, axis_param_sets, collect_samples, combine_param_sets, parse_param_file, parse_samples,
@@ -310,7 +310,7 @@ pub(crate) struct Request {
     pub samples: Samples,
     pub split: Option<Split>,
     pub partition: Partition,
-    /// 显式参数组
+    /// 显式参数组；带 tuning 时由搜索空间生成，这里不用
     pub params: Vec<Map<String, Value>>,
     /// 轴展开 `<节点>.<参数>=<起>:<止>:<档数>`
     pub axes: Vec<String>,
@@ -492,53 +492,55 @@ pub(crate) fn path_text(p: &Path) -> String {
 }
 
 /// 路径参数（manifest 里 type 为 path 的）引用的文件，加上库算子目录里的图定义：它们变了，冻结的结果就不再成立。
+/// 路径参数指向的文件：相对路径从 baseDir 解析。
+pub(crate) fn input_path(base_dir: &Path, value: &str) -> PathBuf {
+    let path = base_dir.join(value);
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// 一个样本在某个参数组下、节点参数 `key` 实际取的值，与 eval 的叠加顺序一致：绑定到顶层参数的取
+/// 样本 graphParams > 固定的 graphParams > 参数组 > 冻结图，其余取 样本 set > 参数组 > 冻结图。
+pub(crate) fn applied<'a>(
+    key: &str,
+    parameter: &'a Parameter,
+    pinned: &'a Map<String, Value>,
+    candidate: &'a Map<String, Value>,
+    set: &'a Map<String, Value>,
+    graph_params: &'a Map<String, Value>,
+) -> &'a Value {
+    match &parameter.bound {
+        Some(b) => graph_params
+            .get(b)
+            .or_else(|| pinned.get(b))
+            .or_else(|| candidate.get(b)),
+        None => set.get(key).or_else(|| candidate.get(key)),
+    }
+    .unwrap_or(&parameter.value)
+}
+
+/// 每个样本在每个参数组下真正读的路径参数文件（被样本或参数组覆盖掉的基线路径不算），加上库算子目录里的文件。
 fn dependencies(
-    effective: &[Value],
-    manifest: &Value,
+    paths: &BTreeSet<String>,
+    parameters: &BTreeMap<String, Parameter>,
+    pinned: &Map<String, Value>,
     samples: &[Sample],
     param_sets: &[Map<String, Value>],
     base_dir: &Path,
     library_dirs: &Value,
 ) -> Result<Vec<Identity>, String> {
-    let mut keys = BTreeSet::new();
-    for row in effective {
-        let spec = param_spec(
-            manifest,
-            row["op"].as_str().unwrap_or_default(),
-            row["param"].as_str().unwrap_or_default(),
-        );
-        if spec.is_some_and(|s| s["type"] == "path") {
-            keys.insert(format!("{}.{}", text(&row["node"]), text(&row["param"])));
-            if let Some(bound) = row["graphParam"].as_str() {
-                keys.insert(bound.to_string());
-            }
-        }
-    }
     let mut files = BTreeSet::new();
-    let mut add = |key: &str, value: &Value| {
-        if let Some(v) = value.as_str().filter(|v| !v.is_empty())
-            && keys.contains(key)
-        {
-            files.insert(base_dir.join(v));
-        }
-    };
-    for row in effective {
-        add(
-            &format!("{}.{}", text(&row["node"]), text(&row["param"])),
-            &row["value"],
-        );
-    }
     for s in samples {
-        for (k, v) in &s.set {
-            add(k, v);
-        }
-        for (k, v) in &s.graph_params {
-            add(k, v);
-        }
-    }
-    for p in param_sets {
-        for (k, v) in p {
-            add(k, v);
+        let set: Map<String, Value> = s.set.iter().cloned().collect();
+        for candidate in param_sets {
+            for key in paths {
+                let Some(parameter) = parameters.get(key) else {
+                    continue;
+                };
+                let value = applied(key, parameter, pinned, candidate, &set, &s.graph_params);
+                if let Some(v) = value.as_str().filter(|v| !v.is_empty()) {
+                    files.insert(input_path(base_dir, v));
+                }
+            }
         }
     }
     fn walk(dir: &Path, files: &mut BTreeSet<PathBuf>) {
@@ -835,10 +837,23 @@ impl Evaluations {
         }
         let effective = objects(&lines);
 
-        let explicit = if req.params.is_empty() {
+        let parameters = parameter_roles(&effective, &manifest);
+        let requested = match &req.tuning {
+            // 单因素里与基线相同的取值就是 {}；基线取 set / recipe / graphParams 之后的生效值
+            Some(t) => {
+                let baseline: Map<String, Value> = t
+                    .space
+                    .keys()
+                    .filter_map(|k| parameters.get(k).map(|p| (k.clone(), p.value.clone())))
+                    .collect();
+                generate_candidates(&t.space, &baseline, t.mode)?
+            }
+            None => req.params,
+        };
+        let explicit = if requested.is_empty() {
             Vec::new()
         } else {
-            parse_param_file(&Value::from(req.params).to_string(), "params")?
+            parse_param_file(&Value::from(requested).to_string(), "params")?
         };
         let axes = axis_param_sets(&doc, &defaults_by_op(&core)?, &req.axes)?;
         let param_sets: Vec<Map<String, Value>> = combine_param_sets(explicit, axes)
@@ -850,14 +865,6 @@ impl Evaluations {
             &Value::from(param_sets.clone()).to_string(),
         )?;
 
-        let dependencies = dependencies(
-            &effective,
-            &manifest,
-            &samples,
-            &param_sets,
-            &base_dir,
-            &build["libraryDirs"],
-        )?;
         let source_overrides = Overrides {
             set: req.set,
             graph_params: args.graph_params.clone(),
@@ -867,6 +874,24 @@ impl Evaluations {
             args.graph_params
                 .retain(|k, _| !param_sets.iter().any(|p| p.contains_key(k)));
         }
+        let paths: BTreeSet<String> = effective
+            .iter()
+            .filter(|row| {
+                let op = row["op"].as_str().unwrap_or_default();
+                let param = row["param"].as_str().unwrap_or_default();
+                param_spec(&manifest, op, param).is_some_and(|s| s["type"] == "path")
+            })
+            .map(|row| format!("{}.{}", text(&row["node"]), text(&row["param"])))
+            .collect();
+        let dependencies = dependencies(
+            &paths,
+            &parameters,
+            &args.graph_params,
+            &samples,
+            &param_sets,
+            &base_dir,
+            &build["libraryDirs"],
+        )?;
         let mut frozen_files = vec![
             graph_path.clone(),
             dir.join("source.lyflow.json"),
@@ -891,7 +916,7 @@ impl Evaluations {
             build,
             manifest_hash: digest(&manifest),
             dependencies,
-            parameters: parameter_roles(&effective, &manifest),
+            parameters,
             args,
             sample_count: selected.len(),
             param_sets,
