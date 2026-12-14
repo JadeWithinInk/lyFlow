@@ -65,7 +65,7 @@ function countWebgl(windows: readonly PeekWindow[], exceptId?: string): number {
   return n;
 }
 
-const PEEK_DEFAULT_OPTS: PeekOpts = {
+export const PEEK_DEFAULT_OPTS: PeekOpts = {
   maxPoints: 200_000,
   shading: 'intensity',
   ramp: 'viridis',

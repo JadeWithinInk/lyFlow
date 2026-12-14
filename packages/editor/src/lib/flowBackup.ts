@@ -1,5 +1,6 @@
 import type { BaseEdit } from '../store/recipe';
 import type { GraphDoc } from '../types/graph';
+import type { StoredPeek } from './peekLayout';
 import type { RecipeSet } from './recipes';
 
 interface FlowRecipeBackup {
@@ -22,6 +23,8 @@ export interface FlowTabBackup {
   savedDoc?: GraphDoc | null;
   recipe: FlowRecipeBackup;
   recipeDirty: boolean;
+  /** 逐个窗口在恢复时校验，坏的丢掉，不连累整份备份。 */
+  peek?: readonly StoredPeek[];
 }
 
 export interface FlowWorkspaceBackup {

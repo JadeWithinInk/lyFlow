@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { pinRun, unpinRun } from '../lib/cloudCache';
 import { exportCanvasPng } from '../lib/exportPng';
@@ -119,6 +119,15 @@ export function EdgePeek({ win, rank }: { win: PeekWindow; rank: number }) {
     pinRun(lockedRun);
     return () => unpinRun(lockedRun);
   }, [lockedRun]);
+
+  // 恢复的窗口是在别的窗口尺寸下摆的：拉回画布里，至少露出标题栏
+  useLayoutEffect(() => {
+    const bounds = boundsOf(rootRef.current);
+    const current = usePeekStore.getState().windows.find((x) => x.id === win.id);
+    if (!bounds || bounds.right <= bounds.left || !current) return;
+    const next = clampPeekScreen(bounds, current.screen, current.size);
+    if (next.x !== current.screen.x || next.y !== current.screen.y) move(win.id, next);
+  }, [win.id, move]);
 
   useEffect(() => {
     const el = rootRef.current;

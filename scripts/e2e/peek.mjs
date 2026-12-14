@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { sleep } from './cdp.mjs';
 import {
   buildGraph,
@@ -11,6 +13,7 @@ import {
   pressEscape,
   pressF5,
   runAndWait,
+  saveGraphTo,
   settleViewport,
   setViewport,
 } from './page.mjs';
@@ -540,6 +543,70 @@ async function suiteLifecyclePeek(cdp, report) {
   await resetPeek(cdp);
 }
 
+async function suitePersistPeek(cdp, report, ws) {
+  report.section(
+    '布局按文件记住：存过盘的图重新打开，窗口回到原来的边和视图，摆到画布外的拉回画布',
+  );
+
+  const { ids } = await prepare(cdp);
+  const first = await edgeOf(cdp, ids.gen, 'cloud', ids.pass, 'cloud');
+  const second = await edgeOf(cdp, ids.fit, 'line', ids.rr, 'in');
+  const a = await openByDoubleClick(cdp, report, first, '第一条边');
+  await park(cdp);
+  const b = await openByDoubleClick(cdp, report, second, '第二条边');
+  mustOk(Boolean(a.win && b.win), '两条边都开出了窗', JSON.stringify(b.after));
+
+  const file = path.join(ws.dir, 'peek-layout.lyflow.json');
+  await saveGraphTo(cdp, file);
+  const box = await canvasBox(cdp);
+  const layout = () =>
+    cdp.eval(`
+      return window.__lyflow.stores.peek.getState().windows
+        .map((w) => ({ edgeId: w.edgeId, view: w.view, viewAuto: w.viewAuto, x: w.screen.x }));
+    `);
+  await cdp.eval(`
+    const s = window.__lyflow.stores.peek.getState();
+    s.setView(${lit(a.win.id)}, 'cloud2d');
+    s.move(${lit(b.win.id)}, { x: ${box.x + box.w + 2000}, y: ${box.y + 40} });
+    return true;
+  `);
+  await sleep(600);
+  const before = await layout();
+
+  await newDoc(cdp);
+  await cdp
+    .waitFor(`window.__lyflow.snapshot().peek.length === 0`, {
+      timeoutMs: 5000,
+      what: '新建图后窗口都关了',
+    })
+    .catch(() => {});
+  await cdp.eval(`
+    const b = window.__lyflow;
+    const loaded = await b.transport.loadGraph(${lit(file)});
+    b.stores.graph.getState().loadDoc(loaded.doc, ${lit(file)});
+    return true;
+  `);
+  await cdp
+    .waitFor(`window.__lyflow.snapshot().peek.length === 2`, {
+      timeoutMs: 5000,
+      what: '重开后两个窗口回来',
+    })
+    .catch(() => {});
+  await nextFrames(cdp);
+  const after = await layout();
+  report.eq(
+    '重开后窗口回到原来的边，手选的视图还在',
+    after.map(({ edgeId, view, viewAuto }) => [edgeId, view, viewAuto]),
+    before.map(({ edgeId, view, viewAuto }) => [edgeId, view, viewAuto]),
+  );
+  report.ok(
+    '摆到画布右边外面的窗口被拉回画布',
+    after.length === 2 && after[1].x <= box.x + box.w - 40,
+    JSON.stringify({ before, after, box }),
+  );
+  await resetPeek(cdp);
+}
+
 async function suiteEdgeMenu(cdp, report) {
   report.section('边的右键菜单：四项都在（插入算子在最前），「查看内容」在这条边上开窗');
 
@@ -586,5 +653,6 @@ export const peekSuites = [
   suiteImagePeek,
   suiteLockPeek,
   suiteLifecyclePeek,
+  suitePersistPeek,
   suiteEdgeMenu,
 ];

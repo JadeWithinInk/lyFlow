@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { errorMessage } from '../lib/errors';
+import { restorePeekLayout, startPeekLayoutSync } from '../lib/peekLayout';
 import { autoRunOnCommit } from '../lib/preview';
 import { refreshCacheStats, requestPlan, schedulePlan } from '../store/cache';
 import {
@@ -59,6 +60,8 @@ export function useWorkspaceSync(): void {
   // -- 自动运行管所有改参数的方式（2026-10-04，修订 ADR-0011）：提交了一步就攒起来补一次正式运行 -------------
   useEffect(() => onCommitted(autoRunOnCommit), []);
 
+  useEffect(() => startPeekLayoutSync(), []);
+
   // -- 精确 stale（ADR-0007）：doc 每次变就 debounce 重编一次 ------------------
   // 实时校验（m8-plan L16）跟着同一个信号走：错误在拼的时候就标出来，不必等跑完。
   useEffect(() => {
@@ -108,6 +111,7 @@ export function useWorkspaceSync(): void {
         useRunHistoryStore.getState().clear();
         // 打开之后要适配画布：预览最大化着（画布 0 宽）就先还原
         useUiStore.getState().setViewerMaximized(false);
+        if (state.filePath) restorePeekLayout(state.filePath);
       } else if (state.filePath !== prev.filePath) followGraphPath(state.filePath);
     });
     return () => {

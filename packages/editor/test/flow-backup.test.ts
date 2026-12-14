@@ -23,6 +23,14 @@ import {
   useFlowTabsStore,
 } from '../src/store/flowTabs.ts';
 import { settleModal } from '../src/lib/modal.ts';
+import {
+  PEEK_LAYOUT_KEY,
+  restorePeekLayout,
+  startPeekLayoutSync,
+  storedPeeks,
+} from '../src/lib/peekLayout.ts';
+import { restoreWorkspaceBackup } from '../src/lib/workspaceRecovery.ts';
+import { usePeekStore } from '../src/store/peek.ts';
 import type { RecipeSet } from '../src/lib/recipes.ts';
 import { setTransport, StaticTransport } from '../src/transport/index.ts';
 import type { GraphDoc } from '../src/types/graph.ts';
@@ -387,3 +395,87 @@ test(
     assert.equal(await clearFlowBackup(), false);
   },
 );
+
+test('查看窗口布局：存过盘的图按路径记在本机（另存为跟到新路径），未存盘的随工作区备份恢复；锁定解除、坏项丢弃', async () => {
+  const mem = new Map<string, string>();
+  const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: unknown) => mem.set(k, String(v)),
+      removeItem: (k: string) => mem.delete(k),
+    },
+    configurable: true,
+    writable: true,
+  });
+  const stopTabs = blankSession();
+  let stopSync = startPeekLayoutSync();
+  const stored = () => JSON.parse(mem.get(PEEK_LAYOUT_KEY) ?? '{}') as Record<string, unknown>;
+  const open = (edgeId: string, locked: { runId: string } | null = null) =>
+    usePeekStore.getState().open({
+      edgeId,
+      path: [],
+      from: { node: `n-${edgeId}`, port: 'out' },
+      screen: { x: 10, y: 20 },
+      view: 'value',
+      locked,
+    })!;
+  try {
+    const doc: GraphDoc = { schemaVersion: 1, id: 'a', nodes: [], edges: [] };
+    const change = prepareNewTab({ reuseEmpty: true })!;
+    useGraphStore.getState().loadDoc(doc, 'C:\\Flows\\A.lyflow.json');
+    restorePeekLayout('C:\\Flows\\A.lyflow.json');
+    usePeekStore.getState().close(open('ignored'));
+    change.commit();
+    assert.deepEqual(stored(), {}, '打开过程中不记');
+
+    const first = open('e1', { runId: 'r1' });
+    open('e2');
+    usePeekStore.getState().setOpts(first, { ramp: 'jet', range: [1, 2] });
+    usePeekStore.getState().move(first, { x: 5000, y: 30 });
+    usePeekStore.getState().focus(first);
+    const expected = storedPeeks(usePeekStore.getState().windows);
+    assert.deepEqual(
+      expected.map((w) => w.edgeId),
+      ['e2', 'e1'],
+      '按前后次序存',
+    );
+    stopSync();
+    assert.deepEqual(stored(), { 'c:/flows/a.lyflow.json': expected });
+
+    stopSync = startPeekLayoutSync();
+    useGraphStore.setState({ filePath: 'C:/Flows/B.lyflow.json' });
+    stopSync();
+    assert.deepEqual(Object.keys(stored()), ['c:/flows/a.lyflow.json', 'c:/flows/b.lyflow.json']);
+
+    const layouts = stored();
+    layouts['c:/flows/a.lyflow.json'] = [
+      { edgeId: 'bad' },
+      ...(layouts['c:/flows/a.lyflow.json'] as unknown[]),
+    ];
+    mem.set(PEEK_LAYOUT_KEY, JSON.stringify(layouts));
+    usePeekStore.getState().closeAll();
+    restorePeekLayout('c:/flows/A.LYFLOW.JSON');
+    assert.deepEqual(storedPeeks(usePeekStore.getState().windows), expected);
+    assert.deepEqual(
+      usePeekStore.getState().windows.map((w) => [w.locked, w.z]),
+      [
+        [null, 1],
+        [null, 2],
+      ],
+    );
+
+    const backup = workspace();
+    backup.tabs[0]!.peek = [{ edgeId: 'bad' } as never, ...expected];
+    assert.equal(restoreWorkspaceBackup(backup), true);
+    assert.equal(useFlowTabsStore.getState().activeId, 'tab-b');
+    assert.deepEqual(usePeekStore.getState().windows, []);
+    const untitled = getFlowSnapshots().tabs.find((tab) => tab.id === 'tab-a')!.snapshot.peek;
+    assert.deepEqual(storedPeeks(untitled.windows), expected);
+  } finally {
+    stopSync();
+    stopTabs();
+    if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
