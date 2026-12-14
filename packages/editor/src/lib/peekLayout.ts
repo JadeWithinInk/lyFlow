@@ -14,8 +14,11 @@ import {
   type PeekWindow,
   type TensorLayout,
 } from '../store/peek';
+import { useUiStore } from '../store/ui';
+import type { GraphDoc } from '../types/graph';
 import { newLocalId } from './ids';
 import { readStoredJson, writeStoredJson } from './prefs';
+import { pathIsValid, type SubPath } from './subgraph';
 import { parseViewerPrefs } from './viewPrefs';
 
 export type StoredPeek = Pick<
@@ -147,9 +150,17 @@ export function recallPeekLayout(filePath: string): { windows: PeekWindow[]; top
   return peekWindowsFrom(readLayouts()[flowPathKey(filePath)]);
 }
 
-/** 打开了一张存过盘的图：换上它上次的窗口。 */
+/** 窗口只属于当前层级（换层时别层的窗口会被关掉）：恢复时回到窗口所在的那一层，那层已不存在就留在顶层。 */
+export function peekLevel(doc: GraphDoc, windows: readonly PeekWindow[]): SubPath {
+  const level = windows[0]?.path ?? [];
+  return pathIsValid(doc, level) ? level : [];
+}
+
+/** 打开了一张存过盘的图：换上它上次的窗口，并回到它们所在的层级。 */
 export function restorePeekLayout(filePath: string): void {
-  usePeekStore.setState(recallPeekLayout(filePath));
+  const restored = recallPeekLayout(filePath);
+  useUiStore.getState().setPath(peekLevel(useGraphStore.getState().doc, restored.windows));
+  usePeekStore.setState(restored);
 }
 
 export function rememberPeekLayout(filePath: string, windows: readonly PeekWindow[]): void {

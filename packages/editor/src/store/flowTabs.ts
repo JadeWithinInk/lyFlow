@@ -26,6 +26,7 @@ import { invalidateValidationRequests, scheduleValidate, useValidationStore } fr
 import type { GraphDoc } from '../types/graph';
 import { errorMessage } from '../lib/errors';
 import { rootOf } from '../lib/root';
+import type { SubPath } from '../lib/subgraph';
 
 type Data<T> = Pick<
   T,
@@ -574,6 +575,7 @@ interface FlowDocument {
   recipe?: Partial<FlowRecipeSnapshot>;
   recipeDirty?: boolean;
   peek?: FlowSnapshot['peek'];
+  path?: SubPath;
 }
 
 export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocument[] }): boolean {
@@ -607,7 +609,7 @@ export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocu
         lastRejection: null,
       },
       recipe,
-      ui: documentUi(useUiStore.getInitialState()),
+      ui: { ...documentUi(useUiStore.getInitialState()), path: tab.path ?? [] },
       execution: dataOnly(useExecutionStore.getInitialState()),
       judgedNodes: new Map(),
       cache: { plan: new Map(), ranWith: new Map(), unavailable: false },

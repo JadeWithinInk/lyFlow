@@ -465,13 +465,35 @@ test('查看窗口布局：存过盘的图按路径记在本机（另存为跟�
       ],
     );
 
+    const inside = [{ nodeId: 's1', subgraphId: 'sg' }];
+    const nested = expected.map((w) => ({ ...w, path: inside }));
+    const subDoc: GraphDoc = {
+      schemaVersion: 1,
+      id: 'sub',
+      nodes: [{ id: 's1', op: 'sub:sg' }],
+      edges: [],
+      subgraphs: { sg: { nodes: [], edges: [] } },
+    };
+    mem.set(PEEK_LAYOUT_KEY, JSON.stringify({ 'c:/flows/sub.lyflow.json': nested }));
+    const levels: [GraphDoc, unknown[]][] = [
+      [subDoc, inside],
+      [{ ...subDoc, subgraphs: {} }, []],
+    ];
+    for (const [graph, level] of levels) {
+      useGraphStore.getState().loadDoc(graph, 'C:/flows/sub.lyflow.json');
+      restorePeekLayout('C:/flows/sub.lyflow.json');
+      assert.deepEqual(useUiStore.getState().path, level, '回到窗口所在的子图，子图没了留在顶层');
+    }
+
     const backup = workspace();
-    backup.tabs[0]!.peek = [{ edgeId: 'bad' } as never, ...expected];
+    backup.tabs[0]!.doc = subDoc;
+    backup.tabs[0]!.peek = [{ edgeId: 'bad' } as never, ...nested];
     assert.equal(restoreWorkspaceBackup(backup), true);
     assert.equal(useFlowTabsStore.getState().activeId, 'tab-b');
     assert.deepEqual(usePeekStore.getState().windows, []);
-    const untitled = getFlowSnapshots().tabs.find((tab) => tab.id === 'tab-a')!.snapshot.peek;
-    assert.deepEqual(storedPeeks(untitled.windows), expected);
+    const untitled = getFlowSnapshots().tabs.find((tab) => tab.id === 'tab-a')!.snapshot;
+    assert.deepEqual(storedPeeks(untitled.peek.windows), nested);
+    assert.deepEqual(untitled.ui.path, inside);
   } finally {
     stopSync();
     stopTabs();
