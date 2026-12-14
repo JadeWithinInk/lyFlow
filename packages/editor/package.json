@@ -31,7 +31,7 @@
     "@lyflow/contract": "workspace:*",
     "@lyflow/react-flow": "npm:@xyflow/react@^13.0.3",
     "@lyflow/visualization": "workspace:*",
-    "immer": "^11.2.10",
+    "immer": "^11.2.14",
     "motion": "^14.14.0"
   },
   "peerDependencies": {
