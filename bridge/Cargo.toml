@@ -58,7 +58,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "io-std", "sync", "macro
 schemars = { version = "1", optional = true }
 # MCP 出图：SVG 栅格化成 PNG（ADR-0033 第 5 条）。文字用系统字体，不随包带字体。
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"], optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 
 # CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
 [target.'cfg(windows)'.dependencies]
