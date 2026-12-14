@@ -26,6 +26,7 @@ import { invalidateValidationRequests, scheduleValidate, useValidationStore } fr
 import type { GraphDoc } from '../types/graph';
 import { errorMessage } from '../lib/errors';
 import { rootOf } from '../lib/root';
+import type { SubPath } from '../lib/subgraph';
 
 type Data<T> = Pick<
   T,
@@ -428,14 +429,18 @@ export async function switchTab(id: string): Promise<boolean> {
   }
 }
 
+/** Windows 路径不分大小写、正反斜杠混用；同一个文件只认一个键。 */
+export function flowPathKey(path: string): string {
+  return /^[a-z]:[\\/]|^\\\\|^\/\//i.test(path) ? path.replaceAll('\\', '/').toLowerCase() : path;
+}
+
 export function findFlowByPath(path: string): string | null {
   ensureSession();
-  const key = (value: string) =>
-    /^[a-z]:[\\/]|^\\\\|^\/\//i.test(value) ? value.replaceAll('\\', '/').toLowerCase() : value;
+  const key = flowPathKey(path);
   return (
     useFlowTabsStore
       .getState()
-      .tabs.find((tab) => tab.filePath !== null && key(tab.filePath) === key(path))?.id ?? null
+      .tabs.find((tab) => tab.filePath !== null && flowPathKey(tab.filePath) === key)?.id ?? null
   );
 }
 
@@ -569,6 +574,8 @@ interface FlowDocument {
   savedDoc?: GraphDoc | null;
   recipe?: Partial<FlowRecipeSnapshot>;
   recipeDirty?: boolean;
+  peek?: FlowSnapshot['peek'];
+  path?: SubPath;
 }
 
 export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocument[] }): boolean {
@@ -602,13 +609,13 @@ export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocu
         lastRejection: null,
       },
       recipe,
-      ui: documentUi(useUiStore.getInitialState()),
+      ui: { ...documentUi(useUiStore.getInitialState()), path: tab.path ?? [] },
       execution: dataOnly(useExecutionStore.getInitialState()),
       judgedNodes: new Map(),
       cache: { plan: new Map(), ranWith: new Map(), unavailable: false },
       history: dataOnly(useRunHistoryStore.getInitialState()),
       validation: dataOnly(useValidationStore.getInitialState()),
-      peek: { windows: [], topZ: 0 },
+      peek: tab.peek ?? { windows: [], topZ: 0 },
       compare: { on: false, b: null, snapshot: null },
       viewport: null,
     };

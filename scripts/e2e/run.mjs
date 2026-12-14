@@ -532,6 +532,7 @@ async function main() {
     'lyflow.viewer.display',
     'lyflow.inspector.portsOpen',
     'lyflow.inspector.paramDocs',
+    'lyflow.peek.layouts',
   ];
   const parkedPrefs = await cdp
     .eval(

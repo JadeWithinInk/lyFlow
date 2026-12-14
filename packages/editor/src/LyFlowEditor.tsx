@@ -25,6 +25,7 @@ import { useRootFocus } from './hooks/useRootFocus';
 import { useWorkspaceBackup } from './hooks/useWorkspaceBackup';
 import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import { openSourceFor } from './lib/autosave';
+import { restorePeekLayout } from './lib/peekLayout';
 import { saveCurrent } from './lib/saveFlow';
 import { askChoice, askText } from './lib/modal';
 import { resumeWorkspaceBackups } from './lib/workspaceRecovery';
@@ -174,6 +175,7 @@ function Workspace({
       graph.loadDoc(doc, path);
       ui.clearSelection();
       ui.setPath([]);
+      restorePeekLayout(path);
 
       // 脚本生成的图必须能打开（graph-doc.md 的承诺）。只排缺坐标的，永远不覆盖用户摆好的位置（E8）。
       // 不记撤销、不算改动（2026-10-04 拍板）

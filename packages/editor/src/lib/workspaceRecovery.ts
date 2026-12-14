@@ -5,6 +5,7 @@ import {
   writeFlowBackup,
   type FlowWorkspaceBackup,
 } from './flowBackup';
+import { peekLevel, peekWindowsFrom, storedPeeks } from './peekLayout';
 
 let suspended = false;
 let keepPreviousBackup = false;
@@ -29,6 +30,7 @@ export async function backupWorkspace(): Promise<boolean> {
     dirty: snapshot.graph.dirty,
     savedDoc: snapshot.graph.savedDoc,
     recipeDirty: snapshot.recipe.set !== snapshot.recipe.saved,
+    peek: storedPeeks(snapshot.peek.windows),
     recipe: {
       set: snapshot.recipe.set,
       saved: snapshot.recipe.saved,
@@ -49,14 +51,19 @@ export { readFlowBackup as readWorkspaceBackup };
 export function restoreWorkspaceBackup(backup: FlowWorkspaceBackup): boolean {
   return restoreFlowDocuments({
     activeId: backup.activeId,
-    tabs: backup.tabs.map((tab) => ({
-      ...tab,
-      recipe: {
-        ...tab.recipe,
-        savedFiles: new Map(tab.recipe.savedFiles),
-        diskText: new Map(tab.recipe.diskText),
-      },
-    })),
+    tabs: backup.tabs.map((tab) => {
+      const peek = peekWindowsFrom(tab.peek);
+      return {
+        ...tab,
+        recipe: {
+          ...tab.recipe,
+          savedFiles: new Map(tab.recipe.savedFiles),
+          diskText: new Map(tab.recipe.diskText),
+        },
+        peek,
+        path: peekLevel(tab.doc, peek.windows),
+      };
+    }),
   });
 }
 
