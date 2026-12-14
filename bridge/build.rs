@@ -25,12 +25,12 @@ fn main() {
         "cargo:rerun-if-changed={}",
         examples.join("gallery.json").display()
     );
-    stage_examples(&examples, &target.join("flow-examples")).expect("暂存示例失败");
+    stage_examples(&examples, &target.join(EXAMPLES_DIR)).expect("暂存示例失败");
     #[cfg(feature = "desktop")]
     {
         let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core");
         stage_runtime(&bin, &bundle, true).expect("暂存桌面运行库失败");
-        stage_examples(&examples, &bundle.join("flow-examples")).expect("暂存桌面示例失败");
+        stage_examples(&examples, &bundle.join(EXAMPLES_DIR)).expect("暂存桌面示例失败");
     }
     utf8_manifest_step(&sdk.join("examples/lyflow-utf8.manifest"));
     if std::env::var_os("CARGO_FEATURE_MCP").is_some() {
@@ -64,12 +64,16 @@ fn pack_readmes_step() -> io::Result<()> {
     fs::write(out.join("pack_readmes.rs"), code)
 }
 
+const EXAMPLES_DIR: &str = "flow-examples";
+
 /// python/ 总是与 SDK 对齐，删掉 SDK 里已经没有的文件；
 /// `exclusive` 的目录（bundle-core）整个归这里管，顶层多出来的 DLL 也删掉，
+/// 但示例目录归 stage_examples：删了再拷会刷新它的时间，而 tauri_build 对 resources
+/// 登记了 rerun-if-changed，每次构建都会因此重跑构建脚本、重编 lyflow-app。
 /// 其余目录里还有 cargo 自己的产物，只增不删。
 fn stage_runtime(bin: &Path, destination: &Path, exclusive: bool) -> io::Result<()> {
     fs::create_dir_all(destination)?;
-    let mut staged = HashSet::from([OsString::from("python")]);
+    let mut staged = HashSet::from([OsString::from("python"), OsString::from(EXAMPLES_DIR)]);
     for entry in fs::read_dir(bin)? {
         let entry = entry?;
         let path = entry.path();
