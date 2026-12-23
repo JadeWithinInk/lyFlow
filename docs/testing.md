@@ -10,6 +10,8 @@
 
 | 入口 | 验证内容 |
 | --- | --- |
+| `./tests/release/test-linux-restore.ps1` | 在临时目录生成 x64、ARM64 测试归档，验证分平台恢复、身份校验和错误输入拒绝。 |
+| `./tests/release/test-public-tools.ps1 -AssetsDir build/linux-tools` | 在目标 Linux 架构上重新解包，验证清单、实际加载的引擎、CLI、MCP、P4/P5、C++17 宿主、场景、帧交付和 Profile。React 验收由 Windows 任务运行。 |
 | `pnpm check` | 校验随包 manifest 和公共图、事件、配方等 schema 夹具。构建独立客户端、CLI、桌面和 React 示例，运行 Rust（含 MCP）、编辑器与可视化测试。 |
 | `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend 步骤。schema 步骤另外重新生成 `@lyflow/contract` 的契约类型，与提交的生成物逐字比对并做类型检查。 |
 | `pnpm lint`、`pnpm typecheck` | `lint` 对 app、packages、examples 跑 ESLint（typescript-eslint 类型规则与 react-hooks 规则），不允许警告。`typecheck` 对编辑器、桌面和 React 宿主示例做 strict 类型检查，含编辑器的测试代码；共用的 strict 选项在根目录 `tsconfig.base.json`。`pnpm format:check` 用 prettier 检查 app、packages、examples、scripts 与根目录的配置文件。 |

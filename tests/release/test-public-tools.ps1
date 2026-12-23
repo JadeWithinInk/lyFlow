@@ -1,25 +1,51 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$AssetsDir, [string]$Workspace)
+param(
+    [Parameter(Mandatory)][string]$AssetsDir,
+    [string]$Workspace,
+    [ValidateSet('win-x64', 'linux-x64', 'linux-arm64')][string]$Platform,
+    [string]$LockFile
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'scripts/runtime-nuget-common.ps1')
+$hostPlatform = Get-HostSdkPlatform
+if (-not $Platform) { $Platform = $hostPlatform }
+if ($Platform -cne $hostPlatform) { throw "Run $Platform SDK acceptance on a matching host, got $hostPlatform." }
 $version = Get-ReleaseVersion -Root $root
 $assets = (Resolve-Path -LiteralPath $AssetsDir).Path
+$reviewed = Get-ReviewedEngineRelease -Root $root -LockFile $LockFile
+if (-not $reviewed.SdkNames.ContainsKey($Platform)) { throw "The engine lock has no SDK for $Platform." }
+$lock = $reviewed.Sdk
+$python = if ($IsLinux) { 'python3' } else { 'python' }
 if (-not $Workspace) { $Workspace = Join-Path ([IO.Path]::GetTempPath()) ('lyflow-tools-test-' + [guid]::NewGuid().ToString('N')) }
 $work = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Workspace)
 if (Test-Path $work) { throw "Choose a new test workspace: $work" }
 [void][IO.Directory]::CreateDirectory($work)
 Write-Host "Public tool consumption tests: $work"
 $sdk = Join-Path $work 'sdk'
-Expand-RuntimeReleaseArchive -ArchivePath (Join-Path $assets "lyflow-sdk-win-x64-v$version.zip") -Destination $sdk
-$cli = Join-Path $sdk 'bin/lyflow.exe'
+if ($Platform -eq 'win-x64') {
+    Expand-RuntimeReleaseArchive -ArchivePath (Join-Path $assets "lyflow-sdk-win-x64-v$version.zip") -Destination $sdk
+    $suffix = '.exe'
+    $core = Join-Path $sdk 'bin/lyflow_core.dll'
+    $manifest = Join-Path $assets 'lyflow-runtime.json'
+} else {
+    Expand-LinuxSdkArchive -ArchivePath (Join-Path $assets "lyflow-sdk-$Platform-v$version.tar.gz") -Destination $sdk -Platform $Platform
+    $suffix = ''
+    $core = Join-Path $sdk 'bin/liblyflow_core.so'
+    $manifest = Join-Path $assets "lyflow-runtime-$Platform.json"
+}
+if (-not [Collections.StructuralComparisons]::StructuralEqualityComparer.Equals(
+    [IO.File]::ReadAllBytes($manifest), [IO.File]::ReadAllBytes((Join-Path $sdk 'bin/lyflow-runtime.json')))) {
+    throw 'Published runtime manifest differs from the installed SDK.'
+}
+$cli = Join-Path $sdk "bin/lyflow$suffix"
 $examples = Join-Path $sdk 'examples'
 $info = & $cli info | ConvertFrom-Json
 Assert-ReleaseExit 'Inspect installed CLI'
-$lock = (Get-ReviewedEngineRelease -Root $root).Sdk
-if ($info.corePath -ine (Join-Path $sdk 'bin/lyflow_core.dll') -or $info.version -cne $lock.engineVersion -or
+$comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+if (-not [string]::Equals($info.corePath, $core, $comparison) -or $info.version -cne $lock.engineVersion -or
     -not $info.buildIdentity.EndsWith("-source-$($lock.sourceRevision)")) { throw 'Installed SDK loaded a different engine.' }
 $mcpHandshake = @'
 import json, os, subprocess, sys
@@ -44,32 +70,37 @@ server.wait(timeout=30)
 if missing:
     raise SystemExit(f"lyflow mcp is missing tools: {sorted(missing)}")
 '@
-& python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp')
+& $python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp')
 Assert-ReleaseExit 'Installed CLI serves MCP over stdio'
 
 $modelDir = $env:LYFLOW_P4_ASSETS
 if (-not $modelDir) {
     $modelDir = Join-Path $work 'p4-assets'
-    & python -B (Join-Path $sdk 'scripts/fetch-p4-model-assets.py') --output-dir $modelDir
+    & $python -B (Join-Path $sdk 'scripts/fetch-p4-model-assets.py') --output-dir $modelDir
     Assert-ReleaseExit 'Restore P4 test models'
 }
-& python -B (Join-Path $PSScriptRoot 'p4_contract.py') --cli $cli --examples $examples --assets $modelDir --output-dir (Join-Path $work 'p4')
+& $python -B (Join-Path $PSScriptRoot 'p4_contract.py') --cli $cli --examples $examples --assets $modelDir --output-dir (Join-Path $work 'p4')
 Assert-ReleaseExit 'Installed P4 CLI contract'
-& python -B (Join-Path $PSScriptRoot 'p5_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'p5')
+& $python -B (Join-Path $PSScriptRoot 'p5_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'p5')
 Assert-ReleaseExit 'Installed P5 CLI contract'
 $consumerBuild = Join-Path $work 'cpp-host'
 & cmake -S (Join-Path $PSScriptRoot 'p5_sdk_consumer') -B $consumerBuild -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dlyflow_DIR=$sdk" "-DLYFLOW_CONSUMER_VERSION=$($lock.engineVersion)"
 Assert-ReleaseExit 'Configure external C++17 host for the exact SDK version'
 & cmake --build $consumerBuild
 Assert-ReleaseExit 'Build external C++17 host'
-& python -B (Join-Path $PSScriptRoot 'p5_sdk_contract.py') --sdk $sdk --consumer (Join-Path $consumerBuild 'p5_sdk_consumer.exe') --output-dir (Join-Path $work 'p5-cpp')
-Assert-ReleaseExit 'Installed C++17 graphs and DLL dependency closure'
-& python -B (Join-Path $PSScriptRoot 'scene_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'scenes')
+& $python -B (Join-Path $PSScriptRoot 'p5_sdk_contract.py') --sdk $sdk --consumer (Join-Path $consumerBuild "p5_sdk_consumer$suffix") --output-dir (Join-Path $work 'p5-cpp')
+Assert-ReleaseExit 'Installed C++17 graphs and runtime dependency closure'
+& $python -B (Join-Path $PSScriptRoot 'scene_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'scenes')
 Assert-ReleaseExit 'Installed scene contracts'
-& python -B (Join-Path $root 'bridge/tests/p6_delivery_contract.py') --cli $cli --core (Join-Path $sdk 'bin/lyflow_core.dll') --examples $examples --output-dir (Join-Path $work 'p6')
+& $python -B (Join-Path $root 'bridge/tests/p6_delivery_contract.py') --cli $cli --core $core --examples $examples --output-dir (Join-Path $work 'p6')
 Assert-ReleaseExit 'Installed frame delivery contracts'
-& python -B (Join-Path $PSScriptRoot 'profile_workflow_contract.py') --sdk $sdk --cli $cli --output-dir (Join-Path $work 'profile')
+& $python -B (Join-Path $PSScriptRoot 'profile_workflow_contract.py') --sdk $sdk --cli $cli --output-dir (Join-Path $work 'profile')
 Assert-ReleaseExit 'External Profile workflow consumer'
+
+if ($Platform -ne 'win-x64') {
+    Write-Host "$Platform SDK passed. The editor tarball and React host are tested in the Windows job."
+    return
+}
 
 $hostDir = Join-Path $work 'host'
 [void][IO.Directory]::CreateDirectory($hostDir)

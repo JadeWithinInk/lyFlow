@@ -6,6 +6,24 @@ function Assert-ReleaseExit {
     if ($LASTEXITCODE -ne 0) { throw "$Operation failed (exit $LASTEXITCODE)" }
 }
 
+function Get-HostSdkPlatform {
+    $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+    if ($IsLinux -and $arch -in @('x64', 'arm64')) { return "linux-$arch" }
+    if ($IsWindows -and $arch -eq 'x64') { return 'win-x64' }
+    throw "Unsupported SDK host: $([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)"
+}
+
+function Expand-LinuxSdkArchive {
+    param(
+        [Parameter(Mandatory)][string]$ArchivePath,
+        [Parameter(Mandatory)][string]$Destination,
+        [Parameter(Mandatory)][ValidateSet('linux-x64', 'linux-arm64')][string]$Platform
+    )
+    $python = if ($IsLinux) { 'python3' } else { 'python' }
+    & $python (Join-Path $PSScriptRoot 'expand-linux-sdk.py') $ArchivePath $Destination $Platform
+    Assert-ReleaseExit 'Extract Linux SDK'
+}
+
 function Assert-ReleaseChildPath {
     param([string]$Path, [string]$Parent)
     $full = [IO.Path]::GetFullPath($Path)

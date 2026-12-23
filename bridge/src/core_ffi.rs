@@ -11,11 +11,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 pub use lyflow_client::*;
 
-const DLL_NAME: &str = if cfg!(windows) {
-    "lyflow_core.dll"
-} else {
-    "liblyflow_core.so"
-};
+const DLL_NAME: &str = env!("LYFLOW_CORE_FILENAME");
 
 /// exe 同目录。不搜 PATH（会加载到无关的同名 DLL），也不看工作目录
 /// （双击启动时那不是安装目录）。

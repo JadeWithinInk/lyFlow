@@ -10,15 +10,22 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/native-sdk"));
     let bin = sdk.join("bin");
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let core = if windows {
+        "lyflow_core.dll"
+    } else {
+        "liblyflow_core.so"
+    };
     assert!(
-        sdk.is_absolute() && bin.join("lyflow_core.dll").is_file(),
-        "找不到原生 SDK：{}。运行 pnpm sdk:restore，或把 LYFLOW_NATIVE_SDK 设为包含 bin/lyflow_core.dll 的 SDK 绝对路径",
+        sdk.is_absolute() && bin.join(core).is_file(),
+        "找不到原生 SDK：{}。运行 pnpm sdk:restore，或把 LYFLOW_NATIVE_SDK 设为包含 bin/{core} 的 SDK 绝对路径",
         sdk.display()
     );
+    println!("cargo:rustc-env=LYFLOW_CORE_FILENAME={core}");
     println!("cargo:rerun-if-changed={}", bin.display());
     let target = target_profile_dir();
     for dest in [&target, &target.join("deps")] {
-        stage_runtime(&bin, dest, false).expect("暂存 SDK 运行库失败");
+        stage_runtime(&bin, dest, windows, false).expect("暂存 SDK 运行库失败");
     }
     let examples = sdk.join("examples");
     println!(
@@ -29,7 +36,7 @@ fn main() {
     #[cfg(feature = "desktop")]
     {
         let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bundle-core");
-        stage_runtime(&bin, &bundle, true).expect("暂存桌面运行库失败");
+        stage_runtime(&bin, &bundle, windows, true).expect("暂存桌面运行库失败");
         stage_examples(&examples, &bundle.join(EXAMPLES_DIR)).expect("暂存桌面示例失败");
     }
     utf8_manifest_step(&sdk.join("examples/lyflow-utf8.manifest"));
@@ -71,18 +78,23 @@ const EXAMPLES_DIR: &str = "flow-examples";
 /// 但示例目录归 stage_examples：删了再拷会刷新它的时间，而 tauri_build 对 resources
 /// 登记了 rerun-if-changed，每次构建都会因此重跑构建脚本、重编 lyflow-app。
 /// 其余目录里还有 cargo 自己的产物，只增不删。
-fn stage_runtime(bin: &Path, destination: &Path, exclusive: bool) -> io::Result<()> {
+fn stage_runtime(bin: &Path, destination: &Path, windows: bool, exclusive: bool) -> io::Result<()> {
     fs::create_dir_all(destination)?;
     let mut staged = HashSet::from([OsString::from("python"), OsString::from(EXAMPLES_DIR)]);
     for entry in fs::read_dir(bin)? {
         let entry = entry?;
         let path = entry.path();
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
-        {
-            sync_file(&path, &destination.join(entry.file_name()))?;
-            staged.insert(entry.file_name());
+        let name = entry.file_name();
+        let shared = if windows {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        } else {
+            let file = name.to_string_lossy();
+            file.ends_with(".so") || file.contains(".so.")
+        };
+        if shared {
+            sync_file(&path, &destination.join(&name))?;
+            staged.insert(name);
         }
     }
     if exclusive {

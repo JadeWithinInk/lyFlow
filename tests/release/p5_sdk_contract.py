@@ -2,6 +2,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -41,13 +42,23 @@ def profile_contract(consumer, runtime, output, environment):
     return report
 
 
-def missing_dependency(sdk, consumer, output, environment, bait_directory):
+def missing_dependency(sdk, consumer, runtime, output, environment, bait_directory):
     binary = (sdk / "bin").resolve(strict=True)
     require(binary.parent == sdk, "SDK bin must belong to the selected SDK")
-    dependency = binary / "opencv_imgproc510.dll"
-    require(dependency.is_file() and dependency.resolve().parent == binary, "Expected an SDK-owned OpenCV DLL")
-    disabled = dependency.with_suffix(".dll.disabled")
-    require(not disabled.exists(), "Refusing to overwrite an existing disabled OpenCV DLL")
+    if os.name == "nt":
+        dependency = binary / "opencv_imgproc510.dll"
+        load_error = "GetLastError=126"
+    else:
+        candidates = sorted(binary.glob("libopencv_imgproc.so*"))
+        require(candidates, "SDK is missing OpenCV imgproc")
+        dynamic = subprocess.check_output(["readelf", "-d", candidates[0]], text=True, env=environment)
+        match = re.search(r"\(SONAME\).*?\[(libopencv_imgproc\.so[.0-9]*)\]", dynamic)
+        require(match, "Missing OpenCV imgproc SONAME")
+        dependency = binary / match[1]
+        load_error = f"{dependency.name}:"
+    require(dependency.is_file() and dependency.resolve().parent == binary, "Expected an SDK-owned OpenCV dependency")
+    disabled = dependency.with_name(dependency.name + ".disabled")
+    require(not os.path.lexists(disabled), "Refusing to overwrite an existing disabled OpenCV dependency")
     require(disabled.resolve().parent == binary, "Disabled dependency must remain inside SDK bin")
     bait = output / dependency.name
     require(output != binary and bait.resolve().parent == output, "Bait directory must be separate from SDK bin")
@@ -57,7 +68,7 @@ def missing_dependency(sdk, consumer, output, environment, bait_directory):
     require(path_bait != binary, "PATH bait must provide the dependency outside SDK bin")
     if bait_directory is not None:
         supplied = path_bait / dependency.name
-        require(supplied.is_file() and digest(supplied) == expected, "PATH bait must contain the same valid OpenCV DLL")
+        require(supplied.is_file() and digest(supplied) == expected, "PATH bait must contain the same valid OpenCV library")
     renamed = False
     created = False
     try:
@@ -71,15 +82,15 @@ def missing_dependency(sdk, consumer, output, environment, bait_directory):
         dependency.rename(disabled)
         renamed = True
         result = run_consumer(
-            consumer, binary / "lyflow_core.dll", sdk / "examples/p5-depth-inspection.lyflow.json",
+            consumer, runtime, sdk / "examples/p5-depth-inspection.lyflow.json",
             output, negative_environment, "missing-opencv-cwd-path-bait", 30,
         )
         require(result.returncode == 1, f"Missing OpenCV did not reject the client load: {result.returncode}")
-        require(not result.stdout.strip() and "GetLastError=126" in result.stderr, "Negative case did not fail at Windows dependency loading")
+        require(not result.stdout.strip() and load_error in result.stderr, "Negative case did not fail at dependency loading")
     finally:
         try:
             if renamed:
-                require(not dependency.exists(), "Cannot restore OpenCV over an unexpected replacement")
+                require(not os.path.lexists(dependency), "Cannot restore OpenCV over an unexpected replacement")
                 disabled.rename(dependency)
         finally:
             if created:
@@ -89,7 +100,7 @@ def missing_dependency(sdk, consumer, output, environment, bait_directory):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Verify eight installed P5 C++ SDK workflows and reject Windows CWD/PATH dependency bait")
+    parser = argparse.ArgumentParser(description="Verify eight installed P5 C++ SDK workflows and reject CWD/PATH dependency bait")
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--consumer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -97,18 +108,18 @@ def main():
     parser.add_argument("--profile-consumer", type=Path)
     parser.add_argument("--profile-only", action="store_true")
     args = parser.parse_args()
-    require(os.name == "nt", "This isolated SDK contract requires Windows; it cannot be skipped")
     sdk = args.sdk.resolve(strict=True)
     consumer = args.consumer.resolve(strict=True)
     require(sdk.is_dir() and consumer.is_file(), "SDK and compiled consumer must already exist")
-    runtime = (sdk / "bin/lyflow_core.dll").resolve(strict=True)
-    require(runtime.parent.parent == sdk, "Runtime DLL must belong to the selected installed SDK")
+    runtime = (sdk / "bin" / ("lyflow_core.dll" if os.name == "nt" else "liblyflow_core.so")).resolve(strict=True)
+    require(runtime.parent.parent == sdk, "Runtime must belong to the selected installed SDK")
     output = args.output_dir.resolve()
     require(output != (sdk / "bin").resolve(), "Output directory must differ from SDK bin")
     output.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
-    environment["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
-    profile_consumer = (args.profile_consumer or consumer.with_name("profile_sdk_consumer.exe")).resolve(strict=True)
+    environment["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else os.defpath
+    environment.pop("LD_LIBRARY_PATH", None)
+    profile_consumer = (args.profile_consumer or consumer.with_name("profile_sdk_consumer" + consumer.suffix)).resolve(strict=True)
     profile = profile_contract(profile_consumer, runtime, output, environment)
     if args.profile_only:
         report = {"mode": "installed-cpp-profile-sdk", "sdk": str(sdk), "profile": profile, "noSkipped": True}
@@ -132,7 +143,7 @@ def main():
         report["cases"].append({"name": name, "status": "passed"})
         print(f"Installed C++ SDK: {name} passed")
     bait_directory = args.bait_dir.resolve(strict=True) if args.bait_dir is not None else None
-    report["cases"].append(missing_dependency(sdk, consumer, output, environment, bait_directory))
+    report["cases"].append(missing_dependency(sdk, consumer, runtime, output, environment, bait_directory))
     require(original == {str(path): digest(path) for path in sources}, "SDK workflows changed installed source assets")
     (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": "passed", "workflows": len(CASES), "dependencyNegative": "rejected", "report": str(output / "report.json")}, ensure_ascii=False))

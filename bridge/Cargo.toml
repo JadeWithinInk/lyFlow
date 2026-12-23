@@ -64,6 +64,9 @@ base64 = { version = "0.23", optional = true }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ctrlc = "3.5"
+
 [features]
 default = ["desktop"]
 # IPC 层：commands / execution / watcher / host。外部 Rust 宿主（dts-check）只要这一份 ——

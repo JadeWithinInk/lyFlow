@@ -69,7 +69,22 @@ def identical(a, b, path="outputs"):
         require(type(a) is type(b) and a == b, f"Host output differs at {path}: {a} / {b}")
 
 
-def runtime_imports(runtime, dumpbin, workspace, output, environment, public):
+def binary_imports(binary, inspector, workspace, output, label, environment):
+    if os.name == "nt":
+        command, pattern = [inspector, "/nologo", "/dependents"], DLL_IMPORT
+    else:
+        command, pattern = [inspector, "-d"], re.compile(r"\(NEEDED\).*?\[([^\]]+)\]")
+    text = execute([*command, str(binary)], workspace, output, label, environment)
+    names = pattern.findall(text)
+    require(names, f"No import evidence for binary {binary.name}")
+    return names
+
+
+def runtime_imports(core, inspector, workspace, output, environment, public):
+    if os.name != "nt":
+        names = binary_imports(core, inspector, workspace, output, f"runtime-imports-{core.name}", environment)
+        return [{"binary": core.name, "imports": names}]
+    runtime = core.parent
     files = sorted(runtime.rglob("*.dll"))
     require(files, "Selected runtime contains no DLLs")
     providers = {path.name.casefold(): path for path in files}
@@ -79,11 +94,8 @@ def runtime_imports(runtime, dumpbin, workspace, output, environment, public):
                 "Public runtime directory contains a forbidden vision/inference/matching dependency")
     system = Path(os.environ["SystemRoot"]) / "System32"
     evidence = []
-    for binary in files if public else [runtime / "lyflow_core.dll"]:
-        text = execute([dumpbin, "/nologo", "/dependents", str(binary)], workspace,
-                       output, f"runtime-imports-{binary.name}", environment)
-        names = DLL_IMPORT.findall(text)
-        require(names, f"No PE import evidence for runtime binary {binary.name}")
+    for binary in files if public else [core]:
+        names = binary_imports(binary, inspector, workspace, output, f"runtime-imports-{binary.name}", environment)
         if public:
             require(not any(FORBIDDEN_PUBLIC.search(name) for name in names),
                     f"Public runtime imports a forbidden dependency: {binary.name}")
@@ -105,7 +117,7 @@ def main():
     parser.add_argument("--public-runtime", action="store_true",
                         help="Require exactly the public packs and reject heavy backend DLL/import closure")
     args = parser.parse_args()
-    require(os.name == "nt", "This installed SDK/client acceptance gate requires Windows and MSVC")
+    require(not args.public_runtime or os.name == "nt", "The reduced public-runtime DLL gate requires Windows")
     sdk = args.sdk.resolve(strict=True)
     cli = args.cli.resolve(strict=True)
     runtime_source = (args.runtime_dir or sdk / "bin").resolve(strict=True)
@@ -120,17 +132,20 @@ def main():
     csv = graph.parent / "m4-native-profile.csv"
     require(csv.is_file(), "Public workflow CSV fixture is absent")
     version = json.loads((sdk / "bin/lyflow-runtime.json").read_text(encoding="utf-8"))["engineVersion"]
-    cmake, dumpbin = shutil.which("cmake"), shutil.which("dumpbin")
-    require(cmake and dumpbin, "Use the MSVC developer environment with CMake/Ninja and dumpbin")
+    inspector = "dumpbin" if os.name == "nt" else "readelf"
+    suffix = ".exe" if os.name == "nt" else ""
+    cmake = shutil.which("cmake")
+    require(cmake and shutil.which(inspector), f"Use CMake/Ninja and {inspector}")
     environment = os.environ.copy()
     environment.pop("LYFLOW_CACHE_DIR", None)
+    environment.pop("LD_LIBRARY_PATH", None)
     with tempfile.TemporaryDirectory(dir=output) as directory:
         workspace = Path(directory)
         runtime = workspace / "runtime"
-        shutil.copytree(runtime_source, runtime)
-        executable = runtime / "lyflow.exe"
+        shutil.copytree(runtime_source, runtime, symlinks=os.name != "nt")
+        executable = runtime / f"lyflow{suffix}"
         shutil.copy2(cli, executable)
-        dll = runtime / "lyflow_core.dll"
+        dll = runtime / ("lyflow_core.dll" if os.name == "nt" else "liblyflow_core.so")
         require(dll.is_file(), "Selected runtime has no native core")
         info = json.loads(execute([str(executable), "info"], workspace, output, "cli-info", environment))
         require(Path(info["corePath"]).resolve(strict=True) == dll.resolve(strict=True),
@@ -143,7 +158,7 @@ def main():
         if args.public_runtime:
             require(pack_set == PUBLIC_PACKS | {"core"},
                     f"Public runtime has an unexpected registered pack set: {sorted(pack_set)}")
-        runtime_closure = runtime_imports(runtime, dumpbin, workspace, output, environment,
+        runtime_closure = runtime_imports(dll, inspector, workspace, output, environment,
                                           args.public_runtime)
         required = {}
         for node in document["nodes"]:
@@ -174,12 +189,10 @@ endif()
                 workspace, output, "consumer-configure", environment)
         execute([cmake, "--build", str(build), "--parallel", "2"], workspace, output,
                 "consumer-build", environment)
-        consumer = build / "profile-workflow-consumer.exe"
-        imports = execute([dumpbin, "/nologo", "/dependents", str(consumer)], workspace,
-                          output, "consumer-imports", environment)
-        imported = re.findall(r"^\s+([\w.+-]+\.dll)\s*$", imports, re.M | re.I)
-        require(imported and not any(re.search(r"lyflow_core|pcl_|opencv|onnxruntime", name, re.I)
-                                     for name in imported),
+        consumer = build / f"profile-workflow-consumer{suffix}"
+        imported = binary_imports(consumer, inspector, workspace, output, "consumer-imports", environment)
+        require(not any(re.search(r"lyflow_core|pcl_|opencv|onnxruntime", name, re.I)
+                        for name in imported),
                 "C ABI workflow consumer must link only the header client, without backend/engine imports")
         text = execute([str(executable), "run", str(graph), "--outputs", "--summary", "--no-cache"],
                        workspace, output, "cli-workflow", environment)
