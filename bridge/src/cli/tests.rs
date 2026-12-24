@@ -849,6 +849,98 @@ fn diff_ignores_ui_and_catches_params() {
         "--json",
     ]);
     assert_eq!(r.first()["empty"], true, "{}", r.out);
+
+    // 子图实例上的提升参数按子图声明的默认值比；图输出按指向的节点与端口比，label 不算
+    let base = json!({
+        "schemaVersion": 1, "id": "diff-sub",
+        "nodes": [{"id": "s", "op": "sub:clean"}, {"id": "t", "op": "cloud.statistics"}],
+        "edges": [],
+        "subgraphs": {"clean": {
+            "name": "去噪", "nodes": [{"id": "v", "op": "filter.voxel_grid"}], "edges": [],
+            "inputs": [], "outputs": [],
+            "params": [{"name": "leaf", "type": "float", "default": 0.02,
+                        "binds": [{"node": "v", "param": "leafSize"}]}]
+        }},
+        "outputs": {"r": {"node": "t", "port": "height"}}
+    });
+    let before = dir.path().join("before.lyflow.json");
+    std::fs::write(&before, base.to_string()).unwrap();
+    let cases = [
+        (
+            "/nodes/0/params",
+            json!({"leaf": 0.5}),
+            "/nodesChanged/0/params",
+            json!({"leaf": {"from": 0.02, "to": 0.5}}),
+            "leaf: 0.02 -> 0.5",
+        ),
+        (
+            "/nodes/0/params",
+            json!({"leaf": 0.02}),
+            "/empty",
+            json!(true),
+            "",
+        ),
+        (
+            "/nodes/1/params",
+            json!({"nope": 1}),
+            "/nodesChanged/0/params",
+            json!({"nope": {"from": null, "to": 1}}),
+            "nope: null -> 1",
+        ),
+        (
+            "/outputs",
+            json!({"r": {"node": "t", "port": "statistics"}}),
+            "/outputs",
+            json!([{"name": "r", "change": "modified",
+                    "from": {"node": "t", "port": "height"},
+                    "to": {"node": "t", "port": "statistics"}}]),
+            "~ 图输出 \"r\": t:height -> t:statistics",
+        ),
+        (
+            "/outputs",
+            json!({"q": {"node": "t", "port": "height"}}),
+            "/outputs",
+            json!([{"name": "q", "change": "added"}, {"name": "r", "change": "removed"}]),
+            "~ 图输出 \"q\" \"added\"",
+        ),
+        (
+            "/outputs",
+            json!({"r": {"node": "t", "port": "height", "label": "高度"}}),
+            "/empty",
+            json!(true),
+            "",
+        ),
+    ];
+    for (at, value, pointer, want, text) in cases {
+        let mut doc = base.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        doc.pointer_mut(parent).unwrap()[key] = value;
+        let after = dir.path().join("after.lyflow.json");
+        std::fs::write(&after, doc.to_string()).unwrap();
+        let files = [before.to_string_lossy(), after.to_string_lossy()];
+        let r = cli(&["diff", &files[0], &files[1], "--json"]);
+        let d = r.first();
+        assert_eq!(d.pointer(pointer), Some(&want), "{at}: {d}");
+        assert_eq!(d["empty"], text.is_empty(), "{at}: {d}");
+        let human = cli(&["diff", &files[0], &files[1]]);
+        assert!(human.out.contains(text), "{at}: {}", human.out);
+    }
+    // 反过来比：删掉的参数也要报
+    let mut doc = base.clone();
+    doc["nodes"][1]["params"] = json!({"nope": 1});
+    std::fs::write(dir.path().join("after.lyflow.json"), doc.to_string()).unwrap();
+    let r = cli(&[
+        "diff",
+        &dir.path().join("after.lyflow.json").to_string_lossy(),
+        &before.to_string_lossy(),
+        "--json",
+    ]);
+    assert_eq!(
+        r.first()["nodesChanged"][0]["params"],
+        json!({"nope": {"from": 1, "to": null}}),
+        "{}",
+        r.out
+    );
 }
 
 /// 旧节点只报手动修改说明：迁移诊断不让 migrate 失败，--write 也不改写旧节点；
@@ -1386,6 +1478,147 @@ fn eval_emits_json_values_and_rejects_unknown_roots() {
     ]);
     assert_eq!(resumed.code, EXIT_USAGE, "{}", resumed.out);
     assert!(resumed.err.contains("errors"), "{}", resumed.err);
+}
+
+/// 惰性分支没跑到的样本这次没有值，只记 null，排在第一个也不影响其余样本；
+/// 路径写错仍退出 4 并列出能写的，字段名在第一个给得出值的样本上核对。
+#[test]
+fn a_sample_without_the_value_does_not_stop_the_batch() {
+    let dir = workspace("evalinactive");
+    let doc = json!({
+        "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TD4",
+        "nodes": [
+            {"id": "on", "op": "value.boolean", "params": {"value": true}},
+            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 500, "seed": 3311}},
+            {"id": "sa", "op": "cloud.statistics"},
+            {"id": "pick", "op": "flow.select", "params": {"path": "value"}}
+        ],
+        "edges": [
+            {"id": "e1", "from": {"node": "g", "port": "cloud"}, "to": {"node": "sa", "port": "cloud"}},
+            {"id": "e2", "from": {"node": "on", "port": "value"}, "to": {"node": "pick", "port": "cond"}},
+            {"id": "e3", "from": {"node": "sa", "port": "statistics"}, "to": {"node": "pick", "port": "a"}},
+            {"id": "e4", "from": {"node": "on", "port": "value"}, "to": {"node": "pick", "port": "b"}}
+        ],
+        "outputs": {"gap": {"node": "sa", "port": "height"}}
+    });
+    let graph = dir.path().join("select.lyflow.json");
+    std::fs::write(&graph, doc.to_string()).unwrap();
+    let graph = graph.to_string_lossy().into_owned();
+    let off = r#"{"id":"off","set":{"on.value":false}}"#;
+    let (on, on2) = (r#"{"id":"on"}"#, r#"{"id":"on2","set":{"g.seed":3312}}"#);
+    let off_first = samples_file(dir.path(), "off.jsonl", &[off, on, on2]);
+    let on_first = samples_file(dir.path(), "on.jsonl", &[on, off]);
+    let eval = |samples: &str, extra: &[&str]| {
+        // 不走缓存：pick 命中缓存时不再要上游，sa 就一直没跑到
+        let base = ["eval", &graph, "--samples", samples, "--no-cache"];
+        cli(&[&base[..], extra].concat())
+    };
+    let rows = |r: &Ran| -> Vec<Value> {
+        r.lines()
+            .into_iter()
+            .filter(|l| l["kind"] == "eval_row")
+            .collect()
+    };
+
+    let paths = [
+        "outputs.gap",
+        "nodes.sa.height.value",
+        "nodes.sa.durationMs",
+    ];
+    let mut args = vec!["--emit", "nodes.sa.statistics", "--emit", "outputs.gap"];
+    for p in paths {
+        args.extend(["--metric", p]);
+    }
+    for jobs in ["1", "3"] {
+        let r = eval(&off_first, &[&args[..], &["--jobs", jobs]].concat());
+        assert_eq!(r.code, EXIT_OK, "jobs {jobs}: {} / {}", r.out, r.err);
+        let got = rows(&r);
+        assert_eq!(got.len(), 3, "{}", r.out);
+        for p in paths {
+            assert!(got[0]["metrics"][p].is_null(), "{p}: {}", got[0]);
+            assert!(got[1]["metrics"][p].is_number(), "{p}: {}", got[1]);
+        }
+        assert!(got[0]["values"]["nodes.sa.statistics"].is_null());
+        assert!(got[1]["values"]["nodes.sa.statistics"].is_object());
+        let summary = r
+            .lines()
+            .into_iter()
+            .find(|l| l["kind"] == "eval_summary" && l["metric"] == "outputs.gap")
+            .unwrap();
+        assert_eq!(
+            summary["groups"]["all"]["failCodes"]["metric_missing"], 1,
+            "{summary}"
+        );
+    }
+
+    // 续跑与一次跑完一样：剩下的第一个样本没有值，或缺了前面样本已经对上的字段，都只记 null
+    let args = [
+        "--metric",
+        "outputs.gap",
+        "--metric",
+        "nodes.pick.out.count",
+    ];
+    let whole = eval(&on_first, &args);
+    let done = samples_file(dir.path(), "done.jsonl", &[&rows(&whole)[0].to_string()]);
+    let resumed = eval(&on_first, &[&args[..], &["--resume-rows", &done]].concat());
+    for r in [&whole, &resumed] {
+        assert_eq!(r.code, EXIT_OK, "{} / {}", r.out, r.err);
+        let last = &rows(r).pop().unwrap()["metrics"];
+        assert_eq!(last["outputs.gap"], Value::Null);
+        assert_eq!(last["nodes.pick.out.count"], Value::Null);
+    }
+
+    // 写错的路径：名字不在图上当场报；字段名要等第一个有值的样本，之前的行照常交出
+    for (flag, typo, right, before) in [
+        ("--metric", "outputs.gpa", "outputs.gap", 0),
+        ("--metric", "nodes.sa.hieght", "nodes.sa.height", 0),
+        (
+            "--metric",
+            "nodes.nope.durationMs",
+            "nodes.on.durationMs",
+            0,
+        ),
+        ("--metric", "outputs.gap.vaule", "outputs.gap.value", 1),
+        ("--emit", "nodes.sa.hieght", "nodes.sa.height", 0),
+    ] {
+        for jobs in ["1", "3"] {
+            let r = eval(&off_first, &[flag, typo, "--jobs", jobs]);
+            assert_eq!(r.code, EXIT_USAGE, "{typo}: {} / {}", r.out, r.err);
+            assert!(
+                r.err.contains(typo) && r.err.contains(right),
+                "{typo}: {}",
+                r.err
+            );
+            assert_eq!(rows(&r).len(), before, "{typo}: {}", r.out);
+        }
+    }
+
+    // perturb 读锚点那一遍走同一条路：取不到锚点的样本判失败，其余照常扫
+    let region = r#"{"kind":"halfspace","point":[0,0,0],"normal":[1,0,0],
+                     "pointFrom":{"x":{"path":"outputs.gap"}}}"#;
+    let r = cli(&[
+        "perturb",
+        &graph,
+        "--after",
+        "g:cloud",
+        "--region",
+        region,
+        "--axis",
+        "x=-0.01:0.01:3",
+        "--metric",
+        "nodes.pick.out.count",
+        "--samples",
+        &off_first,
+        "--no-cache",
+    ]);
+    assert_eq!(r.code, EXIT_FAILED, "{} / {}", r.out, r.err);
+    let anchors: Vec<Value> = r
+        .lines()
+        .into_iter()
+        .filter(|l| l["kind"] == "perturb_anchor")
+        .map(|l| l["status"].clone())
+        .collect();
+    assert_eq!(anchors, ["anchor_missing", "ok", "ok"], "{}", r.out);
 }
 
 fn crop_chain(dir: &Path, seed: i64, count: i64) -> String {

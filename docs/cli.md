@@ -74,6 +74,7 @@ lyflow mcp      [--root 工作区] [--cache-dir d] [--snapshot-max-total-bytes n
 `eval` 与 `perturb` 的 `--metric` 是**值路径**：`outputs.gap`、`nodes.n_fit.quality.rmsResidualMm`、
 `nodes.v.elementCount`、`run.durationMs`。路径拼错时 stderr 会列出这张图上所有可用的标量路径，
 `eval --list-metrics` 也能直接列出来（[ADR-0020](adr/0020-eval-and-perturb-as-cli.md)）。
+路径没错、只是某个样本这次没有值（输出未激活、节点没跑到、值为空）时，该样本记 `null`，计入 `metric_missing`，其余样本照常跑。
 `--metric` 只取标量（数组归约成 count/mean/p95 等）；要逐样本拿结构化结果时用 `eval --emit <值路径>`，
 `outputs.bundle`、`nodes.n_gap.segment` 这类对象或数组原样写进每行 `eval_row` 的 `values`，字段取不到时为 `null`；
 图输出或节点端口本身不存在时报用法错。每行的 `errors` 是 `[{nodeId, code, message}]`，图级诊断的 `nodeId` 为 `null`；
@@ -99,7 +100,7 @@ lyflow diff before.lyflow.json after.lyflow.json --json
 lyflow patch demo.lyflow.json --remove-node unused --dry-run --json
 ```
 
-`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
+`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 比较节点及其参数、连线、子图、顶层参数和图输出的指向，参数先补上默认值（子图实例按子图声明的默认值），忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
 
 ## 样本评估与灵敏度
 

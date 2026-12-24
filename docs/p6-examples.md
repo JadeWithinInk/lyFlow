@@ -16,7 +16,7 @@ SDK直接交换11种端口：PointCloud、Image、Measurement、Record、Tensor�
 
 `lyflow_frame_capture`从已成功完成的运行取得所有仍可用节点输出、命名结果及原始宿主注入。Frame独立持有原生Data，运行释放和清缓存后仍可读取。`lyflow_frame_run_id`是只读结果视图，既有Cloud/Image/Tensor/Indices/Record getter继续使用；不得将此ID用作计算运行ID。
 
-元信息类型为`lyflow.Frame.v1`。必须提供非空frameId与十进制u64字符串timestampNs；frame未知时为空，calibrationVersion未知时为null。默认CLI时间来自宿主捕获并标记host_capture，不能解释为传感器同步时间。context最多64KiB；原始sourceRunId、展开sourceNodes与中间节点的injectedInputs保留。
+元信息类型为`lyflow.Frame.v1`。必须提供非空frameId与十进制u64字符串timestampNs；frame未知时为空，calibrationVersion未知时为null。默认CLI时间来自宿主捕获并标记host_capture，不能解释为传感器同步时间；一次录制只在开始时读系统时钟，之后按单调时钟推算，途中调整系统时间不影响帧的先后。context最多64KiB；原始sourceRunId、展开sourceNodes与中间节点的injectedInputs保留。
 
 归档`.lyframe`是版本化单文件：8字节`LYFR`版本magic、u32LE JSON头长、最多1MiB清单及连续原生二进制。点云各可选通道、图像RGB/RGBA/位深/scale、Tensor/scale、Indices、几何、Measurement包括无效NaN、Record和Bundle均按原值保存。点云别名保持同一新身份；导入分配新native ID，并重绑Indices及已知标准Record声明的点云引用。业务Record内同名字段保持原值，不启发式重写。
 

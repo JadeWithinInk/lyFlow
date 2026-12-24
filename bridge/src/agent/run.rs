@@ -223,7 +223,7 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
     }
     let options = capture_options(session.snapshots.limits(), args.capture.as_ref())?;
     let (capture, mut snapshot_error) =
-        match Capture::pending(session.snapshots.root(), options, &[], &core, &p.loaded) {
+        match Capture::pending(session.snapshots.root(), options, &core, &p.loaded) {
             Ok(c) => (Some(c), None),
             Err(e) => (None, Some(e)),
         };

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 
 use serde_json::{Map, Value, json};
 
@@ -11,7 +11,7 @@ use crate::cli::{
     RunRequest, Sink, component_count, defaults_by_op, diagnostics_of, execute, has_errors,
     json_line, line, load_graph, parse_axis,
 };
-use crate::core_ffi::Core;
+use crate::core_ffi::{Core, parse_core_json};
 use crate::graph::GraphDoc;
 
 const MAX_LISTED_PATHS: usize = 200;
@@ -28,7 +28,7 @@ pub(crate) use engine::{Engine, EngineError, Row, RowError};
 pub(crate) use metric::{
     MetricKind, MetricPath, RunView, available_paths, parse_emit, parse_metric,
 };
-use metric::{descend, quantile};
+use metric::{Reach, descend, quantile};
 use params::split_target;
 pub(crate) use params::{ParamSet, axis_param_sets, combine_param_sets, parse_param_file};
 #[cfg(feature = "mcp")]
@@ -307,6 +307,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
     };
     let completed: BTreeSet<(usize, usize)> =
         rows.iter().map(|r| (r.param_set, r.sample)).collect();
+    let known: Vec<bool> = (0..metrics.len())
+        .map(|i| rows.iter().any(|r| r.metrics[i].is_some()))
+        .collect();
     let max_runs = match crate::cli::uint_opt(parsed, "max-runs", u32::MAX) {
         Ok(n) => n as usize,
         Err(e) => {
@@ -369,7 +372,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
                 ..*row
             });
         };
-        engine.run_remaining(&mut on_row, &completed, max_runs)
+        engine.run_remaining(&mut on_row, &completed, known, max_runs)
     };
     progress.clear();
     let code = match result {
@@ -514,7 +517,7 @@ fn resume_rows(
 #[cfg(test)]
 mod tests;
 
-/// Engine 的两种失败：内部错误按执行失败退出；指标（或锚点）路径取不到就列出这张图上可用的路径、按用法错误退出。
+/// Engine 的两种失败：内部错误按执行失败退出；指标（或锚点）路径写错就列出这张图上可用的路径、按用法错误退出。
 pub(crate) fn report_engine_error(e: EngineError, err: &Sink) -> i32 {
     match e {
         EngineError::Failed(e) => {
