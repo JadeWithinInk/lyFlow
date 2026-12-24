@@ -55,7 +55,8 @@ fn unpack_rgb(packed: u32, out: &mut Vec<u8>) {
 
 /// LZF 解压（PCD 的 binary_compressed 用它）。
 pub fn lzf_decompress(input: &[u8], out_len: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(out_len);
+    // LZF 每 3 个字节最多展开成 264 个：头里写的长度再大，也只按输入能展开出的量分配
+    let mut out = Vec::with_capacity(out_len.min(input.len().saturating_mul(88)));
     let mut i = 0;
     let bad = || "binary_compressed 数据损坏（LZF 越界）".to_string();
     while i < input.len() {
@@ -169,8 +170,27 @@ pub fn parse_pcd(bytes: &[u8]) -> Result<PcdCloud, String> {
             count: counts[i],
         })
         .collect();
-    let n = points.unwrap_or(width * height);
-    let find = |name: &str| fields.iter().position(|f| f.name == name);
+    let mut step = 0usize;
+    for f in &fields {
+        step = f
+            .size
+            .checked_mul(f.count)
+            .and_then(|bytes| step.checked_add(bytes))
+            .ok_or_else(|| {
+                format!(
+                    "字段 {} 的 SIZE {} × COUNT {} 超出范围",
+                    f.name, f.size, f.count
+                )
+            })?;
+    }
+    let n = match points {
+        Some(n) => n,
+        None => width
+            .checked_mul(height)
+            .ok_or_else(|| format!("WIDTH {width} × HEIGHT {height} 超出范围"))?,
+    };
+    // SIZE 或 COUNT 为 0 的字段在正文里没有数据，等于没有这个字段
+    let find = |name: &str| fields.iter().position(|f| f.name == name && f.bytes() > 0);
     let (fx, fy, fz) = match (find("x"), find("y"), find("z")) {
         (Some(x), Some(y), Some(z)) => (x, y, z),
         _ => return Err("文件里没有 x / y / z 字段".into()),
@@ -182,24 +202,19 @@ pub fn parse_pcd(bytes: &[u8]) -> Result<PcdCloud, String> {
     };
     let frgb = find("rgb").or_else(|| find("rgba"));
 
-    let mut cloud = PcdCloud {
-        xyz: Vec::with_capacity(n * 3),
-        intensity: Vec::with_capacity(if fi.is_some() { n } else { 0 }),
-        normals: Vec::with_capacity(if normals.is_some() { n * 3 } else { 0 }),
-        rgb: Vec::with_capacity(if frgb.is_some() { n * 3 } else { 0 }),
-    };
     let body = &bytes[pos..];
 
     if data == "ascii" {
         let text = std::str::from_utf8(body).map_err(|_| "ascii 数据不是文本")?;
         // 每个字段的第一个分量在一行里的下标
         let mut at = Vec::with_capacity(fields.len());
-        let mut k = 0;
+        let mut k = 0usize;
         for f in &fields {
             at.push(k);
-            k += f.count;
+            k = k.saturating_add(f.count);
         }
-        let mut tokens: Vec<&str> = Vec::with_capacity(k);
+        let mut tokens: Vec<&str> = Vec::new();
+        let mut cloud = PcdCloud::default();
         for line in text
             .lines()
             .map(str::trim)
@@ -233,7 +248,7 @@ pub fn parse_pcd(bytes: &[u8]) -> Result<PcdCloud, String> {
                 unpack_rgb(packed, &mut cloud.rgb);
             }
         }
-        if cloud.xyz.len() != n * 3 {
+        if cloud.xyz.len() / 3 != n {
             return Err(format!(
                 "ascii 数据只有 {} 个点，头里写的是 {n}",
                 cloud.xyz.len() / 3
@@ -258,19 +273,17 @@ pub fn parse_pcd(bytes: &[u8]) -> Result<PcdCloud, String> {
         }
         other => return Err(format!("不认识的 DATA 格式 {other}")),
     };
-    let step: usize = fields.iter().map(Field::bytes).sum();
+    if buffer.len() / step < n {
+        return Err(format!(
+            "二进制数据只有 {} 字节，头里写的是 {n} 个点、每点 {step} 字节",
+            buffer.len()
+        ));
+    }
     let mut starts = Vec::with_capacity(fields.len());
     let mut acc = 0;
     for f in &fields {
         starts.push(acc);
         acc += if soa { f.bytes() * n } else { f.bytes() };
-    }
-    if buffer.len() < step * n {
-        return Err(format!(
-            "二进制数据 {} 字节，{n} 个点要 {} 字节",
-            buffer.len(),
-            step * n
-        ));
     }
     // 每个字段第 i 个点的偏移是 base + i * stride：AoS 的 stride 是整点字节数，SoA 是字段自身字节数
     let stride: Vec<usize> = fields
@@ -282,6 +295,13 @@ pub fn parse_pcd(bytes: &[u8]) -> Result<PcdCloud, String> {
         &buffer[off..off + fields[f].size]
     };
     let num = |f: usize, i: usize| scalar(at(f, i), fields[f].kind, fields[f].size);
+    // 到这里 n 已与正文长度核对过，才能按它分配
+    let mut cloud = PcdCloud {
+        xyz: Vec::with_capacity(n * 3),
+        intensity: Vec::with_capacity(if fi.is_some() { n } else { 0 }),
+        normals: Vec::with_capacity(if normals.is_some() { n * 3 } else { 0 }),
+        rgb: Vec::with_capacity(if frgb.is_some() { n * 3 } else { 0 }),
+    };
     for i in 0..n {
         cloud.xyz.extend([num(fx, i), num(fy, i), num(fz, i)]);
         if let Some(f) = fi {
@@ -312,7 +332,9 @@ mod tests {
         // "abc" 字面量 + 「往回 3 个字节、复制 6 个」
         let packed = [2u8, b'a', b'b', b'c', 128, 2];
         assert_eq!(lzf_decompress(&packed, 9).unwrap(), b"abcabcabc");
-        assert!(lzf_decompress(&packed, 10).is_err());
+        for wrong in [10, usize::MAX] {
+            assert!(lzf_decompress(&packed, wrong).is_err(), "{wrong}");
+        }
     }
 
     /// ascii 保留 NaN 占位、认浮点打包的 rgb；binary 按点的顺序读出每个字段。
@@ -344,5 +366,40 @@ WIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA binary\n"
         assert_eq!(c.xyz, vec![0.5, 0.0, 1.0, -1.25, 0.0, -2.5]);
         assert_eq!(c.rgb, vec![1, 2, 3, 0xff, 0, 0x7f]);
         assert!(c.intensity.is_empty());
+    }
+
+    /// 头写坏时三种 DATA 格式都报错，带文件名和写错的地方；头里的数再大也不按它分配内存。
+    #[test]
+    fn a_broken_header_is_an_error_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bad.pcd");
+        let max = usize::MAX;
+        let size = "WIDTH 1\nHEIGHT 1\nPOINTS 1";
+        for (good, bad, expected) in [
+            (size, "POINTS 99999999999".into(), "头里写的是 99999999999"),
+            (size, format!("POINTS {max}"), "头里写的是"),
+            (size, format!("WIDTH {max}\nHEIGHT 2"), "WIDTH"),
+            ("SIZE 4 4 4", format!("SIZE 4 4 {max}"), "字段 z 的 SIZE"),
+            ("COUNT 1 1 1", format!("COUNT 1 1 {max}"), "字段 z 的 SIZE"),
+            ("COUNT 1 1 1", "COUNT 1 1 0".into(), "没有 x / y / z 字段"),
+        ] {
+            for body in [
+                "ascii\n1 2 3\n",
+                "binary\n0123456789ab",
+                "binary_compressed\n\x0d\0\0\0\x0c\0\0\0\x0b0123456789ab",
+            ] {
+                let text = format!(
+                    "VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n{size}\nDATA {body}"
+                );
+                std::fs::write(&file, &text).unwrap();
+                assert_eq!(read_pcd(&file).unwrap().xyz.len(), 3, "{body}");
+                std::fs::write(&file, text.replace(good, &bad)).unwrap();
+                let error = read_pcd(&file).unwrap_err();
+                assert!(
+                    error.contains("bad.pcd") && error.contains(expected),
+                    "{bad} {body}: {error}"
+                );
+            }
+        }
     }
 }
