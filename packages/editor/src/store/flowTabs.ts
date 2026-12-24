@@ -276,11 +276,15 @@ function invalidate(): void {
   invalidateRecipeLoad();
 }
 
+/** 输入框失焦才提交：判断有没有未保存的改动、收起当前标签之前，先让编辑器里正聚焦的那个提交。失焦触发的提交是同步的。 */
+export function commitActiveField(): void {
+  if (typeof document === 'undefined') return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && rootOf(active)) active.blur();
+}
+
 function stash(): void {
-  if (typeof document !== 'undefined') {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && rootOf(active)) active.blur();
-  }
+  commitActiveField();
   const graph = useGraphStore.getState();
   if (graph.pendingSnapshot) graph.commit();
   dropAutoRun();
