@@ -2172,7 +2172,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lyflow-app"
-version = "2.0.12"
+version = "2.0.14"
 dependencies = [
  "base64 0.23.1",
  "ctrlc",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "lyflow-client"
-version = "2.0.12"
+version = "2.0.14"
 dependencies = [
  "libloading 0.9.1",
  "serde",
