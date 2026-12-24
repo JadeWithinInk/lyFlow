@@ -24,6 +24,8 @@ mod samples;
 mod stats;
 
 use engine::row_exit;
+#[cfg(feature = "mcp")]
+pub(crate) use engine::snapshot_error;
 pub(crate) use engine::{Engine, EngineError, Row, RowError};
 pub(crate) use metric::{
     MetricKind, MetricPath, RunView, available_paths, parse_emit, parse_metric,
@@ -33,7 +35,7 @@ use params::split_target;
 pub(crate) use params::{ParamSet, axis_param_sets, combine_param_sets, parse_param_file};
 #[cfg(feature = "mcp")]
 pub(crate) use quality::{ERROR_COUNTS, MISSING_COUNTS, TOLERANCE_RATES, row_failed};
-pub(crate) use report::{Progress, csv_text, failure_digest, progress_text};
+pub(crate) use report::{Progress, csv_text, failure_digest, progress_text, snapshot_digest};
 #[cfg(feature = "mcp")]
 pub(crate) use samples::parse_samples;
 pub(crate) use samples::{Sample, collect_samples, samples_jsonl, wildcard_match_cs};
@@ -51,16 +53,16 @@ fn list_metric_paths(engine: &Engine, samples: &[Sample], out: &Sink, err: &Sink
         }
     };
     if row.status != "ok" {
+        let codes: Vec<&str> = row.error_codes().into_iter().collect();
         line(
             err,
             &format!(
                 "第一次运行（参数组 0 × 样本 {}）没成功：{}{}，列不出路径",
                 samples[row.sample].id,
                 row.status,
-                if row.errors.is_empty() {
+                if codes.is_empty() {
                     String::new()
                 } else {
-                    let codes: Vec<&str> = row.error_codes().into_iter().collect();
                     format!("（{}）", codes.join(", "))
                 }
             ),
@@ -435,6 +437,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
         line(err, &format!("表格写到 {csv_path}"));
     }
 
+    if let Some(digest) = snapshot_digest(&rows) {
+        line(err, &digest);
+    }
     let ok = rows.iter().filter(|r| r.status == "ok").count();
     line(
         err,

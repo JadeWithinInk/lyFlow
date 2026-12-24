@@ -124,7 +124,7 @@ Agent 每一次调用都在花上下文：点云、逐行结果这些大东西�
 
 | 工具 | 输入 | 返回 |
 |---|---|---|
-| `inspect_graph` | 图六字段 | `id`、`graphHash`、`graphParams`（图里声明的顶层参数）、`nodes:[{id, op, capabilities}]`、`edges`、`outputs`、`params`（core 生效值加 `role` / `editPath` / `unitResolution` / 算子规格）、`dependencies:[{node, param, value, localPath, localExists}]`、`artifact`、`note`；图不合法时报错并带 `diagnostics` |
+| `inspect_graph` | 图六字段 | `id`、`graphHash`、`graphParams`（图里声明的顶层参数）、`nodes:[{id, op, capabilities}]`、`edges`、`outputs`、`params`（core 生效值加 `role` / `editPath` / `unitResolution` / 算子规格）、`dependencies:[{node, param, value, localPath, localExists}]`（运行要读的文件，不含保存路径和引擎缓存目录）、`artifact`、`note`；图不合法时报错并带 `diagnostics` |
 | `validate_graph` | 图六字段 | `{diagnostics, ok}` |
 | `plan_graph` | 图六字段 + `targets?` | `{plan}`：每个节点的 `nodeId` / `cacheKey` / `cached` / `level` / `upstreamMissing` / `bypass` / `lazy` / `demandedBy`，`lazy` = 只被惰性端口依赖、主路径成功时不跑 |
 | `run_graph` | 图六字段 + `targets?` `force?` `isolate?` `capture?` `detail?` `mode?` `timeoutMs?` | `runId`、`status`、`executionStatus`、`runStatus`、`durationMs`、`outputs`、`nodes`、`decisions`、`contractViolations`、`diagnostics`、`snapshotId`、`snapshotStatus`、`snapshotError?`、`artifact?`、`recipe?`，见[下文](#run_graph-的返回) |
@@ -154,10 +154,10 @@ Agent 每一次调用都在花上下文：点云、逐行结果这些大东西�
 
 | 工具 | 输入 | 返回 |
 |---|---|---|
-| `eval` | `graphPath*` `metric*` 样本集（`samples` / `samplesPath` / `samplesGlob`+`bind` / `samplesDir`+…）`params?` `param?` `graphParams?` `recipe?` `set?` `baseDir?` `holdout?` `groupBy?` `split?` `partition?` `cachePolicy?` `capture?` `summary?` `jobs?` `maxRuns?` `timeoutMs?` `csv?` `compact?` `failuresLimit?` | `{evaluationId, status, exitCode, timedOut, cancelled, argv, compact, summaries, qualitySummaries, rowCount, rowsPath, rowsArtifact?, failureCount, failures, failuresTruncated, stderrTail, stderr?, csvPath?}`，见[下文](#eval-的返回) |
+| `eval` | `graphPath*` `metric*` 样本集（`samples` / `samplesPath` / `samplesGlob`+`bind` / `samplesDir`+…）`params?` `param?` `graphParams?` `recipe?` `set?` `baseDir?` `holdout?` `groupBy?` `split?` `partition?` `cachePolicy?` `capture?` `summary?` `jobs?` `maxRuns?` `timeoutMs?` `csv?` `compact?` `failuresLimit?` | `{evaluationId, status, exitCode, timedOut, cancelled, argv, compact, summaries, qualitySummaries, rowCount, rowsPath, rowsArtifact?, failureCount, failures, failuresTruncated, snapshotUnavailableCount, snapshotError?, integrity?, stderrTail, stderr?, csvPath?}`，见[下文](#eval-的返回) |
 | `perturb` | `graphPath*` `after*` `region*` `axis*` `metric*` 样本集 `expect?` `tolerance?` `set?` `baseDir?` `noCache?` `jobs?` `csv?` `failuresLimit?` | `{exitCode, argv, summaries, sampleCount, samplesPath, rowsPath, failureCount, failures, failuresTruncated, stderrTail, cancelled?, stderr?, csvPath?}`，见[下文](#perturb-的返回) |
 | `list_metrics` | `graphPath*` 样本集 `set?` `recipe?` `graphParams?` `baseDir?` | `{exitCode, sample, count, paths}`：用第一个样本跑一次后能写进 `metric` 的全部标量路径；不给样本集就按图本身跑 |
-| `get_evaluation` | `evaluationId*` `offset?` `limit?`（默认 10）`failuresOnly?` `sample?` `paramSet?` | `evaluationId`、`status`、身份（`snapshot`）、预算、有界的统计、`snapshotArtifact` / `summariesArtifact` / `rowsArtifact`，以及一页样本行 `{rows, total, offset, truncated}`，每行带可直接交给 `run_graph` 的 `replay` |
+| `get_evaluation` | `evaluationId*` `offset?` `limit?`（默认 10）`failuresOnly?` `sample?` `paramSet?` | `evaluationId`、`status`、身份（`snapshot`）、预算、有界的统计、`snapshotArtifact` / `summariesArtifact` / `rowsArtifact`，没存下快照的行数 `snapshotUnavailableCount` 与原因 `snapshotError?`，以及一页样本行 `{rows, total, offset, truncated}`，每行带可直接交给 `run_graph` 的 `replay` |
 | `compare_evaluations` | `baselineId*` `candidateId*` `objectives*` `constraints?` `baselineParamSet?` `candidateParamSet?` `group?` | `{baselineId, candidateId, baselineParamSet, candidateParamSet, group, baseline, candidate, improved, degraded, unchanged, unpaired, comparable, examples, artifact}` |
 | `export_candidate` | `evaluationId*` `paramSet?`（默认 0）`format?`（`graph` 默认 / `recipe`）`out?` | `{out, provenancePath, baseDir, targetGraph, artifact}`；只写新文件，已存在就拒绝 |
 
@@ -166,7 +166,7 @@ Agent 每一次调用都在花上下文：点云、逐行结果这些大东西�
 | 工具 | 输入 | 返回 |
 |---|---|---|
 | `start_tuning` | `graphPath*` `split*` `space*` `objectives*` `samples \| samplesPath` `constraints?` `mode?`（`one_factor` 默认 / `grid`）`allowedRoles?` `lockedParams?` `recipe?` `graphParams?` `set?` `baseDir?` `maxRuns?`（默认 1000）`timeoutMs?`（默认 600000）`jobs?` | `{jobId, evaluationId, status, candidateCount, sampleCount, plannedRuns, maxRuns, timeoutMs, partition}`；任务在本进程的后台线程上跑 |
-| `get_job` | `jobId*` | `evaluationId`、`status`、预算（`startedRuns` / `runBudget` / `elapsedMs` / `timeBudgetMs` / `remainingRuns` / `remainingMs`）、`candidates`、`candidateCount`、`ranking`、`sensitivity`、`validationArgs` |
+| `get_job` | `jobId*` | `evaluationId`、`status`、预算（`startedRuns` / `runBudget` / `elapsedMs` / `timeBudgetMs` / `remainingRuns` / `remainingMs`）、`snapshotUnavailableCount`、`snapshotError?`、`candidates`、`candidateCount`、`ranking`、`sensitivity`、`validationArgs` |
 | `cancel_job` | `jobId*` | `{jobId, cancellationRequested, status}`；随后用 `get_job` 确认收尾 |
 | `resume_job` | `jobId*` `additionalRuns?` `additionalMs?` | `{jobId, status, resumed}`；核对冻结内容后跳过已完成的行 |
 
@@ -338,11 +338,14 @@ Record / Bundle 支持 `fields` 点路径（`data` 可省略）、`offset`、`li
 样本多时给 `jobs`（CLI `--jobs`）同时跑几次：行的顺序与内容不变，只是更快，内存大约是 `jobs` 倍。
 
 `eval` 先冻结再跑：图（已写进 `set` / `recipe` / `graphParams`）、完整样本集与划分、参数组、manifest、构建身份
-（core 身份加本进程可执行文件的 SHA-256，记在 `build.executable`）、外部依赖文件与每个参数冻结时的生效值（`parameters`）落进
+（core 身份加本进程可执行文件的 SHA-256，记在 `build.executable`）、运行要读的外部文件与每个参数冻结时的生效值（`parameters`）落进
 `<工作目录>/evaluations/<evaluationId>/`。`split` 按工件标签冻结 train / validation / holdout，`partition` 只跑其中一个划分。
 `cachePolicy` 默认 `cold`（不用执行缓存），`warm` 允许命中缓存，两种策略的结果不能互相比较。
 `maxRuns` 默认 样本数 × 参数组数，到了停下、`status` 为 `budget_exhausted`；`timeoutMs` 默认 600000，到点取消、`status` 为 `timeout`。
-`capture` 决定每次运行保存哪些输出快照，默认 `all`，`view_evaluation` 用它们出图。
+`capture` 决定每次运行保存哪些输出快照，默认 `all`，`view_evaluation` 用它们出图。快照存不下（例如总配额用满）时评估照常跑完，
+指标不受影响，只是这些行没有快照；`resume_job` 也不会因此停下。腾出空间或调大 `--snapshot-max-total-bytes` 后重新评估才能补上快照。
+
+图自己写的文件（保存路径、推理引擎的缓存目录）不算输入，不冻结，还不存在也能评估。
 
 CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有对应的 MCP 字段；冻结的样本集在评估目录的 `dataset.jsonl`（全部样本）与 `samples.jsonl`（本次划分）里，冻结快照本身是 `get_evaluation` 的 `snapshotArtifact`。逐条对照见
 [agent-tuning.md](agent-tuning.md) §7。长搜索用 `start_tuning` / `get_job` / `cancel_job` / `resume_job`。
@@ -364,11 +367,16 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有对应的 MCP 字段；冻�
  "rowCount":51,"rowsPath":"…/evaluations/01JZ8Q…/rows.jsonl",
  "rowsArtifact":{"artifactId":"…","path":"…","kind":"jsonl","bytes":…,"sha256":"…"},
  "failureCount":0,"failures":[],"failuresTruncated":false,
+ "snapshotUnavailableCount":0,
  "stderrTail":"1 组参数 × 51 个样本 = 51 次运行，51 次 ok"}
 ```
 
 - `status` 是评估状态：`complete` / `failed` / `cancelled` / `timeout` / `budget_exhausted`（后台任务另有 `running` / `interrupted`）。
   有失败行时仍是 `complete`，`exitCode` 为 2；`timedOut` 与 `cancelled` 分别等于 `status` 是 `timeout` / `cancelled`。
+- `integrity`：评估期间冻结的输入或构建变了时才有，列出变了的文件（或 `executable`、`core.buildIdentity`、`core.manifest`）。
+  这时 `status` 是 `failed`，即使每行都 ok；`stderrTail` 写着同样的原因。结果不能比较和导出，等它们不再变化后重新评估。
+- `snapshotUnavailableCount` 是没存下快照的行数，大于 0 时 `snapshotError` 给出第一次的原因。这些行的 `snapshotId` 为 `null`，
+  `errors` 里有一条 `snapshot_unavailable`（`nodeId` 为 `null`），`status` 与指标照常，不进 `failCodes`。
 - `argv` 是在本进程里执行的 `lyflow eval` 参数，作用于冻结的副本。
 - `compact` 的字段是 `{paramSet, params, metric, group, n, ok, failCodes?, mean, std, min, max, p50, p95, missing, unit?, units?, incomparableReason?}`。
   `compact: false` 回原样的 `eval_summary`（`groups` 嵌套）。`qualitySummaries` 是标注评分的 `quality_summary`，全量返回。
@@ -471,7 +479,8 @@ schema、文档与示例图在构建时嵌入二进制，不依赖找到仓库�
   `get_params` 给出按配方运行时的生效值。
 - 评估与调参：冻结后返回 `evaluationId`，`get_evaluation` 与 jsonl artifact 按行分页，同身份的两次评估可比较，`export_candidate` 写出新图、
   目标已存在时拒绝；调参任务在后台线程运行，角色锁定的参数拒收，预算用尽后停下，追加预算续跑到完成，冻结的输入变了拒绝续跑；
-  `schemaVersion` 不符的评估记录与 artifact 引用不读。
+  `schemaVersion` 不符的评估记录与 artifact 引用不读。图自己写的文件不算输入；真正的输入在评估期间变了时返回里写明是哪个文件；
+  快照存不下时保留指标并给出行数。
 - 改图与出图：`patch_graph` 默认只给差异，`out` 不配 `dryRun:false` 时报错；`view_outputs` 先给 PNG 再给元信息，图像工具拒收非图像端口；
   过了保留期的快照读取报错。
 

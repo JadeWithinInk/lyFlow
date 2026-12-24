@@ -122,6 +122,7 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
                   字段取不到时为 null；图输出或节点端口本身不存在时与 --metric 一样报用法错并列出可用的根。
                   只认 outputs.<名字>[.字段...] 与 nodes.<节点>.<端口>[.字段...]，数组按数字段取下标（segment.dir.0）。
         eval_row 的 errors 是 [{nodeId, code, message}]：出错节点（图级诊断为 null）、错误码与说明。
+                  快照没存下时也记一条 snapshot_unavailable（nodeId 为 null），status 与指标不受影响，不进 failCodes。
         --list-metrics：不跑统计，只用第一个参数组 × 第一个样本跑一次，输出一行
                   {\"kind\":\"metric_paths\",\"paths\":[...]} —— 这张图在这批样本上能写的全部指标路径。
         样本集三选一：

@@ -157,7 +157,7 @@ fn the_failure_digest_groups_by_status_then_code() {
         row("ok", &[]),
         row("failed", &["io"]),
         row("failed", &["bad_param", "io"]),
-        row("failed", &["io"]),
+        row("failed", &["io", "snapshot_unavailable"]),
         row("validation_failed", &["unknown_op"]),
         row("cancelled", &[]),
     ];
@@ -685,7 +685,8 @@ fn holdout_and_group_statistics_are_the_hand_computed_numbers() {
         row(3, Some(4.0), "ok", &[]),
         row(4, Some(5.0), "ok", &[]),
         row(5, Some(7.0), "ok", &[]),
-        row(6, None, "failed", &["io"]),
+        // 快照没存下不是运行失败的原因，不进 failCodes
+        row(6, None, "failed", &["io", "snapshot_unavailable"]),
     ];
     let grouping = Grouping {
         holdout: Some(("half".to_string(), "b".to_string())),
@@ -709,7 +710,7 @@ fn holdout_and_group_statistics_are_the_hand_computed_numbers() {
     assert_eq!((hold.n, hold.ok), (2, 1));
     assert_eq!(hold.mean(), Some(7.0));
     assert_eq!(hold.std(), None);
-    assert_eq!(hold.fail_codes.get("io"), Some(&1));
+    assert_eq!(hold.fail_codes, BTreeMap::from([("io".to_string(), 1)]));
 
     let both = Grouping {
         holdout: Some(("half".to_string(), "b".to_string())),

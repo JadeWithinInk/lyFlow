@@ -665,18 +665,28 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
 }
 
 /// io.load_image → image.board_calib，读一张没有标定板的小图：每次运行都很快地失败，够走完调参的流程。
+/// 旁支带上两种由运行自己写的路径：保存图像，以及推理引擎的缓存目录（模型文件是坏的，加载即失败）。
 fn board_graph(dir: &Path) {
     let mut pgm = b"P5\n8 8\n255\n".to_vec();
     pgm.extend([0u8; 64]);
     std::fs::write(dir.join("f.pgm"), &pgm).unwrap();
     std::fs::write(dir.join("g.pgm"), &pgm).unwrap();
+    std::fs::write(dir.join("m.onnx"), "not a model").unwrap();
     let doc = json!({
         "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6TUN", "name": "t",
         "nodes": [
             {"id": "l", "op": "io.load_image", "params": {"source": "file", "path": "f.pgm"}},
-            {"id": "c", "op": "image.board_calib", "params": {"square": 5}}
+            {"id": "c", "op": "image.board_calib", "params": {"square": 5}},
+            {"id": "s", "op": "io.save_image", "params": {"path": "out.png"}},
+            {"id": "t", "op": "image.to_tensor"},
+            {"id": "m", "op": "ml.onnx_run", "params": {"modelPath": "m.onnx", "engineCacheDir": "cache"}}
         ],
-        "edges": [{"id": "e1", "from": {"node": "l", "port": "image"}, "to": {"node": "c", "port": "image"}}]
+        "edges": [
+            {"id": "e1", "from": {"node": "l", "port": "image"}, "to": {"node": "c", "port": "image"}},
+            {"id": "e2", "from": {"node": "l", "port": "image"}, "to": {"node": "s", "port": "image"}},
+            {"id": "e3", "from": {"node": "l", "port": "image"}, "to": {"node": "t", "port": "image"}},
+            {"id": "e4", "from": {"node": "t", "port": "tensor"}, "to": {"node": "m", "port": "input"}}
+        ]
     });
     std::fs::write(dir.join("t.lyflow.json"), doc.to_string()).unwrap();
 }
@@ -962,6 +972,205 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let (_, released) = call(&all, &session, "get_job", json!({ "jobId": job }));
     assert_eq!(released["status"], "interrupted", "{released}");
     session.evaluations.shutdown();
+}
+
+/// 图自己写的文件不算冻结的输入：还不存在、评估期间被改写都照常完成。真正的输入在评估期间变了才判失败，
+/// 返回里直接写明变的是哪个文件。
+#[test]
+fn eval_ignores_files_the_graph_writes_and_names_the_input_that_changed() {
+    let dir = workspace("writes");
+    board_graph(dir.path());
+    let session = session_in(dir.path());
+    let all = tools();
+    let (is_error, inspected) = call(
+        &all,
+        &session,
+        "inspect_graph",
+        json!({ "graphPath": "t.lyflow.json" }),
+    );
+    assert!(!is_error, "{inspected}");
+    let role = |node: &str, param: &str| {
+        inspected["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["node"] == node && p["param"] == param)
+            .unwrap()["role"]
+            .clone()
+    };
+    assert_eq!(
+        [
+            role("l", "path"),
+            role("m", "modelPath"),
+            role("s", "path"),
+            role("m", "engineCacheDir")
+        ],
+        ["input", "input", "unspecified", "unspecified"]
+    );
+    let read: Vec<&Value> = inspected["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["value"])
+        .collect();
+    assert_eq!(read, ["f.pgm", "m.onnx"], "{inspected}");
+
+    let tool = all.iter().find(|t| t.name == "eval").unwrap();
+    for (touched, status) in [
+        ("out.png", "complete"),
+        ("cache/engine.bin", "complete"),
+        ("f.pgm", "failed"),
+    ] {
+        let file = dir.path().join(touched);
+        let written = file.clone();
+        let during = Call {
+            progress: Some(Arc::new(move |row, _| {
+                if row == 1 {
+                    std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+                    std::fs::write(&written, "changed").unwrap();
+                }
+            })),
+            ..Call::default()
+        };
+        let args = json!({
+            "graphPath": "t.lyflow.json", "metric": ["run.durationMs"],
+            "samples": [{ "id": "a" }, { "id": "b" }],
+        });
+        let body = tool.call(&session, args, &during).body;
+        assert_eq!(
+            (&body["status"], &body["rowCount"]),
+            (&json!(status), &json!(2)),
+            "{touched}: {body}"
+        );
+        let tail = body["stderrTail"].as_str().unwrap();
+        if status == "failed" {
+            let changed = json!([file.display().to_string()]);
+            assert_eq!(body["integrity"], changed, "{body}");
+            assert!(tail.contains("已改变") && tail.contains(touched), "{tail}");
+        } else {
+            assert!(body.get("integrity").is_none(), "{touched}: {body}");
+            assert!(!tail.contains("已改变"), "{touched}: {tail}");
+        }
+    }
+    let saved = std::fs::read(dir.path().join("out.png")).unwrap();
+    assert!(saved.starts_with(b"\x89PNG"), "保存节点没有执行");
+}
+
+/// 快照存不下时评估与续跑照常跑完：行里保留指标并写明没有快照的原因，汇总给出这样的行数。
+#[test]
+fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
+    let dir = workspace("quota");
+    graph_file(dir.path(), 7340);
+    samples_file(dir.path(), 3);
+    let limits = StoreLimits {
+        max_total_bytes: 1,
+        retention_days: 0.0,
+    };
+    let session = Session::new(dir.path().to_path_buf(), dir.path().join("work"), limits);
+    let all = tools();
+    let (is_error, first) = call(
+        &all,
+        &session,
+        "eval",
+        json!({
+            "graphPath": "g.lyflow.json", "samplesPath": "s.jsonl",
+            "metric": ["nodes.v.elementCount"], "maxRuns": 1,
+        }),
+    );
+    assert!(!is_error, "{first}");
+    assert_eq!(
+        (
+            &first["status"],
+            &first["rowCount"],
+            &first["snapshotUnavailableCount"]
+        ),
+        (&json!("budget_exhausted"), &json!(1), &json!(1)),
+        "{first}"
+    );
+    let reason = first["snapshotError"].as_str().unwrap();
+    assert!(reason.contains("quota"), "{first}");
+
+    let id = &first["evaluationId"];
+    let (is_error, resumed) = call(
+        &all,
+        &session,
+        "resume_job",
+        json!({ "jobId": id, "additionalRuns": 2 }),
+    );
+    assert!(!is_error, "{resumed}");
+    let done = settled(&all, &session, id.as_str().unwrap());
+    assert_eq!(
+        (
+            &done["status"],
+            &done["exitCode"],
+            &done["snapshotUnavailableCount"]
+        ),
+        (&json!("complete"), &json!(0), &json!(3)),
+        "{done}"
+    );
+    assert!(
+        done["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("3 次运行没有存下快照"),
+        "{done}"
+    );
+    let (_, page) = call(
+        &all,
+        &session,
+        "get_evaluation",
+        json!({ "evaluationId": id }),
+    );
+    let summary = &page["summaries"][0]["groups"]["all"];
+    assert_eq!((&summary["n"], &summary["ok"]), (&json!(3), &json!(3)));
+    assert_eq!(summary["failCodes"], json!({}), "{page}");
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{page}");
+    for row in rows {
+        assert!(
+            row["snapshotId"].is_null() && row["status"] == "ok",
+            "{row}"
+        );
+        assert!(
+            row["metrics"]["nodes.v.elementCount"].as_f64() > Some(0.0),
+            "{row}"
+        );
+        assert_eq!(
+            row["errors"],
+            json!([{ "nodeId": null, "code": "snapshot_unavailable", "message": reason }]),
+            "{row}"
+        );
+    }
+    let frame = json!({ "id": "sensor", "unit": "m", "axes": ["X", "Y"], "yDirection": "up" });
+    let (is_error, gallery) = call(
+        &all,
+        &session,
+        "view_evaluation",
+        json!({
+            "evaluationId": id, "limit": 1, "frame": frame,
+            "layers": [{ "nodeId": "v", "port": "cloud", "frame": frame, "axes": ["x", "y"] }],
+        }),
+    );
+    assert!(!is_error, "{gallery}");
+    assert_eq!(
+        gallery["entries"][0]["missing"],
+        json!({ "reason": "snapshot_unavailable", "message": reason }),
+        "{gallery}"
+    );
+
+    // 运行本身失败时先列出错节点，按第一条错误找得到根因
+    board_graph(dir.path());
+    let (_, failed) = call(
+        &all,
+        &session,
+        "eval",
+        json!({
+            "graphPath": "t.lyflow.json", "metric": ["run.durationMs"], "samples": [{ "id": "a" }],
+        }),
+    );
+    let errors = failed["failures"][0]["errors"].as_array().unwrap();
+    assert!(errors[0]["nodeId"].is_string(), "{failed}");
+    assert_eq!(errors.last().unwrap()["code"], "snapshot_unavailable");
 }
 
 /// 旧版写下的评估记录、旧 id、没有格式版本的 artifact 引用都不读，提示重新评估或重新生成。

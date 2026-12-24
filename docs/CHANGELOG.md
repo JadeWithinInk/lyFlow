@@ -1,5 +1,11 @@
 # 版本变更
 
+## 开发中
+
+- 图里有 `io.save_pcd`、`io.save_image` 这类保存节点，或给 `ml.onnx_run` 设了 `engineCacheDir` 时，MCP 的 `eval` 和 `start_tuning` 可以正常评估。以前输出文件还不存在就报读取失败，评估中被改写又会判为 `failed`。`inspect_graph` 不再把这些路径列为输入：`role` 由 `input` 变为 `unspecified`，也不出现在 `dependencies` 里。
+- 快照总配额用满或快照写不进去时，`eval`、`start_tuning`、`resume_job` 以及带 `--snapshot-root` 的 `lyflow eval` / `sweep` 继续跑完，不再中止并丢掉当前这一次的结果。没有快照的行 `snapshotId` 为 `null`，`eval_row` 的 `errors` 里以 `snapshot_unavailable` 写明原因。`eval`、`get_evaluation`、`get_job` 的 `snapshotUnavailableCount` 与命令行的 stderr 给出这样的行数。
+- `eval` 因评估期间输入文件或构建改变而返回 `failed` 时，直接在 `integrity` 和 `stderrTail` 里写明变了哪些，不用再另外调用 `get_evaluation`。
+
 ## 2.0.14
 
 - 新增 `glue.cross_section`：在线扫 16 位高度图上逐条轮廓量胶条的基准线、胶边、胶高和截面积，用两侧或单侧基准区消除工件倾斜，剔除孤立尖点。有无胶、夹角校正与限值判定由宿主做，契约见[涂胶测量算子](glue-measure-ops.md#线扫截面算子-gluecross_section)。门限默认值按合成轮廓定，待真机核定。

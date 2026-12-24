@@ -17,6 +17,19 @@ pub(crate) struct Row {
     pub quality: Option<Value>,
 }
 
+/// 这次运行没存下快照时记进 errors 的错误码，message 是原因；行的状态与指标不受影响。
+const SNAPSHOT_UNAVAILABLE: &str = "snapshot_unavailable";
+
+/// eval_row 里没存下快照的原因。
+#[cfg(feature = "mcp")]
+pub(crate) fn snapshot_error(row: &Value) -> Option<&str> {
+    row["errors"]
+        .as_array()?
+        .iter()
+        .find(|e| e["code"] == SNAPSHOT_UNAVAILABLE)?["message"]
+        .as_str()
+}
+
 /// 一行里的一个错误：出错节点（图级诊断没有节点时为 None）、错误码与说明。完全相同的一条只记一次。
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub(crate) struct RowError {
@@ -51,9 +64,20 @@ impl RowError {
 
 impl Row {
     /// 这一行出现过的错误码，各一次。上游失败时下游节点各带一条 upstream_failed，
-    /// 按行计数才不会让它盖过根因。
+    /// 按行计数才不会让它盖过根因。没存下快照不是运行失败的原因，不算在内。
     pub(crate) fn error_codes(&self) -> BTreeSet<&str> {
-        self.errors.iter().map(|e| e.code.as_str()).collect()
+        self.errors
+            .iter()
+            .map(|e| e.code.as_str())
+            .filter(|c| *c != SNAPSHOT_UNAVAILABLE)
+            .collect()
+    }
+
+    pub(crate) fn snapshot_error(&self) -> Option<&str> {
+        self.errors
+            .iter()
+            .find(|e| e.code == SNAPSHOT_UNAVAILABLE)
+            .map(|e| e.message.as_str())
     }
 }
 
@@ -254,10 +278,7 @@ impl<'a> Engine<'a> {
                 on_event: None,
             },
         )?;
-        let snapshot_id = match capture {
-            Some(c) => Some(c.save_pending(self.core, &loaded, &result)?),
-            None => None,
-        };
+        let snapshot = capture.map(|c| c.and_then(|c| c.save_pending(self.core, &loaded, &result)));
         let wants_outputs = enumerate
             || sample.truth.is_some()
             || self.metrics.iter().any(MetricPath::needs_outputs)
@@ -319,6 +340,15 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        // 排在节点错误之后：看第一条错误的人和脚本要先看到根因
+        let snapshot_id = match snapshot {
+            Some(Ok(id)) => Some(id),
+            Some(Err(e)) => {
+                RowError::push(&mut errors, None, SNAPSHOT_UNAVAILABLE, Some(&e));
+                None
+            }
+            None => None,
+        };
         let status = match result.status.as_str() {
             "ok" => "ok",
             "cancelled" => "cancelled",
