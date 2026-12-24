@@ -5,6 +5,7 @@
 //! 改边的源端口）与 `perturb::insert_after` 是同一套写法，只是这里由命令行指定。
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -415,6 +416,7 @@ pub(crate) fn free_corner(doc: &GraphDoc) -> Value {
 // ------------------------------------------------------------------ 落盘
 
 /// 先写同目录下的临时文件再改名。写一半的图比没写更糟 —— 原地覆写时尤其。
+/// 改名之前先落盘：否则断电时可能改名生效了、内容还没写下去。
 pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = dest.parent()
         && !dir.as_os_str().is_empty()
@@ -427,14 +429,16 @@ pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
         .unwrap_or_else(|| "graph".to_string());
     // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
     let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", crate::ulid::new()));
-    std::fs::write(&tmp, text).map_err(|e| format!("写 {} 失败: {e}", tmp.display()))?;
-    match std::fs::rename(&tmp, dest) {
-        Ok(()) => Ok(()),
-        Err(e) => {
+    std::fs::File::create(&tmp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, dest))
+        .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            Err(format!("改名到 {} 失败: {e}", dest.display()))
-        }
-    }
+            format!("写入 {} 失败: {e}", dest.display())
+        })
 }
 
 // ------------------------------------------------------------------ 子命令

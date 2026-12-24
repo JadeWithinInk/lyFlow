@@ -278,6 +278,15 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
     let nested = dir.path().join("sub").join("deep.lyflow.json");
     write_atomic(&nested, "x").unwrap();
     assert_eq!(std::fs::read_to_string(&nested).unwrap(), "x");
+
+    // 换不上去（目标是个目录）：报出目标路径，临时文件也不留
+    let taken = dir.path().join("sub");
+    let err = write_atomic(&taken, "x").unwrap_err();
+    assert!(
+        err.contains(&format!("写入 {} 失败", taken.display())),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
 /// 不成立的 patch 一张表：说清哪里不对、退出码 1、原图一个字节不动。两层校验各拦一次：

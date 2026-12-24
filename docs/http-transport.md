@@ -394,6 +394,7 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 备份三件套（`/lyflow/files/backup`）语义与 Tauri 侧一致：写在正文旁边的 `<file>~`，
 `status` 返回 `{ exists, newer, backupModified, fileModified }`，时间戳是毫秒。
 `newer: true` 表示上次多半是异常退出的，编辑器会问用户要不要恢复。
+编辑器在正文读成功之后才删备份。正文读取失败而 `exists` 为 `true` 时，不论 `newer`，编辑器都会问用户要不要从备份打开。
 
 `PUT /lyflow/files/bytes?path=…`：请求体是**裸二进制**（`application/octet-stream`），
 3D 视图导出 PNG 用它。
