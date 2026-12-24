@@ -459,14 +459,11 @@ mod tests {
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
                 receive(&mut stream);
-                match mode {
-                    "disconnect" => {}
-                    "cancel" => {
-                        signal.store(true, Ordering::SeqCst);
-                        std::thread::sleep(Duration::from_millis(150));
-                    }
-                    _ => std::thread::sleep(Duration::from_millis(250)),
-                };
+                signal.store(mode == "cancel", Ordering::SeqCst);
+                if mode != "disconnect" {
+                    // 等发布端自己收场、关掉连接
+                    let _ = stream.read(&mut [0]);
+                }
                 listener.set_nonblocking(true).unwrap();
                 assert!(
                     matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
@@ -479,7 +476,7 @@ mod tests {
                 &meta,
                 &address,
                 "results",
-                Duration::from_millis(100),
+                Duration::from_millis(if mode == "timeout" { 1000 } else { 30_000 }),
                 100,
                 || cancelled.load(Ordering::SeqCst),
             )
