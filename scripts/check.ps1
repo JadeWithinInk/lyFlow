@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-$allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend")
+$allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend", "frontend-checks", "app-build")
 $picked = @($Steps | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($s in $picked) {
   if ($allSteps -notcontains $s) { throw "不认识的步骤: $s（可选：$($allSteps -join '、')）" }
@@ -156,8 +156,8 @@ if (Want "cli") {
   } finally { Pop-Location }
 }
 
-if (Want "frontend") {
-  Step "frontend"
+if ((Want "frontend") -or (Want "frontend-checks")) {
+  Step "frontend-checks"
   Push-Location $root
   try {
     node scripts/test-budget.mjs
@@ -172,10 +172,17 @@ if (Want "frontend") {
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/visualization tests failed" }
     pnpm --filter "@lyflow/editor" test
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/editor 单测失败" }
-    pnpm --filter lyflow-app build
-    if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
     pnpm --filter lyflow-host-react build
     if ($LASTEXITCODE -ne 0) { throw "examples/host-react 构建失败" }
+  } finally { Pop-Location }
+}
+
+if ((Want "frontend") -or (Want "app-build")) {
+  Step "app-build"
+  Push-Location -LiteralPath $root
+  try {
+    pnpm --filter lyflow-app build
+    if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
   } finally { Pop-Location }
 }
 

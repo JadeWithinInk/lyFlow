@@ -71,8 +71,34 @@ jobs:
           "Engine assets from $($published.html_url)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: engine-assets
-          path: ${{ runner.temp }}/engine-assets/
+          name: engine-win-x64
+          path: ${{ runner.temp }}/engine-assets/lyflow-native-sdk-win-x64-v*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.verify.outputs.linux == 'true'
+        with:
+          name: engine-linux-x64
+          path: ${{ runner.temp }}/engine-assets/lyflow-native-sdk-linux-x64-v*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.verify.outputs.linux == 'true'
+        with:
+          name: engine-linux-arm64
+          path: ${{ runner.temp }}/engine-assets/lyflow-native-sdk-linux-arm64-v*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-runtime
+          path: |
+            ${{ runner.temp }}/engine-assets/lyflow-runtime-*
+            ${{ runner.temp }}/engine-assets/*.nupkg
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -87,8 +113,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: engine-assets
+          name: engine-win-x64
           path: ${{ runner.temp }}/engine-assets
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> build/release-rust
+          shared-key: sdk-release-win-x64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -112,6 +143,7 @@ jobs:
         with:
           name: public-tools
           path: ${{ runner.temp }}/public-tools/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -135,8 +167,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: engine-assets
+          name: engine-${{ matrix.platform }}
           path: ${{ runner.temp }}/engine-assets
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> build/release-rust
+          shared-key: sdk-release-${{ matrix.platform }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
@@ -157,6 +194,7 @@ jobs:
         with:
           name: public-tools-${{ matrix.platform }}
           path: ${{ runner.temp }}/public-tools/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
