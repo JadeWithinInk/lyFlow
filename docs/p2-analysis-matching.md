@@ -88,7 +88,9 @@ indices/groups 绑定原 model（可跨视图重复点）；cloud 是按视图�
 
 ## 资源、空结果和取消
 
-原生输入≤131072点，模板≤8192点，场景 ROI≤64组；超限诊断，不静默丢场景。粗采样点预算是算法配置并记录实际配置，不是完整连续搜索空间的穷举保证。全局阶段调用超过 maxPasses 报 resource_limit；maxInstances 是用户请求的返回上限，达到时 quality 明示。视图≤128，视图×模型点数≤4Mi；Record≤1MiB/深度16，输出原子提交。
+`cloud.edges_3d` 不再使用配准的固定点数预算，保留 32 位有符号点索引范围、每点邻域与浮点搜索跨度检查。
+
+匹配原生输入≤131072点，模板≤8192点，场景 ROI≤64组；超限诊断，不静默丢场景。粗采样点预算是算法配置并记录实际配置，不是完整连续搜索空间的穷举保证。全局阶段调用超过 maxPasses 报 resource_limit；maxInstances 是用户请求的返回上限，达到时 quality 明示。视图≤128，视图×模型点数≤4Mi；Record≤1MiB/深度16，输出原子提交。
 
 共享 native fit 的 NN 查询预算64Mi不覆盖 FasterPFH 内部。本次另在库调用前根据 feature-radius 的27相邻栅格计保守邻域对上界：模型+场景≤16Mi对；内存估算包含持久 indices/float distances 的容量、兼容图 O(maxCorrespondences²)、描述子和线程 scratch，预计峰值≤512MiB。预检先于 FasterPFH，密集大半径不能靠 bad_alloc 或主机 OOM 退出。归一化跨度也预检，防止上游 int voxel 越界后悄悄跳点。
 
