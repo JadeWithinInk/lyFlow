@@ -3,14 +3,17 @@
 param(
     [string]$LockFile,
     [Parameter(Mandatory)][string]$Destination,
-    [string]$Archive
+    [string]$Archive,
+    [ValidateSet('win-x64', 'linux-x64', 'linux-arm64')][string]$Platform
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'runtime-nuget-common.ps1')
 
 $reviewed = Get-ReviewedEngineRelease -LockFile $LockFile
-$lock = $reviewed.Sdk
+if (-not $Platform) { $Platform = Get-HostSdkPlatform }
+$name = $reviewed.SdkNames[$Platform]
+if (-not $name) { throw "No $Platform native SDK is locked for engine $($reviewed.Version). Supply a matching -LockFile." }
 $destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $destinationPath) { throw "SDK destination already exists: $destinationPath" }
 $parent = Split-Path -Parent $destinationPath
@@ -18,23 +21,29 @@ $temporary = Assert-ReleaseChildPath -Parent $parent -Path (Join-Path $parent ('
 [IO.Directory]::CreateDirectory($temporary) | Out-Null
 try {
     if ($Archive) {
-        $zip = (Resolve-Path -LiteralPath $Archive).Path
+        $archivePath = (Resolve-Path -LiteralPath $Archive).Path
     } else {
         $published = Get-PublishedEngineRelease -Release $reviewed
-        $zip = Join-Path $temporary 'sdk.zip'
-        Save-PublishedEngineAsset -Published $published -Name "lyflow-native-sdk-win-x64-v$($reviewed.Version).zip" -OutFile $zip
+        $archivePath = Join-Path $temporary $name
+        Save-PublishedEngineAsset -Published $published -Name $name -OutFile $archivePath
     }
     $sdk = Join-Path $temporary 'sdk'
-    $stream = [IO.File]::OpenRead($zip)
+    $stream = [IO.File]::OpenRead($archivePath)
     try {
         $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
-        if ($digest -ne $lock.sha256) { throw 'Native SDK archive SHA-256 differs from the lock.' }
-        Expand-RuntimeReleaseArchive -ArchivePath $zip -Destination $sdk
+        if ($digest -ne $reviewed.Assets[$name].sha256) { throw 'Native SDK archive SHA-256 differs from the lock.' }
+        if ($Platform -eq 'win-x64') {
+            Expand-RuntimeReleaseArchive -ArchivePath $archivePath -Destination $sdk
+        } else {
+            Expand-LinuxSdkArchive -ArchivePath $archivePath -Destination $sdk -Platform $Platform
+        }
     } finally { $stream.Dispose() }
     $metadata = Get-Content -LiteralPath (Join-Path $sdk 'bin/lyflow-runtime.json') -Raw | ConvertFrom-Json
-    if ($metadata.localValidationOnly -or
-        $metadata.engineVersion -cne $lock.engineVersion -or
-        $metadata.sourceRevision -cne $lock.sourceRevision) {
+    if ($metadata.localValidationOnly -isnot [bool] -or $metadata.localValidationOnly -or
+        $metadata.engineVersion -cne $reviewed.Version -or
+        $metadata.sourceRevision -cne $reviewed.Revision -or
+        ($Platform -ne 'win-x64' -and ($metadata.abiVersion -cne $reviewed.Version -or
+            "linux-$($metadata.architecture)" -cne $Platform))) {
         throw 'Native SDK runtime identity differs from the lock or is for local validation only.'
     }
     [IO.Directory]::Move($sdk, $destinationPath)

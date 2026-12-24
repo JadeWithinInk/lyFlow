@@ -3,25 +3,47 @@ $script:LyFlowRepositoryApi = 'https://api.github.com/repositories/1358136804'
 
 function Get-ReviewedEngineRelease {
     param([string]$Version, [string]$Root = (Split-Path -Parent $PSScriptRoot), [string]$LockFile)
-    if (-not $LockFile) {
+    $explicitLock = [bool]$LockFile
+    if (-not $explicitLock) {
         if (-not $Version) { $Version = (Get-Content (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json).lyflowEngineVersion }
         if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Set lyflowEngineVersion to a fixed engine version.' }
         $LockFile = Join-Path $Root "packaging/engine-releases/v$Version.json"
     }
     $path = (Resolve-Path -LiteralPath $LockFile -ErrorAction Stop).Path
     $lock = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
-    if ($lock.schemaVersion -ne 1 -or ($Version -and $lock.engineVersion -cne $Version)) { throw "Unexpected engine lock for v$Version." }
-    $Version = $lock.engineVersion
-    $assets = [ordered]@{
-        "lyflow-native-sdk-win-x64-v$Version.zip" = $lock
-        "lyflow-runtime-win-x64-v$Version.zip" = $lock.runtime
-        "LyFlow.Runtime.win-x64.$Version.nupkg" = $lock.nuget
+    if ($lock.schemaVersion -ne 1 -or ($Version -and $lock.engineVersion -cne $Version) -or
+        $lock.engineVersion -notmatch '^\d+\.\d+\.\d+$' -or $lock.sourceRevision -notmatch '^[0-9a-f]{40}$') {
+        throw "Unexpected engine lock for v$Version."
     }
-    [pscustomobject]@{ Version = $Version; Path = $path; Sdk = $lock; Revision = $lock.sourceRevision; Repository = $lock.sourceRepository; Assets = $assets }
+    $Version = $lock.engineVersion
+    $assets = [ordered]@{}
+    $sdkNames = @{}
+    if (-not $explicitLock -or $lock.PSObject.Properties['url']) {
+        $sdkNames['win-x64'] = "lyflow-native-sdk-win-x64-v$Version.zip"
+        $assets[$sdkNames['win-x64']] = $lock
+        $assets["lyflow-runtime-win-x64-v$Version.zip"] = $lock.runtime
+        $assets["LyFlow.Runtime.win-x64.$Version.nupkg"] = $lock.nuget
+    }
+    $linuxPlatforms = @($lock.PSObject.Properties.Name | Where-Object { $_ -like 'linux-*' })
+    foreach ($platform in $linuxPlatforms) {
+        if ($platform -cnotin @('linux-x64', 'linux-arm64')) { throw "Unsupported engine platform: $platform." }
+        $sdkNames[$platform] = "lyflow-native-sdk-$platform-v$Version.tar.gz"
+        $assets[$sdkNames[$platform]] = $lock.$platform.sdk
+        $assets["lyflow-runtime-$platform-v$Version.tar.gz"] = $lock.$platform.runtime
+    }
+    if (-not $assets.Count) { throw "No assets in the engine lock for v$Version." }
+    foreach ($name in $assets.Keys) {
+        if ($assets[$name].sha256 -notmatch '^[0-9a-f]{64}$') { throw "Expected a locked SHA-256 for $name." }
+    }
+    [pscustomobject]@{
+        Version = $Version; Path = $path; Sdk = $lock; Revision = $lock.sourceRevision; Repository = $lock.sourceRepository
+        Assets = $assets; SdkNames = $sdkNames; LinuxPlatforms = $linuxPlatforms
+    }
 }
 
 function Get-PublishedEngineRelease {
     param($Release)
+    if (-not $Release.SdkNames.ContainsKey('win-x64')) { throw 'A public engine release requires the Windows SDK, runtime and NuGet package.' }
     if ($Release.Sdk.url -cnotmatch '^https://github\.com/(?:STL-TECHNOLOGY|JadeWithinInk)/lyFlow/releases/download/([^/]+)/[^/]+$') { throw 'Expected a LyFlow Release URL in the engine lock.' }
     $tag = $Matches[1]
     if ($tag -cnotin @("v$($Release.Version)", "engine-assets-v$($Release.Version)")) { throw "Engine asset tag $tag does not match the lock." }

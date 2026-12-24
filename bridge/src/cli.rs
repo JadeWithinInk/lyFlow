@@ -194,6 +194,14 @@ pub(crate) fn progress_line() -> bool {
 pub fn main() -> i32 {
     use std::io::IsTerminal;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if let Err(error) = ctrlc::try_set_handler(|| {
+        if !run::cancel_active() {
+            std::process::exit(EXIT_CANCELLED);
+        }
+    }) {
+        eprintln!("无法注册 Ctrl+C 取消处理器：{error}");
+    }
     PROGRESS_LINE.store(
         std::io::stderr().is_terminal()
             && !std::io::stdout().is_terminal()

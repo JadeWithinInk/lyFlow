@@ -14,7 +14,7 @@ fn hot_reload_swaps_in_a_fresh_generation() {
     // 源就用当前这份 DLL：本测试要验的是换代机制，不是「新代码生效了没有」
     let dll = std::env::current_exe()
         .unwrap()
-        .with_file_name("lyflow_core.dll");
+        .with_file_name(env!("LYFLOW_CORE_FILENAME"));
     let generation_id = reload_from(&dll).expect("热重载失败");
     assert_eq!(generation_id, before.wrapping_add(1));
     assert_eq!(generation(), generation_id);

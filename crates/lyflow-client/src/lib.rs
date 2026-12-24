@@ -443,9 +443,9 @@ pub struct RunOpaque {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
-    #[error("加载 core DLL 失败: {0}")]
+    #[error("加载 core 运行库失败: {0}")]
     Load(String),
-    #[error("lyflow_core.dll 里找不到符号 {0}（DLL 版本与本程序不匹配）")]
+    #[error("lyflow_core 里找不到符号 {0}（运行库版本与本程序不匹配）")]
     MissingSymbol(&'static str),
     #[error("core 版本不匹配: client={client}, ABI={abi}, engine={engine}")]
     VersionMismatch {

@@ -97,6 +97,19 @@ impl RunGroup {
     }
 }
 
+pub(super) fn cancel_active() -> bool {
+    let delivery_cancelled = delivery::cancel_active();
+    if let Ok(runs) = ACTIVE_RUNS.lock()
+        && !runs.is_empty()
+    {
+        for run in runs.iter() {
+            run.cancel();
+        }
+        return true;
+    }
+    delivery_cancelled
+}
+
 #[cfg(windows)]
 pub(super) mod console {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,18 +123,7 @@ pub(super) mod console {
     pub static INSTALLED: AtomicBool = AtomicBool::new(false);
 
     unsafe extern "system" fn on_break(_kind: u32) -> BOOL {
-        let delivery_cancelled = super::delivery::cancel_active();
-        if let Ok(runs) = super::ACTIVE_RUNS.lock()
-            && !runs.is_empty()
-        {
-            for run in runs.iter() {
-                run.cancel();
-            }
-            // 返回 1 = 我们处理了，别让默认处理器直接杀进程；
-            // 取消是协作式的，主线程还要把 run_finished 发完。
-            return 1;
-        }
-        BOOL::from(delivery_cancelled)
+        BOOL::from(super::cancel_active())
     }
 
     pub fn install() {
@@ -147,8 +149,6 @@ pub(super) mod console {
     }
 }
 
-/// 原生 SDK 和 CLI 只发布 Windows x64 版本，其他平台没有发布产物，所以这里不装 Ctrl+C 处理器：
-/// 按系统默认直接结束进程，不走协作式取消。
 #[cfg(not(windows))]
 pub(super) mod console {
     pub fn install() {}
