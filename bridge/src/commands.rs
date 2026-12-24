@@ -608,10 +608,12 @@ pub async fn get_output_profile(
 #[tauri::command]
 pub async fn load_cloud_file<R: Runtime>(
     app: tauri::AppHandle<R>,
+    runs: tauri::State<'_, RunManager>,
     path: String,
     graph_path: Option<String>,
     max_points: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
+    let runs = runs.inner().clone();
     off_main(move || {
         let graph_path = resolve_opt(&host::config(&app), graph_path)?;
         let raw = PathBuf::from(&path);
@@ -624,6 +626,8 @@ pub async fn load_cloud_file<R: Runtime>(
             }
             Path::new(&base).join(raw)
         };
+        // 声明在 core 与 view 之前，最后才放掉
+        let _aux = runs.aux_run();
         let core = core_ffi::core()?;
         let view = crate::cli::read_cloud_file(&core, &file, max_points.unwrap_or(500_000))?;
         Ok(tauri::ipc::Response::new(encode_cloud(&view)))

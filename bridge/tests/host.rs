@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lyflow_lib::core_ffi::{self, RunProfileInput};
+use lyflow_lib::execution::{PauseMode, RunManager};
 use lyflow_lib::graph::GraphDoc;
 use lyflow_lib::host::{self, Cloud, HostConfig, SceneInputs, SceneProvider};
-use tauri::Listener;
+use tauri::ipc::InvokeResponseBody;
 use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder, mock_context, noop_assets};
+use tauri::{Listener, Manager};
 
 // ------------------------------------------------------------------ 脚手架
 
@@ -144,12 +146,13 @@ fn webview(app: &tauri::App<MockRuntime>) -> tauri::WebviewWindow<MockRuntime> {
         .expect("建 mock webview 失败")
 }
 
-fn invoke(
+/// 命令的原始回包。点云这类二进制载荷不是 JSON，取它们用这个。
+fn respond(
     view: &tauri::WebviewWindow<MockRuntime>,
     cmd: &str,
     args: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let res = tauri::test::get_ipc_response(
+) -> Result<InvokeResponseBody, String> {
+    tauri::test::get_ipc_response(
         view,
         tauri::webview::InvokeRequest {
             cmd: cmd.into(),
@@ -160,13 +163,16 @@ fn invoke(
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
         },
-    );
-    match res {
-        Ok(body) => Ok(body
-            .deserialize::<serde_json::Value>()
-            .expect("回包不是 JSON")),
-        Err(e) => Err(e.to_string()),
-    }
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn invoke(
+    view: &tauri::WebviewWindow<MockRuntime>,
+    cmd: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    respond(view, cmd, args).map(|body| body.deserialize().expect("回包不是 JSON"))
 }
 
 fn dts_default_graph() -> serde_json::Value {
@@ -227,6 +233,28 @@ fn manifest_and_core_info_over_ipc() {
     )
     .unwrap_err();
     assert!(error.contains("只读"), "{error}");
+}
+
+/// 读点云文件也是一次运行，握着算子描述：维护窗口（重扫库目录、热重载）里不开跑，窗口结束才读。
+#[test]
+fn load_cloud_file_waits_for_the_maintenance_window() {
+    let f = fixture();
+    let view = webview(&f.app);
+    let args = serde_json::json!({
+        "path": repo_root().join("examples/p5-plane.pcd"), "graphPath": null, "maxPoints": 1000,
+    });
+    let paused = f.app.state::<RunManager>().pause(PauseMode::KeepResults);
+    let body = std::thread::scope(|s| {
+        let load = s.spawn(|| respond(&view, "load_cloud_file", args));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!load.is_finished(), "维护窗口还没结束就读完了");
+        drop(paused);
+        load.join().unwrap().expect("load_cloud_file 失败")
+    });
+    let InvokeResponseBody::Raw(cloud) = body else {
+        panic!("点云回包应是二进制");
+    };
+    assert_eq!(cloud[..4], *b"LYPC");
 }
 
 // ------------------------------------------------------------------ 注入
