@@ -13,7 +13,7 @@
 | `./tests/release/test-linux-restore.ps1` | 在临时目录生成 x64、ARM64 测试归档，验证分平台恢复、身份校验和错误输入拒绝。 |
 | `./tests/release/test-public-tools.ps1 -AssetsDir build/linux-tools` | 在目标 Linux 架构上重新解包，验证清单、实际加载的引擎、CLI、MCP、P4/P5、C++17 宿主、场景、帧交付和 Profile。React 验收由 Windows 任务运行。 |
 | `pnpm check` | 校验随包 manifest 和公共图、事件、配方等 schema 夹具。构建独立客户端、CLI、桌面和 React 示例，运行 Rust（含 MCP）、编辑器与可视化测试。 |
-| `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend 步骤。schema 步骤另外重新生成 `@lyflow/contract` 的契约类型，与提交的生成物逐字比对并做类型检查。 |
+| `./scripts/check.ps1 -Steps schema,frontend` | 单独选择 manifest、schema、bridge、client、cli、frontend 步骤。schema 步骤另外重新生成 `@lyflow/contract` 的契约类型，与提交的生成物逐字比对并做类型检查。frontend 包含可独立运行的 frontend-checks（测试预算、编辑器类型检查、lint、单测和 React 宿主构建）与 app-build（桌面前端类型检查与构建）。 |
 | `pnpm lint`、`pnpm typecheck` | `lint` 对 app、packages、examples 跑 ESLint（typescript-eslint 类型规则与 react-hooks 规则），不允许警告。`typecheck` 对编辑器、桌面和 React 宿主示例做 strict 类型检查，含编辑器的测试代码；共用的 strict 选项在根目录 `tsconfig.base.json`。`pnpm format:check` 用 prettier 检查 app、packages、examples、scripts 与根目录的配置文件。 |
 | `cargo test --locked -p lyflow-client` | Rust 客户端的加载契约：不同主、次版本系列的运行库在绑定业务导出前被拒绝；同系列运行库须导出全部 C ABI 符号，缺任何一个都报 `MissingSymbol` 并拒绝加载，不会推迟到调用时。 |
 | `cargo test --locked -p lyflow-app` | SDK DLL 的加载、ABI 封送、命令行执行、缓存、宿主注入与 Python 节点。命令行选项按子命令校验：帮助里写到的选项都要被对应子命令接受，无关选项报用法错误，eval 与 sweep 都接受快照采集选项。`lyflow migrate` 对旧版本节点只报迁移诊断（不让命令失败），`--write` 不改写旧节点。GraphDoc 的 Rust 结构逐个对照 `schema/graph-doc.schema.json`，字段集与必填项不一致即失败。配方规则（文件读写、配方目录、specDigest、四类失配与修复建议）只在这一层对着 `schema/fixtures/recipes/` 断言，编辑器单测只测调用、状态与显示。跨进程缓存按首次运行实际落盘的节点核对命中。交付包、快照与传输层共用的小写 hex 编码用已知 SHA-256 向量核对输出。编辑器示例按 SDK 的示例清单复制：首次打开复制图和数据，已有副本时保留改动，恢复原样时覆盖；清单里的名字不是单纯文件名时报错，没有清单时为空列表。热重载在独立测试进程中替换 DLL，其他并行用例继续使用自己的引擎状态。进程内 MCP（`lyflow mcp`）：工具名不重复，输入拒收未知或拼错的字段与逃出工作区的路径；经 rmcp 客户端在内存管道上握手、列工具、查算子、运行并按 runId 回读输出、artifact 与资源；run_graph 按 default ← 配方 ← graphParams 取值，set 撞上绑定参数或配方阻塞失配时不运行；list_recipes 标出不能运行的配方，get_params 给出按配方运行时的生效值；eval、perturb 逐行发进度通知，统计压紧返回、逐行结果落盘；eval 冻结后返回 evaluationId，get_evaluation 与 jsonl artifact 按行分页，同身份的两次评估可比较，export_candidate 写出新图、目标已存在时拒绝；调用方取消时 eval 的并行运行全部停下并返回 cancelled；调参任务在后台线程运行，角色锁定的参数拒收，预算用尽后停下，追加预算续跑到完成，冻结的输入变了拒绝续跑；旧格式的评估记录、旧 id 与没有格式版本的 artifact 引用不读，提示重新评估或重新生成；patch_graph 默认只给差异不写文件，`out` 不配 `dryRun:false` 时报错，写出的图与原图经 diff_graphs 比对；view_outputs 先给 PNG 再给元信息，SVG 与 SceneSpec 落盘，图像工具拒收非图像端口；过了保留期的快照读取报 410，清理后报 404。SceneSpec 渲染（编辑器导图与 MCP 出图共用）核对范围、坐标变换、元信息、转义、网格与 JS 数字格式。 |
@@ -26,7 +26,7 @@
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包核对 `lyflow mcp` 能经 stdio 握手并列出工具，运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 | `./tests/release/test-runtime-nuget-publish.ps1 -ReviewedAssetsDir <目录>` | 复用正式原包检验 Release 地址迁移前后的校验、包摘要及 NuGet 包复用规则。 |
 
-PR 和 main 的 CI 检查格式、公共契约、前端，以及在 Windows x64 认证恢复 SDK 后运行 Rust（含 MCP）、CLI 与真实桌面。Rust 构建缓存只用于公共客户端和工具。SDK 采用版本锁指定的原始 ZIP。CI 与本地共用 `scripts/check.ps1`：schema、frontend 与 manifest、bridge、client、cli 两组步骤分别在一个 job 里调用，每项检查只跑一次，CI 里额外只有 clang-format、格式检查、cargo fmt、其余 feature 组合的 clippy 与桌面运行。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
+PR 和 main 的 CI 并行运行三个任务，均调用本地的 `scripts/check.ps1`。Linux 检查格式与公共契约（schema）。Windows 前端任务运行 frontend-checks。Windows x64 公共工具任务恢复并验证锁定的 SDK 原始 ZIP，运行 app-build、manifest、bridge、client、cli，另做 cargo fmt、其余 feature 组合的 clippy 与真实 WebView2 验收。桌面直接嵌入同一任务生成的 `app/dist`。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
 
 ## 数量上限
 

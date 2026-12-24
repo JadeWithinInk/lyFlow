@@ -73,19 +73,11 @@ jobs:
       - name: 安装前端依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 前端检查（scripts/check.ps1 的 frontend 步骤）
+      - name: 编辑器与可视化检查、React 宿主构建
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path build/ci -Force | Out-Null
-          ./scripts/check.ps1 -Steps frontend 2>&1 | Tee-Object -FilePath build/ci/frontend.log
-
-      - name: 保存桌面前端产物
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app-dist
-          path: app/dist/
-          if-no-files-found: error
-          retention-days: 1
+          ./scripts/check.ps1 -Steps frontend-checks 2>&1 | Tee-Object -FilePath build/ci/frontend.log
 
       - name: 保存失败测试诊断
         if: failure()
@@ -98,7 +90,6 @@ jobs:
 
   public-tools:
     name: Windows x64 正式 SDK / CLI / MCP / 桌面
-    needs: frontend
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -130,12 +121,9 @@ jobs:
           workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
-      # 桌面构建嵌入的 dist 由 frontend job 构建，这里直接取用
-      - name: 取用桌面前端产物
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: app-dist
-          path: app/dist
+      - name: 构建桌面嵌入的前端资源
+        shell: pwsh
+        run: ./scripts/check.ps1 -Steps app-build
       # 每种 feature 组合编出来的代码不同，各跑一遍。check.ps1 的 bridge 步骤已经覆盖默认 feature 的
       # clippy 与 cargo test；下面几条补其余组合。workspace 带 --all-targets 时，bridge 的 dev-dependency
       # 会给 lyflow-client 打开 test-util；最后一条是宿主实际依赖的不带 test-util 的客户端。

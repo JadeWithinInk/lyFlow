@@ -75,6 +75,8 @@ python -m pip install -r scripts/requirements.txt
 3. 更新工具版本 T（根 `package.json`、各前端包的 `package.json`、`bridge/tauri.conf.json` 与根 `Cargo.toml` 的 `[workspace.package]`）与 CHANGELOG，手动运行 [SDK release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，通过 GitHub Release API 下载锁定的原包、核对摘要，在各目标平台上组装完整 SDK，在 Windows 上打包编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上所有锁定引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
 4. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验正式发布状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工作流通过 `GITHUB_TOKEN` 读取 Release，并通过仓库密钥 `LYFLOW_NUGET_TOKEN` 向个人包源发布。该密钥使用 `JadeWithinInk` 的 classic PAT，权限为 `write:packages`。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。手动运行时可启用 `verify_published_package`，从现有 NuGet 源下载包并核对 SHA-256。
 
+在 `main` 手动运行 SDK release 时，成功的构建任务会按平台保存 `build/release-rust` 下的 Rust 依赖缓存。tag 构建只恢复缓存，仍从本次源码构建 CLI 并执行全部消费验收。引擎原包通过摘要校验后，按平台分为 `engine-win-x64`、`engine-linux-x64`、`engine-linux-arm64` 三份原生 SDK 产物，运行库与 NuGet 归入 `engine-runtime`。各构建任务只取本平台的 SDK。创建草稿前汇集全部产物，再按默认分支的锁复核所有原包。仅含 Windows 的锁不生成 Linux 产物。
+
 本地仅验证已发布的 NuGet 原包可执行下列命令，将 `v2.0.6` 换成需要验证的工具 Release tag。
 
 ```powershell
