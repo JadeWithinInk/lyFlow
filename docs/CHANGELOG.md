@@ -1,5 +1,10 @@
 # 版本变更
 
+## 开发中
+
+- MCP 的 `view_outputs`、`compare_views` 对预览运行（`mode: "preview"`）的快照出图时，缩小过的大图按原图坐标铺开，检测区、路径等叠画与图像对齐；标题标出 `preview image`，`statistics` 里的宽高是原图尺寸，并带 `previewScale`。此前图像缩在左上角，叠画落在错误位置。
+- MCP 的 `read_artifact`、`summarize_output` 用 `fields` 能取到键名带点的指标和参数，例如 `metrics.nodes.v.elementCount`、`params.g.seed`。路径不存在时报错并列出是哪几条，不再返回 `null`；逐行结果里某一行没有的路径在那一行省略，所有行都没有才报错。
+
 ## 2.0.14
 
 - 新增 `glue.cross_section`：在线扫 16 位高度图上逐条轮廓量胶条的基准线、胶边、胶高和截面积，用两侧或单侧基准区消除工件倾斜，剔除孤立尖点。有无胶、夹角校正与限值判定由宿主做，契约见[涂胶测量算子](glue-measure-ops.md#线扫截面算子-gluecross_section)。门限默认值按合成轮廓定，待真机核定。
