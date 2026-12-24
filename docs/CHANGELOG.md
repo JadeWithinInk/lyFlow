@@ -1,5 +1,10 @@
 # 版本变更
 
+## 开发中
+
+- 几个 `lyflow patch` 或 MCP `patch_graph` 同时原地改一个图文件时排队执行，改动都会留下，不再互相覆盖却都报成功；多个 MCP 客户端与命令行同时改也一样。图旁边会多一个 `.<文件名>.patch.lock`，没有 patch 在跑时可以删掉。要写的文件在执行期间被别处改过（编辑器存盘，或另一次 patch 写了同一个 `-o`）时，这次改动报错、不写文件，重新读图后再执行。
+- MCP `validate_graph` 对只有警告的图返回 `ok: true`，与 `lyflow validate` 一致，警告照常列在 `diagnostics` 里。`run_graph` 的 `diagnostics` 现在包含运行前校验出的警告（例如节点存的算子版本与当前不同），`patch_graph` 的返回新增 `diagnostics` 列出改完之后的警告。
+
 ## 2.0.14
 
 - 新增 `glue.cross_section`：在线扫 16 位高度图上逐条轮廓量胶条的基准线、胶边、胶高和截面积，用两侧或单侧基准区消除工件倾斜，剔除孤立尖点。有无胶、夹角校正与限值判定由宿主做，契约见[涂胶测量算子](glue-measure-ops.md#线扫截面算子-gluecross_section)。门限默认值按合成轮廓定，待真机核定。
