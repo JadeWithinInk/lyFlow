@@ -1,6 +1,6 @@
 # solution-glue — LyFlow 领域算子包：涂胶检测
 
-版本 0.6.0，**默认关闭**（ADR-0015）。打开它：`$env:LYFLOW_PACKS = "solution-glue"`（与别的领域包一起：`"solution-gap;solution-dts;solution-glue"`）。
+版本 0.7.0，**默认关闭**（ADR-0015）。打开它：`$env:LYFLOW_PACKS = "solution-glue"`（与别的领域包一起：`"solution-gap;solution-dts;solution-glue"`）。
 
 彩色跟踪和量宽对胶内高光、低置信度色谷采用同一套受约束合并：邻站或稳定历史胶宽可以扩大搜索范围，但明确背景不可跨越，合并宽度与中心须符合参考并优于原片段。外边被遮住时保留不完整标记，不用参考宽度替代实测；参数与输出契约见 [彩色测量算子](../../docs/glue-measure-ops.md#13-彩色测量算子)。
 
@@ -24,8 +24,8 @@ io.load_image → glue.bead_path → glue.bead_width → glue.bead_breaks ─┐
 
 ```
 solutions/glue/
-  algo/      算法内核（D1–D16）：响应图、卡尺、定胶路、逐站、零件边、人造断胶；color.h 是彩色胶条的颜色模型与彩色跟踪。纯函数，吃 cv::Mat
-  ops/       20 个算子（含 1.2 的 6 个测量算子、1.3 的 5 个彩色算子）+ 四种 Bundle + 片段注册；Record / Bundle 的读写在 common.cpp
+  algo/      算法内核（D1–D16）：响应图、卡尺、定胶路、逐站、零件边、人造断胶；color.h 是彩色胶条的颜色模型与彩色跟踪，section.h 是线扫高度图的截面。纯函数
+  ops/       17 个算子 + 四种 Bundle + 片段注册；Record / Bundle 的读写在 common.cpp
   tests/     doctest（合成图：已知宽度、断口、边距、标定，§4 第 13 条）
   snippets/  随包的片段「涂胶检测」（glue.bead_inspect）
   graphs/    glue1 / glue2（随动单帧检测）、taught（逐拍照点示教胶路）、flyshot（飞拍定位 + 逐点卡尺）、
@@ -373,3 +373,5 @@ python solutions\glue\tools\glue_thumbs.py    # 第 17 条：每帧画上判定�
 | `glue.mix_regions` | 输入 `maps` 及有向 `glue.Polyline`，沿胶路方向平滑，分开量取偏黄与偏蓝区域。输出 `glue.MixObservation.v1`，其中 `regions` 含原图轮廓、面积（px²）、确认长度和含短高光空缺的跨度（px），`stations` 含轴向中位数及截面可见性，`background` 给出背景偏移。 |
 
 轴向偏移用于判断偏色方向，不能直接换算成物料配比。背景不可用、没有可测胶面的站位和高光空缺各自保留观测状态。
+
+线扫高度图（激光轮廓传感器）用 `glue.cross_section` 逐条轮廓量基准线、胶边、胶高与截面积，契约见 [线扫截面算子](../../docs/glue-measure-ops.md#线扫截面算子-gluecross_section)。

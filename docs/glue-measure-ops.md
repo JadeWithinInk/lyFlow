@@ -8,7 +8,7 @@
 所有门限都是参数，输出完整的中间结果；流程编排、有无胶 / 像不像胶 / 方向回退 / 每站取哪一段等判定，
 以及参数分层与发布冻结都归 GlueSight（下称 GS）。
 
-本文件列出 1.2 系列新增的 6 个算子，与 1.3 系列新增的 5 个彩色测量算子（[1.3 彩色测量算子](#13-彩色测量算子)）：每个算子的 id、端口、
+本文件列出 1.2 系列新增的 6 个算子，1.3 系列新增的 5 个彩色测量算子（[1.3 彩色测量算子](#13-彩色测量算子)），与 2.0 系列的[线扫截面算子](#线扫截面算子-gluecross_section)：每个算子的 id、端口、
 全部参数（名称、类型、单位、默认值、范围）与输出字段。
 1.1 的 `glue.bead_path`、`glue.taught_path`、`glue.bead_width`、`glue.bead_breaks`、`glue.edge_distance`、`glue.judge`
 与飞拍的 `glue.locate`、`glue.station_calipers` **原样保留**（语义、参数、输出一位不变），供示例图、飞拍宿主和旧工具继续使用；
@@ -596,6 +596,49 @@ n_resp.maps, n_tK.line → n_rK (glue.lateral_runs)
 
 耗时（本机 RelWithDebInfo）：`color_map` + `color_runs`（站距 4、卡尺半长 66）在 cam1 的 roi（约 725×671）上 p50 8.7 ms，cam3（约 596×264）p50 4.0 ms；
 `color_map` 整幅 1280×1024 单线程约 75 ms、8 线程约 20 ms；`color_model` 一次约 20 ms。
+
+## 线扫截面算子 `glue.cross_section`
+
+线扫高度图（激光轮廓传感器，一行一条轮廓）上逐条轮廓量胶条截面。只测量：有无胶、激光线与胶路的夹角校正、站内取中位数和限值判定归宿主。
+
+| 端口 | 类型 | 说明 |
+|---|---|---|
+| 入 `image` | Image | 全分辨率、单通道 u16；其他位深、多通道或预览缩小图报 `bad_input` |
+| 出 `sections` | Record `glue.CrossSections` | 见下 |
+| 出 `overlay` | Record `lyflow.overlay2d` | role：`window`、`base`（框）、`edge`（胶边）、`peak`（最高点） |
+
+横向坐标是传感器坐标：第一个点为 0，第 i 个点在 `i × xPitch`（mm）。高度 = 原始值 × `zScale` + `zOffset`（mm）。
+
+| 参数 | 类型 | 单位 | 默认 | 范围 | 说明 |
+|---|---|---|---|---|---|
+| `zScale`、`zOffset` | float | mm | 0.001、0 | `zScale` > 0 | 高度换算 |
+| `xPitch` | float | mm | 0.05 | > 0 | 横向点距 |
+| `invalid` | int | — | 0 | 0–65535 | 无效点的原始值 |
+| `window` | vec2 `[start, end]` | mm | `[0, 0]` | 0 ≤ start < end | 测量窗口，只在这里找胶 |
+| `baseLeft`、`baseRight` | vec2 | mm | `[0, 0]` | 同上，或 `[0, 0]` | 左右基准区；`[0, 0]` 表示这一侧不用，至少要设一侧 |
+| `presentHeight` | float | mm | 0.3 | > 0 | 胶宽与截面积取含最高点、不低于它的连续一段 |
+| `maxGap` | float | mm | 0.5 | ≥ 0 | 相邻两个有效点离开这么远以内按直线补上，更宽的无效区算胶边没量到 |
+| `smoothPoints` | int | 点 | 5 | 1–101 | 胶高取前后各 `smoothPoints / 2` 个点的滑动均值的最大值；1 = 不平滑 |
+| `spikeHeight` | float | mm | 0.2 | ≥ 0 | 比两侧都高出或低于这么多的孤立尖点当作无效点 |
+| `spikePoints` | int | 点 | 3 | 0–100 | 孤立尖点最多连续几个点；0 = 不剔除 |
+
+窗口或基准区超出图宽是执行错误 `bad_param`，指到那个参数。`presentHeight`、`maxGap`、`smoothPoints`、`spikeHeight`、`spikePoints` 的默认值按合成轮廓定，待真机核定。
+
+**计算**：基准区的有效点上拟合直线（点对斜率的中位数起步，5 轮 Tukey 加权最小二乘），两侧都设时合用一条，只设一侧时按那一侧外推。
+窗口里的点换到以基准线为横轴的坐标系：高度垂直于基准线量，胶宽与截面积沿基准线方向量，工件倾斜不带来余弦误差。
+剔除孤立尖点后，从最高点往两边走到第一次低于 `presentHeight` 的地方作胶边，在相邻两个有效点之间线性插值。
+
+`glue.CrossSections`：`count` 是轮廓条数，其余字段都是与轮廓一一对应的数组，取不到的量是 `null`。
+
+| 字段 | 单位 | 说明 |
+|---|---|---|
+| `slope`、`offset` | —、mm | 基准线 `z = slope·x + offset`；基准区不足 3 个有效点时为 `null`，后面的量也都是 `null` |
+| `baseRatio` | 0–1 | 基准区里落在基准线上的点占比，两侧取低的 |
+| `windowRatio` | 0–1 | 测量窗口里有效点的占比 |
+| `height`、`peak` | mm | 窗口里的最高点高出基准线多少、它的横向坐标；没有胶时照样输出 |
+| `lo`、`hi` | mm | 两条胶边的横向坐标；最高点低于 `presentHeight` 时为 `null` |
+| `loComplete`、`hiComplete` | bool | 那一侧真的量到了胶边；走到窗口边或跨过太宽的无效区时为 false，这时 `lo` / `hi` 是最后一个胶面点 |
+| `width`、`area` | mm、mm² | 两条胶边之间的宽度，与其间高度的积分（从基准线量起） |
 
 ## 嵌入编辑器：只读拓扑的流程调试页（GS LF-6）
 

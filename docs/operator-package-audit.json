@@ -121,6 +121,7 @@
     {"id": "glue.color_map", "currentPack": "std-image", "targetPack": "std-image", "action": "move", "wave": "M5"},
     {"id": "glue.color_model", "currentPack": "solution-glue", "targetPack": "solution-glue", "action": "split", "wave": "M5"},
     {"id": "glue.color_track", "currentPack": "solution-glue", "targetPack": "solution-glue", "action": "split", "wave": "M5"},
+    {"id": "glue.cross_section", "currentPack": "solution-glue", "targetPack": "solution-glue", "action": "solution", "wave": "M7"},
     {"id": "glue.edge_distance", "currentPack": "solution-glue", "targetPack": "solution-glue", "action": "split", "wave": "M5"},
     {"id": "glue.fan_scan", "currentPack": "std-image", "targetPack": "std-image", "action": "move", "wave": "M5"},
     {"id": "glue.judge", "currentPack": "solution-glue", "targetPack": "solution-glue", "action": "solution", "wave": "M5"},
