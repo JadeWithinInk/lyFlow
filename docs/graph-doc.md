@@ -141,6 +141,11 @@ Bundle、kind 里确实声明了这个字段，否则报 `unknown_port`；`lyflo
 **Esc** 或面包屑出来；内部节点的参数右键可以「提升为子图参数」；
 子图节点右键可以「保存到库」。
 
+在子图里合成、解散、删除节点时，所在子图定义的 `inputs[].to`、`outputs[].from` 与 `params[].binds` 跟着改指到
+新节点，指着被删节点的落点与绑定摘掉。`outputs[].from` 不能为空，它指着的节点因此不能直接删（换成别的算子，或先解散子图）。
+取消提升把外参此刻的有效值（按当前配方）写回内参，其他配方里的覆盖不再作用到它；同一份定义的各实例取值不同时写不回同一个内参，不执行并提示先改成一样。
+解散静音的子图，内联出来的节点都静音。
+
 ### 顶层图参数（M7，P1 起是完整参数规格）
 
 「本来就是全局」的值（间隙补偿量、模型路径）要有唯一的定义处，宿主按名字传值，而不是改 JSON 里某几个节点的参数。
@@ -227,7 +232,7 @@ Bundle、kind 里确实声明了这个字段，否则报 `unknown_port`；`lyflo
   `setGraphParamSpec`（改不了 `binds`/`default`/`type`）、`editGraphParamValue`（按 K6 路由）。
   「当前有效值」= `default` ← 当前配方覆盖，P1 里就是 `default`。删节点会摘掉指着它的 bind；
   合成子图时被绑定的参数自动提升成外参、bind 改指到新实例；解散时 bind 改指回内联出来的内参；取消子图提升会摘掉
-  指着那个外参的 bind —— 这几处都不留 `unknown_bind`。
+  指着那个外参的 bind（外层子图参数上的同样摘掉），图参数此刻的有效值写回内参 —— 这几处都不留 `unknown_bind`。
 - **运行传参**（K3）。每次运行、实时预览、实时校验、编计划，编辑器都合成 `default ← 当前配方覆盖` 得到
   `{名字: 值}`，经 `RunOptions.params`（validate / plan 的同名参数）交给后端：Tauri 走 C ABI 的 `params_json`
   （validate / plan 用 `lyflow_validate_params` / `lyflow_plan_params`），HTTP 走信封的 `params`，桩服务器转成
