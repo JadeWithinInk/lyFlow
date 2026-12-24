@@ -1102,6 +1102,80 @@ fn eval_crosses_parameter_sets_with_samples() {
     assert_eq!(jobs.code, EXIT_OK, "{}", jobs.err);
     assert_eq!(without_durations(jobs.lines()), without_durations(lines));
 
+    // 几次运行同时往一个快照根里存：一边统计配额，一边有别的快照在改名，或因过期被清理。
+    // 配额用完时照常报错停下，存下的不超过配额
+    let many: Vec<String> = (0..40)
+        .map(|i| format!(r#"{{"id":"s{i}","set":{{"g.pointCount":500,"g.seed":{i}}}}}"#))
+        .collect();
+    let many = samples_file(
+        dir.path(),
+        "many.jsonl",
+        &many.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    const QUOTA: u64 = 300_000;
+    for (name, option, value) in [
+        ("keep", "--snapshot-retention-days", "0"),
+        ("prune", "--snapshot-retention-days", "0.0000001"),
+        ("quota", "--snapshot-max-total-bytes", &QUOTA.to_string()),
+    ] {
+        let root = dir.path().join(name);
+        let r = cli(&[
+            "eval",
+            &graph,
+            "--samples",
+            &many,
+            "--metric",
+            "nodes.v.elementCount",
+            "--no-cache",
+            "--jobs",
+            "4",
+            "--snapshot-root",
+            &root.to_string_lossy(),
+            option,
+            value,
+        ]);
+        if name == "quota" {
+            assert_eq!(r.code, EXIT_FAILED, "{}", r.err);
+            assert!(r.err.contains("snapshot store quota exceeded"), "{}", r.err);
+        } else {
+            assert_eq!(r.code, EXIT_OK, "{name}：{}", r.err);
+        }
+        let dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .collect();
+        assert!(
+            dirs.iter().all(|d| d.join("snapshot.json").is_file()
+                && !d
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("pending-")),
+            "{name}：{dirs:?}"
+        );
+        if name == "quota" {
+            let stored: u64 = dirs
+                .iter()
+                .flat_map(|d| std::fs::read_dir(d).unwrap())
+                .map(|f| f.unwrap().metadata().unwrap().len())
+                .sum();
+            assert!(stored > 0 && stored <= QUOTA, "{stored}");
+            continue;
+        }
+        let ids: Vec<String> = r
+            .lines()
+            .iter()
+            .filter(|l| l["kind"] == "eval_row")
+            .map(|l| l["snapshotId"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids.len(), 40, "{name}");
+        if name == "keep" {
+            assert_eq!(dirs.len(), 40);
+            assert!(ids.iter().all(|id| root.join(id).is_dir()));
+        }
+    }
+
     // 某个样本自己就跑不起来（set 写到了不存在的节点）：--jobs 与一次接一次停在同一行 ——
     // 排在它前面的照常交出，然后报错退出 2；排在后面、已经起了的那几次结果丢掉
     let broken = samples_file(
