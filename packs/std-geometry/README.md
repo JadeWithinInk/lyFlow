@@ -1,6 +1,8 @@
 # std-geometry
 
-无 PCL、OpenCV 等额外依赖的基础几何算子包，版本 0.6.0。默认随标准包编入，也可通过外部包路径单独启用。复用已有原生二维几何和 Plane 数据类型，不增加 Data::Kind 或 C ABI；完整38项见[审计清单](../../docs/operator-package-audit.md)。
+无 PCL、OpenCV 等额外依赖的基础几何算子包，版本 0.10.0。默认随标准包编入，也可通过外部包路径单独启用。复用已有原生二维几何和 Plane 数据类型，不增加 Data::Kind 或 C ABI；完整列表见[审计清单](../../docs/operator-package-audit.md)。
+
+`geometry.circle_properties` 从圆提取 `center`、`centerX`、`centerY` 和半径、直径、周长三项 `Measurement`。默认保留输入圆的米或像素单位。若像素来自与工件轴向一致的等距正交栅格，可用 `mode=calibrated`，指定 `pixelSizeMm`（毫米/像素）与 `originM`（像素零点的米制坐标）。此时圆心为米制。`lengthUnit=mm` 只转换长度量测，未标定像素不支持此选项。透视图像须先校正。
 
 | ID                          | 名称               | 输入 → 输出                       |
 | --------------------------- | ------------------ | --------------------------------- |

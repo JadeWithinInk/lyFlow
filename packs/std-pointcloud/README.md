@@ -1,6 +1,6 @@
 # std-pointcloud —— LyFlow 的标准点云算子包
 
-版本 **0.4.0**。仓库内的标准算子包（[ADR-0014](../../docs/adr/0014-std-as-pack-core-zero-dep.md)），
+版本 **0.8.0**。仓库内的标准算子包（[ADR-0014](../../docs/adr/0014-std-as-pack-core-zero-dep.md)），
 走的是和外部领域包完全相同的 `lyflow_op_pack` 机制（[ADR-0013](../../docs/adr/0013-op-packs-static.md)、
 [docs/op-packs.md](../../docs/op-packs.md)）。
 
@@ -9,6 +9,14 @@
 ## 使用与原生开发
 
 正式 SDK 已包含点云算子。自定义点云组合及其依赖在[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine/tree/main/packs/std-pointcloud)维护。下文的原生源码和依赖脚本路径均相对此仓。
+
+## 径向轮廓与边缘
+
+`cloud.radial_profile` 接已调平的米制点云和同一 XY 坐标系下的 `center: Point2D`。可直接使用 `geometry.circle_properties.center`。从 +X 向 +Y 为正，选取局部横坐标落在 `[startRadius, endRadius]`、切向偏移绝对值不超过 `bandWidth/2` 的实测点。三项长度都用米。输出 `profile` 使用 XZ 平面，X 是沿射线的投影，Y 保留切向偏移，Z 是原高度。跳过非有限坐标，不跨孔插值。按 X、Y、源序号排序，保留源索引和附加通道，法线随坐标轴旋转。可接 `metrology.step_height` 或 `profile.fit_line`。无观测时轮廓为空。
+
+每节点输出一条轮廓和实际方向 `angle`（度）。固定模式取 `startAngle`，等角模式将左闭右开的角区间等分并取各段起点。随机模式下三个节点共用 `sampleCount=3`、相同角区间和 `randomSeed`，分别设置 `sampleIndex=0,1,2`。复检用同一种子，逐件抽样时由宿主更换种子。默认独立抽样。指定正的 `minAngleGap` 后在每个等分扇区中独立抽样并预留间隔，整圈再统一随机旋转。
+
+`cloud.edges_3d` 的两种模式均支持超过 131072 点的输入，点索引仍须能用有符号 32 位整数表示。组织模式要求真实布局宽度、正 Z 和有效观测。无组织模式以近邻索引查询局部邻域，点数和邻域大小都会影响运行时间及内存。
 
 ## 算子
 
