@@ -15,6 +15,8 @@ import {
   resolveGraphBinding,
   specFromParam,
 } from '../src/lib/graphParams.ts';
+import { defaultLibraryId, saveSubgraphToLibrary } from '../src/lib/library.ts';
+import { settleModal, useModalStore } from '../src/lib/modal.ts';
 import { planParamPaste } from '../src/lib/paramClipboard.ts';
 import { augmentOperators } from '../src/lib/subgraph.ts';
 import { historyRows, jumpHistory, stepHistory } from '../src/lib/history.ts';
@@ -25,7 +27,7 @@ import { useManifestStore } from '../src/store/manifest.ts';
 import { resetRecipes, runParamsOf, selectRecipe, useRecipeStore } from '../src/store/recipe.ts';
 import { useUiStore } from '../src/store/ui.ts';
 import type { GraphDoc, GraphLevel, GraphParam, SubgraphDef } from '../src/types/graph.ts';
-import { readExampleGraph, readManifest } from './helpers.ts';
+import { installTransport, readExampleGraph, readManifest } from './helpers.ts';
 
 const manifest = readManifest();
 const example = readExampleGraph();
@@ -1019,6 +1021,50 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
     ],
     reset,
   );
+});
+
+test('保存到库：名字带中文时默认 id 留空；库里已有同 id 的先说明会覆盖哪个，确认后才写', async () => {
+  for (const [name, id] of [
+    ['子图 1', ''],
+    ['找圆', ''],
+    ['hole-左', ''],
+    ['Find circle v1.2', 'Find_circle_v1.2'],
+    ['sg_ab12cd', 'sg_ab12cd'],
+  ] as const)
+    assert.equal(defaultLibraryId(name), id, name);
+
+  reset();
+  const status = { dirs: ['C:/lib'], count: 1, problems: [] };
+  const library = structuredClone(manifest);
+  library.operators.push({
+    ...structuredClone(manifest.operators[0]!),
+    id: 'lib.clean',
+    label: '去噪',
+    category: 'Library/Cleanup',
+  });
+  const written: string[] = [];
+  installTransport({
+    async saveAsLibrary(_doc, _subgraphId, meta) {
+      written.push(meta.id);
+      return status;
+    },
+    refreshLibrary: async () => ({ status, manifest: library }),
+  });
+  const modal = () => useModalStore.getState().current;
+
+  assert.equal(await saveSubgraphToLibrary('sg_clean', { id: 'clean' }), status);
+  assert.deepEqual([modal(), written], [null, ['clean']], '没有同 id 的：不问，直接写');
+
+  for (const answer of ['cancel', null, 'overwrite']) {
+    written.length = 0;
+    const saving = saveSubgraphToLibrary('sg_clean', { id: 'clean' });
+    assert.match(modal()?.message ?? '', /lib\.clean（「去噪」，在 Library\/Cleanup 下）/);
+    assert.deepEqual(written, [], '答复之前不写');
+    settleModal(answer);
+    const saved = answer === 'overwrite';
+    assert.equal(await saving, saved ? status : null, `${answer}`);
+    assert.deepEqual(written, saved ? ['clean'] : [], `${answer}`);
+  }
 });
 
 test('调参恢复：逐项回退与整次运行参数恢复的边界和原子性', () => {

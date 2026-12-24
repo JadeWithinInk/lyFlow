@@ -60,7 +60,7 @@ Tauri 桌面壳。职责：IPC、序列化、文件读写、进程生命周期�
 | `write_backup` / `backup_status` / `read_backup` / `discard_backup` | 磁盘 ↔ 前端 | `<file>~` 自动备份与崩溃恢复。                                                                                                                       |
 | `write_file_bytes`                                                  | 前端 → 磁盘  | 写一段二进制到用户选的路径。3D 视图导出 PNG 走它。                                                                                                   |
 | `get_library_status` / `refresh_library`                            | C++ ↔ 前端  | 库算子目录的状态与重扫（ADR-0010）。                                                                                                                 |
-| `save_as_library`                                                   | 前端 → 磁盘  | 把 doc 里的一个子图写成 `<id>.lyflow-op.json`。                                                                                                      |
+| `save_as_library`                                                   | 前端 → 磁盘  | 把 doc 里的一个子图写成 `<id>.lyflow-op.json` 并重扫；引擎没采用就撤回并报错。                                                                       |
 
 `run_graph` 多了 `mode` / `previewMaxPoints` / `previewBudgetMs`
 （[ADR-0011](../docs/adr/0011-preview-as-decimated-run.md)）。`mode: "preview"` 时
