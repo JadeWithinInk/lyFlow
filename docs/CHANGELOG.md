@@ -1,10 +1,14 @@
 # 版本变更
 
-## 开发中
+## 2.0.12
+
+- 首次提供 Linux x64 和 ARM64 的 CPU 版运行库、原生 SDK 和完整 SDK。解压完整 SDK 后可直接运行 `bin/lyflow info` 检查引擎版本，或用 `bin/lyflow mcp` 启动 MCP 服务。Linux Python 节点通过 Unix 域套接字与引擎通信。
+- RK3576、RK3588 和 RV1126B 共用 ARM64 CPU 包，目标系统需要兼容的 64 位 glibc 和 C++ 运行库。板端性能仍需按设备验证，本版不包含 RKNN 加速。
+- 引擎新增孔特征定位、位姿旋转筛选与右乘偏置。深度图转点云支持镜头畸变校正。修复 Linux 二进制 PCD 回读和等横坐标立壁采样顺序引起的缺口宽度偏差。
 
 - 编辑器记住连线查看窗口：重新打开存过盘的图时，窗口回到原来的连线、位置和视图，显示选项也保留；未存盘的图随工作区恢复一并找回。布局只记在本机，不写进图文件；锁定的运行快照不跨会话保留。
-- 新增 `solutions/windshield-hole`：前风挡腰孔定位。用一张图加四个配方覆盖左右孔和 Photoneo、AL330 两种相机，并附带把现场按天落盘的深度图、内参和手眼外参转成 `lyflow eval` 样本的脚本，可用 `--jobs` 并行回放现场数据。需要 2.0.11 之后的引擎。
-- MCP 服务改为 CLI 子命令 `lyflow mcp`，随完整 SDK 的 `bin/lyflow.exe` 提供，不再需要 Node、浏览器和 HTTP 后端。Node 版 `@lyflow/mcp`（`lyflow-mcp`、`scripts/local.mjs`、`check:local`）已移除。客户端配置改为直接启动 CLI：Claude Code 的 `.mcp.json` 写 `"command": "C:/…/lyflow.exe", "args": ["mcp", "--root", "C:/work/data"]`，Codex 的 `config.toml` 写 `[mcp_servers.lyflow]` 下同样的 `command` 与 `args`，详见 [MCP 服务](mcp.md)。`LYFLOW_HTTP_BASE`、`LYFLOW_HTTP_TOKEN`、`LYFLOW_CLI`、`LYFLOW_BROWSER` 不再用于 MCP，从客户端配置里删掉；工作目录仍取 `LYFLOW_WORK_DIR`，缓存用 `--cache-dir` 或 `LYFLOW_CACHE_DIR`，快照总配额用 `--snapshot-max-total-bytes` 或 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES`，保留天数用 `--snapshot-retention-days` 或 `LYFLOW_SNAPSHOT_RETENTION_DAYS`。
+- 新增 `solutions/windshield-hole`：前风挡腰孔定位。用一张图加四个配方覆盖左右孔和 Photoneo、AL330 两种相机，并附带把现场按天落盘的深度图、内参和手眼外参转成 `lyflow eval` 样本的脚本，可用 `--jobs` 并行回放现场数据。需要 2.0.12 或更新的引擎。
+- MCP 服务改为 CLI 子命令 `lyflow mcp`，随完整 SDK 的 `bin/lyflow.exe`（Windows）或 `bin/lyflow`（Linux）提供，不再需要 Node、浏览器和 HTTP 后端。Node 版 `@lyflow/mcp`（`lyflow-mcp`、`scripts/local.mjs`、`check:local`）已移除。客户端配置改为直接启动 CLI：Claude Code 的 `.mcp.json` 写 `"command": "C:/…/lyflow.exe", "args": ["mcp", "--root", "C:/work/data"]`，Codex 的 `config.toml` 写 `[mcp_servers.lyflow]` 下同样的 `command` 与 `args`，详见 [MCP 服务](mcp.md)。`LYFLOW_HTTP_BASE`、`LYFLOW_HTTP_TOKEN`、`LYFLOW_CLI`、`LYFLOW_BROWSER` 不再用于 MCP，从客户端配置里删掉；工作目录仍取 `LYFLOW_WORK_DIR`，缓存用 `--cache-dir` 或 `LYFLOW_CACHE_DIR`，快照总配额用 `--snapshot-max-total-bytes` 或 `LYFLOW_SNAPSHOT_MAX_TOTAL_BYTES`，保留天数用 `--snapshot-retention-days` 或 `LYFLOW_SNAPSHOT_RETENTION_DAYS`。
 - MCP 的评估记录、调参任务和 artifact 改用新的落盘格式：旧版写下的记录读取时报错，需要重新评估或重新生成。`evaluationId`、`jobId`、`artifactId` 和出图文件名改为 ULID，记录里的时间改为 Unix 毫秒。
 - MCP 工具接口的不兼容变化：
   - 输入不合法时返回 `isError` 的工具结果，报错改为中文；调用不存在的工具返回协议层的 `invalid_params`。`read_artifact`、`summarize_output` 的 `limit` 以及 `eval` 的 `maxRuns`、`timeoutMs` 不再设上限。
