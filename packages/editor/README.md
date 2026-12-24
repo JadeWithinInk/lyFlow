@@ -136,7 +136,7 @@ Rust/Tauri 宿主通过 `lyflow_lib::host::attach`（`host` feature）装配 man
 | 能力 | 必须保持的契约 |
 |---|---|
 | 描述与校验 | `getManifest`、`getCoreInfo`、`validateGraph` 和 `planGraph` 返回权威描述、诊断与计划。校验和计划的 `params` 必须与实际运行使用的顶层图参数一致。 |
-| 执行与结果 | `runGraph` 返回 runId，状态通过 `onExecutionEvent` 到达；`cancelRun` 取消请求。`getOutputInfo`、`getRunOutputs` 和二进制取数方法按 runId 与展开后的节点路径读取结果。 |
+| 执行与结果 | `runGraph` 返回 runId，状态通过 `onExecutionEvent` 到达；事件连接会断的后端在断开、连上时调用它的第二个参数 `onInterrupted`，不然丢了结束事件的运行会一直显示运行中；`cancelRun` 取消请求。`getOutputInfo`、`getRunOutputs` 和二进制取数方法按 runId 与展开后的节点路径读取结果。 |
 | 运行选项 | 原样传递 `targets`、`isolate`、`force`、`mode`、`previewMaxPoints`、`previewBudgetMs`、`sceneId`、`params`。`isolate` 与 preview 不组合；部分运行和强制重算语义见 [嵌入指南](../../docs/embedding.md)。 |
 | 文件与备份 | 图文件、最近文件、备份、配方文件、二进制写入由宿主实现。配方 I/O 文本进出；格式、目录约定和失配由 `recipeRules` 交给 Rust（Tauri 命令或 `lyflow recipe-rules`）；路径限制见 [配方契约](../../docs/recipe.md)。 |
 | 库与更新 | 库目录、库算子定义、导入器与刷新状态由宿主提供；`onManifestUpdated` 和 `onCoreReloadFailed` 传递重新加载结果。 |
@@ -418,7 +418,7 @@ hover 在 ui store（`hoverNodeId` / `hoverEdge` / `hoverPaused`），都从 sto
   先发的可能后到。用一个本地自增 ticket 让后发的那次赢，与 C++ 侧的抢占方向一致。
 - **事件可能比 `run_graph` 的返回值先到。** C++ 是先起线程再返回句柄，所以认不出
   runId 的事件先进 `orphans`，`beginRun` 时按 runId 认领。直接丢的话小图会整场跑完
-  而界面什么都没发生。
+  而界面什么都没发生。只在等回复时攒：HTTP 宿主还会收到别的客户端的事件，一直攒会挤掉自己的。
 - **订阅返回的是 Promise。** 卸载可能早于 `onXxx()` resolve（StrictMode 的挂载→卸载→再挂载必然如此），
   cleanup 读到的 unlisten 还是 null，监听就漏了。组件里一律用 `useTransportListener`，
   store 里用 `followTransport`：resolve 晚于退订时当场退掉，宿主换传输时跟过去。

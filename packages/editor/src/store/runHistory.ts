@@ -34,10 +34,12 @@ interface RunHistoryState {
     durationMs: number | null,
     nodes: ReadonlyMap<string, NodeExecution>,
   ): void;
+  /** 断线时先按出错收场的那次又来了事件：回到运行中，之后照常收场，被顶掉时记成取消。 */
+  resume(runId: string): void;
   clear(): void;
 }
 
-/** 每条记录的计划（不进 RunRecord：只在收场时用一次）。 */
+/** 每条记录的计划（不进 RunRecord：只在收场时用；断线后先按出错收场、又等到真正结束的会用两次）。 */
 const plans = new Map<string, ReadonlySet<string>>();
 
 export const useRunHistoryStore = create<RunHistoryState>((set, get) => ({
@@ -98,10 +100,16 @@ export const useRunHistoryStore = create<RunHistoryState>((set, get) => ({
     // 的就一个都没算，节点表里的全是上一次的
     const plan = record.targets.length > 0 ? (plans.get(runId) ?? new Set<string>()) : undefined;
     const readings = runReadingsOf(nodes).filter((r) => !plan || plan.has(r.id));
-    plans.delete(runId);
     const next = records.slice();
     next[i] = { ...record, status, durationMs, readings };
     set({ records: next });
+  },
+  resume(runId) {
+    set({
+      records: get().records.map((r) =>
+        r.runId === runId ? { ...r, status: 'running' as const, readings: [] } : r,
+      ),
+    });
   },
   clear() {
     plans.clear();

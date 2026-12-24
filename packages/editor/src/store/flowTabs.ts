@@ -9,6 +9,7 @@ import { invalidatePlanRequests, schedulePlan, useCacheStore } from './cache';
 import { useCompareStore } from './compare';
 import {
   blockExecution,
+  cancelCurrentRun,
   executionBusy,
   invalidateExecutionRequests,
   judgedNodesOf,
@@ -465,6 +466,8 @@ export async function closeTab(id: string): Promise<boolean> {
       if (id !== previous) restore(previous);
       return false;
     }
+    // 断线后状态未知的那次可能还在后端跑着，关掉标签就没法取消了
+    void cancelCurrentRun().catch(() => {});
     const state = useFlowTabsStore.getState();
     const index = state.tabs.findIndex((tab) => tab.id === id);
     const remaining = state.tabs.filter((tab) => tab.id !== id);

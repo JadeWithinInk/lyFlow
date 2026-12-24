@@ -1,4 +1,4 @@
-// 执行状态 store。运行时状态不进 GraphDoc、不进撤销栈；runId 对不上的事件先攒进 orphans。
+// 执行状态 store。运行时状态不进 GraphDoc、不进撤销栈；等 run_graph 回复时，runId 对不上的事件先攒进 orphans。
 // M4：node_state / node_progress 按 16 ms 批量落库，事件 id 是路径、按层聚合（F2）。
 
 import { create } from 'zustand';
@@ -50,9 +50,6 @@ interface LogEntry {
 /** 日志环形缓冲的容量。一次运行几万条进度日志是常态，全留着会把内存吃光。 */
 const LOG_LIMIT = 500;
 
-/** 未认领事件的上限。正常情况只会攒到个位数（就是 run_started 前后那几条）。 */
-const ORPHAN_LIMIT = 2000;
-
 /** 事件合并窗口（§4）。一帧一次 set，三百个节点的图才不会每条事件重渲一遍。 */
 const BATCH_MS = 16;
 
@@ -66,6 +63,9 @@ interface ExecutionState {
    *  core 里还没有它的任何结果，拿它去取只会取不到。排队的那个从没开跑就被取消时，它就一直是上一次的。 */
   resultRunId: string | null;
   runStatus: RunPhase;
+  /** 事件连接断过，runId 这次是死是活不知道（runStatus 这时是 error，不占住界面）。它的事件再到就回到运行中；
+   *  在那之前它可能还在后端跑着，所以留着 runId、允许取消。 */
+  eventsLost: boolean;
   /** 本次运行是不是预览（ADR-0011）。正式结果到达后会覆盖它。 */
   preview: boolean;
   startedAt: number | null;
@@ -92,7 +92,7 @@ interface ExecutionState {
   /** 启动失败之类的错误，直接显示在工具栏上。 */
   error: string | null;
   /** 还不知道该归给谁的事件：C++ 先起线程再返回句柄，事件可能比 `run_graph`
-   *  的返回值先到。直接丢会让小图整场跑完而界面毫无反应，所以先攒着认领。 */
+   *  的返回值先到。直接丢会让小图整场跑完而界面毫无反应，所以等回复的这段时间先攒着认领。 */
   orphans: ExecutionEvent[];
   /** 取消已经发出去、run_finished 还没到（停不下来的算子要等它自己跑完）。工具栏这时写「取消中…」。 */
   cancelling: boolean;
@@ -218,6 +218,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
   runId: null,
   resultRunId: null,
   runStatus: 'idle',
+  eventsLost: false,
   preview: false,
   startedAt: null,
   durationMs: null,
@@ -250,6 +251,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
       // 全图运行清空节点表，结果当场就归新的这次；带 targets 的留着上一次的，等它的 run_started 再换
       resultRunId: only ? get().resultRunId : runId,
       runStatus: 'running',
+      eventsLost: false,
       preview,
       startedAt: Date.now(),
       durationMs: null,
@@ -274,6 +276,11 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
   },
 
   failRun(message) {
+    // 新的一次没跑起来，之前那次还在跑（或者断线后不知道还在不在跑）：它照旧显示、能取消，只写明这次为什么失败
+    if (get().runStatus === 'running' || get().eventsLost) {
+      set({ error: message, orphans: [] });
+      return;
+    }
     dropStaged();
     set({
       runId: null,
@@ -288,12 +295,16 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
   apply(event) {
     const s = get();
     if (s.runId !== event.runId) {
-      // 还没认领的运行先攒着（上限防止失控的运行吃光内存）；已过期的 runId
-      // 不会再被认领，攒下的那点很快被下一次 beginRun 清掉。
-      if (s.orphans.length < ORPHAN_LIMIT) {
-        set({ orphans: s.orphans.concat(event) });
-      }
+      // 只有在等 run_graph 回复时才可能是自己的。HTTP 宿主会收到别的客户端的事件，平时不攒；
+      // 等回复时全留着，丢哪一条都可能正好是这次的开始或结束
+      if (pendingStarts > 0) set({ orphans: s.orphans.concat(event) });
       return;
+    }
+
+    // 断线前的那次又来了事件：它还在，接着显示
+    if (s.eventsLost) {
+      set({ runStatus: 'running', eventsLost: false });
+      useRunHistoryStore.getState().resume(event.runId);
     }
 
     if (latestSeq >= 0 && event.seq !== latestSeq + 1) {
@@ -409,7 +420,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
         }
         // 从没开跑就收场的（排在被抢占的运行后面，开跑前被取消或起不来，ADR-0027）：节点表还是被抢占的
         // 那一次的样子，而那一次后面的事件已经不归当前 runId、不会落库 —— 它当时在算的节点不能一直转圈
-        if (s.resultRunId !== event.runId) settleAbandoned();
+        if (s.resultRunId !== event.runId) settleUnfinished('cancelled');
         set({
           runStatus: event.status,
           cancelling: false,
@@ -459,6 +470,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
       runId: null,
       resultRunId: null,
       runStatus: 'idle',
+      eventsLost: false,
       preview: false,
       startedAt: null,
       durationMs: null,
@@ -500,17 +512,17 @@ function dropUnreachable(isolate: readonly string[], attached: readonly string[]
   if (next) useExecutionStore.setState({ nodes: next });
 }
 
-/** 被抢占的那一次留在节点表里的半截状态：在算的、排着队的落成「已取消」—— 它确实被取消了
- *  （抢占就是取消），自己收场时发的也是这个，只是那些事件已经认不到当前的 runId 上。 */
-function settleAbandoned(): void {
+/** 收不到收场事件的运行留在节点表里的半截状态（在算的、排着队的）：被抢占的落成「已取消」—— 它确实被取消了
+ *  （抢占就是取消），自己收场时发的也是这个，只是那些事件已经认不到当前的 runId 上；断线的不知道算没算完，退回 idle。 */
+function settleUnfinished(state: 'cancelled' | 'idle'): void {
   const current = useExecutionStore.getState().nodes;
   let next: Map<string, NodeExecution> | null = null;
   const at = Date.now();
   for (const [id, exec] of current) {
     if (exec.state !== 'running' && exec.state !== 'pending') continue;
     next ??= new Map(current);
-    next.set(id, { ...exec, state: 'cancelled' });
-    for (const fn of transitionListeners) fn({ nodeId: id, state: 'cancelled', at });
+    next.set(id, { ...exec, state });
+    for (const fn of transitionListeners) fn({ nodeId: id, state, at });
   }
   if (next) useExecutionStore.setState({ nodes: next });
 }
@@ -733,8 +745,28 @@ export async function subscribeExecutionEvents(): Promise<void> {
       useExecutionStore.getState().reset();
     }
     bound = true;
-    return host.onExecutionEvent((e) => useExecutionStore.getState().apply(e));
+    return host.onExecutionEvent((e) => useExecutionStore.getState().apply(e), onEventsInterrupted);
   });
+}
+
+/** 事件连接断过几次。等 run_graph 回复时断过的，那次的结束事件可能就丢在断开的那一段里。 */
+let interruptions = 0;
+
+function onEventsInterrupted(): void {
+  interruptions += 1;
+  loseRun();
+}
+
+/** 事件连接断过：在跑的那次可能已经结束，而 run_finished 不会补发，不能让它一直占着「运行中」。
+ *  runId 留着，它要是还在跑，后面的事件照常落库。 */
+function loseRun(): void {
+  const { runId, runStatus } = useExecutionStore.getState();
+  if (!runId || runStatus !== 'running') return;
+  flushNow();
+  settleUnfinished('idle');
+  useExecutionStore.setState({ runStatus: 'error', eventsLost: true, cancelling: false });
+  const { nodes } = useExecutionStore.getState();
+  useRunHistoryStore.getState().finish(runId, 'error', null, nodes);
 }
 
 /** 本地的运行序号：让后发的那次赢，与桥接层「后来的请求抢占先来的」一致。Tauri 宿主里
@@ -824,6 +856,7 @@ export async function startRun(
       if (why) throw new Error(why);
     }
     const params = request.params ?? runParamsOf(doc);
+    const interruptionsBefore = interruptions;
     const runId = await transport.runGraph(doc, graphPath, {
       targets,
       isolate: isolate.length > 0 ? isolate : undefined,
@@ -847,6 +880,7 @@ export async function startRun(
       isolate,
       request,
     );
+    if (interruptions !== interruptionsBefore) loseRun();
   } catch (e) {
     if (ticket !== runTicket) throw e;
     store.failRun(errorMessage(e));
@@ -857,9 +891,10 @@ export async function startRun(
 }
 
 export async function cancelCurrentRun(): Promise<void> {
-  const { runId, runStatus, cancelling } = useExecutionStore.getState();
-  // 已经在取消了：再按一次 Esc 不再发一遍
-  if (!runId || runStatus !== 'running' || cancelling) return;
+  const state = useExecutionStore.getState();
+  const { runId } = state;
+  // 没有可取消的，或者已经在取消了：再按一次 Esc 不再发一遍
+  if (!runId || runControlsOf(state).cancel !== 'on') return;
   useExecutionStore.setState({ cancelling: true });
   try {
     await transport.cancelRun(runId);
@@ -868,6 +903,11 @@ export async function cancelCurrentRun(): Promise<void> {
       useExecutionStore.setState({ cancelling: false });
     throw e;
   }
+  const { runId: current, eventsLost, nodes } = useExecutionStore.getState();
+  if (current !== runId || !eventsLost) return;
+  // 状态未知的那次可能早就结束了，不会再有 run_finished：后端收下取消就算收场，真等到了再按它的状态改
+  useExecutionStore.setState({ runStatus: 'cancelled', eventsLost: false, cancelling: false });
+  useRunHistoryStore.getState().finish(runId, 'cancelled', null, nodes);
 }
 
 /** 「↻ 重跑」：停掉这一次、按同样的范围重新开始（运行到此、单节点、强制重算的目标都照旧；被抢占的那次由桥接层取消，
@@ -897,6 +937,7 @@ export async function restartRun(doc: GraphDoc, graphPath: string | null): Promi
 /** 工具栏上运行 / 取消两个按钮此刻的样子。人发起的运行在跑时「运行」变「↻ 重跑」；预览与自动补的那一次不变（拖参数时不闪）。 */
 export function runControlsOf(s: {
   runStatus: RunPhase;
+  eventsLost: boolean;
   preview: boolean;
   cancelling: boolean;
   request: RunRequest | null;
@@ -904,6 +945,6 @@ export function runControlsOf(s: {
   const running = s.runStatus === 'running';
   return {
     run: running && !s.preview && !s.request?.auto ? 'rerun' : 'run',
-    cancel: !running ? 'off' : s.cancelling ? 'cancelling' : 'on',
+    cancel: !running && !s.eventsLost ? 'off' : s.cancelling ? 'cancelling' : 'on',
   };
 }
