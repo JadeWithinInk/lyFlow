@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -9,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::cli::{
     EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, RunGroup,
     RunRequest, Sink, component_count, defaults_by_op, diagnostics_of, execute, has_errors,
-    json_line, line, load_graph, parse_axis,
+    json_line, line, load_graph, parse_axis, write_failed,
 };
 use crate::core_ffi::Core;
 use crate::graph::GraphDoc;
@@ -268,12 +267,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
         .collect();
 
     let engine = Engine {
-        capture: Some(parsed),
-        started: if !list_only && parsed.has("progress-json") {
-            Some(out)
-        } else {
-            None
-        },
+        parsed,
+        out,
+        progress_json: !list_only && parsed.has("progress-json"),
         core: &core,
         base: &loaded,
         pinned: &pinned,

@@ -71,7 +71,7 @@ MCP 服务（`lyflow mcp`，见 [mcp.md](mcp.md)）在进程内直接调用 brid
 
 `path` 查询参数是**相对工作区根**的路径。服务端必须拒绝逃出工作区的路径（返回 403）。
 
-Python 设置 GET 返回 `{supported, editable, config, status}`，PUT 接受 `{executable, packagePaths, timeoutMs}`，PUT/刷新返回 `{status, manifest}`。旧后端可不实现这三个端点，编辑器仅禁用该能力。宿主覆盖配置时 `editable:false`，后端同时拒绝写入。导入错误保存在 `status.problems`，包含路径、消息及可选 traceback；合法包继续进入 manifest。完整说明见 [Python 自定义节点](python-nodes.md)。
+Python 设置 GET 返回 `{supported, editable, config, status}`，PUT 接受 `{executable, packagePaths, timeoutMs}`，PUT/刷新返回 `{status, manifest}`。旧后端可不实现这三个端点，编辑器仅禁用该能力。宿主覆盖配置时 `editable:false`，后端同时拒绝写入。导入错误保存在 `status.problems`，包含路径、消息及可选 traceback；合法包继续进入 manifest。解释器起不来也按 200 返回 `status.ready:false` 和原因；用 `lyflow python configure`、`refresh` 实现的后端要注意，这时 CLI 以 `2` 退出，但 stdout 仍有完整结果，只有 stdout 没有结果时才回 4xx。完整说明见 [Python 自定义节点](python-nodes.md)。
 
 ---
 

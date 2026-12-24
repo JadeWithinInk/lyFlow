@@ -1,5 +1,12 @@
 # 版本变更
 
+## 开发中
+
+- `lyflow cache clear` 只删除引擎按构建身份建的缓存目录。以前会把缓存根下的所有子目录一起删掉，包括 `.git`、数据和源码目录，带 `--stale` 也一样；现在这些目录会保留，并在 stderr 列出名字，`cache info` 也不再把它们算作缓存。旧版引擎留下的 `a<ABI>-<哈希>` 目录不再自动清理，确认不需要后请手动删除。有缓存目录删不掉时退出码为 2，不再报成功。
+- CLI 的 stdout 写不出去时（磁盘写满、网络盘断开、管道下游提前退出）以退出码 2 结束，并在 stderr 说明原因；以前会丢掉结果行却仍报成功。`eval`、`sweep`、`perturb`、`replay` 的结果只写到 stdout 时，遇到这种情况不再继续起新的运行；给了 `--csv` 或 `--snapshot-root` 的仍会跑完，表格和快照是完整的。脚本里把输出接到 `head` 一类提前退出的命令、又检查管道各段退出码的，会看到这个变化。
+- `lyflow python configure` 与 `lyflow python refresh` 在解释器起不来时以退出码 2 结束，并把原因写到 stderr；stdout 的 `status` 与 `manifest` 不变。用 CLI 实现 HTTP 后端的宿主若把非零退出一律当作请求失败，需要改为 stdout 有结果就照常返回，见 [HTTP 传输契约](http-transport.md)。
+- `lyflow python settings` 在已配置解释器时不再报告「尚未配置」，HTTP 宿主重新打开 Python 节点设置后也能直接刷新节点包；查询不启动 Python，状态里会注明环境尚未检查。
+
 ## 2.0.14
 
 - 新增 `glue.cross_section`：在线扫 16 位高度图上逐条轮廓量胶条的基准线、胶边、胶高和截面积，用两侧或单侧基准区消除工件倾斜，剔除孤立尖点。有无胶、夹角校正与限值判定由宿主做，契约见[涂胶测量算子](glue-measure-ops.md#线扫截面算子-gluecross_section)。门限默认值按合成轮廓定，待真机核定。
