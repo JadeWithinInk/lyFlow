@@ -110,11 +110,15 @@ if (Want "schema") {
 if (Want "bridge") {
   Step "Rust bridge"
   # clippy 的结果随 toolchain 变，升级 rust-toolchain.toml 时这里先报出来；各 feature 组合在 CI 里逐一检查。
+  # 桌面与 Rust 宿主只在 Windows 上发布；Linux 上编译和测试实际发布的 CLI、MCP 与客户端。
+  $scope = if ($IsWindows) { @("--workspace") } else {
+    @("-p", "lyflow-client", "-p", "lyflow-app", "--no-default-features", "--features", "mcp")
+  }
   Push-Location $root
   try {
-    cargo clippy --quiet --locked --workspace --all-targets -- -D warnings
+    cargo clippy --quiet --locked @scope --all-targets -- -D warnings
     if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
-    cargo test --quiet --locked --workspace --no-fail-fast
+    cargo test --quiet --locked @scope --no-fail-fast
     if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
   } finally { Pop-Location }
 }
@@ -138,7 +142,7 @@ if (Want "cli") {
     $metadata = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "无法定位 Cargo 构建目录" }
   } finally { [Console]::OutputEncoding = $previousEncoding }
-  $env:LYFLOW_CLI = Join-Path $metadata.target_directory "debug/lyflow.exe"
+  $env:LYFLOW_CLI = Join-Path $metadata.target_directory ($IsWindows ? "debug/lyflow.exe" : "debug/lyflow")
 
   Step "headless CLI（不带 Tauri）"
   # --no-default-features 是 F6 的证据：关掉 desktop 之后 tauri 一行都不该被编到；mcp 不依赖 Tauri。
