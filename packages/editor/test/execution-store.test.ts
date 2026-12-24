@@ -2,6 +2,7 @@
 // 开跑（run_started）之前视图照旧按上一次取；排队的那次没开跑就收场时，被抢占的那次留下的半截状态落成「已取消」。
 // 真排队、真抢占由 bridge/src/execution.rs 的单测与 e2e noderun.mjs 的抢占组走；这里只钉 store 怎么接事件。
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
 import { matchShortcut } from '../src/lib/keymap.ts';
@@ -43,6 +44,24 @@ import type { Diagnostic, ExecutionEvent, NodeState } from '../src/types/executi
 import type { GraphDoc, GraphNode } from '../src/types/graph.ts';
 import type { OperatorDesc } from '../src/types/manifest.ts';
 import { installTransport, readManifest } from './helpers.ts';
+
+/** 不挂 React 也能装上真正的按键处理：这个 hook 只用 useEffect，换成当场执行的。 */
+async function importShortcuts() {
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === 'react' && context.parentURL?.endsWith('/useShortcuts.ts')
+        ? {
+            url: 'data:text/javascript,export const useEffect = (run) => run()',
+            shortCircuit: true,
+          }
+        : next(specifier, context),
+  });
+  try {
+    return (await import('../src/hooks/useShortcuts.ts')).useShortcuts;
+  } finally {
+    hooks.deregister();
+  }
+}
 
 type BeginArgs = Parameters<ReturnType<typeof useExecutionStore.getState>['beginRun']>;
 type RunControlsInput = Parameters<typeof runControlsOf>[0];
@@ -289,7 +308,7 @@ test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；�
   assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
 });
 
-test('错误定位与导航：子图事件路径与名称、错误来源聚合、重复定位推进请求；F8 往返、最近上游根因与跨子图追溯', () => {
+test('错误定位与导航：子图事件路径与名称、错误来源聚合、重复定位推进请求；F8 往返、先提交正在打的字、最近上游根因与跨子图追溯', async () => {
   const cases: [string, string[], string, string[], boolean][] = [
     // [事件 id, 路径（子图节点 id）, 选中, 名字, 落到的就是它本身]
     ['top', [], 'top', ['体素降采样'], true],
@@ -511,6 +530,65 @@ test('错误定位与导航：子图事件路径与名称、错误来源聚合�
     null,
     '哪一层都没有',
   );
+
+  // 参数框里打了字没提交就按 F8 / Shift+F8：字归原来那个节点，跳过去之后再失焦也不写给别人
+  useManifestStore.getState().replaceBundle(readManifest(), 1);
+  let typed: number | null = null;
+  class Field extends EventTarget {
+    tagName = 'INPUT';
+    type = 'text';
+    ownerDocument = new EventTarget();
+    closest() {
+      return null;
+    }
+    focus() {}
+    blur() {
+      const [id] = useUiStore.getState().selectedNodes;
+      if (typed !== null) useGraphStore.getState().setParam(id!, 'distanceThreshold', typed);
+      typed = null;
+    }
+  }
+  const dom = { Element: Field, HTMLElement: Field };
+  Object.assign(globalThis, dom);
+  try {
+    const field = new Field();
+    const mount = await importShortcuts();
+    mount({} as Parameters<typeof mount>[0], {
+      current: field as unknown as HTMLElement,
+    });
+    for (const shiftKey of [false, true]) {
+      const plane = (id: string, distanceThreshold: number): GraphNode => ({
+        id,
+        op: 'segment.plane',
+        params: { distanceThreshold },
+      });
+      useGraphStore
+        .getState()
+        .loadDoc(
+          { schemaVersion: 1, id: 'f8', nodes: [plane('a', 0.02), plane('b', 0.03)], edges: [] },
+          null,
+        );
+      useExecutionStore.setState({
+        nodes: new Map<string, NodeExecution>([
+          ['a', { state: 'error', errors: [errAt('distanceThreshold')] }],
+          ['b', { state: 'error', errors: [errAt('distanceThreshold')] }],
+        ]),
+      });
+      useUiStore.setState({ path: [], selectedNodes: new Set(['a']) });
+      typed = 0.077;
+      field.dispatchEvent(Object.assign(new Event('keydown'), key('F8', shiftKey)));
+      field.blur();
+      assert.deepEqual([...useUiStore.getState().selectedNodes], ['b']);
+      assert.deepEqual(
+        useGraphStore.getState().doc.nodes.map((n) => n.params?.['distanceThreshold']),
+        [0.077, 0.03],
+        `shift=${shiftKey}`,
+      );
+    }
+  } finally {
+    for (const name of Object.keys(dom)) Reflect.deleteProperty(globalThis, name);
+    useExecutionStore.getState().reset();
+  }
 });
 
 test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名字模糊找；库算子里面进不去，不列；is:muted / is:error / op: 筛选', () => {

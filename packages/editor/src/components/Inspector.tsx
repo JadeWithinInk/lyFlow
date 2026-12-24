@@ -510,7 +510,6 @@ function NodeInspector({ node, op }: { node: GraphNode; op: OperatorDesc }) {
   // 高级组默认收起，与参数面板同一规则（param-recipe P2）。组里有参数报错、或抽屉里的诊断指到
   // 组里的参数时自动展开 —— 错误不能藏在收起的组里。换了节点就回到默认。
   const [openAdvanced, setOpenAdvanced] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => setOpenAdvanced(new Set()), [node.id]);
   const toggleAdvanced = (name: string) =>
     setOpenAdvanced((cur) => {
       const next = new Set(cur);
@@ -1018,7 +1017,8 @@ function InspectorBody() {
     const id = [...selectedNodes][0]!;
     const node = doc.nodes.find((n) => n.id === id);
     const op = node ? operatorsById.get(node.op) : undefined;
-    if (node && op) return <NodeInspector node={node} op={op} />;
+    // 换了节点就换一套输入框：框里没提交的字不能带到另一个节点上
+    if (node && op) return <NodeInspector key={fullId(path, node.id)} node={node} op={op} />;
     if (node) {
       return (
         <div className="lyflow-insp lyflow-insp--missing">

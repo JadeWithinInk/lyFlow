@@ -88,7 +88,6 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
           problems.push({ file: f.name, message: '读不出来' });
           continue;
         }
-        diskText.set(f.name, text);
         texts.push({ file: f.name, name: stem, text });
       }
       const parsed = await parseRecipes(
@@ -99,7 +98,7 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
       const savedFiles = new Map<string, string>();
       const entries: RecipeEntry[] = [];
       const seen = new Set<string>();
-      texts.forEach(({ file, name }, i) => {
+      texts.forEach(({ file, name, text }, i) => {
         const p = parsed.recipes[i]!;
         if ('error' in p) {
           problems.push({ file, message: p.error });
@@ -114,6 +113,8 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
         const entry = entryFromParsed(p, name);
         entries.push(entry);
         savedFiles.set(entry.id, file);
+        // 收下了的才记原文：没读进来的文件要是记了，存同名配方时就当成自己写过的，不问就盖掉
+        diskText.set(file, text);
       });
       const index = parsed.index ?? { defaultName: null, order: [] };
       const recipes = orderEntries(entries, index.order);
@@ -194,7 +195,8 @@ interface SavePlan {
   dir: string;
   set: RecipeSet;
   deletes: { id: string; file: string }[];
-  renames: { id: string; from: string; to: string }[];
+  /** replace：目标已经有文件，用户同意盖掉。 */
+  renames: { id: string; from: string; to: string; replace: boolean }[];
   writes: WriteOp[];
   indexText: string | null;
   relocated: boolean;
@@ -225,7 +227,7 @@ async function planSave(doc: GraphDoc, dir: string): Promise<SavePlan | null> {
       plan.writes.push({ entry, file, fresh: true, text: '' });
       continue;
     }
-    if (old !== file) plan.renames.push({ id: entry.id, from: old, to: file });
+    if (old !== file) plan.renames.push({ id: entry.id, from: old, to: file, replace: false });
     if (entry !== savedById.get(entry.id) || old !== file)
       plan.writes.push({ entry, file, fresh: false, text: '' });
   }
@@ -255,11 +257,15 @@ async function findConflicts(plan: SavePlan): Promise<Conflict[]> {
   const known = plan.relocated ? new Map<string, string>() : rs.diskText;
   const listing = await transport.listRecipeDir(plan.dir);
   const present = new Set(listing.files.map((f) => f.name));
+  const leaving = new Set([...plan.deletes.map((d) => d.file), ...plan.renames.map((r) => r.from)]);
+  /** 这个名字被一个这次不会先删、先挪走的文件占着。只差大小写也算：在 Windows 上是同一个文件。 */
+  const taken = (file: string) =>
+    listing.files.some((f) => f.name.toLowerCase() === file.toLowerCase() && !leaving.has(f.name));
   const out: Conflict[] = [];
   const check = async (file: string) => {
     const was = known.get(file);
     if (was === undefined) {
-      if (present.has(file)) out.push({ file, why: 'exists' });
+      if (taken(file)) out.push({ file, why: 'exists' });
       return;
     }
     if (!present.has(file)) {
@@ -269,7 +275,6 @@ async function findConflicts(plan: SavePlan): Promise<Conflict[]> {
     const now = await readOrNull(joinPath(plan.dir, file));
     if (now !== was) out.push({ file, why: 'modified' });
   };
-  const leaving = new Set([...plan.deletes.map((d) => d.file), ...plan.renames.map((r) => r.from)]);
   for (const d of plan.deletes) await check(d.file);
   for (const r of plan.renames) await check(r.from);
   for (const w of plan.writes) {
@@ -279,8 +284,7 @@ async function findConflicts(plan: SavePlan): Promise<Conflict[]> {
     await check(w.file);
   }
   for (const r of plan.renames) {
-    if (!leaving.has(r.to) && present.has(r.to) && known.get(r.to) === undefined)
-      out.push({ file: r.to, why: 'exists' });
+    if (taken(r.to)) out.push({ file: r.to, why: 'exists' });
   }
   if (plan.indexText !== null) await check(RECIPE_INDEX);
   return out;
@@ -291,6 +295,20 @@ const WHY: Record<Conflict['why'], string> = {
   deleted: '在编辑器外被删除了',
   exists: '目录里已经有同名文件（不是这个编辑器写的）',
 };
+
+/** 「覆盖」：源在外面被删了的改名做不成，直接写新文件（旧文件的簿记照删除清掉）；目标已经有文件的，改名前先删掉它。 */
+function overwritePlan(plan: SavePlan, conflicts: readonly Conflict[]): SavePlan {
+  const hit = (file: string, why: Conflict['why']) =>
+    conflicts.some((c) => c.file === file && c.why === why);
+  const gone = plan.renames.filter((r) => hit(r.from, 'deleted'));
+  return {
+    ...plan,
+    deletes: [...plan.deletes, ...gone.map((r) => ({ id: r.id, file: r.from }))],
+    renames: plan.renames
+      .filter((r) => !gone.includes(r))
+      .map((r) => ({ ...r, replace: hit(r.to, 'exists') })),
+  };
+}
 
 /** 「重新载入」：这几个文件以磁盘为准，替换内存里对应的配方（一步撤销，撤销就回到编辑器里的版本）。 */
 async function reloadConflicts(plan: SavePlan, conflicts: readonly Conflict[]): Promise<void> {
@@ -386,7 +404,7 @@ export async function prepareRecipeSave(
       items,
       choices,
     });
-    if (answer === 'overwrite') return plan;
+    if (answer === 'overwrite') return overwritePlan(plan, conflicts);
     if (answer !== 'reload') return 'cancelled';
     await reloadConflicts(plan, conflicts);
     plan = await planSave(useGraphStore.getState().doc, dir);
@@ -395,8 +413,8 @@ export async function prepareRecipeSave(
   return plan;
 }
 
-/** 存盘的第二步：删、改名（两段式，换名互换也不撞）、写、index.json。簿记逐步更新：中途失败时
- *  已经做完的那几步记得住，下次存盘不会重复或误报外部修改。 */
+/** 存盘的第二步：删、改名（两段式，换名互换也不撞；改到一半失败就全部改回去）、写、index.json。
+ *  簿记逐步更新：中途失败时已经做完的那几步记得住，下次存盘不会重复或误报外部修改。 */
 export async function commitRecipeSave(plan: SavePlan): Promise<void> {
   const rs = useRecipeStore.getState();
   const savedFiles = new Map(plan.relocated ? [] : rs.savedFiles);
@@ -411,14 +429,25 @@ export async function commitRecipeSave(plan: SavePlan): Promise<void> {
       diskText.delete(d.file);
     }
     const temps = plan.renames.map((r, i) => ({ ...r, tmp: `~${i}~${r.to}` }));
-    for (const r of temps) {
-      await transport.renameRecipeFile(at(r.from), at(r.tmp));
-      diskText.delete(r.from);
-      savedFiles.set(r.id, r.tmp);
-    }
-    for (const r of temps) {
-      await transport.renameRecipeFile(at(r.tmp), at(r.to));
-      savedFiles.set(r.id, r.to);
+    const moved: { id: string; from: string; to: string }[] = [];
+    const move = async (id: string, from: string, to: string) => {
+      await transport.renameRecipeFile(at(from), at(to));
+      const text = diskText.get(from);
+      diskText.delete(from);
+      if (text !== undefined) diskText.set(to, text);
+      savedFiles.set(id, to);
+      moved.push({ id, from, to });
+    };
+    try {
+      for (const r of temps) await move(r.id, r.from, r.tmp);
+      for (const r of temps) {
+        if (r.replace) await transport.deleteRecipeFile(at(r.to));
+        await move(r.id, r.tmp, r.to);
+      }
+    } catch (e) {
+      // 倒着改回去，名字才不会互相撞；改不回去的簿记里是它现在的名字，下次存盘接着改
+      for (const m of moved.splice(0).reverse()) await move(m.id, m.to, m.from).catch(() => {});
+      throw e;
     }
     for (const w of plan.writes) {
       await transport.writeRecipeFile(at(w.file), w.text);
