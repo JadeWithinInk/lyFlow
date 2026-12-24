@@ -20,6 +20,7 @@ import {
 import { useCacheStore } from '../store/cache';
 import { runControlsOf, summarize, useExecutionStore, useJudgedNodes } from '../store/execution';
 import { useGraphStore } from '../store/graph';
+import { libraryProblemText, useLibraryStore } from '../store/library';
 import { useManifestStore } from '../store/manifest';
 import { useRecipeStore } from '../store/recipe';
 import { useUiStore } from '../store/ui';
@@ -392,7 +393,7 @@ function LibraryMenu() {
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<LibrarySettings | null>(null);
   const [draft, setDraft] = useState('');
-  const [status, setStatus] = useState<{ count: number; problems: string[] } | null>(null);
+  const status = useLibraryStore((s) => s.status);
   const box = useRef<HTMLDivElement>(null);
   useDismiss(
     open,
@@ -415,15 +416,15 @@ function LibraryMenu() {
     setBusy(true);
     try {
       const result = await act();
-      useManifestStore.getState().replaceBundle(result.manifest, 0);
       const problems = result.status.problems;
-      setStatus({ count: result.status.count, problems });
+      useLibraryStore.setState({ status: result.status });
+      useManifestStore.getState().replaceBundle(result.manifest, 0);
       useUiStore
         .getState()
         .showToast(
           problems.length === 0
             ? `库里有 ${result.status.count} 个算子`
-            : `库算子有 ${problems.length} 个问题：${problems[0]}`,
+            : libraryProblemText(problems),
           problems.length === 0 ? 'info' : 'warn',
         );
       await load();
@@ -573,9 +574,9 @@ function LibraryMenu() {
               <div className="lyflow-library-menu__foot">
                 <span data-testid="library-count">
                   {status
-                    ? status.problems.length === 0
-                      ? `${status.count} 个库算子`
-                      : `${status.problems.length} 个问题`
+                    ? `${status.count} 个库算子${
+                        status.problems.length > 0 ? `，${status.problems.length} 个问题` : ''
+                      }`
                     : ''}
                 </span>
                 <button
@@ -588,6 +589,13 @@ function LibraryMenu() {
                   重扫
                 </button>
               </div>
+              {status && status.problems.length > 0 && (
+                <ul className="lyflow-library-menu__problems" data-testid="library-problems">
+                  {status.problems.map((problem) => (
+                    <li key={problem}>{problem}</li>
+                  ))}
+                </ul>
+              )}
               {editable && (
                 <div className="lyflow-library-menu__note">
                   新加的目录下次启动才会自动盯着文件变化；在那之前改了库文件点「重扫」

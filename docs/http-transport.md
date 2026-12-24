@@ -361,7 +361,8 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 给的是节点，cacheKey 由 core 按这张图、这组图参数取值算（ADR-0007）；`downstream` 连同全部下游；
 正被运行钉住的跳过；预览命名空间里的不动。图校验不过时返回 400 与第一条诊断。
 
-`GET /lyflow/library`：`{ "dirs": [], "count": 0, "problems": [] }`。
+`GET /lyflow/library`：`{ "dirs": [], "count": 0, "problems": [] }`。`problems` 是最近一次扫描库目录发现的问题，每条写明文件和原因，
+编辑器启动时和每次换 manifest 后读它并显示；`count` 是当前 manifest 里 `lib.` 算子的个数，对不上时编辑器会重取一次 manifest。
 `POST /lyflow/library/refresh`：`{ "status": {…}, "manifest": {…} }`（重扫之后连新 manifest 一起给）。
 `POST /lyflow/library/save`：`{ "doc": {}, "subgraphId": "s1", "meta": { "id": "lib.foo" } }` → `LibraryStatus`。
 `GET /lyflow/library/definition?op=lib.foo`：库定义（形状同 `doc.subgraphs.<id>`，去掉了 `id`），找不到回 `null`。桩服务器没有库目录，回 **501**。

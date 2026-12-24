@@ -12,6 +12,7 @@ import {
 } from '../store/execution';
 import { isRestoringFlow } from '../store/flowTabs';
 import { onCommitted, useGraphStore } from '../store/graph';
+import { followLibrary } from '../store/library';
 import { useManifestStore } from '../store/manifest';
 import { useRecipeStore } from '../store/recipe';
 import { followGraphPath, loadRecipesFor } from '../store/recipeFiles';
@@ -35,12 +36,18 @@ export function useWorkspaceSync(): void {
     void refreshCacheStats();
   }, []);
 
-  // -- 热重载（ADR-0009）：换 manifest，当前 doc 一个字不动 -------------------
+  useEffect(() => followLibrary(), []);
+
+  // -- 热重载（ADR-0009）与库重扫：换 manifest，当前 doc 一个字不动 -------------------
   useTransportListener((host) =>
     host.onManifestUpdated((e) => {
+      const { coreInfo } = useManifestStore.getState();
+      const reloaded = coreInfo !== null && coreInfo.generation !== e.generation;
       useManifestStore.getState().replaceBundle(e.manifest, e.generation);
       const graph = useGraphStore.getState();
-      useUiStore.getState().showToast(`core 已热重载（${e.operatorCount} 个算子）`);
+      useUiStore
+        .getState()
+        .showToast(`${reloaded ? 'core 已热重载' : '算子已更新'}（${e.operatorCount} 个算子）`);
       // 算子可能被删掉了：重新编译一次，缺算子的节点会在画布上变成「算子缺失」
       void schedulePlan(graph.doc, graph.filePath);
       scheduleValidate(graph.doc, graph.filePath);

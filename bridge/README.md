@@ -341,12 +341,14 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
 `commands::library_dirs` 给出扫描列表：app data 下的 `library/`，
 外加环境变量 `LYFLOW_LIBRARY_DIRS`（分号分隔）里的额外目录。
 `watcher::spawn_library` 盯着它们，`*.lyflow-op.json` 变了就重扫并推一条
-`manifest-updated` —— 与热重载同一条通路，前端零改动。
+`manifest-updated` —— 与热重载同一条通路。每次扫描发现的问题由 `get_library_status` 返回，编辑器换了 manifest 就去问一次。
 
 重扫会重建注册表，所以在维护窗口里做（`commands::rescan_library_paused`）：正在跑的 run 握着 `OperatorDesc` 指针，
-而 `Registry::setLibraryOperators` 一扩容 `std::vector<OperatorDesc>`，**全部**算子的指针都悬空。窗口先停下运行、等它们退出
-（不在主线程上：`refresh_library` / `set_library_dirs` / `save_as_library` 是 async 命令，在线程池上等），
-再回到主线程重建注册表并取新 manifest（注册表在 core 里没有锁，validate / plan / manifest 这些同步命令都在主线程上读它）。
+而 `Registry::setLibraryOperators` 一扩容 `std::vector<OperatorDesc>`，**全部**算子的指针都悬空。窗口先停下运行、等它们退出，
+再扫描、重建注册表并取新 manifest。整个过程不在主线程上（`refresh_library` / `set_library_dirs` / `save_as_library` 是 async 命令）：
+等的可能是停不下来的算子，也可能是连不上的网络盘。validate / plan / manifest 在别的线程上读注册表，由 core 的读写锁挡开。
+启动扫描（`commands::start_library_scan`）同样在后台线程上，窗口在 `host::setup` 返回之前就占好：之后发起的运行排队，
+`get_library_status` 等到扫完才回。
 上一次跑完的那个**留着** —— 重扫不换 DLL，它在结果仓里的数据照样有效；以前这里放掉过它，
 存库后 400 ms watcher 再扫一遍时界面显示「完成」、按它的 runId 却取不到输出。只有热重载连它一起放掉（ADR-0009）。
 watcher 扫之前先比一遍库文件的（路径, 大小, 修改时间）：存库、手动重扫已经扫过的那次写盘不再扫第二遍。

@@ -6,6 +6,7 @@ import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import { errorsOf, useValidationStore } from '../src/store/validation.ts';
 import { useUiStore } from '../src/store/ui.ts';
+import { followLibrary, useLibraryStore } from '../src/store/library.ts';
 import { usePythonStore } from '../src/store/python.ts';
 import {
   defaultPythonConfig,
@@ -15,6 +16,7 @@ import {
 } from '../src/lib/pythonConfig.ts';
 import { HttpTransport, TauriTransport, StaticTransport } from '../src/transport/index.ts';
 import type {
+  LibraryStatus,
   PythonRefresh,
   PythonRuntimeConfig,
   PythonRuntimeStatus,
@@ -65,6 +67,86 @@ test('旧图原样打开：不改写、不标脏；迁移诊断是 error，挂�
     assert.deepEqual([plainDoc(), g.dirty, g.past.length], [before, false, 0]);
   } finally {
     useValidationStore.getState().reset();
+  }
+});
+
+test('库状态：扫完之前显示为扫描中，扫完补上库算子；问题变了才提示，宿主没有库目录时不提示', async () => {
+  const op = (id: string): OperatorDesc => ({
+    id,
+    label: id,
+    version: '1.0.0',
+    category: 'Test',
+    inputs: [],
+    outputs: [],
+    params: [],
+  });
+  const bundle = (...ids: string[]): OperatorManifestBundle => ({
+    schemaVersion: 1,
+    types: [],
+    operators: ids.map(op),
+  });
+  const broken = 'D:/libs/broken.lyflow-op.json 不是合法 JSON';
+  const copied = '库算子 id 重复: lib.clean（D:/libs/copy.lyflow-op.json）';
+  const answers: (() => Promise<LibraryStatus>)[] = [];
+  let fetched = 0;
+  let validated = 0;
+  installTransport({
+    kind: 'tauri',
+    getLibraryStatus: () => answers.shift()!(),
+    getManifest: async () => {
+      fetched++;
+      return bundle('native.keep', 'lib.clean');
+    },
+    planGraph: async () => [],
+    validateGraph: async () => {
+      validated++;
+      return [];
+    },
+  });
+  const answer = (count: number, ...problems: string[]) =>
+    answers.push(async () => ({ dirs: ['D:/libs'], count, problems }));
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const toast = () => useUiStore.getState().toast?.text ?? null;
+  const manifests = useManifestStore.getState();
+  useLibraryStore.setState({ status: null });
+  useUiStore.getState().hideToast();
+  const stop = followLibrary();
+  try {
+    const scan = deferred<LibraryStatus>();
+    answers.push(() => scan.promise);
+    manifests.replaceBundle(bundle('native.keep'), 3);
+    await settle();
+    assert.deepEqual([useLibraryStore.getState().status, toast()], [null, null], '还没扫完');
+
+    answer(1, broken, copied);
+    scan.resolve({ dirs: ['D:/libs'], count: 1, problems: [broken, copied] });
+    await settle();
+    assert.ok(useManifestStore.getState().operatorsById.has('lib.clean'), '补上扫出来的库算子');
+    assert.deepEqual(useLibraryStore.getState().status?.problems, [broken, copied]);
+    assert.ok(toast()?.includes(broken), '提示带文件名和原因');
+    await new Promise((done) => setTimeout(done, 250));
+    assert.equal(validated, 1, '标成「算子缺失」的节点重新校验');
+
+    const cases: [string, () => void, boolean][] = [
+      ['问题没变', () => answer(1, broken, copied), false],
+      ['问题变了', () => answer(1, copied), true],
+      ['问题没了', () => answer(1), false],
+      ['个数一直对不上的后端', () => answer(5), false],
+      ['没有库目录的宿主', () => answers.push(async () => Promise.reject(new Error('501'))), false],
+    ];
+    for (const [name, prepare, warned] of cases) {
+      useUiStore.getState().hideToast();
+      prepare();
+      manifests.replaceBundle(bundle('native.keep', 'lib.clean'), 3);
+      await settle();
+      assert.equal(toast() !== null, warned, name);
+      assert.equal(answers.length, 0, name);
+    }
+    assert.deepEqual(useLibraryStore.getState().status, { dirs: [], count: 0, problems: [] });
+    assert.equal(fetched, 2, '个数对得上就不重取 manifest，对不上也只重取一次');
+  } finally {
+    stop();
+    useUiStore.getState().hideToast();
   }
 });
 
