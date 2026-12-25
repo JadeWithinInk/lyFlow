@@ -24,7 +24,7 @@ import { useHostGraph } from './hooks/useHostGraph';
 import { useRootFocus } from './hooks/useRootFocus';
 import { useWorkspaceBackup } from './hooks/useWorkspaceBackup';
 import { useWorkspaceSync } from './hooks/useWorkspaceSync';
-import { openSourceFor } from './lib/autosave';
+import { openGraphFile } from './lib/autosave';
 import { restorePeekLayout } from './lib/peekLayout';
 import { saveCurrent } from './lib/saveFlow';
 import { askChoice, askText } from './lib/modal';
@@ -38,7 +38,7 @@ import {
   findFlowByPath,
   withFlowOperation,
 } from './store/flowTabs';
-import { copyExample, loadDocFrom, pickOpenPath, readBackup, rememberFile } from './lib/files';
+import { copyExample, pickOpenPath, rememberFile } from './lib/files';
 import { initialLayout, layoutGraph, NODE_FALLBACK_SIZE, needsInitialLayout } from './lib/layout';
 import {
   MotionEnabledContext,
@@ -199,12 +199,7 @@ function Workspace({
         return;
       }
       try {
-        const source = await withFlowOperation(async () => {
-          const from = await openSourceFor(path);
-          if (from === null) return null;
-          const loaded = from === 'backup' ? await readBackup(path) : await loadDocFrom(path);
-          return { loaded, restored: from === 'backup' };
-        });
+        const source = await withFlowOperation(() => openGraphFile(path));
         if (!source) return;
         const change = prepareNewTab({ reuseEmpty: true });
         if (!change) return;

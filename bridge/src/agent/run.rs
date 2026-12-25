@@ -13,7 +13,7 @@ use super::graph::{Prepared, graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
 use super::summary::{
-    Projection, indices_head, merge, project_value, summarize_cloud, tensor_head,
+    Projection, indices_head, merge, project_value, select_all, summarize_cloud, tensor_head,
 };
 use crate::cli::snapshot::{Capture, CaptureOptions, SnapshotError, StoreLimits};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
@@ -403,7 +403,7 @@ struct SummarizeInput {
     max_points: Option<u32>,
     /// 前几个值，默认 8
     head: Option<u32>,
-    /// Record/Bundle 选择字段（点分路径），data 可省略
+    /// Record/Bundle 选择字段（点分路径），data 可省略；路径不存在时报错
     fields: Option<Vec<String>>,
     /// 复杂值每个数组从第几个开始
     offset: Option<u32>,
@@ -485,14 +485,14 @@ fn summarize_live(session: &Session, core: &std::sync::Arc<Core>, args: Summariz
         }),
         _ if ty == "Record" || ty.starts_with("Bundle<") => {
             let projection = Projection {
-                fields: args.fields,
                 offset: args.offset.unwrap_or(0) as usize,
                 limit: args
                     .limit
                     .map_or(Projection::default().limit, |n| n.get() as usize),
             };
             let mut out = json!({ "kind": "value" });
-            merge(&mut out, project_value(value, &projection));
+            let chosen = select_all(value, args.fields.as_deref())?;
+            merge(&mut out, project_value(&chosen, &projection));
             out["artifact"] = session.artifacts.put(value)?;
             out
         }

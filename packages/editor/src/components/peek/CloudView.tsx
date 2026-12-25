@@ -79,6 +79,7 @@ export function CloudView({ win, src }: PeekViewProps) {
   const [loading, setLoading] = useState(false);
   const [overlayBounds, setOverlayBounds] = useState<Float32Array | null>(null);
   const [sceneHost, setSceneHost] = useState<Scene | null>(null);
+  const [sceneError, setSceneError] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const { cloud } = display;
 
@@ -147,7 +148,13 @@ export function CloudView({ win, src }: PeekViewProps) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const scene = createScene(host);
+    const created = createScene(host);
+    if ('error' in created) {
+      setSceneError(created.error);
+      return;
+    }
+    const { scene } = created;
+    setSceneError(null);
     sceneRef.current = scene;
     fitted.current = null;
     setSceneHost(scene);
@@ -377,7 +384,7 @@ export function CloudView({ win, src }: PeekViewProps) {
       setGridText(scene.grid?.text ?? null);
     }
   };
-  const status = loading ? '正在取点云…' : display.status;
+  const status = sceneError ?? (loading ? '正在取点云…' : display.status);
   const pointChoices = MAX_POINTS_CHOICES.includes(maxPoints)
     ? MAX_POINTS_CHOICES
     : [...MAX_POINTS_CHOICES, maxPoints].sort((a, b) => a - b);
@@ -531,7 +538,7 @@ export function CloudView({ win, src }: PeekViewProps) {
 
       <div className="lyflow-peek-cloud__stage">
         <div className="lyflow-peek-cloud__canvas" ref={hostRef} data-testid="peek-cloud-canvas" />
-        {status !== null && (loading || empty) && (
+        {status !== null && (sceneError || loading || empty) && (
           <div className="lyflow-peek-cloud__empty" data-testid="peek-cloud-status">
             {status}
           </div>

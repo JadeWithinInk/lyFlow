@@ -1,5 +1,6 @@
 import type { BaseEdit } from '../store/recipe';
 import type { GraphDoc } from '../types/graph';
+import { newDocId } from './ids';
 import type { StoredPeek } from './peekLayout';
 import type { RecipeSet } from './recipes';
 
@@ -33,10 +34,12 @@ export interface FlowWorkspaceBackup {
   tabs: FlowTabBackup[];
 }
 
+/** 每个编辑器实例一份，键是实例 id。 */
 interface FlowBackupBackend {
-  read(): Promise<unknown>;
-  write(payload: FlowWorkspaceBackup): Promise<void>;
-  clear(): Promise<void>;
+  keys(): Promise<string[]>;
+  read(id: string): Promise<unknown>;
+  write(id: string, payload: FlowWorkspaceBackup): Promise<void>;
+  clear(id: string): Promise<void>;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -136,7 +139,6 @@ function isFlowWorkspaceBackup(value: unknown): value is FlowWorkspaceBackup {
 
 const DATABASE = 'lyflow-workspace-backup';
 const STORE = 'workspace';
-const KEY = 'latest';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -167,15 +169,18 @@ function openDatabase(): Promise<IDBDatabase> {
 async function transact<T>(
   mode: IDBTransactionMode,
   operation: (store: IDBObjectStore) => IDBRequest<T>,
+  followUp?: (store: IDBObjectStore, result: T) => void,
 ): Promise<T> {
   const database = await openDatabase();
   try {
     return await new Promise<T>((resolve, reject) => {
       const transaction = database.transaction(STORE, mode);
-      const request = operation(transaction.objectStore(STORE));
+      const store = transaction.objectStore(STORE);
+      const request = operation(store);
       let result: T;
       request.onsuccess = () => {
         result = request.result;
+        followUp?.(store, result);
       };
       request.onerror = () => reject(request.error ?? new Error('工作区备份读写失败'));
       transaction.oncomplete = () => resolve(result);
@@ -188,14 +193,57 @@ async function transact<T>(
 }
 
 const indexedDbBackend: FlowBackupBackend = {
-  read: () => transact('readonly', (store) => store.get(KEY)),
-  write: async (payload) => {
-    await transact('readwrite', (store) => store.put(payload, KEY));
+  keys: async () => (await transact('readonly', (store) => store.getAllKeys())).map(String),
+  read: (id) => transact('readonly', (store) => store.get(id)),
+  write: async (id, payload) => {
+    await transact('readwrite', (store) => store.put(payload, id));
   },
-  clear: async () => {
-    await transact('readwrite', (store) => store.delete(KEY));
+  clear: async (id) => {
+    await transact('readwrite', (store) => store.delete(id));
   },
 };
+
+// 双开的桌面端、同源的几个浏览器标签页共用一个库，各写各的，只有实例没了它的备份才交给别人处理
+const instanceId = newDocId();
+const LOCK_PREFIX = `${DATABASE}:`;
+const WHO_IS_THERE = '?';
+const ANSWER_WAIT_MS = 500;
+let announced = false;
+
+/** 让同源的其他编辑器认得出本实例还在，直到页面关闭或崩溃。
+ *  Web Locks 只在安全上下文里有，经局域网 http 地址打开时改为应答广播。 */
+export function announceInstance(): void {
+  if (announced) return;
+  announced = true;
+  if ('locks' in navigator) {
+    navigator.locks.request(LOCK_PREFIX + instanceId, () => new Promise(() => {})).catch(() => {});
+    return;
+  }
+  const channel = new BroadcastChannel(DATABASE);
+  channel.onmessage = ({ data }: MessageEvent<string>) => {
+    if (data === WHO_IS_THERE) channel.postMessage(instanceId);
+  };
+}
+
+/** 同源的其他编辑器里还在运行的那些。 */
+export async function otherInstances(): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  if ('locks' in navigator) {
+    const { held = [] } = await navigator.locks.query();
+    for (const { name } of held)
+      if (name?.startsWith(LOCK_PREFIX)) found.add(name.slice(LOCK_PREFIX.length));
+  } else {
+    const channel = new BroadcastChannel(DATABASE);
+    channel.onmessage = ({ data }: MessageEvent<string>) => {
+      if (data !== WHO_IS_THERE) found.add(data);
+    };
+    channel.postMessage(WHO_IS_THERE);
+    await new Promise((resolve) => setTimeout(resolve, ANSWER_WAIT_MS));
+    channel.close();
+  }
+  found.delete(instanceId);
+  return found;
+}
 
 const pending = new WeakMap<FlowBackupBackend, Promise<void>>();
 
@@ -224,7 +272,7 @@ export async function writeFlowBackup(
   }
   return enqueue(backend, async () => {
     try {
-      await backend.write(snapshot);
+      await backend.write(instanceId, snapshot);
       return true;
     } catch {
       return false;
@@ -232,23 +280,68 @@ export async function writeFlowBackup(
   });
 }
 
-export function readFlowBackup(
+export interface StaleFlowBackup {
+  id: string;
+  workspace: FlowWorkspaceBackup;
+}
+
+/** 已经不在的实例留下的备份，新的在前。坏的恢复不了，留着只会越攒越多，顺手删掉。 */
+export function readStaleFlowBackups(
   backend: FlowBackupBackend = indexedDbBackend,
-): Promise<FlowWorkspaceBackup | null> {
+): Promise<StaleFlowBackup[]> {
   return enqueue(backend, async () => {
     try {
-      const payload = await backend.read();
-      return isFlowWorkspaceBackup(payload) ? structuredClone(payload) : null;
+      const ids = (await backend.keys()).filter((id) => id !== instanceId);
+      if (ids.length === 0) return [];
+      // 先列键再看谁还在：反过来的话，两步之间刚启动的实例会被当成已经不在
+      const running = await otherInstances();
+      const stale: StaleFlowBackup[] = [];
+      for (const id of ids.sort().reverse()) {
+        if (running.has(id)) continue;
+        const workspace = await backend.read(id);
+        if (isFlowWorkspaceBackup(workspace))
+          stale.push({ id, workspace: structuredClone(workspace) });
+        else await backend.clear(id);
+      }
+      return stale;
     } catch {
-      return null;
+      return [];
     }
   });
 }
 
-export function clearFlowBackup(backend: FlowBackupBackend = indexedDbBackend): Promise<boolean> {
+/** 查和改在同一个事务里，几个实例同时来也只有一个得到 true。 */
+function moveFlowBackup(from: string, to: string): Promise<boolean> {
+  return enqueue(indexedDbBackend, async () => {
+    const found = await transact<unknown>(
+      'readwrite',
+      (store) => store.get(from),
+      (store, value) => {
+        if (value === undefined) return;
+        store.put(value, to);
+        store.delete(from);
+      },
+    );
+    return found !== undefined;
+  });
+}
+
+/** 恢复前把失效实例的备份改挂到本实例名下，已被别的实例处理掉就返回 false。
+ *  库出错时照样放行：宁可下次再问一遍，也不拦着这次恢复。 */
+export const claimFlowBackup = (id: string): Promise<boolean> =>
+  moveFlowBackup(id, instanceId).catch(() => true);
+
+/** 认领了却没恢复成：挂回原来的键，下次启动再问。 */
+export const releaseFlowBackup = (id: string): Promise<boolean> =>
+  moveFlowBackup(instanceId, id).catch(() => false);
+
+export function clearFlowBackup(
+  id: string = instanceId,
+  backend: FlowBackupBackend = indexedDbBackend,
+): Promise<boolean> {
   return enqueue(backend, async () => {
     try {
-      await backend.clear();
+      await backend.clear(id);
       return true;
     } catch {
       return false;

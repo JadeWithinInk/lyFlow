@@ -45,7 +45,8 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
                  另一个进程跑同一张图时贵的上游直接命中。默认关；按构建指纹分目录，重编 core 之后旧结果不再复用。
                  只落盘确定性、耗时 ≥ 20 ms、输出均支持原生二进制缓存的节点。见 docs/operator-optimization.md。
   lyflow cache    info|clear --cache-dir <dir> [--stale]
-        info：各个指纹目录的文件数与字节数，current 标出当前 core 的那一个；clear 删掉（--stale 只删旧指纹的）
+        info：各个指纹目录的文件数与字节数，current 标出当前 core 的那一个；clear 删掉（--stale 只删旧指纹的）。
+        不是引擎建的目录不算缓存，只在 stderr 列出名字，不删
   lyflow import   <file> --kind <kind> [--fine] [-o <out.lyflow.json>] [--base-dir <dir>]
         --fine：产出细粒度图（每一步一个节点）而不是默认的积木图，
         等价于 --kind <kind>:fine；导入器没注册那种 kind 时报错。

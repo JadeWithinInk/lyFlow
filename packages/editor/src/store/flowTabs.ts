@@ -9,12 +9,16 @@ import { invalidatePlanRequests, schedulePlan, useCacheStore } from './cache';
 import { useCompareStore } from './compare';
 import {
   blockExecution,
+  cancelCurrentRun,
+  currentTally,
+  emptyTally,
   executionBusy,
   invalidateExecutionRequests,
   judgedNodesOf,
   restoreExecutionState,
   useExecutionStore,
   type NodeExecution,
+  type RunTally,
 } from './execution';
 import { useGraphStore } from './graph';
 import { usePeekStore } from './peek';
@@ -65,6 +69,7 @@ interface FlowSnapshot {
   ui: DocumentUi;
   execution: Data<ReturnType<typeof useExecutionStore.getState>>;
   judgedNodes: ReadonlyMap<string, NodeExecution>;
+  tally: RunTally;
   cache: Pick<ReturnType<typeof useCacheStore.getState>, 'plan' | 'ranWith' | 'unavailable'>;
   history: Data<ReturnType<typeof useRunHistoryStore.getState>>;
   validation: Data<ReturnType<typeof useValidationStore.getState>>;
@@ -160,6 +165,7 @@ function capture(): FlowSnapshot {
     ui: documentUi(useUiStore.getState()),
     execution: dataOnly(useExecutionStore.getState()),
     judgedNodes: judgedNodesOf(useExecutionStore.getState()),
+    tally: currentTally(),
     cache: { plan, ranWith, unavailable },
     history: dataOnly(useRunHistoryStore.getState()),
     validation: dataOnly(useValidationStore.getState()),
@@ -276,11 +282,15 @@ function invalidate(): void {
   invalidateRecipeLoad();
 }
 
+/** 输入框失焦才提交：判断有没有未保存的改动、收起当前标签之前，先让编辑器里正聚焦的那个提交。失焦触发的提交是同步的。 */
+export function commitActiveField(): void {
+  if (typeof document === 'undefined') return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && rootOf(active)) active.blur();
+}
+
 function stash(): void {
-  if (typeof document !== 'undefined') {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && rootOf(active)) active.blur();
-  }
+  commitActiveField();
   const graph = useGraphStore.getState();
   if (graph.pendingSnapshot) graph.commit();
   dropAutoRun();
@@ -337,6 +347,7 @@ function restore(id: string): void {
     restoreExecutionState(
       { ...snapshot.execution, orphans: [], cancelling: false },
       snapshot.judgedNodes,
+      snapshot.tally,
     );
     useRunHistoryStore.setState(snapshot.history);
     useValidationStore.setState(snapshot.validation);
@@ -465,6 +476,8 @@ export async function closeTab(id: string): Promise<boolean> {
       if (id !== previous) restore(previous);
       return false;
     }
+    // 断线后状态未知的那次可能还在后端跑着，关掉标签就没法取消了
+    void cancelCurrentRun().catch(() => {});
     const state = useFlowTabsStore.getState();
     const index = state.tabs.findIndex((tab) => tab.id === id);
     const remaining = state.tabs.filter((tab) => tab.id !== id);
@@ -612,6 +625,7 @@ export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocu
       ui: { ...documentUi(useUiStore.getInitialState()), path: tab.path ?? [] },
       execution: dataOnly(useExecutionStore.getInitialState()),
       judgedNodes: new Map(),
+      tally: emptyTally(),
       cache: { plan: new Map(), ranWith: new Map(), unavailable: false },
       history: dataOnly(useRunHistoryStore.getInitialState()),
       validation: dataOnly(useValidationStore.getInitialState()),

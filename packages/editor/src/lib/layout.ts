@@ -2,6 +2,7 @@
 // 以及用户主动点「整理」。永远不自动覆盖用户摆好的位置。
 
 import dagre from '@dagrejs/dagre';
+import { produce } from 'immer';
 
 import type { GraphDoc } from '../types/graph';
 
@@ -90,6 +91,16 @@ export function initialLayout(doc: GraphDoc): LayoutMove[] {
       x: Math.max(...placed.map((n) => n.ui!.position!.x)) + 300,
       y: Math.min(...placed.map((n) => n.ui!.position!.y)),
     },
+  });
+}
+
+/** 把排好的位置写进顶层节点。 */
+export function placeNodes(doc: GraphDoc, moves: readonly LayoutMove[]): GraphDoc {
+  return produce(doc, (d) => {
+    for (const m of moves) {
+      const node = d.nodes.find((n) => n.id === m.id);
+      if (node) node.ui = { ...node.ui, position: m.position };
+    }
   });
 }
 

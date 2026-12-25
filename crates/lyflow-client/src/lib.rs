@@ -235,7 +235,7 @@ pub struct IndicesViewRaw {
 pub struct RunInput {
     pub node_id: String,
     pub port: String,
-    /// 交错的 x,y,z。其余三个通道要么为空，要么与点数对齐。
+    /// 交错的 x,y,z。其余三个通道要么为空，要么与点数对齐，否则返回错误，不交给 core。
     pub xyz: Vec<f32>,
     pub intensity: Vec<f32>,
     pub normals: Vec<f32>,
@@ -271,6 +271,41 @@ impl RunImageInput {
     }
 }
 
+/// 核对一片点云各通道的长度，返回点数。C ABI 只传点数，core 按它读满每个非空通道，短了就是越界读。
+fn checked_point_count(
+    node_id: &str,
+    port: &str,
+    xyz: &[f32],
+    intensity: &[f32],
+    normals: &[f32],
+    rgb: &[u8],
+) -> Result<u32, CoreError> {
+    let fail = |detail: String| {
+        CoreError::Operation(format!("注入到节点 {node_id} 端口 {port} 的数据{detail}"))
+    };
+    if !xyz.len().is_multiple_of(3) {
+        return Err(fail(format!(
+            " xyz 长度为 {}，应为 3 的倍数（每点 x、y、z）",
+            xyz.len()
+        )));
+    }
+    let points = xyz.len() / 3;
+    for (channel, len, per_point) in [
+        ("intensity", intensity.len(), 1),
+        ("normals", normals.len(), 3),
+        ("rgb", rgb.len(), 3),
+    ] {
+        if len != 0 && len != points * per_point {
+            return Err(fail(format!(
+                "有 {points} 个点，{channel} 长度为 {len}，应为 {} 或留空",
+                points * per_point
+            )));
+        }
+    }
+    u32::try_from(points)
+        .map_err(|_| fail(format!("有 {points} 个点，点数字段最多表示 {}", u32::MAX)))
+}
+
 /// `RunInput` / `RunImageInput` 摊成 C ABI 的两个数组。指针借的是调用方的缓冲与这里的 CString，
 /// 所以它活着指针才有效；core 在调用里就拷走，调用返回后即可丢。运行、带注入的计划与清缓存共用它，
 /// 三处交给 core 的是同一种摊法，core 算出的注入摘要（进 cacheKey）才一致。
@@ -284,10 +319,7 @@ struct RawInputs<'a> {
 }
 
 impl<'a> RawInputs<'a> {
-    fn new(
-        inputs: &'a [RunInput],
-        images: &'a [RunImageInput],
-    ) -> Result<Self, std::ffi::NulError> {
+    fn new(inputs: &'a [RunInput], images: &'a [RunImageInput]) -> Result<Self, CoreError> {
         Self::new_impl(inputs, images, &[])
     }
 
@@ -299,14 +331,14 @@ impl<'a> RawInputs<'a> {
         for profile in profiles {
             profile.validate_buffers()?;
         }
-        Ok(Self::new_impl(inputs, images, profiles)?)
+        Self::new_impl(inputs, images, profiles)
     }
 
     fn new_impl(
         inputs: &'a [RunInput],
         images: &'a [RunImageInput],
         profiles: &'a [RunProfileInput],
-    ) -> Result<Self, std::ffi::NulError> {
+    ) -> Result<Self, CoreError> {
         let mut names = Vec::with_capacity(2 * (inputs.len() + images.len()) + 3 * profiles.len());
         // CString 的缓冲在堆上，Vec 扩容只搬句柄，指针不失效。
         let mut name = |text: &str| -> Result<*const c_char, std::ffi::NulError> {
@@ -321,7 +353,14 @@ impl<'a> RawInputs<'a> {
                 node_id: name(&i.node_id)?,
                 port: name(&i.port)?,
                 kind: INPUT_POINT_CLOUD,
-                count: (i.xyz.len() / 3) as u32,
+                count: checked_point_count(
+                    &i.node_id,
+                    &i.port,
+                    &i.xyz,
+                    &i.intensity,
+                    &i.normals,
+                    &i.rgb,
+                )?,
                 xyz: i.xyz.as_ptr(),
                 intensity: ptr_or_null(&i.intensity),
                 normals: ptr_or_null(&i.normals),
@@ -1540,11 +1579,9 @@ unsafe extern "C" fn event_trampoline<F: Fn(&str) + Send + Sync>(
     // F: Sync，所以并发的回调共享同一个 &F 是安全的。
     let callback = unsafe { &*user.cast::<F>() };
     // SAFETY: event_json 非空，在本次回调期间有效。
-    let Ok(text) = unsafe { CStr::from_ptr(event_json) }.to_str() else {
-        return;
-    };
+    let text = unsafe { CStr::from_ptr(event_json) }.to_string_lossy();
     // panic 展开穿过 C++ 栈帧是未定义行为；丢一条事件只会让订阅方的 seq 检查报一句。
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(text)));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(&text)));
 }
 
 /// 一次运行的句柄。C ABI 契约：start → (cancel)* → join → free，
@@ -1572,7 +1609,8 @@ unsafe impl Sync for RunHandle {}
 
 impl RunHandle {
     /// 启动一次运行。`on_event` 在 core 的工作线程上收到每条事件的 JSON 文本，几个节点并行时会同时调用，
-    /// 直到 join 返回为止；它 panic 时那条事件被丢弃，不会穿过 C++ 栈帧。不是合法 UTF-8 的事件被丢弃。
+    /// 直到 join 返回为止；它 panic 时那条事件被丢弃，不会穿过 C++ 栈帧。
+    /// 事件里的非法 UTF-8 字节换成 U+FFFD 后照常送达。
     pub fn start_with<F>(core: Arc<Core>, spec: RunSpec<'_>, on_event: F) -> Result<Self, CoreError>
     where
         F: Fn(&str) + Send + Sync + 'static,
@@ -1714,6 +1752,36 @@ impl Drop for RunHandle {
 }
 
 #[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    fn deliver<F: Fn(&str) + Send + Sync>(callback: &F, event: &CStr) {
+        // SAFETY: user 指向的就是 F，event 是 NUL 结尾的字符串，两者都活过这次调用。
+        unsafe {
+            event_trampoline::<F>(
+                event.as_ptr(),
+                std::ptr::from_ref(callback).cast_mut().cast(),
+            );
+        }
+    }
+
+    /// 错误信息里带着文件原始字节（这里是 GBK 的「强度」）的事件也要送到，否则订阅方不知道节点失败了。
+    #[test]
+    fn an_event_with_invalid_utf8_is_still_delivered() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let event = c"{\"state\":\"error\",\"message\":\"\xC7\xBF\xB6\xC8\"}";
+        deliver(
+            &|text: &str| seen.lock().unwrap().push(text.to_owned()),
+            event,
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["{\"state\":\"error\",\"message\":\"\u{1FF}\u{FFFD}\u{FFFD}\"}"]
+        );
+    }
+}
+
+#[cfg(test)]
 mod load_contract_tests {
     use super::*;
     use std::process::Command;
@@ -1791,6 +1859,68 @@ mod load_contract_tests {
                 ),
             }
             std::fs::remove_file(&library).expect("failed loads must release the DLL handle");
+        }
+    }
+}
+
+#[cfg(test)]
+mod injected_input_tests {
+    use super::*;
+
+    #[test]
+    fn injected_channels_must_match_the_point_count() {
+        // (xyz, intensity, normals, rgb) 的长度，以及报错里应点名的通道；None 为合法。
+        let cases = [
+            ((6, 0, 0, 0), None),
+            ((6, 2, 6, 6), None),
+            ((0, 0, 0, 0), None),
+            ((6, 1, 0, 0), Some("intensity")),
+            ((6, 0, 3, 0), Some("normals")),
+            ((6, 0, 0, 5), Some("rgb")),
+            ((6, 3, 0, 0), Some("intensity")),
+            ((0, 1, 0, 0), Some("intensity")),
+            ((7, 0, 0, 0), Some("xyz")),
+        ];
+        for ((xyz, intensity, normals, rgb), broken) in cases {
+            let cloud = RunInput {
+                node_id: "scan".into(),
+                port: "cloud".into(),
+                xyz: vec![0.0; xyz],
+                intensity: vec![0.0; intensity],
+                normals: vec![0.0; normals],
+                rgb: vec![0; rgb],
+            };
+            let profile = RunProfileInput {
+                node_id: cloud.node_id.clone(),
+                port: cloud.port.clone(),
+                xyz: cloud.xyz.clone(),
+                intensity: cloud.intensity.clone(),
+                normals: cloud.normals.clone(),
+                rgb: cloud.rgb.clone(),
+                descriptor_json: "{}".into(),
+                validity: vec![1; xyz / 3],
+                source_indices: vec![0; xyz / 3],
+                retained: None,
+            };
+            let clouds = [cloud];
+            for result in [
+                RawInputs::new(&clouds, &[]).map(|_| ()),
+                RawInputs::with_profiles(&clouds, &[], &[]).map(|_| ()),
+                RawInputs::with_profiles(&[], &[], &[profile]).map(|_| ()),
+            ] {
+                match (result, broken) {
+                    (Ok(()), None) => {}
+                    (Err(CoreError::Operation(message)), Some(channel)) => assert!(
+                        ["scan", "cloud", channel]
+                            .iter()
+                            .all(|part| message.contains(part)),
+                        "{message}"
+                    ),
+                    (result, _) => {
+                        panic!("{xyz}/{intensity}/{normals}/{rgb}: {result:?}, expected {broken:?}")
+                    }
+                }
+            }
         }
     }
 }

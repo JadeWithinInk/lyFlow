@@ -1230,6 +1230,104 @@ fn eval_crosses_parameter_sets_with_samples() {
     }
 }
 
+/// 放行 `lines` 行，之后每次写都以 `kind` 失败。
+struct FailingOut {
+    lines: usize,
+    kind: std::io::ErrorKind,
+}
+
+impl Write for FailingOut {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.lines == 0 {
+            return Err(self.kind.into());
+        }
+        self.lines -= buf.iter().filter(|b| **b == b'\n').count();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// stdout 写不出去时不能报成功：退出码非零，stderr 分清下游关闭与写入出错。批量命令的结果只去 stdout 时
+/// 不再起新的运行；另写表格或快照的照常跑完，已有的完整表格不会被残缺的盖掉。
+#[test]
+fn a_failed_stdout_stops_new_runs_and_exits_nonzero() {
+    use std::io::ErrorKind::{BrokenPipe, StorageFull};
+    let dir = workspace("stdout-failure");
+    let graph = chain(dir.path(), 330);
+    let crop = crop_chain(dir.path(), 3405, 17009);
+    let samples = samples_file(
+        dir.path(),
+        "s.jsonl",
+        &[
+            r#"{"id":"a","set":{"g.seed":3301}}"#,
+            r#"{"id":"b","set":{"g.seed":3302}}"#,
+            r#"{"id":"c","set":{"g.seed":3303}}"#,
+            r#"{"id":"d","set":{"g.seed":3304}}"#,
+        ],
+    );
+    let metric = ["--metric", "nodes.v.elementCount"];
+    let eval = [&["eval", &graph, "--samples", &samples][..], &metric].concat();
+    let sweep = [
+        &["sweep", &graph, "--param", "v.leafSize=0.01:0.05:4"][..],
+        &metric,
+    ]
+    .concat();
+    let perturb = vec![
+        "perturb",
+        &crop,
+        "--after",
+        "g:cloud",
+        "--region",
+        HALFSPACE,
+        "--axis",
+        "x=-0.04:0.04:4",
+        "--metric",
+        "nodes.c.elementCount",
+    ];
+    let csv = dir.path().join("rows.csv");
+    let to_csv = ["--csv", &csv.to_string_lossy()];
+    let root = dir.path().join("snapshots");
+    let to_snapshots = ["--snapshot-root", &root.to_string_lossy()];
+    // 第一行写得出去、第二行写不出去：只去 stdout 的正好跑了两次，另有文件要写的四次跑满
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (vec!["samples", "--samples", &samples], ""),
+        (vec!["run", &graph, "--outputs"], "run ok"),
+        (eval.clone(), "= 2 次运行"),
+        ([&eval[..], &["--jobs", "2"]].concat(), "= 2 次运行"),
+        (sweep.clone(), "扫了 2 组"),
+        (perturb.clone(), "= 2 次运行"),
+        ([&eval[..], &to_csv].concat(), "= 4 次运行"),
+        (
+            [&eval[..], &to_csv, &["--jobs", "2"]].concat(),
+            "= 4 次运行",
+        ),
+        ([&sweep[..], &to_csv].concat(), "扫了 4 组"),
+        ([&perturb[..], &to_csv].concat(), "= 4 次运行"),
+        ([&eval[..], &to_snapshots].concat(), "= 4 次运行"),
+        ([&sweep[..], &to_snapshots].concat(), "扫了 4 组"),
+    ];
+    for (kind, reason) in [
+        (BrokenPipe, "标准输出的接收端已关闭"),
+        (StorageFull, "标准输出写入失败"),
+    ] {
+        for (args, runs) in &cases {
+            let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+            let out = sink_of(FailingOut { lines: 1, kind });
+            let (code, err) = cli_into(&owned, &out);
+            assert_eq!(code, EXIT_FAILED, "{args:?}: {err}");
+            assert!(err.contains(reason), "{args:?}: {err}");
+            assert!(err.contains(runs), "{args:?}: {err}");
+            if args.contains(&"--csv") {
+                let table = std::fs::read_to_string(&csv).unwrap();
+                assert_eq!(table.lines().count(), 5, "{args:?}: {table}");
+                std::fs::remove_file(&csv).unwrap();
+            }
+        }
+    }
+}
+
 fn without_durations(lines: Vec<Value>) -> Vec<Value> {
     lines
         .into_iter()
