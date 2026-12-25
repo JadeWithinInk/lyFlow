@@ -207,9 +207,6 @@ fn reload_library<R: Runtime>(app: &AppHandle<R>) {
         Ok(refresh) => {
             println!("库算子已重扫：{} 个库算子", refresh.status.count);
             emit_manifest_updated(app, core_ffi::generation(), refresh.manifest);
-            if !refresh.status.problems.is_empty() {
-                emit_failed(app, refresh.status.problems);
-            }
         }
         Err(e) => emit_failed(app, vec![e]),
     }

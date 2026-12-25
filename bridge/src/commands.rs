@@ -192,20 +192,23 @@ pub fn initialize_python<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 #[tauri::command]
-pub fn get_manifest() -> Result<serde_json::Value, String> {
-    manifest_value().map(|m| m.as_ref().clone())
+pub async fn get_manifest() -> Result<serde_json::Value, String> {
+    off_main(|| manifest_value().map(|m| m.as_ref().clone())).await
 }
 
 #[tauri::command]
-pub fn get_core_info() -> Result<CoreInfo, String> {
-    let m = manifest_value()?;
-    Ok(CoreInfo {
-        version: core_ffi::version(),
-        operator_count: core_ffi::operator_count(&m),
-        type_count: m["types"].as_array().map_or(0, Vec::len),
-        generation: core_ffi::generation(),
-        hot_reload: core_ffi::watch_source().is_some(),
+pub async fn get_core_info() -> Result<CoreInfo, String> {
+    off_main(|| {
+        let m = manifest_value()?;
+        Ok(CoreInfo {
+            version: core_ffi::version(),
+            operator_count: core_ffi::operator_count(&m),
+            type_count: m["types"].as_array().map_or(0, Vec::len),
+            generation: core_ffi::generation(),
+            hot_reload: core_ffi::watch_source().is_some(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -935,14 +938,32 @@ async fn off_main<T: Send + 'static>(
 /// 库目录里每个 `*.lyflow-op.json` 的（路径, 大小, 修改时间），排好序。
 type LibraryFingerprint = Vec<(PathBuf, u64, Option<std::time::SystemTime>)>;
 
-/// 上一次重扫时库目录的样子。watcher 拿它认出「这次变动已经扫过了」。
-static LAST_SCAN: Mutex<Option<LibraryFingerprint>> = Mutex::new(None);
+/// 上一次重扫时库目录的样子，和那一次发现的问题。
+struct LibraryScan {
+    /// watcher 拿它认出「这次变动已经扫过了」。
+    files: LibraryFingerprint,
+    /// 启动扫描没有命令等着它的结果，留到编辑器来问时（`get_library_status`）再给。
+    problems: Vec<String>,
+}
 
-fn library_fingerprint(dirs: &[String]) -> LibraryFingerprint {
+static LAST_SCAN: Mutex<Option<LibraryScan>> = Mutex::new(None);
+
+fn last_scan() -> std::sync::MutexGuard<'static, Option<LibraryScan>> {
+    LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 打不开的目录记进 `problems`：引擎对它们一声不吭地跳过。
+fn library_fingerprint(dirs: &[String], problems: &mut Vec<String>) -> LibraryFingerprint {
     let mut out = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                problems.push(format!(
+                    "打不开库目录 {dir}，里面的库算子没有加载: {e}。能访问之后点「重扫」；不再用它就从库目录里去掉"
+                ));
+                continue;
+            }
         };
         for entry in entries.flatten() {
             let path = entry.path();
@@ -965,21 +986,41 @@ fn library_fingerprint(dirs: &[String]) -> LibraryFingerprint {
 /// 400 ms 之后 watcher 还会为同一次写盘再来一遍 —— 那一遍什么都换不来，
 /// 却会把这 400 ms 里刚开跑的 run 停掉。
 pub fn library_changed_since_scan(dirs: &[String]) -> bool {
-    let now = library_fingerprint(dirs);
-    LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() != Some(&now)
+    let now = library_fingerprint(dirs, &mut Vec::new());
+    last_scan().as_ref().map(|scan| &scan.files) != Some(&now)
 }
 
-/// 启动时扫一遍库目录（host::setup）：那时还没有运行，也还在主线程上。之后一律走 `rescan_library_paused`。
-pub fn rescan_library<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<LibraryStatus, String> {
-    rescan_library_dirs(library_dirs(app)?)
+/// 启动时扫一遍库目录（host::setup）。扫描在后台线程上：目录在连不上的网络盘上时，光打开它就要等二十来秒。
+/// 维护窗口在返回之前就占好（启动时没有别的窗口，不用等），所以之后才发起的运行、`get_library_status` 都等到扫完。
+pub(crate) fn start_library_scan<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(runs) = app.try_state::<RunManager>() else {
+        return;
+    };
+    let mut paused = runs.pause(PauseMode::KeepResults);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        paused.drain();
+        match rescan_library(&app) {
+            Ok(LibraryRefresh { status, manifest }) => {
+                for p in &status.problems {
+                    eprintln!("库算子: {p}");
+                }
+                // 一个都没有时 manifest 和扫之前一样
+                if status.count > 0 {
+                    let generation = core_ffi::generation();
+                    crate::watcher::emit_manifest_updated(&app, generation, manifest);
+                }
+            }
+            Err(e) => eprintln!("库算子目录不可用: {e}"),
+        }
+    });
 }
 
-/// 维护窗口里的重扫（ADR-0027）：停下运行、等它们退出、回到主线程重扫并取新 manifest、恢复 ——
+/// 维护窗口里的重扫（ADR-0027）：停下运行、等它们退出、重扫并取新 manifest、恢复 ——
 /// 窗口里发起的运行排着队，恢复后按最新的那个开跑。
 ///
-/// 等的可能是一个停不下来的算子，所以**不在主线程上调**（库命令经 `off_main`，watcher 在自己的线程上）；
-/// 重扫这一步却要回到主线程：注册表在 core 里没有锁，validate / plan / manifest 这些同步命令都在主线程上读它，
-/// 在那里改才不会与它们交错。新 manifest 也在那里一并取 —— 放掉窗口之后再取，就可能撞上下一次重扫。
+/// 等的可能是一个停不下来的算子或连不上的网络盘，所以**不在主线程上调**
+/// （库命令经 `off_main`，watcher 在自己的线程上）。
 pub fn rescan_library_paused<R: Runtime>(
     app: &tauri::AppHandle<R>,
     runs: &RunManager,
@@ -987,32 +1028,35 @@ pub fn rescan_library_paused<R: Runtime>(
     let dirs = library_dirs(app)?;
     let mut paused = runs.pause(PauseMode::KeepResults);
     paused.drain();
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.run_on_main_thread(move || {
-        let refresh = rescan_library_dirs(dirs).and_then(|status| {
-            Ok(LibraryRefresh {
-                status,
-                manifest: manifest_value()?.as_ref().clone(),
-            })
-        });
-        let _ = tx.send(refresh);
-    })
-    .map_err(|e| format!("交给主线程重扫失败: {e}"))?;
-    let refresh = rx
-        .recv()
-        .map_err(|_| "重扫库目录没跑完：主线程已经退出".to_string())?;
-    drop(paused);
-    refresh
+    rescan_in_window(dirs)
 }
 
-/// 重扫这几个目录、替换全部库算子（不碰运行）。调用方保证此刻没有运行握着算子描述、
-/// 也没有别的线程在读注册表：启动时直接调，之后在 `rescan_library_paused` 的窗口里、主线程上调。
+/// 按当前配置的库目录重扫，同 `rescan_in_window`。
+pub fn rescan_library<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<LibraryRefresh, String> {
+    rescan_in_window(library_dirs(app)?)
+}
+
+/// 重扫并取新 manifest。只在维护窗口里调：放掉窗口之后再取，就可能撞上下一次重扫。
+fn rescan_in_window(dirs: Vec<String>) -> Result<LibraryRefresh, String> {
+    let status = rescan_library_dirs(dirs)?;
+    Ok(LibraryRefresh {
+        status,
+        manifest: manifest_value()?.as_ref().clone(),
+    })
+}
+
+/// 重扫这几个目录、替换全部库算子（不碰运行）。调用方在维护窗口里，此刻没有运行握着算子描述；
+/// 别的线程上的 validate / plan / manifest 由 core 的注册表锁挡开。
 pub fn rescan_library_dirs(dirs: Vec<String>) -> Result<LibraryStatus, String> {
     // 扫之前取：扫的途中文件又变了的话，记下的是旧样子，watcher 会再扫一遍
-    let seen = library_fingerprint(&dirs);
+    let mut problems = Vec::new();
+    let files = library_fingerprint(&dirs, &mut problems);
     let core = core_ffi::core()?;
-    let problems = core.set_library_dirs(&dirs).map_err(|e| e.to_string())?;
-    *LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner()) = Some(seen);
+    problems.extend(core.set_library_dirs(&dirs).map_err(|e| e.to_string())?);
+    *last_scan() = Some(LibraryScan {
+        files,
+        problems: problems.clone(),
+    });
     // 算子集合变了，缓存的 manifest 立刻作废
     invalidate_manifest();
     Ok(LibraryStatus {
@@ -1025,14 +1069,20 @@ pub fn rescan_library_dirs(dirs: Vec<String>) -> Result<LibraryStatus, String> {
 #[tauri::command]
 pub async fn get_library_status<R: Runtime>(
     app: tauri::AppHandle<R>,
+    runs: tauri::State<'_, RunManager>,
 ) -> Result<LibraryStatus, String> {
+    let runs = runs.inner().clone();
     off_main(move || {
         let dirs = library_dirs(&app)?;
+        // 正在扫就等它扫完：个数和问题出自同一次扫描，启动后第一次来问也不会拿到扫之前的空状态
+        let _aux = runs.aux_run();
         let core = core_ffi::core()?;
         Ok(LibraryStatus {
             dirs,
             count: core.library_count(),
-            problems: Vec::new(),
+            problems: last_scan()
+                .as_ref()
+                .map_or_else(Vec::new, |scan| scan.problems.clone()),
         })
     })
     .await
@@ -1534,23 +1584,24 @@ mod tests {
             .unwrap();
         let dir = tmp.path();
         let dirs = vec![dir.to_string_lossy().into_owned()];
-        let empty = library_fingerprint(&dirs);
+        let look = || library_fingerprint(&dirs, &mut Vec::new());
+        let empty = look();
         assert!(empty.is_empty());
 
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
-        assert_eq!(library_fingerprint(&dirs), empty, "不是库文件的不算");
+        assert_eq!(look(), empty, "不是库文件的不算");
 
         let file = dir.join("a.lyflow-op.json");
         std::fs::write(&file, "{}").unwrap();
-        let one = library_fingerprint(&dirs);
+        let one = look();
         assert_eq!(one.len(), 1);
-        assert_eq!(library_fingerprint(&dirs), one, "没动就一样");
+        assert_eq!(look(), one, "没动就一样");
 
         std::fs::write(&file, "{ }").unwrap();
-        assert_ne!(library_fingerprint(&dirs), one, "内容变了");
+        assert_ne!(look(), one, "内容变了");
 
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(library_fingerprint(&dirs), empty, "删掉了");
+        assert_eq!(look(), empty, "删掉了");
     }
 
     /// 存盘再读回：节点、边、参数与 ui 原样回来，存成可 diff 的 pretty JSON；

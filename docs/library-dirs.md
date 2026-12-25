@@ -23,15 +23,22 @@
 
 新加的目录**下次启动**才会被 watcher 盯着自动重扫；在那之前改了库文件点「重扫」。
 
+启动时的扫描在后台做，目录在连不上的网络盘上也不卡窗口。扫完之前状态栏显示「正在扫描库目录…」，库算子的节点显示「算子缺失」，
+发起的运行排队；扫完自动补上并重新校验。
+
+扫描发现的问题（文件不是合法 JSON、id 重复、端口类型不认识、目录打不开等）都写明文件或目录和原因：出现新问题时提示第一条，
+状态栏留着个数，面板里列出全部，直到下一次扫描没有它为止。有问题的文件或目录跳过，其余照常加载。
+
 ## 接口
 
 | 层 | 读 | 写 |
 |---|---|---|
-| Tauri 命令 | `get_library_settings` → `{ defaultDir, extraDirs, envDirs, editable }` | `set_library_dirs(extraDirs)` → 写设置、重扫，回 `{ status, manifest }`（同 `refresh_library`） |
-| Transport | `getLibrarySettings()` | `setLibraryDirs(extraDirs)` |
-| HTTP | `GET /lyflow/library/settings` | `POST /lyflow/library/dirs`（桩服务器没有库目录：只读的空设置、写回 501） |
+| Tauri 命令 | `get_library_status` → `{ dirs, count, problems }`：最近一次扫描的结果，正在扫时等它扫完才回；`get_library_settings` → `{ defaultDir, extraDirs, envDirs, editable }` | `set_library_dirs(extraDirs)` → 写设置、重扫，回 `{ status, manifest }`（同 `refresh_library`） |
+| Transport | `getLibraryStatus()`、`getLibrarySettings()` | `setLibraryDirs(extraDirs)` |
+| HTTP | `GET /lyflow/library`、`GET /lyflow/library/settings` | `POST /lyflow/library/dirs`（桩服务器没有库目录：只读的空设置、写回 501） |
 
 ## 测试
 
 - `bridge/src/library_settings.rs`：读写往返、规整（去空白 / 去空串 / 去重）、合并顺序、坏文件当空。
+- `bridge/tests/library_scan.rs`：主线程占着时启动扫描和重扫照样跑完，问题带着文件名留到 `get_library_status`。
 - e2e `subgraph.mjs` 的库算子分组：面板里添加目录 → manifest 里出现那个目录的库算子、CLI 的 `lyflow manifest` 也有、× 去掉就没了；设置写在真的 app data 里，收尾还原。

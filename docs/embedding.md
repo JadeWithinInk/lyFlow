@@ -397,7 +397,8 @@ fn main() {
 ```
 
 `attach()` 做三件事：`manage(RunManager)`、`manage(Arc<HostConfig>)`、
-一个 `setup`（库算子重扫 + 可选的热重载 watcher）。
+一个 `setup`（库算子重扫 + 可选的热重载 watcher）。库目录在后台线程上扫，`setup` 不等它：扫完之前 `get_manifest` 里没有库算子，
+`get_library_status` 等到扫完才返回，扫到了库算子还会发一条 `manifest-updated`。编辑器已经处理好这些；宿主自己读 manifest 时照此等。
 
 `RunManager` 的抢占不阻塞（[ADR-0027](adr/0027-non-blocking-preemption.md)）：`run_graph` 立即返回新 runId，
 被抢占的那个在后台算完它手上那个停不下来的算子，期间的请求只留最新一个。宿主自己的命令同样跑在主线程上的话，
