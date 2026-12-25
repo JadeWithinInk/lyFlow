@@ -535,6 +535,10 @@ fn replay(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
     let start = Instant::now();
     for row in &recording.rows {
         cancel.check()?;
+        // 回放的结果只写到 stdout；写不出去的说明和退出码由 run_cli 给
+        if write_failed(out) {
+            break;
+        }
         if parsed.has("paced") {
             let elapsed = Duration::from_nanos(
                 decimal(&row["metadata"]["timestampNs"], "timestampNs")? - first,

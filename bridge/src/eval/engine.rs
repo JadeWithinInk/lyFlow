@@ -63,8 +63,11 @@ pub(crate) enum EngineError {
 }
 
 pub(crate) struct Engine<'a> {
-    pub capture: Option<&'a Parsed>,
-    pub started: Option<&'a Sink>,
+    pub parsed: &'a Parsed,
+    /// 结果行写到哪。
+    pub out: &'a Sink,
+    /// `--progress-json`：每次开跑前往 `out` 写一行 eval_started。
+    pub progress_json: bool,
     pub core: &'a Arc<Core>,
     /// 已经叠好「基础 → --recipe → --param」的图（load_graph）。
     pub base: &'a Loaded,
@@ -165,9 +168,9 @@ impl<'a> Engine<'a> {
     ) -> Result<Attempt, String> {
         let ps = &self.param_sets[pi];
         let sample = &self.samples[si];
-        if let Some(out) = self.started {
+        if self.progress_json {
             json_line(
-                out,
+                self.out,
                 &json!({"kind":"eval_started","paramSet":pi,"sample":sample.id}),
             );
         }
@@ -229,12 +232,7 @@ impl<'a> Engine<'a> {
                 resolved: vec![false; self.metrics.len()],
             });
         }
-        let capture = match self.capture {
-            Some(options) => {
-                crate::cli::snapshot::Capture::prepare_eval(options, self.core, &loaded)?
-            }
-            None => None,
-        };
+        let capture = crate::cli::snapshot::Capture::prepare_eval(self.parsed, self.core, &loaded)?;
         let result = execute(
             self.core,
             RunRequest {
@@ -428,9 +426,15 @@ impl<'a> Engine<'a> {
         }
         let total = indices.len();
         let mut worst = EXIT_OK;
-        // 交出一行。Some(退出码) = 到此为止：这一行被取消了（Ctrl+C），后面的不再跑
+        // 另写表格或快照的，stdout 写不出去也要跑完：中途停下会拿残缺的表格盖掉已有的完整文件
+        let only_stdout =
+            self.parsed.one("csv").is_none() && self.parsed.one("snapshot-root").is_none();
+        // 交出一行。Some(退出码) = 到此为止：这一行被取消了（Ctrl+C）或写不出去，后面的不再跑
         let mut emit = |row: &Row| -> Option<i32> {
             on_row(row);
+            if only_stdout && write_failed(self.out) {
+                return Some(EXIT_FAILED);
+            }
             match row_exit(&row.status) {
                 EXIT_CANCELLED => Some(EXIT_CANCELLED),
                 code => {

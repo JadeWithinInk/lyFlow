@@ -176,19 +176,65 @@ fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
     );
     assert!(entries[0]["bytes"].as_u64().unwrap() > 1_000_000);
 
-    // 旧构建身份的目录（重编 core 之前留下的）：--stale 只删它，当前的留着
-    std::fs::create_dir_all(cache.join("a14-0000000000000000").join("ab")).unwrap();
-    std::fs::write(
-        cache.join("a14-0000000000000000").join("ab").join("x.lfc"),
-        b"old",
-    )
-    .unwrap();
-    let stale = lyflow(&["cache", "clear", "--stale", "--cache-dir", &cache_s], &[]);
-    assert_eq!(stale.code, 0, "{}", stale.err);
-    assert_eq!(lfc_files(&cache), current_files, "当前构建身份的文件应保留");
-    let all = lyflow(&["cache", "clear", "--cache-dir", &cache_s], &[]);
-    assert_eq!(all.code, 0, "{}", all.err);
-    assert_eq!(lfc_files(&cache), 0);
+    // 旧构建身份的目录（重编 core 之前留下的）：--stale 只删它，当前的留着。
+    // 名字不是构建身份的目录不归缓存管：不列、不删，在 stderr 上点名。
+    let current = entries[0]["buildIdentity"].as_str().unwrap();
+    let old = format!("lfc1-v1_9_0-source-{}", "0".repeat(40));
+    let foreign = [
+        ".git".to_string(),
+        "a14-0000000000000000".to_string(),
+        "data".to_string(),
+        format!("{old}-backup"),
+        "lfc1-v1_9_0-source-dirty".to_string(),
+    ];
+    for name in foreign.iter().chain([&old]) {
+        std::fs::create_dir_all(cache.join(name).join("ab")).unwrap();
+        std::fs::write(cache.join(name).join("ab").join("x.lfc"), b"old").unwrap();
+    }
+    let listed = lyflow(&["cache", "info", "--cache-dir", &cache_s], &[]);
+    let names: Vec<Value> = listed.lines()[0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["buildIdentity"].clone())
+        .collect();
+    assert_eq!(names, [json!(old), json!(current)]);
+    for (args, removed) in [
+        (&["cache", "clear", "--stale"][..], &old[..]),
+        (&["cache", "clear"][..], current),
+    ] {
+        let r = lyflow(&[args, &["--cache-dir", &cache_s]].concat(), &[]);
+        assert_eq!(r.code, 0, "{}", r.err);
+        assert_eq!(r.lines()[0]["removed"], json!([removed]));
+        assert!(!cache.join(removed).exists());
+        for name in &foreign {
+            assert!(
+                cache.join(name).join("ab").join("x.lfc").is_file(),
+                "{name}"
+            );
+            assert!(r.err.contains(name), "{name}: {}", r.err);
+        }
+    }
+
+    // 有目录删不掉时不能报成功
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = cache.join(&old).join("x.lfc");
+        std::fs::create_dir_all(cache.join(&old)).unwrap();
+        let _lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&held)
+            .unwrap();
+        let r = lyflow(&["cache", "clear", "--cache-dir", &cache_s], &[]);
+        assert_eq!(r.code, 2, "{} / {}", r.out, r.err);
+        assert_eq!(r.lines()[0]["removed"], json!([]));
+        assert!(r.err.contains(&old), "{}", r.err);
+        assert!(held.exists());
+    }
 }
 
 #[test]

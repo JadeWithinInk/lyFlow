@@ -5,6 +5,7 @@
 //! 改边的源端口）与 `perturb::insert_after` 是同一套写法，只是这里由命令行指定。
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -415,6 +416,7 @@ pub(crate) fn free_corner(doc: &GraphDoc) -> Value {
 // ------------------------------------------------------------------ 落盘
 
 /// 先写同目录下的临时文件再改名。写一半的图比没写更糟 —— 原地覆写时尤其。
+/// 改名之前先落盘：否则断电时可能改名生效了、内容还没写下去。
 pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = dest.parent()
         && !dir.as_os_str().is_empty()
@@ -427,14 +429,31 @@ pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
         .unwrap_or_else(|| "graph".to_string());
     // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
     let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", crate::ulid::new()));
-    std::fs::write(&tmp, text).map_err(|e| format!("写 {} 失败: {e}", tmp.display()))?;
-    match std::fs::rename(&tmp, dest) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(format!("改名到 {} 失败: {e}", dest.display()))
-        }
+    let mut create = std::fs::OpenOptions::new();
+    create.write(true).create_new(true);
+    // 权限跟原文件走：创建时就不比它宽，umask 去掉的位在写内容之前补回
+    #[cfg(unix)]
+    let kept = std::fs::metadata(dest).ok().map(|meta| meta.permissions());
+    #[cfg(unix)]
+    if let Some(kept) = &kept {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        create.mode(kept.mode());
     }
+    create
+        .open(&tmp)
+        .and_then(|mut file| {
+            #[cfg(unix)]
+            if let Some(kept) = kept {
+                file.set_permissions(kept)?;
+            }
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, dest))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("写入 {} 失败: {e}", dest.display())
+        })
 }
 
 // ------------------------------------------------------------------ 子命令
