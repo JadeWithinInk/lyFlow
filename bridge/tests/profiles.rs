@@ -176,6 +176,11 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         &bytes[bytes.len() - 12..],
         &[0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]
     );
+    // --input 的相对路径从当前目录解析；图旁边同名的另一个文件不能记成这次的输入
+    let work = dir.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::rename(&cloud_path, work.join("input.pcd")).unwrap();
+    std::fs::write(&cloud_path, "decoy").unwrap();
     let snapshot_dir = dir.join("snapshot");
     let captured = std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
         .arg("run")
@@ -185,7 +190,8 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         .arg("--capture-policy")
         .arg("all")
         .arg("--input")
-        .arg(format!("source.out={}", cloud_path.display()))
+        .arg("source.out=input.pcd")
+        .current_dir(&work)
         .env_remove("LYFLOW_CACHE_DIR")
         .output()
         .unwrap();
@@ -198,6 +204,14 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
     let snapshot: Value =
         serde_json::from_slice(&std::fs::read(snapshot_dir.join("snapshot.json")).unwrap())
             .unwrap();
+    let inputs: Vec<&str> = snapshot["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["path"].as_str().unwrap())
+        .collect();
+    let injected = work.join("input.pcd").canonicalize().unwrap();
+    assert_eq!(inputs, [injected.to_str().unwrap()]);
     let profile = snapshot["outputs"]
         .as_array()
         .unwrap()

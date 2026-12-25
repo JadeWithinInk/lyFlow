@@ -258,6 +258,7 @@ lyflow eval graph.lyflow.json --samples frames.jsonl \
 `nodes.<节点>.<端口>[.字段...]`、`nodes.<节点>.durationMs|elementCount|byteSize`、`run.durationMs`。
 Measurement 自动拆包（`outputs.gap` 直接是个数），bool 按 0/1（`outputs.gap.ok` 求 mean 就是通过率）。
 **路径拼错会退出 4 并在 stderr 列出这张图上所有可用的标量路径** —— 第一次拼错是常态，照着列表改。
+路径没错、某个样本这次没有值（输出未激活、节点没跑到、值为空）时只把它记为 `null`，计入 `metric_missing`。
 
 ### 批量回放：一个进程跑全部样本，逐行带出结构化结果
 
