@@ -39,10 +39,13 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
     .build(mock_context(noop_assets()))
     .expect("建 mock app 失败");
 
+    // 引擎转存后再读回来，这个数差最后一位
+    let leaf = 964.6480102539062;
     // closed 没有输入也没有输出，引擎不注册这样的算子
     let voxel = |name: &str| {
         json!({
-            "name": name, "nodes": [{"id": "v", "op": "filter.voxel_grid"}], "edges": [],
+            "name": name, "edges": [],
+            "nodes": [{"id": "v", "op": "filter.voxel_grid", "params": {"leafSize": [leaf, leaf, leaf]}}],
             "inputs": [{"name": "cloud", "type": "PointCloud", "to": [{"node": "v", "port": "cloud"}]}],
             "outputs": [{"name": "cloud", "type": "PointCloud", "from": {"node": "v", "port": "cloud"}}]
         })

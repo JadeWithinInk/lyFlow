@@ -1180,7 +1180,31 @@ fn is_library_source(text: &str, op_id: &str, def: &str) -> bool {
     };
     // 没写 id 时引擎用文件名，那就是 op_id
     let id = body.as_object_mut().and_then(|o| o.remove("id"));
-    id.is_none_or(|id| id == "" || op_id.strip_prefix("lib.") == id.as_str()) && body == def
+    id.is_none_or(|id| id == "" || op_id.strip_prefix("lib.") == id.as_str())
+        && same_json(&body, &def)
+}
+
+/// 两份 JSON 内容相同。引擎转存浮点数、这里再读回来，都可能差最后一位，差几个 ULP 算同一个数。
+fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() => {
+            let (x, y) = (
+                x.as_f64().unwrap_or(f64::NAN),
+                y.as_f64().unwrap_or(f64::NAN),
+            );
+            (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs())
+        }
+        _ => a == b,
+    }
 }
 
 /// 把子图拼成自包含的库文件，返回写到哪里和内容，不写盘。
