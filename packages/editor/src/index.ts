@@ -12,7 +12,7 @@ export { resolveUnsaved } from './lib/unsaved';
 export { flowsDirty, resolveAllUnsaved, useFlowTabsStore } from './store/flowTabs';
 export {
   backupWorkspace,
-  readWorkspaceBackup,
+  readWorkspaceBackups,
   restoreWorkspaceBackup,
   clearWorkspaceBackup,
 } from './lib/workspaceRecovery';

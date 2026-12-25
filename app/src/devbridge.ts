@@ -19,7 +19,7 @@ import {
   useValidationStore,
   useFlowTabsStore,
   backupWorkspace,
-  readWorkspaceBackup,
+  readWorkspaceBackups,
   restoreWorkspaceBackup,
   resolveAllUnsaved,
   requestValidate,
@@ -119,7 +119,7 @@ interface DevBridge {
   snapshot(): unknown;
   workspaceBackup: {
     write: typeof backupWorkspace;
-    read: typeof readWorkspaceBackup;
+    read: typeof readWorkspaceBackups;
     restore: typeof restoreWorkspaceBackup;
   };
 }
@@ -207,7 +207,7 @@ export function installDevBridge(transport: Transport): void {
     },
     workspaceBackup: {
       write: backupWorkspace,
-      read: readWorkspaceBackup,
+      read: readWorkspaceBackups,
       restore: restoreWorkspaceBackup,
     },
     async plan() {

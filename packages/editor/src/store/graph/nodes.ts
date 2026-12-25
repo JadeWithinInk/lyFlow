@@ -1,9 +1,8 @@
-import { produce } from 'immer';
-
 import { healPlan, planAutoConnect, unconnectedRequiredInputs } from '../../lib/autoconnect';
 import { cloneNodesAt, originOf } from '../../lib/cloneNodes';
 import { materializeBindings, splitBind } from '../../lib/graphParams';
 import { newLocalId } from '../../lib/ids';
+import { placeNodes } from '../../lib/layout';
 import {
   augmentOperators,
   levelKeyOf,
@@ -415,12 +414,7 @@ export function createNodeSlice(kit: SliceContext) {
     layoutLoaded(moves) {
       if (moves.length === 0) return;
       const { doc, savedDoc } = get();
-      const next = produce(doc, (d) => {
-        for (const m of moves) {
-          const node = d.nodes.find((n) => n.id === m.id);
-          if (node) node.ui = { ...node.ui, position: m.position };
-        }
-      });
+      const next = placeNodes(doc, moves);
       // 刚打开、与文件一致时：排好的这一份就算「文件里的样子」，标题不带 *、关窗口不问
       const pristine = savedDoc === doc;
       set({ doc: next, ...(pristine ? { savedDoc: next, dirty: false } : {}) });
