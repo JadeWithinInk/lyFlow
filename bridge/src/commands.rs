@@ -1040,12 +1040,7 @@ pub async fn get_library_status<R: Runtime>(
 /// 编辑器「展开为内联子图」直接写进 doc（docs/library-inline-plan.md）。找不到返回 null。
 #[tauri::command]
 pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::Value>, String> {
-    off_main(move || {
-        library_definition(&op_id)?
-            .map(|text| core_ffi::parse_core_json(&text, "库定义"))
-            .transpose()
-    })
-    .await
+    off_main(move || library_definition(&op_id)).await
 }
 
 #[derive(Serialize)]
@@ -1094,12 +1089,12 @@ pub async fn save_as_library<R: Runtime>(
     off_main(move || {
         let (file, text) = library_file(&root, &doc, &subgraph_id, meta)?;
         // 该拒绝的在停掉运行之前就拒绝；等窗口期间库和文件都可能变，进了窗口再查一遍
-        check_library_overwrite(&file, &op_id, confirmed.as_deref())?;
+        check_library_overwrite(&file, &op_id, confirmed.as_ref())?;
 
         // 写盘、重扫、撤回在同一个窗口里：中间不会有运行开跑，watcher 也不会拿没被采用的文件去重扫
         let mut paused = runs.pause(PauseMode::KeepResults);
         paused.drain();
-        let previous = check_library_overwrite(&file, &op_id, confirmed.as_deref())?;
+        let previous = check_library_overwrite(&file, &op_id, confirmed.as_ref())?;
         crate::patch::write_atomic(&file, &text)?;
         let saved = rescan_on_main(&app, dirs.clone()).and_then(|refresh| {
             // 引擎不采用一个文件时，问题里写着它的路径。只看注册没注册不够：
@@ -1135,9 +1130,11 @@ pub async fn save_as_library<R: Runtime>(
     .await
 }
 
-fn library_definition(op_id: &str) -> Result<Option<String>, String> {
+fn library_definition(op_id: &str) -> Result<Option<serde_json::Value>, String> {
     let def = core_ffi::core()?.library_definition(op_id);
-    def.map_err(|e| e.to_string())
+    def.map_err(|e| e.to_string())?
+        .map(|text| core_ffi::parse_core_json(&text, "库定义"))
+        .transpose()
 }
 
 /// 能不能写进 `file`；能写时返回它现在的内容，没有这个文件是 None。`confirmed` 是用户确认覆盖的那份定义。
@@ -1145,10 +1142,12 @@ fn library_definition(op_id: &str) -> Result<Option<String>, String> {
 fn check_library_overwrite(
     file: &Path,
     op_id: &str,
-    confirmed: Option<&str>,
+    confirmed: Option<&serde_json::Value>,
 ) -> Result<Option<String>, String> {
     let current = library_definition(op_id)?;
-    if current.is_some() && current.as_deref() != confirmed {
+    if let Some(def) = &current
+        && !confirmed.is_some_and(|confirmed| same_json(def, confirmed))
+    {
         return Err(format!(
             "库里的 {op_id} 刚刚变了，没有覆盖它。再保存一次会先问要不要覆盖，或者换一个 id"
         ));
@@ -1170,18 +1169,15 @@ fn check_library_overwrite(
 }
 
 /// `<id>.lyflow-op.json` 的内容就是库里注册的 `op_id`：id 对得上，其余与定义（引擎只去掉了 `id`）相同。
-fn is_library_source(text: &str, op_id: &str, def: &str) -> bool {
+fn is_library_source(text: &str, op_id: &str, def: &serde_json::Value) -> bool {
     let text = text.trim_start_matches('\u{feff}');
-    let (Ok(mut body), Ok(def)) = (
-        serde_json::from_str::<serde_json::Value>(text),
-        serde_json::from_str::<serde_json::Value>(def),
-    ) else {
+    let Ok(mut body) = serde_json::from_str::<serde_json::Value>(text) else {
         return false;
     };
     // 没写 id 时引擎用文件名，那就是 op_id
     let id = body.as_object_mut().and_then(|o| o.remove("id"));
     id.is_none_or(|id| id == "" || op_id.strip_prefix("lib.") == id.as_str())
-        && same_json(&body, &def)
+        && same_json(&body, def)
 }
 
 /// 两份 JSON 内容相同。引擎转存浮点数、这里再读回来，都可能差最后一位，差几个 ULP 算同一个数。

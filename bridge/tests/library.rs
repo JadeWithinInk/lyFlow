@@ -209,4 +209,14 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
         assert_eq!(read(&at(id)), text, "{id}");
         assert_eq!(registered(id).as_deref(), name, "{id}");
     }
+
+    // 只有浮点数的最后一位变了，仍是用户确认过的那份
+    put(&at("nudged"), "nudged");
+    save_while("nudged", &|| {
+        let text = read(&at("nudged")).replace("964.6480102539062", "964.6480102539064");
+        std::fs::write(at("nudged"), text).unwrap();
+        rescan();
+    })
+    .unwrap();
+    assert_eq!(registered("nudged").as_deref(), Some("new"));
 }
