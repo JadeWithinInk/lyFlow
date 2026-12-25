@@ -1579,11 +1579,9 @@ unsafe extern "C" fn event_trampoline<F: Fn(&str) + Send + Sync>(
     // F: Sync，所以并发的回调共享同一个 &F 是安全的。
     let callback = unsafe { &*user.cast::<F>() };
     // SAFETY: event_json 非空，在本次回调期间有效。
-    let Ok(text) = unsafe { CStr::from_ptr(event_json) }.to_str() else {
-        return;
-    };
+    let text = unsafe { CStr::from_ptr(event_json) }.to_string_lossy();
     // panic 展开穿过 C++ 栈帧是未定义行为；丢一条事件只会让订阅方的 seq 检查报一句。
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(text)));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(&text)));
 }
 
 /// 一次运行的句柄。C ABI 契约：start → (cancel)* → join → free，
@@ -1611,7 +1609,8 @@ unsafe impl Sync for RunHandle {}
 
 impl RunHandle {
     /// 启动一次运行。`on_event` 在 core 的工作线程上收到每条事件的 JSON 文本，几个节点并行时会同时调用，
-    /// 直到 join 返回为止；它 panic 时那条事件被丢弃，不会穿过 C++ 栈帧。不是合法 UTF-8 的事件被丢弃。
+    /// 直到 join 返回为止；它 panic 时那条事件被丢弃，不会穿过 C++ 栈帧。
+    /// 事件里的非法 UTF-8 字节换成 U+FFFD 后照常送达。
     pub fn start_with<F>(core: Arc<Core>, spec: RunSpec<'_>, on_event: F) -> Result<Self, CoreError>
     where
         F: Fn(&str) + Send + Sync + 'static,
@@ -1749,6 +1748,36 @@ impl Drop for RunHandle {
             (self.core.run_free)(self.handle);
             (self.drop_user)(self.user);
         }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    fn deliver<F: Fn(&str) + Send + Sync>(callback: &F, event: &CStr) {
+        // SAFETY: user 指向的就是 F，event 是 NUL 结尾的字符串，两者都活过这次调用。
+        unsafe {
+            event_trampoline::<F>(
+                event.as_ptr(),
+                std::ptr::from_ref(callback).cast_mut().cast(),
+            );
+        }
+    }
+
+    /// 错误信息里带着文件原始字节（这里是 GBK 的「强度」）的事件也要送到，否则订阅方不知道节点失败了。
+    #[test]
+    fn an_event_with_invalid_utf8_is_still_delivered() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let event = c"{\"state\":\"error\",\"message\":\"\xC7\xBF\xB6\xC8\"}";
+        deliver(
+            &|text: &str| seen.lock().unwrap().push(text.to_owned()),
+            event,
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["{\"state\":\"error\",\"message\":\"\u{1FF}\u{FFFD}\u{FFFD}\"}"]
+        );
     }
 }
 

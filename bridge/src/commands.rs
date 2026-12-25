@@ -1560,7 +1560,7 @@ mod tests {
         assert_eq!(library_fingerprint(&dirs), empty, "删掉了");
     }
 
-    /// 存盘再读回：节点、边、参数与 ui 原样回来，存成可 diff 的 pretty JSON；
+    /// 存盘再读回：节点、边、参数与 ui 原样回来，17 位有效数字的浮点数一位不差，存成可 diff 的 pretty JSON；
     /// 带完整规格的图参数与老格式的图参数一个字段都不丢、键顺序不变；结构坏了的图不写盘；
     /// 保存图、备份、存为库覆盖已有文件时都是整份替换。
     #[test]
@@ -1580,7 +1580,7 @@ mod tests {
                  "params": {"path": "a.pcd"},
                  "ui": {"position": {"x": 0, "y": 0}}},
                 {"id": "n2", "op": "filter.voxel_grid", "opVersion": "1.0.0",
-                 "params": {"leafSize": [0.005, 0.005, 0.005]},
+                 "params": {"leafSize": [0.10101787042252375, 0.005, 0.005]},
                  "ui": {"position": {"x": 280, "y": 0}, "title": "粗降采样"}}
             ],
             "edges": [
@@ -1596,7 +1596,7 @@ mod tests {
 
         assert_eq!(back.nodes.len(), 2);
         assert_eq!(back.edges.len(), 1);
-        assert_eq!(back.nodes[1].params["leafSize"][0], 0.005);
+        assert_eq!(back.nodes[1].params["leafSize"][1], 0.005);
         // ui 是纯 UI 状态，桥接层原样透传不解释（ADR-0002）
         assert_eq!(back.nodes[1].ui.as_ref().unwrap()["title"], "粗降采样");
 
@@ -1604,6 +1604,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\n  \"id\""), "存盘不是 pretty JSON");
         assert!(text.ends_with('\n'), "存盘缺结尾换行");
+        assert!(
+            text.contains("0.10101787042252375"),
+            "没碰过的浮点参数变了：{text}"
+        );
 
         // 夹具就是 pnpm check 对着 schema 校验的那一份
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
