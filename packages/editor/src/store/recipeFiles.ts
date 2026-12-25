@@ -49,6 +49,73 @@ async function readOrNull(path: string): Promise<string | null> {
   }
 }
 
+/** 配方目录里现在的全部配方。单个文件读不出来记进 problems，目录列不出来才抛错。 */
+async function readRecipeDir(dir: string) {
+  const listing = await transport.listRecipeDir(dir);
+  const diskText = new Map<string, string>();
+  const problems: { file: string; message: string }[] = [];
+  const texts: { file: string; name: string; text: string }[] = [];
+  let indexText: string | undefined;
+  for (const f of listing.files) {
+    if (f.name.toLowerCase() === RECIPE_INDEX) {
+      const text = await readOrNull(joinPath(dir, f.name));
+      if (text !== null) {
+        diskText.set(RECIPE_INDEX, text);
+        indexText = text;
+      }
+      continue;
+    }
+    const stem = recipeStem(f.name);
+    if (!stem) continue; // autosave~.json 不是配方
+    const text = await readOrNull(joinPath(dir, f.name));
+    if (text === null) {
+      problems.push({ file: f.name, message: '读不出来' });
+      continue;
+    }
+    diskText.set(f.name, text);
+    texts.push({ file: f.name, name: stem, text });
+  }
+  const parsed = await parseRecipes(
+    texts.map(({ name, text }) => ({ name, text })),
+    indexText,
+  );
+  const savedFiles = new Map<string, string>();
+  const entries: RecipeEntry[] = [];
+  const seen = new Set<string>();
+  texts.forEach(({ file, name }, i) => {
+    const p = parsed.recipes[i]!;
+    if ('error' in p) {
+      problems.push({ file, message: p.error });
+      return;
+    }
+    if (seen.has(name.toLowerCase())) {
+      problems.push({ file, message: '与另一个配方的名字只差大小写，跳过' });
+      return;
+    }
+    seen.add(name.toLowerCase());
+    // 身份以文件名为准：手工复制出来、文件里的 name 还是旧名字的，按文件名认（下次写这个文件时改正 name）
+    const entry = entryFromParsed(p, name);
+    entries.push(entry);
+    savedFiles.set(entry.id, file);
+  });
+  const index = parsed.index ?? { defaultName: null, order: [] };
+  const recipes = orderEntries(entries, index.order);
+  const set: RecipeSet = {
+    recipes,
+    defaultName:
+      index.defaultName && recipes.some((r) => r.name === index.defaultName)
+        ? index.defaultName
+        : null,
+  };
+  return { set, savedFiles, diskText, problems };
+}
+
+/** 图文件旁边的配方，只读不落进 store（恢复工作区时给还没切过去的标签用）。 */
+export async function readRecipesOf(graphPath: string) {
+  const dir = await recipeDirOf(graphPath);
+  return { dir, ...(await readRecipeDir(dir)) };
+}
+
 /** 打开一张图（或换了一张图）：清掉上一张图的配方，读这张图旁边的配方目录。没有路径（未保存的新图）
  *  或静态模式就只清不读。读完后有 index.json 的 default 就选它（P3.3），否则停在「基础」。 */
 export function loadRecipesFor(graphPath: string | null): Promise<void> {
@@ -66,65 +133,10 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
       dir = await recipeDirOf(path);
       if (mine !== loadTicket) return;
       useRecipeStore.setState({ dir });
-      const listing = await transport.listRecipeDir(dir);
+      const read = await readRecipeDir(dir);
       if (mine !== loadTicket) return;
-      const diskText = new Map<string, string>();
-      const problems: { file: string; message: string }[] = [];
-      const texts: { file: string; name: string; text: string }[] = [];
-      let indexText: string | undefined;
-      for (const f of listing.files) {
-        if (f.name.toLowerCase() === RECIPE_INDEX) {
-          const text = await readOrNull(joinPath(dir, f.name));
-          if (text !== null) {
-            diskText.set(RECIPE_INDEX, text);
-            indexText = text;
-          }
-          continue;
-        }
-        const stem = recipeStem(f.name);
-        if (!stem) continue; // autosave~.json 不是配方
-        const text = await readOrNull(joinPath(dir, f.name));
-        if (text === null) {
-          problems.push({ file: f.name, message: '读不出来' });
-          continue;
-        }
-        diskText.set(f.name, text);
-        texts.push({ file: f.name, name: stem, text });
-      }
-      const parsed = await parseRecipes(
-        texts.map(({ name, text }) => ({ name, text })),
-        indexText,
-      );
-      if (mine !== loadTicket) return;
-      const savedFiles = new Map<string, string>();
-      const entries: RecipeEntry[] = [];
-      const seen = new Set<string>();
-      texts.forEach(({ file, name }, i) => {
-        const p = parsed.recipes[i]!;
-        if ('error' in p) {
-          problems.push({ file, message: p.error });
-          return;
-        }
-        if (seen.has(name.toLowerCase())) {
-          problems.push({ file, message: '与另一个配方的名字只差大小写，跳过' });
-          return;
-        }
-        seen.add(name.toLowerCase());
-        // 身份以文件名为准：手工复制出来、文件里的 name 还是旧名字的，按文件名认（下次写这个文件时改正 name）
-        const entry = entryFromParsed(p, name);
-        entries.push(entry);
-        savedFiles.set(entry.id, file);
-      });
-      const index = parsed.index ?? { defaultName: null, order: [] };
-      const recipes = orderEntries(entries, index.order);
-      const set: RecipeSet = {
-        recipes,
-        defaultName:
-          index.defaultName && recipes.some((r) => r.name === index.defaultName)
-            ? index.defaultName
-            : null,
-      };
-      useRecipeStore.setState({ set, saved: set, savedFiles, diskText, problems, status: 'ready' });
+      const { set } = read;
+      useRecipeStore.setState({ ...read, saved: set, status: 'ready' });
       rebaseHistoryRecipes(before, set);
       if (set.defaultName) selectRecipe(set.defaultName, 'auto');
     } catch (e) {
