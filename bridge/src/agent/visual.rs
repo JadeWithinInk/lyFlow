@@ -18,7 +18,7 @@ use super::summary::merge;
 use super::tuning::row_metric;
 use crate::cli::snapshot::SnapshotError;
 use crate::core_ffi;
-use crate::eval::row_failed;
+use crate::eval::{row_failed, snapshot_error};
 use crate::scene::{
     GridOptions, js_num, js_string, raster, render_grid_svg, render_overlay_svg, render_svg,
     scene_bounds, scene_metadata, to_precision,
@@ -978,8 +978,15 @@ fn view_evaluation(session: &Session, args: ViewEvaluationInput, _: &Call) -> Ou
         }));
         let note = match row["snapshotId"].as_str() {
             None => {
-                let text = "snapshot_not_captured; explicitly run a new evaluation with capture";
-                entry.insert("missing".into(), json!(text));
+                let (missing, text) = match snapshot_error(row) {
+                    Some(e) => (json!({ "reason": "snapshot_unavailable", "message": e }), e),
+                    None => {
+                        let text =
+                            "snapshot_not_captured; explicitly run a new evaluation with capture";
+                        (json!(text), text)
+                    }
+                };
+                entry.insert("missing".into(), missing);
                 Some(text.to_string())
             }
             Some(id) => match session.snapshots.read(id) {

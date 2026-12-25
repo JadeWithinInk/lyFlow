@@ -36,6 +36,14 @@ fn add_file(path: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// 路径参数是不是运行要读的输入。保存路径与推理引擎的缓存目录由运行自己写，内容变了不代表输入变了；
+/// manifest 的 mode 只说怎么选路径，缓存目录与输入目录同为 dir，只能点名。
+pub(crate) fn is_input_path(op: &str, spec: &Value) -> bool {
+    spec["type"] == "path"
+        && spec["mode"] != "save"
+        && !(op == "ml.onnx_run" && spec["name"] == "engineCacheDir")
+}
+
 fn collect_directory(dir: &Path, paths: &mut Vec<PathBuf>, depth: usize) -> Result<(), String> {
     if depth > 32 {
         return Err("input directory identity exceeds 32 levels".into());
@@ -353,16 +361,17 @@ impl CaptureOptions {
 }
 
 impl Capture {
+    /// 选项写错是外层的 `Err`；开不了快照目录是里层的 `Err`，只影响这一次运行的快照。
     pub(crate) fn prepare_eval(
         parsed: &Parsed,
         core: &Arc<Core>,
         loaded: &Loaded,
-    ) -> Result<Option<Self>, String> {
+    ) -> Result<Option<Result<Self, String>>, String> {
         let Some(root) = parsed.one("snapshot-root") else {
             return Ok(None);
         };
         let options = CaptureOptions::from_parsed(parsed)?;
-        Self::pending(Path::new(root), options, core, loaded).map(Some)
+        Ok(Some(Self::pending(Path::new(root), options, core, loaded)))
     }
 
     /// 在 `root` 下开一个 `pending-<ulid>` 目录，`save_pending` 存好之后改名成 runId。
@@ -376,6 +385,7 @@ impl Capture {
         Self::create(&dir, options, &[], core, loaded)
     }
 
+    /// 没存成时删掉 `pending-*` 目录：它计入总配额，留着会挤掉后面运行的快照。
     pub(crate) fn save_pending(
         self,
         core: &Arc<Core>,
@@ -442,7 +452,8 @@ impl Capture {
                     .into_iter()
                     .flatten()
                     .find(|p| p["name"] == param["param"]);
-                if desc.is_some_and(|p| p["type"] == "path" && p["mode"] != "save") {
+                let op = node["op"].as_str().unwrap_or_default();
+                if desc.is_some_and(|p| is_input_path(op, p)) {
                     input_paths(&param["value"], Path::new(&loaded.base_dir), &mut paths)?;
                 }
             }
@@ -625,7 +636,7 @@ impl Capture {
         let manifest = json!({"schemaVersion":1,"snapshotId":result.run_id(),"runId":result.run_id(),
             "status":result.status,"graph":serde_json::from_str::<Value>(&loaded.json).map_err(|e|e.to_string())?,
             "baseDir":loaded.base_dir,"effectiveParams":self.effective,"engine":{"version":core.version(),"abiVersion":core.abi_version(),"buildIdentity":crate::disk_cache::build_identity(core).ok(),"corePath":core_ffi::dll_file()},
-            "inputIdentityScope":"manifest path parameters except save mode; directories recursively enumerated, at most 10000 files / 32 levels; directory symlink entries excluded", "inputs":inputs,"outputs":outputs,"summary":result.summary(),
+            "inputIdentityScope":"manifest path parameters except save mode and the inference engine cache; directories recursively enumerated, at most 10000 files / 32 levels; directory symlink entries excluded", "inputs":inputs,"outputs":outputs,"summary":result.summary(),
             "capture":{"policy":self.policy,"maxBytes":self.max_bytes,"capturedBytes":used,"budgetScope":"output payloads","maxTotalBytes":self.max_total_bytes}});
         let parent = self
             .dir

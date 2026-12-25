@@ -27,11 +27,11 @@ use super::run::{CaptureInput, cancel_after, capture_options};
 use super::session::is_id;
 use super::summary::{Projection, project_value};
 use super::tuning::{Parameter, Tuning, generate_candidates, param_spec, parameter_roles};
-use crate::cli::snapshot::StoreLimits;
+use crate::cli::snapshot::{StoreLimits, is_input_path};
 use crate::cli::{EXIT_OK, EXIT_USAGE, RunGroup, core_info, defaults_by_op, read_graph, sink_of};
 use crate::eval::{
     Sample, axis_param_sets, collect_samples, combine_param_sets, parse_param_file, parse_samples,
-    row_failed, samples_jsonl,
+    row_failed, samples_jsonl, snapshot_error,
 };
 
 const SCHEMA_VERSION: u64 = 1;
@@ -496,7 +496,7 @@ pub(crate) fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// 路径参数（manifest 里 type 为 path 的）引用的文件，加上库算子目录里的图定义：它们变了，冻结的结果就不再成立。
+/// 运行要读的路径参数引用的文件，加上库算子目录里的图定义：它们变了，冻结的结果就不再成立。
 /// 路径参数指向的文件：相对路径从 baseDir 解析。
 pub(crate) fn input_path(base_dir: &Path, value: &str) -> PathBuf {
     let path = base_dir.join(value);
@@ -916,7 +916,7 @@ impl Evaluations {
             .filter(|row| {
                 let op = row["op"].as_str().unwrap_or_default();
                 let param = row["param"].as_str().unwrap_or_default();
-                param_spec(&manifest, op, param).is_some_and(|s| s["type"] == "path")
+                param_spec(&manifest, op, param).is_some_and(|s| is_input_path(op, s))
             })
             .map(|row| format!("{}.{}", text(&row["node"]), text(&row["param"])))
             .collect();
@@ -1245,6 +1245,11 @@ impl Evaluations {
         state.integrity = self.verify(&snapshot);
         if !state.integrity.is_empty() {
             state.status = Status::Failed;
+            state.stderr = Some(format!(
+                "{}\n评估期间冻结的输入或构建已改变：{}。结果不能用于比较和导出；等它们不再变化后重新评估",
+                state.stderr.unwrap_or_default(),
+                state.integrity.join(", ")
+            ));
         }
         state.elapsed_ms = elapsed_ms;
         state.finished_at = Some(now_ms());
@@ -1331,7 +1336,13 @@ impl Evaluations {
         };
         let mut rows = Vec::new();
         let mut total = 0usize;
+        let mut without_snapshot = 0usize;
+        let mut first_snapshot_error = None;
         each_row(&dir.join("rows.jsonl"), |r, _| {
+            if let Some(e) = snapshot_error(r) {
+                without_snapshot += 1;
+                first_snapshot_error.get_or_insert_with(|| e.to_string());
+            }
             if (q.failures_only && !row_failed(r))
                 || q.sample.as_ref().is_some_and(|s| r["sample"] != *s)
                 || q.param_set.is_some_and(|p| r["paramSet"] != p)
@@ -1424,11 +1435,18 @@ impl Evaluations {
                         "cachePolicy": snapshot.cache_policy,
                     }),
                 ),
+                (
+                    "snapshotUnavailableCount".into(),
+                    json!(without_snapshot),
+                ),
                 ("rows".into(), json!(rows)),
                 ("total".into(), json!(total)),
                 ("offset".into(), json!(q.offset)),
                 ("truncated".into(), json!(total > q.offset + rows.len())),
             ]);
+            if let Some(e) = first_snapshot_error {
+                obj.insert("snapshotError".into(), json!(e));
+            }
         }
         Ok(body)
     }

@@ -770,6 +770,34 @@ fn sweep_broadcasts_a_scalar_onto_a_vector_param() {
     );
     assert_eq!(text.lines().count(), 6);
 
+    // 快照超出总配额：每组照常出数，stderr 说明几次没存下、为什么
+    let r = cli(&[
+        "sweep",
+        &graph,
+        "--param",
+        "v.leafSize=0.01:0.05:2",
+        "--metric",
+        "v:cloud.elementCount",
+        "--snapshot-root",
+        &dir.path().join("snapshots").to_string_lossy(),
+        "--snapshot-max-total-bytes",
+        "1",
+    ]);
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    let rows = r.lines();
+    assert_eq!(rows.len(), 2, "{}", r.out);
+    assert!(
+        rows.iter()
+            .all(|row| row["value"].is_number() && row["snapshotId"].is_null()),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.err.contains("2 次运行没有存下快照") && r.err.contains("quota"),
+        "{}",
+        r.err
+    );
+
     // 扫一个不存在的参数：每组都没过校验。以前 stderr 只有「扫了 2 组」
     let r = cli(&[
         "sweep",
@@ -1213,7 +1241,7 @@ fn eval_crosses_parameter_sets_with_samples() {
     assert_eq!(without_durations(jobs.lines()), without_durations(lines));
 
     // 几次运行同时往一个快照根里存：一边统计配额，一边有别的快照在改名，或因过期被清理。
-    // 配额用完时照常报错停下，存下的不超过配额
+    // 配额够用时每行都有快照；用完时照常跑完，没存下的行写明是配额不够，存下的不超过配额
     let many: Vec<String> = (0..40)
         .map(|i| format!(r#"{{"id":"s{i}","set":{{"g.pointCount":500,"g.seed":{i}}}}}"#))
         .collect();
@@ -1244,12 +1272,13 @@ fn eval_crosses_parameter_sets_with_samples() {
             option,
             value,
         ]);
-        if name == "quota" {
-            assert_eq!(r.code, EXIT_FAILED, "{}", r.err);
-            assert!(r.err.contains("snapshot store quota exceeded"), "{}", r.err);
-        } else {
-            assert_eq!(r.code, EXIT_OK, "{name}：{}", r.err);
-        }
+        assert_eq!(r.code, EXIT_OK, "{name}：{}", r.err);
+        let lines = r.lines();
+        let (saved, missing): (Vec<&Value>, Vec<&Value>) = lines
+            .iter()
+            .filter(|l| l["kind"] == "eval_row")
+            .partition(|l| l["snapshotId"].is_string());
+        assert_eq!(saved.len() + missing.len(), 40, "{name}");
         let dirs: Vec<PathBuf> = std::fs::read_dir(&root)
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -1264,25 +1293,35 @@ fn eval_crosses_parameter_sets_with_samples() {
                     .starts_with("pending-")),
             "{name}：{dirs:?}"
         );
-        if name == "quota" {
+        if name != "quota" {
+            assert!(missing.is_empty(), "{name}：{}", r.err);
+        } else {
             let stored: u64 = dirs
                 .iter()
                 .flat_map(|d| std::fs::read_dir(d).unwrap())
                 .map(|f| f.unwrap().metadata().unwrap().len())
                 .sum();
             assert!(stored > 0 && stored <= QUOTA, "{stored}");
-            continue;
+            assert!(
+                !missing.is_empty()
+                    && missing.iter().all(|l| {
+                        l["errors"][0]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("quota exceeded")
+                    }),
+                "{missing:?}"
+            );
+            let told = format!("{} 次运行没有存下快照", missing.len());
+            assert!(r.err.contains(&told), "{}", r.err);
         }
-        let ids: Vec<String> = r
-            .lines()
-            .iter()
-            .filter(|l| l["kind"] == "eval_row")
-            .map(|l| l["snapshotId"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(ids.len(), 40, "{name}");
-        if name == "keep" {
-            assert_eq!(dirs.len(), 40);
-            assert!(ids.iter().all(|id| root.join(id).is_dir()));
+        if name != "prune" {
+            assert_eq!(dirs.len(), saved.len(), "{name}");
+            assert!(
+                saved
+                    .iter()
+                    .all(|l| root.join(l["snapshotId"].as_str().unwrap()).is_dir())
+            );
         }
     }
 

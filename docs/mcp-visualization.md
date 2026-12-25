@@ -14,7 +14,7 @@
 | 比较 A/B | `compare_views` 指定两份快照与各自图层映射，核对输入身份并统一视口 |
 | 浏览批量结果 | `view_evaluation` 按指标或相对基线差值排序、筛选和分页，用记录中的 `snapshotId` 下钻 |
 
-仅在 `snapshotStatus=ready` 且 `snapshotId` 非空时读取持久快照。超时或取消的运行同样保存快照；捕获失败（例如超出快照总配额）时返回 `snapshotId:null`、`snapshotStatus:unavailable`，原因见 `snapshotError`。没有快照的运行只能在进程内还保留着它时读取（只保留最近一次），不能拿 `runId` 冒充已经捕获的快照。
+仅在 `snapshotStatus=ready` 且 `snapshotId` 非空时读取持久快照。超时或取消的运行同样保存快照；捕获失败（例如超出快照总配额）时返回 `snapshotId:null`、`snapshotStatus:unavailable`，原因见 `snapshotError`。`eval` 与 `start_tuning` 遇到同样的情况时继续跑完，指标照常统计，返回里的 `snapshotUnavailableCount` 是没有快照的行数。没有快照的运行只能在进程内还保留着它时读取（只保留最近一次），不能拿 `runId` 冒充已经捕获的快照。
 
 工具完整参数以 MCP schema 为准。SceneSpec 在进程内渲染成 SVG，再由 resvg 栅格化成 PNG，不需要浏览器，不依赖 Python 重画，也不在渲染时重新拟合几何。文字用系统字体（Windows 上加载系统字体库，中文可显示）；缺字体时 PNG 不画文字，返回里带 `fontsUnavailable: true`。编辑器的二维导图用同一份 Rust 渲染（Tauri 的 `render_svg` 命令，HTTP 宿主的 `POST /lyflow/render`）。
 
