@@ -17,7 +17,7 @@ export {
 } from './store/flowTabs';
 export {
   backupWorkspace,
-  readWorkspaceBackup,
+  readWorkspaceBackups,
   restoreWorkspaceBackup,
   clearWorkspaceBackup,
 } from './lib/workspaceRecovery';

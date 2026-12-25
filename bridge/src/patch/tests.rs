@@ -278,6 +278,32 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
     let nested = dir.path().join("sub").join("deep.lyflow.json");
     write_atomic(&nested, "x").unwrap();
     assert_eq!(std::fs::read_to_string(&nested).unwrap(), "x");
+
+    // 换不上去（目标是个目录）：报出目标路径，临时文件也不留
+    let taken = dir.path().join("sub");
+    let err = write_atomic(&taken, "x").unwrap_err();
+    assert!(
+        err.contains(&format!("写入 {} 失败", taken.display())),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+    // 替换后权限与原文件一致，比 umask 严或宽都一样；经符号链接保存时取它指向的文件的权限
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let link = dir.path().join("link.lyflow.json");
+        for want in [0o600, 0o666] {
+            std::fs::set_permissions(&dest, PermissionsExt::from_mode(want)).unwrap();
+            symlink(&dest, &link).unwrap();
+            for path in [&link, &dest] {
+                write_atomic(path, "x").unwrap();
+                assert_eq!(mode(path), want, "{}", path.display());
+            }
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
 }
 
 /// 不成立的 patch 一张表：说清哪里不对、退出码 1、原图一个字节不动。两层校验各拦一次：
