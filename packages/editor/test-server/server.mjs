@@ -863,7 +863,8 @@ async function route(req, res, url) {
         : ['python', settings ? 'settings' : 'refresh'];
       const result = await runCli(argv);
       const value = lastJson(result.lines);
-      if (result.code !== 0 || !value) {
+      // 解释器起不来时 CLI 以非零退出，但照样给出带 status.problems 的结果，原样交给界面
+      if (!value) {
         throw Object.assign(new Error(result.stderr.trim() || 'Python 配置失败'), { status: 400 });
       }
       if (!settings || file) manifestCache = null;
