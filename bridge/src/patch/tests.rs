@@ -287,6 +287,23 @@ fn writing_goes_through_a_temp_file_and_leaves_none_behind() {
         "{err}"
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+    // 替换后权限与原文件一致，比 umask 严或宽都一样；经符号链接保存时取它指向的文件的权限
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let link = dir.path().join("link.lyflow.json");
+        for want in [0o600, 0o666] {
+            std::fs::set_permissions(&dest, PermissionsExt::from_mode(want)).unwrap();
+            symlink(&dest, &link).unwrap();
+            for path in [&link, &dest] {
+                write_atomic(path, "x").unwrap();
+                assert_eq!(mode(path), want, "{}", path.display());
+            }
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
 }
 
 /// 不成立的 patch 一张表：说清哪里不对、退出码 1、原图一个字节不动。两层校验各拦一次：

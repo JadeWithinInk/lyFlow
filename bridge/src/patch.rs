@@ -429,8 +429,23 @@ pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
         .unwrap_or_else(|| "graph".to_string());
     // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
     let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", crate::ulid::new()));
-    std::fs::File::create(&tmp)
+    let mut create = std::fs::OpenOptions::new();
+    create.write(true).create_new(true);
+    // 权限跟原文件走：创建时就不比它宽，umask 去掉的位在写内容之前补回
+    #[cfg(unix)]
+    let kept = std::fs::metadata(dest).ok().map(|meta| meta.permissions());
+    #[cfg(unix)]
+    if let Some(kept) = &kept {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        create.mode(kept.mode());
+    }
+    create
+        .open(&tmp)
         .and_then(|mut file| {
+            #[cfg(unix)]
+            if let Some(kept) = kept {
+                file.set_permissions(kept)?;
+            }
             file.write_all(text.as_bytes())?;
             file.sync_all()
         })
