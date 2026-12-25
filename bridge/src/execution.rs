@@ -138,6 +138,8 @@ struct State {
     finished: Option<Run>,
     /// 维护窗口里（重扫库目录、热重载，`RunManager::pause`）：新请求只排队，不开跑。
     paused: bool,
+    /// 还没退出的辅助运行有几个（`RunManager::aux_run`）。
+    aux: usize,
 }
 
 /// 维护窗口怎么处置运行（`RunManager::pause`）。
@@ -272,8 +274,8 @@ fn never_started_event(run_id: &str, status: &str, error: Option<&str>) -> serde
 #[derive(Clone, Default)]
 pub struct RunManager {
     inner: Arc<Mutex<State>>,
-    /// 维护窗口结束时通知（`pause` 在这里等上一个窗口）。
-    resumed: Arc<std::sync::Condvar>,
+    /// 维护窗口结束、辅助运行退出时通知（`pause`、`aux_run`、`Paused::drain` 在这里等）。
+    changed: Arc<std::sync::Condvar>,
 }
 
 impl RunManager {
@@ -381,6 +383,16 @@ impl RunManager {
         }
     }
 
+    /// 等到 `busy` 不再成立，返回那一刻的锁。标准库的 `Condvar::wait_while` 在锁中毒后第一次被唤醒就返回，
+    /// 不管条件是否还成立，所以自己循环。
+    fn wait_while(&self, busy: impl Fn(&State) -> bool) -> MutexGuard<'_, State> {
+        let mut st = lock(&self.inner);
+        while busy(&st) {
+            st = self.changed.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+        st
+    }
+
     /// 进入维护窗口（重扫库目录、热重载，ADR-0027）：在算的与排干中的取消掉，交给返回的 `Paused` 去等；
     /// 窗口里来的请求只排队（只留最新一个）—— `Paused` 放掉时才开跑，开跑时取的是那一刻的 core。
     /// 排队中的请求不作废：它是用户最后一次要的，库重扫完、换完代照样该跑。
@@ -389,10 +401,7 @@ impl RunManager {
     /// 不要在 Tauri 主线程上调 —— 等的可能是一个停不下来的算子（`Paused::drain`）。
     pub fn pause(&self, mode: PauseMode) -> Paused {
         let (taken, finished) = {
-            let mut st = lock(&self.inner);
-            while st.paused {
-                st = self.resumed.wait(st).unwrap_or_else(|e| e.into_inner());
-            }
+            let mut st = self.wait_while(|st| st.paused);
             st.paused = true;
             let taken: Vec<Run> = [st.active.take(), st.draining.take()]
                 .into_iter()
@@ -415,6 +424,14 @@ impl RunManager {
             finished,
             drained: false,
         }
+    }
+
+    /// 登记一次不经 `start` 的运行（`load_cloud_file` 读点云文件）：它同样握着算子描述，维护窗口要等它退出；
+    /// 窗口里来的在这里等到窗口结束，所以不要在 Tauri 主线程上调。
+    /// 先拿到它再取 core，结果和 core 都放掉之后才放它：热重载换代时不能还有人握着旧的一代。
+    pub(crate) fn aux_run(&self) -> AuxRun {
+        self.wait_while(|st| st.paused).aux += 1;
+        AuxRun(self.clone())
     }
 
     /// 把一个跑完的 run 放进 finished 槽。`start` 要 AppHandle 推事件，测试里没有 ——
@@ -441,6 +458,16 @@ impl RunManager {
     }
 }
 
+/// 一次登记在案的辅助运行（`RunManager::aux_run`），放掉即退出。
+pub(crate) struct AuxRun(RunManager);
+
+impl Drop for AuxRun {
+    fn drop(&mut self) {
+        lock(&self.0.inner).aux -= 1;
+        self.0.changed.notify_all();
+    }
+}
+
 /// 一个维护窗口（`RunManager::pause`）。先 `drain` 等被停掉的那几个退出，做完要做的事，再放掉它 ——
 /// 放掉时恢复：窗口里排着队的那个开跑。
 pub struct Paused {
@@ -454,12 +481,13 @@ pub struct Paused {
 }
 
 impl Paused {
-    /// 等被停掉的那几个退出。停不下来的算子要算完才会退出，所以不在 Tauri 主线程上调。
+    /// 等被停掉的那几个和辅助运行退出。停不下来的算子要算完才会退出，所以不在 Tauri 主线程上调。
     /// ReleaseAll 时等完就放掉它们（连同上一次完成的）：换代之前旧 DLL 的引用要归零。
     pub fn drain(&mut self) {
         for run in &self.taken {
             run.join();
         }
+        drop(self.manager.wait_while(|st| st.aux > 0));
         if self.mode == PauseMode::ReleaseAll {
             self.taken.clear();
             self.finished = None;
@@ -482,7 +510,7 @@ impl Drop for Paused {
                 None => None,
             };
             st.paused = false;
-            self.manager.resumed.notify_all();
+            self.manager.changed.notify_all();
             let failed = match st.pending.take() {
                 Some(Pending { launch, notify, .. }) => match launch() {
                     Ok(next) => {

@@ -1,17 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 
 use serde_json::{Map, Value, json};
 
 use crate::cli::{
     EXIT_CANCELLED, EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, RunGroup,
     RunRequest, Sink, component_count, defaults_by_op, diagnostics_of, execute, has_errors,
-    json_line, line, load_graph, parse_axis,
+    json_line, line, load_graph, parse_axis, write_failed,
 };
-use crate::core_ffi::Core;
+use crate::core_ffi::{Core, parse_core_json};
 use crate::graph::GraphDoc;
 
 const MAX_LISTED_PATHS: usize = 200;
@@ -24,16 +23,18 @@ mod samples;
 mod stats;
 
 use engine::row_exit;
+#[cfg(feature = "mcp")]
+pub(crate) use engine::snapshot_error;
 pub(crate) use engine::{Engine, EngineError, Row, RowError};
 pub(crate) use metric::{
     MetricKind, MetricPath, RunView, available_paths, parse_emit, parse_metric,
 };
-use metric::{descend, quantile};
+use metric::{Reach, descend, quantile};
 use params::split_target;
 pub(crate) use params::{ParamSet, axis_param_sets, combine_param_sets, parse_param_file};
 #[cfg(feature = "mcp")]
 pub(crate) use quality::{ERROR_COUNTS, MISSING_COUNTS, TOLERANCE_RATES, row_failed};
-pub(crate) use report::{Progress, csv_text, failure_digest, progress_text};
+pub(crate) use report::{Progress, csv_text, failure_digest, progress_text, snapshot_digest};
 #[cfg(feature = "mcp")]
 pub(crate) use samples::parse_samples;
 pub(crate) use samples::{Sample, collect_samples, samples_jsonl, wildcard_match_cs};
@@ -51,16 +52,16 @@ fn list_metric_paths(engine: &Engine, samples: &[Sample], out: &Sink, err: &Sink
         }
     };
     if row.status != "ok" {
+        let codes: Vec<&str> = row.error_codes().into_iter().collect();
         line(
             err,
             &format!(
                 "第一次运行（参数组 0 × 样本 {}）没成功：{}{}，列不出路径",
                 samples[row.sample].id,
                 row.status,
-                if row.errors.is_empty() {
+                if codes.is_empty() {
                     String::new()
                 } else {
-                    let codes: Vec<&str> = row.error_codes().into_iter().collect();
                     format!("（{}）", codes.join(", "))
                 }
             ),
@@ -268,12 +269,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
         .collect();
 
     let engine = Engine {
-        capture: Some(parsed),
-        started: if !list_only && parsed.has("progress-json") {
-            Some(out)
-        } else {
-            None
-        },
+        parsed,
+        out,
+        progress_json: !list_only && parsed.has("progress-json"),
         core: &core,
         base: &loaded,
         pinned: &pinned,
@@ -307,6 +305,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
     };
     let completed: BTreeSet<(usize, usize)> =
         rows.iter().map(|r| (r.param_set, r.sample)).collect();
+    let known: Vec<bool> = (0..metrics.len())
+        .map(|i| rows.iter().any(|r| r.metrics[i].is_some()))
+        .collect();
     let max_runs = match crate::cli::uint_opt(parsed, "max-runs", u32::MAX) {
         Ok(n) => n as usize,
         Err(e) => {
@@ -369,7 +370,7 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
                 ..*row
             });
         };
-        engine.run_remaining(&mut on_row, &completed, max_runs)
+        engine.run_remaining(&mut on_row, &completed, known, max_runs)
     };
     progress.clear();
     let code = match result {
@@ -435,6 +436,9 @@ pub(crate) fn cmd_eval(parsed: &Parsed, out: &Sink, err: &Sink, group: Option<&R
         line(err, &format!("表格写到 {csv_path}"));
     }
 
+    if let Some(digest) = snapshot_digest(&rows) {
+        line(err, &digest);
+    }
     let ok = rows.iter().filter(|r| r.status == "ok").count();
     line(
         err,
@@ -514,7 +518,7 @@ fn resume_rows(
 #[cfg(test)]
 mod tests;
 
-/// Engine 的两种失败：内部错误按执行失败退出；指标（或锚点）路径取不到就列出这张图上可用的路径、按用法错误退出。
+/// Engine 的两种失败：内部错误按执行失败退出；指标（或锚点）路径写错就列出这张图上可用的路径、按用法错误退出。
 pub(crate) fn report_engine_error(e: EngineError, err: &Sink) -> i32 {
     match e {
         EngineError::Failed(e) => {

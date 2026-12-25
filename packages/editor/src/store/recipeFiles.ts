@@ -92,6 +92,38 @@ async function readRecipes(dir: string, files: readonly string[]): Promise<DiskR
   return { recipes, index, problems };
 }
 
+/** 配方目录里现在的全部配方，按 store 里的样子给。单个文件读不出来记进 problems，目录列不出来才抛错。 */
+async function readRecipeDir(dir: string) {
+  const listing = await transport.listRecipeDir(dir);
+  const read = await readRecipes(
+    dir,
+    listing.files.map((f) => f.name),
+  );
+  const { index, problems } = read;
+  const savedFiles = new Map(read.recipes.map((r) => [r.entry.id, r.file]));
+  // 收下了的才记原文：没读进来的文件要是记了，存同名配方时就当成自己写过的，不问就盖掉
+  const diskText = new Map(read.recipes.map((r) => [r.file, r.text]));
+  if (index) diskText.set(RECIPE_INDEX, index.text);
+  const recipes = orderEntries(
+    read.recipes.map((r) => r.entry),
+    index?.order ?? [],
+  );
+  const set: RecipeSet = {
+    recipes,
+    defaultName:
+      index?.defaultName && recipes.some((r) => r.name === index.defaultName)
+        ? index.defaultName
+        : null,
+  };
+  return { set, savedFiles, diskText, problems };
+}
+
+/** 图文件旁边的配方，只读不落进 store（恢复工作区时给还没切过去的标签用）。 */
+export async function readRecipesOf(graphPath: string) {
+  const dir = await recipeDirOf(graphPath);
+  return { dir, ...(await readRecipeDir(dir)) };
+}
+
 /** 打开一张图（或换了一张图）：清掉上一张图的配方，读这张图旁边的配方目录。没有路径（未保存的新图）
  *  或静态模式就只清不读。读完后有 index.json 的 default 就选它（P3.3），否则停在「基础」。 */
 export function loadRecipesFor(graphPath: string | null): Promise<void> {
@@ -109,30 +141,10 @@ export function loadRecipesFor(graphPath: string | null): Promise<void> {
       dir = await recipeDirOf(path);
       if (mine !== loadTicket) return;
       useRecipeStore.setState({ dir });
-      const listing = await transport.listRecipeDir(dir);
+      const read = await readRecipeDir(dir);
       if (mine !== loadTicket) return;
-      const read = await readRecipes(
-        dir,
-        listing.files.map((f) => f.name),
-      );
-      if (mine !== loadTicket) return;
-      const { index, problems } = read;
-      const savedFiles = new Map(read.recipes.map((r) => [r.entry.id, r.file]));
-      // 收下了的才记原文：没读进来的文件要是记了，存同名配方时就当成自己写过的，不问就盖掉
-      const diskText = new Map(read.recipes.map((r) => [r.file, r.text]));
-      if (index) diskText.set(RECIPE_INDEX, index.text);
-      const recipes = orderEntries(
-        read.recipes.map((r) => r.entry),
-        index?.order ?? [],
-      );
-      const set: RecipeSet = {
-        recipes,
-        defaultName:
-          index?.defaultName && recipes.some((r) => r.name === index.defaultName)
-            ? index.defaultName
-            : null,
-      };
-      useRecipeStore.setState({ set, saved: set, savedFiles, diskText, problems, status: 'ready' });
+      const { set } = read;
+      useRecipeStore.setState({ ...read, saved: set, status: 'ready' });
       rebaseHistoryRecipes(before, set);
       if (set.defaultName) selectRecipe(set.defaultName, 'auto');
     } catch (e) {
