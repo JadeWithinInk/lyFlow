@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Session;
+use super::evaluations::{State, Status, settle_abandoned};
 use super::registry::{Call, Tool, tools};
 use super::server::Server;
 use super::tuning::{Constraint, Objective, Scores};
@@ -534,6 +535,46 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     server.await.unwrap();
 }
 
+/// 只有警告的图（节点存的次版本号与当前算子不同）：校验、运行、改图都放行，都把警告列出来。
+#[test]
+fn warnings_are_listed_without_failing_the_graph() {
+    let dir = workspace("warnings");
+    graph_file(dir.path(), 7330);
+    let file = dir.path().join("g.lyflow.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut doc: Value = serde_json::from_str(&text).unwrap();
+    doc["nodes"][0]["opVersion"] = json!("1.9.0");
+    std::fs::write(&file, doc.to_string()).unwrap();
+    let session = session_in(dir.path());
+    let all = tools();
+    let cases = [
+        ("validate_graph", json!({}), "ok", json!(true)),
+        ("run_graph", json!({}), "status", json!("ok")),
+        (
+            "patch_graph",
+            json!({ "set": ["g.pointCount=4000"] }),
+            "exitCode",
+            json!(0),
+        ),
+    ];
+    for (tool, mut args, key, want) in cases {
+        args["graphPath"] = json!("g.lyflow.json");
+        let (is_error, body) = call(&all, &session, tool, args);
+        assert!(!is_error && body[key] == want, "{tool}: {body}");
+        let listed: Vec<(&Value, &Value)> = body["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| (&d["code"], &d["severity"]))
+            .collect();
+        assert_eq!(
+            listed,
+            [(&json!("version_mismatch"), &json!("warning"))],
+            "{tool}: {body}"
+        );
+    }
+}
+
 /// 调用方取消时 eval 停下：--jobs 的几个线程里在跑的一起取消、不再起新的，返回 cancelled。
 #[test]
 fn eval_stops_all_jobs_when_the_caller_cancels() {
@@ -943,11 +984,20 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         );
     }
 
-    // 另一个进程拿着运行锁时：记着 running 的不改成 interrupted，也不续跑
+    // 读到 running 之后、拿到运行锁之前，另一个进程刚好写完收尾状态：以磁盘上的为准，不改写它
     let record = dir.path().join("work").join("evaluations").join(&job);
-    let mut running: Value =
-        serde_json::from_str(&std::fs::read_to_string(record.join("state.json")).unwrap()).unwrap();
+    let finished = std::fs::read_to_string(record.join("state.json")).unwrap();
+    let mut running: Value = serde_json::from_str(&finished).unwrap();
     running["status"] = json!("running");
+    let stale: State = serde_json::from_value(running.clone()).unwrap();
+    let kept = settle_abandoned(&record, &job, stale).unwrap();
+    assert_eq!(kept.status, Status::Complete);
+    assert_eq!(
+        std::fs::read_to_string(record.join("state.json")).unwrap(),
+        finished
+    );
+
+    // 另一个进程拿着运行锁时：记着 running 的不改成 interrupted，也不续跑
     std::fs::write(record.join("state.json"), running.to_string()).unwrap();
     let other = std::fs::OpenOptions::new()
         .create(true)
@@ -1233,22 +1283,146 @@ fn records_in_an_older_format_are_refused() {
         is_error && stale["error"].as_str().unwrap().contains("重新生成"),
         "{stale}"
     );
+}
 
-    // jsonl 按行分页，行内的数组整份给出
-    let rows = dir.path().join("rows.jsonl");
+/// fields 取值：键名本身带点也取得到，值为 null 与路径不存在分得开。jsonl 按行分页，行内的数组整份给出。
+#[test]
+fn artifact_fields_reach_dotted_keys_and_refuse_unknown_paths() {
+    let dir = workspace("fields");
+    let session = session_in(dir.path());
+    let all = tools();
     let errors: Vec<u32> = (0..10).collect();
+    let row = json!({
+        "sample": "a", "errors": errors, "params": { "g.seed": 1 },
+        "metrics": { "nodes.v.elementCount": 2384, "outputs.gap": null, "nodes": { "v": { "ok": true } } },
+        "data": { "line": null, "score": 0.5 },
+        "fields": [
+            { "name": "line", "value": { "points": [[1, 2], [3, 4]] } },
+            { "name": "cloud", "type": "PointCloud" },
+        ],
+    });
+    let failed = json!({ "sample": "b", "errors": [], "metrics": {} });
+    let rows = dir.path().join("rows.jsonl");
+    std::fs::write(&rows, format!("{row}\n{failed}\n")).unwrap();
+    let json_id = session.artifacts.put(&row).unwrap()["artifactId"].clone();
+    let rows_id = session.artifacts.put_jsonl(&rows).unwrap()["artifactId"].clone();
+    let read = |id: &Value, fields: Value, offset: u32| {
+        call(
+            &all,
+            &session,
+            "read_artifact",
+            json!({ "artifactId": id, "fields": fields, "offset": offset }),
+        )
+    };
+
+    for (path, expected) in [
+        ("metrics.nodes.v.elementCount", json!(2384)),
+        ("params.g.seed", json!(1)),
+        ("metrics.nodes.v.ok", json!(true)),
+        ("metrics.outputs.gap", Value::Null),
+        ("data.line", Value::Null),
+        ("cloud.type", json!("PointCloud")),
+        ("score", json!(0.5)),
+        ("line.points.1", json!([3, 4])),
+    ] {
+        let (is_error, page) = read(&json_id, json!([path]), 0);
+        assert!(!is_error, "{path}: {page}");
+        assert_eq!(page["value"], json!({ path: expected }), "{path}");
+    }
+    let (is_error, page) = read(&rows_id, json!(["errors", "metrics.outputs.gap"]), 0);
+    assert!(!is_error, "{page}");
+    assert_eq!(
+        page["rows"],
+        json!([{ "errors": errors, "metrics.outputs.gap": null }, { "errors": [] }]),
+        "某一行没有的路径不写成 null"
+    );
+    // 路径只在这一页之外的行里有，不算写错
+    let (is_error, page) = read(&rows_id, json!(["params.g.seed"]), 1);
+    assert!(!is_error && page["rows"] == json!([{}]), "{page}");
+
+    for id in [&json_id, &rows_id] {
+        let (is_error, refused) = read(id, json!(["sample", "metrics.nodes.v.elementCoun"]), 0);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(
+            is_error && error.contains("metrics.nodes.v.elementCoun") && !error.contains("sample"),
+            "{refused}"
+        );
+    }
+}
+
+/// 预览运行把大图在源头缩小；出图时图像仍铺满原图坐标，与正式运行的范围一致，并注明预览倍数。
+#[test]
+fn preview_snapshots_are_drawn_in_source_pixels() {
+    let dir = workspace("preview");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="2000"/>"#;
     std::fs::write(
-        &rows,
-        format!("{}\n", json!({ "sample": "a", "errors": errors })),
+        dir.path().join("big.png"),
+        crate::scene::raster::png(svg).unwrap(),
     )
     .unwrap();
-    let reference = session.artifacts.put_jsonl(&rows).unwrap();
-    let (is_error, page) = call(
-        &all,
-        &session,
-        "read_artifact",
-        json!({ "artifactId": reference["artifactId"], "fields": ["errors"] }),
-    );
-    assert!(!is_error, "{page}");
-    assert_eq!(page["rows"], json!([{ "errors": errors }]), "{page}");
+    let doc = json!({
+        "schemaVersion": 1, "id": "01J8XQZ4K7N3M2R5V8W1YB6MCP", "name": "preview",
+        "nodes": [{ "id": "i", "op": "io.load_image", "params": { "path": "big.png" } }],
+        "edges": [], "outputs": { "image": { "node": "i", "port": "image" } },
+    });
+    std::fs::write(dir.path().join("p.lyflow.json"), doc.to_string()).unwrap();
+    let session = session_in(dir.path());
+    let all = tools();
+    let ok = |name: &str, args: Value| {
+        let (is_error, body) = call(&all, &session, name, args);
+        assert!(!is_error, "{name}: {body}");
+        body
+    };
+    let scene_of = |view: &Value| -> Value {
+        let text = std::fs::read_to_string(view["scenePath"].as_str().unwrap()).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let frame = json!({ "id": "image", "unit": "px", "axes": ["u", "v"], "yDirection": "down" });
+    let layers = json!([{ "nodeId": "i", "port": "image", "frame": frame }]);
+    let numbers = |v: &Value| -> Vec<f64> { serde_json::from_value(v.clone()).unwrap() };
+    let source = [0.0, 0.0, 2400.0, 2000.0];
+
+    let mut runs = Vec::new();
+    for (mode, scale) in [("full", None), ("preview", Some(2.0))] {
+        let ran = ok(
+            "run_graph",
+            json!({ "graphPath": "p.lyflow.json", "mode": mode }),
+        );
+        let view = ok(
+            "view_outputs",
+            json!({ "snapshotId": ran["runId"], "frame": frame, "layers": layers }),
+        );
+        let scene = scene_of(&view);
+        assert_eq!(numbers(&scene["layers"][0]["bounds"]), source, "{mode}");
+        let stats = &view["statistics"][0];
+        assert_eq!(
+            numbers(&json!([stats["width"], stats["height"]])),
+            [2400.0, 2000.0],
+            "{mode}"
+        );
+        assert_eq!(stats["previewScale"].as_f64(), scale, "{mode}: {stats}");
+        let title = scene["title"].as_str().unwrap();
+        assert_eq!(title.contains("preview"), mode == "preview", "{title}");
+        runs.push(ran["runId"].clone());
+    }
+    for layout in ["side-by-side", "overlay"] {
+        let compared = ok(
+            "compare_views",
+            json!({
+                "frame": frame,
+                "layout": layout,
+                "a": { "snapshotId": runs[0], "layers": layers },
+                "b": { "snapshotId": runs[1], "layers": layers },
+            }),
+        );
+        for scene in scene_of(&compared).as_array().unwrap() {
+            assert_eq!(numbers(&scene["layers"][0]["bounds"]), source, "{scene}");
+        }
+        assert_eq!(
+            compared["statistics"]["b"][0]["previewScale"], 2.0,
+            "{compared}"
+        );
+        let svg = std::fs::read_to_string(compared["svgPath"].as_str().unwrap()).unwrap();
+        assert!(svg.contains("preview image"), "{layout}");
+    }
 }

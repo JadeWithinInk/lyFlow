@@ -602,6 +602,21 @@ impl Drop for Active {
     }
 }
 
+/// 处理记着 running、本进程没在跑的记录。拿不到运行锁就是另一个进程正在跑，原样返回。
+/// 拿到了也要重读：它可能在 `state` 读出来之后才写完收尾状态、放掉锁。重读仍是 running 才改成 interrupted，锁拿到写完为止。
+pub(super) fn settle_abandoned(dir: &Path, id: &str, state: State) -> Result<State, String> {
+    let Some(_lock) = run_lock(dir)? else {
+        return Ok(state);
+    };
+    let file = dir.join("state.json");
+    let mut state: State = read_versioned(&file, id)?;
+    if state.status == Status::Running {
+        state.status = Status::Interrupted;
+        save(&file, &state)?;
+    }
+    Ok(state)
+}
+
 /// 一次运行中随 stdout 逐行更新的东西。
 struct Tracker {
     state: State,
@@ -723,10 +738,8 @@ impl Evaluations {
         if snapshot_hash(&snapshot)? != state.snapshot_hash {
             return Err(format!("评估 {id} 的快照已改变；拒绝续跑、比较与导出"));
         }
-        if state.status == Status::Running && !active.contains_key(id) && run_lock(&dir)?.is_some()
-        {
-            state.status = Status::Interrupted;
-            save(&dir.join("state.json"), &state)?;
+        if state.status == Status::Running && !active.contains_key(id) {
+            state = settle_abandoned(&dir, id, state)?;
         }
         Ok(Record { snapshot, state })
     }

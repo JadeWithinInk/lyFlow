@@ -126,8 +126,9 @@ pub(crate) fn cmd_sweep(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let metrics = [metric];
     let samples = [eval::Sample::whole_graph()];
     let engine = eval::Engine {
-        capture: Some(parsed),
-        started: None,
+        parsed,
+        out,
+        progress_json: false,
         core: &core,
         base: &loaded,
         pinned: &[],
@@ -215,7 +216,7 @@ pub(crate) fn cmd_sweep(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     if let Some(digest) = eval::snapshot_digest(&noted_rows) {
         line(err, &digest);
     }
-    line(err, &format!("扫了 {} 组", param_sets.len()));
+    line(err, &format!("扫了 {} 组", csv_rows.len()));
     // 以前只有这一句：参数名写错（每组都 validation_failed、退出 1）时终端上看不出为什么
     if let Some(digest) = eval::failure_digest(&noted_rows) {
         line(err, &digest);

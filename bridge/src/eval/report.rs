@@ -79,8 +79,7 @@ impl Progress {
 
     fn write(&self, text: &str) {
         if let Ok(mut w) = self.err.lock() {
-            let _ = w.write_all(text.as_bytes());
-            let _ = w.flush();
+            w.write(format_args!("{text}"));
         }
     }
 }

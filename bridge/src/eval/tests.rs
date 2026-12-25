@@ -36,10 +36,16 @@ fn events() -> Vec<Value> {
                     {"port": "dx", "type": "Measurement", "elementCount": 1,
                      "value": {"kind": "Measurement", "value": 1.25, "ok": true}},
                     {"port": "at", "type": "Point2D", "elementCount": 1,
-                     "value": {"kind": "Point2D", "p": [0.5, -2.0]}}
+                     "value": {"kind": "Point2D", "p": [0.5, -2.0]}},
+                    {"port": "rois", "type": "Bundle<b>", "elementCount": 1,
+                     "value": {"kind": "Bundle<b>", "fields": [
+                        {"name": "datum", "value": {"kind": "Record", "data": {"w": 3}}}]}},
+                    {"port": "rois.datum", "type": "Record", "elementCount": 7}
                 ]
             }
         }),
+        json!({"kind": "node_state", "nodeId": "n_idle", "state": "skipped",
+               "stats": {"elementCount": 0, "byteSize": 0, "reason": "not_demanded"}}),
         json!({"kind": "run_finished", "status": "ok", "durationMs": 9.75}),
     ]
 }
@@ -50,7 +56,11 @@ fn named() -> Value {
                 "value": {"kind": "Measurement", "value": 1.25, "ok": true}},
         "bundle": {"node": "n_b", "port": "bundle", "type": "Record", "elementCount": 1,
                    "value": {"kind": "Record", "type": "gap",
-                             "data": {"point_counts": {"left": 640, "right": 512}}}},
+                             "data": {"point_counts": {"left": 640, "right": 512},
+                                      "widths": [null, null], "hits": [], "best": null}}},
+        "empty": {"node": "n_off", "port": "dy", "type": "Measurement", "elementCount": 1,
+                  "value": {"kind": "Measurement", "value": null, "ok": false}},
+        "flush": {"node": "n_idle", "port": "out", "type": "None", "missing": true},
         "cloud": {"node": "n_c", "port": "cloud", "type": "PointCloud", "elementCount": 99}
     })
 }
@@ -284,6 +294,11 @@ fn metric_paths_cover_outputs_nodes_and_run_and_list_every_scalar() {
         Some(1.0)
     );
     assert_eq!(view.resolve(&metric("nodes.n_off.dx")), Some(1.25));
+    assert_eq!(view.resolve(&metric("nodes.n_off.rois.datum.w")), Some(3.0));
+    assert_eq!(
+        view.resolve(&metric("nodes.n_off.rois.datum.elementCount")),
+        Some(7.0)
+    );
     assert_eq!(view.resolve(&metric("outputs.gap")), Some(1.25));
     assert_eq!(view.resolve(&metric("outputs.gap.ok")), Some(1.0));
     assert_eq!(
@@ -315,17 +330,35 @@ fn metric_paths_cover_outputs_nodes_and_run_and_list_every_scalar() {
     );
     assert_eq!(emit("outputs.cloud"), None);
     assert_eq!(emit("nodes.n_off.at.p.2"), None);
+
+    // 取不到标量时，名字对得上（这次没有值）与写错要分开
+    let roots = ["nodes.n_idle.out", "outputs.flush", "outputs.gap"]
+        .map(String::from)
+        .into();
+    for (spec, want) in [
+        ("outputs.gap", Reach::Found),
+        ("outputs.empty", Reach::Found),
+        ("outputs.empty.value", Reach::Found),
+        ("outputs.bundle.widths.mean", Reach::Found),
+        ("outputs.bundle.hits.0.score", Reach::Pending),
+        ("outputs.bundle.best.score", Reach::Pending),
+        ("outputs.flush.value", Reach::Pending),
+        ("nodes.n_idle.out", Reach::Pending),
+        ("nodes.n_idle.durationMs", Reach::Found),
+        ("nodes.n_idle.nope", Reach::Unknown),
+        ("nodes.nope.durationMs", Reach::Unknown),
+        ("outputs.nope", Reach::Unknown),
+        ("outputs.cloud", Reach::Unknown),
+        ("outputs.gap.vaule", Reach::Unknown),
+        ("outputs.gap.value.x", Reach::Unknown),
+        ("outputs.bundle", Reach::Unknown),
+        ("outputs.bundle.widths.avg", Reach::Unknown),
+    ] {
+        assert_eq!(view.reach(&metric(spec), &roots), want, "{spec}");
+    }
     assert_eq!(
-        view.emit_roots(),
-        [
-            "nodes.n_fit.line",
-            "nodes.n_fit.quality",
-            "nodes.n_off.at",
-            "nodes.n_off.dx",
-            "outputs.bundle",
-            "outputs.cloud",
-            "outputs.gap"
-        ]
+        view.idle_roots(&roots),
+        ["nodes.n_idle.out", "outputs.flush"]
     );
 
     let paths = available_paths(&view);

@@ -28,6 +28,14 @@ pub(crate) fn identity(path: &Path) -> Result<Value, String> {
     Ok(json!({"path":path, "bytes":bytes, "sha256":crate::hex::lower(hash.finalize())}))
 }
 
+fn add_file(path: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    if !paths.contains(&path) {
+        paths.push(path);
+    }
+    Ok(())
+}
+
 /// 路径参数是不是运行要读的输入。保存路径与推理引擎的缓存目录由运行自己写，内容变了不代表输入变了；
 /// manifest 的 mode 只说怎么选路径，缓存目录与输入目录同为 dir，只能点名。
 pub(crate) fn is_input_path(op: &str, spec: &Value) -> bool {
@@ -49,10 +57,7 @@ fn collect_directory(dir: &Path, paths: &mut Vec<PathBuf>, depth: usize) -> Resu
         if p.is_dir() {
             collect_directory(&p, paths, depth + 1)?;
         } else if p.is_file() {
-            let p = p.canonicalize().map_err(|e| e.to_string())?;
-            if !paths.contains(&p) {
-                paths.push(p);
-            }
+            add_file(&p, paths)?;
             if paths.len() > 10000 {
                 return Err(
                     "input identity exceeds 10000 files; narrow the input directory".into(),
@@ -70,10 +75,7 @@ fn input_paths(value: &Value, base: &Path, paths: &mut Vec<PathBuf>) -> Result<(
             if p.is_dir() {
                 collect_directory(&p, paths, 0)?;
             } else if p.is_file() {
-                let p = p.canonicalize().map_err(|e| e.to_string())?;
-                if !paths.contains(&p) {
-                    paths.push(p);
-                }
+                add_file(&p, paths)?;
             }
         }
         Value::Array(a) => {
@@ -369,25 +371,18 @@ impl Capture {
             return Ok(None);
         };
         let options = CaptureOptions::from_parsed(parsed)?;
-        Ok(Some(Self::pending(
-            Path::new(root),
-            options,
-            parsed.many("input"),
-            core,
-            loaded,
-        )))
+        Ok(Some(Self::pending(Path::new(root), options, core, loaded)))
     }
 
     /// 在 `root` 下开一个 `pending-<ulid>` 目录，`save_pending` 存好之后改名成 runId。
     pub(crate) fn pending(
         root: &Path,
         options: CaptureOptions,
-        input_specs: &[String],
         core: &Arc<Core>,
         loaded: &Loaded,
     ) -> Result<Self, String> {
         let dir = root.join(format!("pending-{}", crate::ulid::new()));
-        Self::create(&dir, options, input_specs, core, loaded)
+        Self::create(&dir, options, &[], core, loaded)
     }
 
     /// 没存成时删掉 `pending-*` 目录：它计入总配额，留着会挤掉后面运行的快照。
@@ -414,8 +409,10 @@ impl Capture {
         Ok(result.run_id().to_string())
     }
 
+    /// `input_files`：`--input` 实际读取的文件（`LoadedInputs::files`）。
     pub(crate) fn prepare(
         parsed: &Parsed,
+        input_files: &[PathBuf],
         core: &Arc<Core>,
         loaded: &Loaded,
     ) -> Result<Option<Self>, String> {
@@ -423,13 +420,13 @@ impl Capture {
             return Ok(None);
         };
         let options = CaptureOptions::from_parsed(parsed)?;
-        Self::create(Path::new(dir), options, parsed.many("input"), core, loaded).map(Some)
+        Self::create(Path::new(dir), options, input_files, core, loaded).map(Some)
     }
 
     fn create(
         dir: &Path,
         options: CaptureOptions,
-        input_specs: &[String],
+        input_files: &[PathBuf],
         core: &Arc<Core>,
         loaded: &Loaded,
     ) -> Result<Self, String> {
@@ -461,10 +458,8 @@ impl Capture {
                 }
             }
         }
-        for spec in input_specs {
-            if let Some((_, file)) = spec.split_once('=') {
-                input_paths(&json!(file), Path::new(&loaded.base_dir), &mut paths)?;
-            }
+        for file in input_files {
+            add_file(file, &mut paths)?;
         }
         let inputs = paths
             .iter()

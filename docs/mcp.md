@@ -125,13 +125,13 @@ Agent 每一次调用都在花上下文：点云、逐行结果这些大东西�
 | 工具 | 输入 | 返回 |
 |---|---|---|
 | `inspect_graph` | 图六字段 | `id`、`graphHash`、`graphParams`（图里声明的顶层参数）、`nodes:[{id, op, capabilities}]`、`edges`、`outputs`、`params`（core 生效值加 `role` / `editPath` / `unitResolution` / 算子规格）、`dependencies:[{node, param, value, localPath, localExists}]`（运行要读的文件，不含保存路径和引擎缓存目录）、`artifact`、`note`；图不合法时报错并带 `diagnostics` |
-| `validate_graph` | 图六字段 | `{diagnostics, ok}` |
+| `validate_graph` | 图六字段 | `{diagnostics, ok}`；没有 error 级诊断时 `ok` 为 true，警告照常列在 `diagnostics` 里 |
 | `plan_graph` | 图六字段 + `targets?` | `{plan}`：每个节点的 `nodeId` / `cacheKey` / `cached` / `level` / `upstreamMissing` / `bypass` / `lazy` / `demandedBy`，`lazy` = 只被惰性端口依赖、主路径成功时不跑 |
 | `run_graph` | 图六字段 + `targets?` `force?` `isolate?` `capture?` `detail?` `mode?` `timeoutMs?` | `runId`、`status`、`executionStatus`、`runStatus`、`durationMs`、`outputs`、`nodes`、`decisions`、`contractViolations`、`diagnostics`、`snapshotId`、`snapshotStatus`、`snapshotError?`、`artifact?`、`recipe?`，见[下文](#run_graph-的返回) |
 | `get_params` | `graphPath*` `node?` `only?` `set?`（字符串数组）`recipe?` `graphParams?` `baseDir?` | `{exitCode, argv, count, params:[{node, op, param, value, source, graphParam?, unit?, min?, max?}], stderrTail}` |
 | `list_recipes` | `graphPath*` | `{exitCode, dir, exists, default, count, recipes, problems, graphId, specDigest}`，见[配方](#配方recipe-与-list_recipes) |
 | `diff_graphs` | `a*` `b*`（旧图、新图路径） | `{exitCode, diff}`，`diff` 是 `lyflow diff --json` 的原样输出 |
-| `patch_graph` | `graphPath*` `removeNode?` `addNode?` `rewire?` `connect?` `set?` `graphParams?` `recipe?` `dryRun?`（默认 true）`out?` `baseDir?` | `{exitCode, argv, applied, noops, wrote, diff, stderrTail}`，见[下文](#patch_graphdryrun-默认-true) |
+| `patch_graph` | `graphPath*` `removeNode?` `addNode?` `rewire?` `connect?` `set?` `graphParams?` `recipe?` `dryRun?`（默认 true）`out?` `baseDir?` | `{exitCode, argv, diagnostics, applied, noops, wrote, diff, stderrTail}`，见[下文](#patch_graphdryrun-默认-true) |
 
 ### 运行结果
 
@@ -202,6 +202,15 @@ remove → add → rewire → connect → set → recipe → graphParams，与�
 幂等：删不存在的 id、左端口没有出边的 rewire、已经在的边、同值的 set 都进 `noops[]`（`{action, spec, reason, message}`），
 这时 `applied` 全空、`diff.empty` 为 true、`wrote` 是 `null`。
 改完不合法时整体不写，返回错误 `{error, exitCode, argv, diagnostics, stderr}`，诊断是 core 的原话。
+改完能用但有警告时照写，警告列在 `diagnostics` 里。
+
+原地覆写（`out` 指回原图也算）时，同时改一张图的几次调用（包括别的 `lyflow mcp` 进程和命令行 `lyflow patch`）排队执行，
+后一次在前一次写完之后才读图，改动都会留下。图旁边会多一个排队用的 `.<文件名>.patch.lock`，没有 patch 在跑时可以删掉。
+
+`out` 写到别的文件时整份覆盖它，几次调用都从 `graphPath` 读图，改动不会叠加。要叠加就放进同一次调用，或者先写出新图，再原地改它。
+
+要写的文件在这次调用期间被别处改过（编辑器存盘，或同时进行的另一次调用写了同一个 `out`）时报错、不写，原因在 `stderr` 里：
+重新读图，确认改动仍然适用再执行一次。
 
 ### `run_graph` 的返回
 
@@ -239,6 +248,7 @@ remove → add → rewire → connect → set → recipe → graphParams，与�
   **最近**的出错节点，`root` 是沿失败链继续往上追到的、拓扑序最早的那个）。带 fallback 的图里 `from` 常常是 fallback 自己，
   要查的根因看 `root`。别把 `inactive` 当失败 —— 它就是「这个点位不量这一维」。`node` / `port` 直接拿去喂 `summarize_output`。
 - **`decisions`** 是全图每一个 `FallbackChoice`，条数等于图里 `flow.fallback` + `flow.select` 的节点数。按 Record 的类型收，不按算子 id。
+- **`diagnostics`**：运行前校验出的警告（例如节点的 `opVersion` 与当前算子不同）排在前面，后面是整次运行的错误。有警告的图照常运行。
 - `nodes` 是 `id → 收尾状态` 的对象。`state=skipped` 不代表没有输出，看 `outputsAvailable`；`reason=not_demanded` 才是真的什么都没有。
 - 图级输出是点云时不带 `value`，**这里永远不返回点云本身**。
 - `detail:"full"`（默认）给完整 summary；`detail:"compact"` 裁 `outputs` 里的数组，完整 summary 存成 `artifact`。
@@ -303,6 +313,10 @@ MCP 只读配方，**不提供写配方的工具**（`patch_graph` 的 `recipe` 
 Record / Bundle 支持 `fields` 点路径（`data` 可省略）、`offset`、`limit`：每个数组只给 `offset` 起的 `limit` 个，
 嵌套的坐标向量（不超过 4 个数）完整给出，更深的嵌套列表从头取 `limit` 个；返回 `{value, arrays, truncated}`，`arrays` 里是每个数组的全量分布
 （数值数组的 count/valid/missing/min/max/mean/std/p50/p95，类别数组的计数），另给完整值的 `artifact`，之后用 `read_artifact` 分页读。
+
+`summarize_output` 与 `read_artifact` 的 `fields` 是同一套点路径。键名本身带点时照原样写，例如评估逐行结果里的
+`metrics.nodes.v.elementCount`、`params.g.seed`。路径不存在时报错并列出是哪几条；返回 `null` 表示值本来就是 `null`。
+jsonl 各行的键可以不同：某一行没有的路径在那一行里省略，所有行都没有才报错。
 
 ### `view_output_image`
 
@@ -424,6 +438,7 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有对应的 MCP 字段；冻�
 - `view_outputs` 接受快照与节点端口图层，返回 PNG 图片内容，并把高清 PNG、SVG、SceneSpec 落到 `<工作目录>/visualizations/`（文件名是 ULID）。
   `frame`（`id` `unit` `axes` `yDirection`）与每个图层的 `frame` 必填，点云图层必须给 `axes` 投影轴；图层另有 `label?` `color?`
   `transform?` `kind?` `valuePath?` `fields?` `position?`。快照里没有的输出列在 `missing`；`assessments` 列出图层里 Measurement 的有效性、数值与单位。
+  图像图层按原图坐标画；预览运行里源头缩小过的图也铺满原图范围，标题带 `preview image`，`statistics` 里这一项带 `previewScale`。
 - `compare_views` 先核对两份快照的输入内容身份，不同就报错；两边用统一的坐标范围。并排图保持各自图层配色，`overlay` 时 A 蓝 B 橙。
 - `view_evaluation` 按指标值或相对基线评估的绝对差值排序，支持样本、参数组、失败筛选和分页。每条 `entries` 带 `snapshotId`，可直接交给
   `view_outputs` 下钻；没有捕获快照的行在 `missing` 里说明，不补跑。
@@ -481,6 +496,7 @@ schema、文档与示例图在构建时嵌入二进制，不依赖找到仓库�
   目标已存在时拒绝；调参任务在后台线程运行，角色锁定的参数拒收，预算用尽后停下，追加预算续跑到完成，冻结的输入变了拒绝续跑；
   `schemaVersion` 不符的评估记录与 artifact 引用不读。图自己写的文件不算输入；真正的输入在评估期间变了时返回里写明是哪个文件；
   快照存不下时保留指标并给出行数。
+- 只有警告的图：`validate_graph` 的 `ok` 为 true，`run_graph` 与 `patch_graph` 照常执行，三者都列出警告。
 - 改图与出图：`patch_graph` 默认只给差异，`out` 不配 `dryRun:false` 时报错；`view_outputs` 先给 PNG 再给元信息，图像工具拒收非图像端口；
   过了保留期的快照读取报错。
 

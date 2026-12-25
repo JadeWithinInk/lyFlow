@@ -69,6 +69,8 @@ lyflow python refresh
 lyflow run ./example.lyflow.json --outputs --summary
 ```
 
+`python configure` 与 `python refresh` 会启动解释器检查环境：起不来时退出码为 `2`，stdout 仍输出 `{status, manifest}`，原因在 `status.problems` 和 stderr；配置照常保存，改好后重新执行即可。单个节点包加载失败不影响退出码，同样列在 `status.problems`。`python settings` 只读配置、不启动 Python：配置了解释器时 `status.configured` 为 `true`、`ready` 为 `false`，`problems` 说明环境尚未检查，需要确切状态时用 `python refresh`。
+
 未配置解释器时不会启动 Python，原生工作流正常运行。每个配置环境使用一个常驻 worker，Python 请求串行执行，模块初始化结果可复用；原生节点仍按现有引擎机制调度。Python 节点关闭结果缓存，上游原生缓存保留。
 
 加载或执行默认超时 60 秒。取消先发送协作信号，500 ms 后仍未结束则终止 worker 进程树。超时、崩溃或强制取消后，本次任务失败或取消，下次任务重新启动 worker，不自动重试失败任务。重建后若节点声明发生变化，会提示手动刷新，避免用旧端口和参数调用新定义。刷新在执行维护窗口内取消并等待正在运行的任务，再重新加载代码和依赖。单次 stdout/stderr 超过 1 MiB 时保留末尾并提示截断；异常 traceback 单独写入日志。
