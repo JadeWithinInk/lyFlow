@@ -364,6 +364,8 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 `GET /lyflow/library`：`{ "dirs": [], "count": 0, "problems": [] }`。
 `POST /lyflow/library/refresh`：`{ "status": {…}, "manifest": {…} }`（重扫之后连新 manifest 一起给）。
 `POST /lyflow/library/save`：`{ "doc": {}, "subgraphId": "s1", "meta": { "id": "lib.foo" } }` → `LibraryStatus`。
+manifest 里已有同 id 的库算子时，编辑器先问过用户才发这个请求。成功响应会显示成“已保存到库”，不看其中的 `problems`；
+写出的文件没被引擎采用时，后端应撤回写入并回错误。
 `GET /lyflow/library/definition?op=lib.foo`：库定义（形状同 `doc.subgraphs.<id>`，去掉了 `id`），找不到回 `null`。桩服务器没有库目录，回 **501**。
 不支持的后端返回 501。
 

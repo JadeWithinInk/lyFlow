@@ -984,6 +984,14 @@ pub fn rescan_library_paused<R: Runtime>(
     let dirs = library_dirs(app)?;
     let mut paused = runs.pause(PauseMode::KeepResults);
     paused.drain();
+    rescan_on_main(app, dirs)
+}
+
+/// 回到主线程重扫并取新 manifest。只在维护窗口里调，见 `rescan_library_paused`。
+fn rescan_on_main<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    dirs: Vec<String>,
+) -> Result<LibraryRefresh, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
         let refresh = rescan_library_dirs(dirs).and_then(|status| {
@@ -995,11 +1003,8 @@ pub fn rescan_library_paused<R: Runtime>(
         let _ = tx.send(refresh);
     })
     .map_err(|e| format!("交给主线程重扫失败: {e}"))?;
-    let refresh = rx
-        .recv()
-        .map_err(|_| "重扫库目录没跑完：主线程已经退出".to_string())?;
-    drop(paused);
-    refresh
+    rx.recv()
+        .map_err(|_| "重扫库目录没跑完：主线程已经退出".to_string())?
 }
 
 /// 重扫这几个目录、替换全部库算子（不碰运行）。调用方保证此刻没有运行握着算子描述、
@@ -1039,13 +1044,7 @@ pub async fn get_library_status<R: Runtime>(
 /// 编辑器「展开为内联子图」直接写进 doc（docs/library-inline-plan.md）。找不到返回 null。
 #[tauri::command]
 pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::Value>, String> {
-    off_main(move || {
-        let core = core_ffi::core()?;
-        let raw = core.library_definition(&op_id).map_err(|e| e.to_string())?;
-        raw.map(|text| core_ffi::parse_core_json(&text, "库定义"))
-            .transpose()
-    })
-    .await
+    off_main(move || library_definition(&op_id)).await
 }
 
 #[derive(Serialize)]
@@ -1075,6 +1074,8 @@ pub struct LibraryMeta {
 }
 
 /// 把 doc 里的一个子图存成库文件。文件名就是 `<id>.lyflow-op.json`。
+/// 已注册的同 id 库算子由编辑器按 manifest 先问用户；这里只覆盖问过的那一份（`check_library_overwrite`）。
+/// 引擎没采用写出的文件时撤回并报错：留着它，界面报了成功却没有这个算子，改好后用同一个 id 又存不进去。
 #[tauri::command]
 pub async fn save_as_library<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -1085,19 +1086,134 @@ pub async fn save_as_library<R: Runtime>(
 ) -> Result<LibraryStatus, String> {
     let dirs = library_dirs(&app)?;
     let root = PathBuf::from(dirs.first().ok_or("没有可写的库目录")?);
-    save_library_at(&root, &doc, &subgraph_id, meta)?;
-
     let runs = runs.inner().clone();
-    off_main(move || rescan_library_paused(&app, &runs).map(|refresh| refresh.status)).await
+    let op_id = format!("lib.{}", meta.id);
+    // 编辑器问过用户的，当作就是发起保存时库里的这份
+    let confirmed = library_definition(&op_id)?;
+    off_main(move || {
+        let (file, text) = library_file(&root, &doc, &subgraph_id, meta)?;
+        // 该拒绝的在停掉运行之前就拒绝；等窗口期间库和文件都可能变，进了窗口再查一遍
+        check_library_overwrite(&file, &op_id, confirmed.as_ref())?;
+
+        // 写盘、重扫、撤回在同一个窗口里：中间不会有运行开跑，watcher 也不会拿没被采用的文件去重扫
+        let mut paused = runs.pause(PauseMode::KeepResults);
+        paused.drain();
+        let previous = check_library_overwrite(&file, &op_id, confirmed.as_ref())?;
+        crate::patch::write_atomic(&file, &text)?;
+        let saved = rescan_on_main(&app, dirs.clone()).and_then(|refresh| {
+            // 引擎不采用一个文件时，问题里写着它的路径。只看注册没注册不够：
+            // 默认目录里排在前面的另一个文件写着同一个 id 时，注册的是那一份
+            let status = refresh.status;
+            let path = file.to_string_lossy();
+            let mut why = status.problems.clone();
+            why.retain(|p| p.contains(&*path));
+            if why.is_empty() {
+                if library_definition(&op_id)?.is_some() {
+                    return Ok(status);
+                }
+                why = status.problems;
+            }
+            Err(format!(
+                "引擎没有采用写出的库文件：{}。改好子图再保存；报 id 重复时，是默认库目录里另一个文件已经写着这个 id，\
+                 换一个 id 或先移走那个文件",
+                why.join("；")
+            ))
+        });
+        saved.map_err(|why| {
+            let undone = match &previous {
+                Some(text) => crate::patch::write_atomic(&file, text),
+                None => std::fs::remove_file(&file)
+                    .map_err(|e| format!("删除 {} 失败: {e}", file.display())),
+            };
+            match undone.and_then(|()| rescan_on_main(&app, dirs).map(drop)) {
+                Ok(()) => format!("没有保存到库，库目录已恢复原样。{why}"),
+                Err(e) => format!("没有保存到库，恢复库目录也失败了（{e}）。{why}"),
+            }
+        })
+    })
+    .await
 }
 
-/// `save_as_library` 去掉 Tauri 那一层：只写库文件，不重扫。
-fn save_library_at(
+fn library_definition(op_id: &str) -> Result<Option<serde_json::Value>, String> {
+    let def = core_ffi::core()?.library_definition(op_id);
+    def.map_err(|e| e.to_string())?
+        .map(|text| core_ffi::parse_core_json(&text, "库定义"))
+        .transpose()
+}
+
+/// 能不能写进 `file`；能写时返回它现在的内容，没有这个文件是 None。`confirmed` 是用户确认覆盖的那份定义。
+/// 库里换成了别的定义、或者 `file` 不是库里注册的那份（同 id 的来自别的目录时，用户没被问过这个文件），都不覆盖。
+fn check_library_overwrite(
+    file: &Path,
+    op_id: &str,
+    confirmed: Option<&serde_json::Value>,
+) -> Result<Option<String>, String> {
+    let current = library_definition(op_id)?;
+    if let Some(def) = &current
+        && !confirmed.is_some_and(|confirmed| same_json(def, confirmed))
+    {
+        return Err(format!(
+            "库里的 {op_id} 刚刚变了，没有覆盖它。再保存一次会先问要不要覆盖，或者换一个 id"
+        ));
+    }
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读不出 {}，没有覆盖它: {e}", file.display())),
+    };
+    if current.is_some_and(|def| is_library_source(&text, op_id, &def)) {
+        return Ok(Some(text));
+    }
+    Err(format!(
+        "{} 已经存在，但它不是库里注册的 {op_id}（可能刚放进来或刚改过还没扫到、内容有误、里面写的是别的 id，\
+         或者库里那份来自别的目录），没有覆盖它。先在工具栏「库 ▾」里点「重扫」再保存；还是这样就换一个 id，\
+         或者把这个文件移走",
+        file.display()
+    ))
+}
+
+/// `<id>.lyflow-op.json` 的内容就是库里注册的 `op_id`：id 对得上，其余与定义（引擎只去掉了 `id`）相同。
+fn is_library_source(text: &str, op_id: &str, def: &serde_json::Value) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
+    let Ok(mut body) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    // 没写 id 时引擎用文件名，那就是 op_id
+    let id = body.as_object_mut().and_then(|o| o.remove("id"));
+    id.is_none_or(|id| id == "" || op_id.strip_prefix("lib.") == id.as_str())
+        && same_json(&body, def)
+}
+
+/// 两份 JSON 内容相同。引擎转存浮点数、这里再读回来，都可能差最后一位，差几个 ULP 算同一个数。
+fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() => {
+            let (x, y) = (
+                x.as_f64().unwrap_or(f64::NAN),
+                y.as_f64().unwrap_or(f64::NAN),
+            );
+            (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs())
+        }
+        _ => a == b,
+    }
+}
+
+/// 把子图拼成自包含的库文件，返回写到哪里和内容，不写盘。
+fn library_file(
     root: &Path,
     doc: &GraphDoc,
     subgraph_id: &str,
     meta: LibraryMeta,
-) -> Result<(), String> {
+) -> Result<(PathBuf, String), String> {
     if meta.id.trim().is_empty() {
         return Err("库算子的 id 不能为空".into());
     }
@@ -1144,7 +1260,7 @@ fn save_library_at(
     let file = root.join(format!("{}.lyflow-op.json", meta.id));
     let mut text = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
     text.push('\n');
-    crate::patch::write_atomic(&file, &text)
+    Ok((file, text))
 }
 
 // ---- 最近文件与备份
@@ -1566,7 +1682,7 @@ mod tests {
 
     /// 存盘再读回：节点、边、参数与 ui 原样回来，17 位有效数字的浮点数一位不差，存成可 diff 的 pretty JSON；
     /// 带完整规格的图参数与老格式的图参数一个字段都不丢、键顺序不变；结构坏了的图不写盘；
-    /// 保存图、备份、存为库覆盖已有文件时都是整份替换。
+    /// 保存图、备份覆盖已有文件时都是整份替换。
     #[test]
     fn graph_survives_a_save_load_roundtrip() {
         let tmp = tempfile::Builder::new()
@@ -1652,16 +1768,12 @@ mod tests {
 
         // 覆盖已有文件时整份替换，不就地改写：给旧文件留一个硬链接，就地截断会让它跟着变
         type Write = fn(&Path, &GraphDoc) -> Result<(), String>;
-        let writes: [(&str, &str, Write); 3] = [
+        let writes: [(&str, &str, Write); 2] = [
             ("保存图", "g.lyflow.json", |dir, doc| {
                 save_graph_at(&dir.join("g.lyflow.json"), doc)
             }),
             ("备份", "g.lyflow.json~", |dir, doc| {
                 write_backup_at(&dir.join("g.lyflow.json"), doc)
-            }),
-            ("存为库", "lib.lyflow-op.json", |dir, doc| {
-                let meta = serde_json::json!({"id": "lib"});
-                save_library_at(dir, doc, "s", serde_json::from_value(meta).unwrap())
             }),
         ];
         for (what, name, write) in writes {
@@ -1670,8 +1782,7 @@ mod tests {
             let (file, kept) = (dir.join(name), dir.join("kept"));
             let named = |name: &str| -> GraphDoc {
                 serde_json::from_value(serde_json::json!({
-                    "schemaVersion": 1, "id": "g", "name": name, "nodes": [], "edges": [],
-                    "subgraphs": {"s": {"name": name, "nodes": [], "edges": []}}
+                    "schemaVersion": 1, "id": "g", "name": name, "nodes": [], "edges": []
                 }))
                 .unwrap()
             };
