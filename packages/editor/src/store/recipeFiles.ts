@@ -189,14 +189,21 @@ export function followGraphPath(graphPath: string | null): void {
 
 // ------------------------------------------------------------ 存盘
 
-type WriteOp = { entry: RecipeEntry; file: string; fresh: boolean; text: string };
+/** replace：占着这个名字、用户同意盖掉的文件（盘上的名字，可能与要写的只差大小写）。 */
+type WriteOp = {
+  entry: RecipeEntry;
+  file: string;
+  fresh: boolean;
+  text: string;
+  replace: string[];
+};
 
 interface SavePlan {
   dir: string;
   set: RecipeSet;
   deletes: { id: string; file: string }[];
-  /** replace：目标已经有文件，用户同意盖掉。 */
-  renames: { id: string; from: string; to: string; replace: boolean }[];
+  /** replace 同 WriteOp。 */
+  renames: { id: string; from: string; to: string; replace: string[] }[];
   writes: WriteOp[];
   indexText: string | null;
   relocated: boolean;
@@ -224,12 +231,12 @@ async function planSave(doc: GraphDoc, dir: string): Promise<SavePlan | null> {
     const file = recipeFileName(entry.name);
     const old = savedFiles.get(entry.id);
     if (old === undefined) {
-      plan.writes.push({ entry, file, fresh: true, text: '' });
+      plan.writes.push({ entry, file, fresh: true, text: '', replace: [] });
       continue;
     }
-    if (old !== file) plan.renames.push({ id: entry.id, from: old, to: file, replace: false });
+    if (old !== file) plan.renames.push({ id: entry.id, from: old, to: file, replace: [] });
     if (entry !== savedById.get(entry.id) || old !== file)
-      plan.writes.push({ entry, file, fresh: false, text: '' });
+      plan.writes.push({ entry, file, fresh: false, text: '', replace: [] });
   }
   const alive = new Set(set.recipes.map((e) => e.id));
   for (const [id, file] of savedFiles) if (!alive.has(id)) plan.deletes.push({ id, file });
@@ -247,7 +254,10 @@ async function planSave(doc: GraphDoc, dir: string): Promise<SavePlan | null> {
 }
 
 interface Conflict {
+  /** 盘上的文件名。 */
   file: string;
+  /** 这次要动的文件名。why 是 exists 时可能与 file 只差大小写。 */
+  target: string;
   why: 'modified' | 'deleted' | 'exists';
 }
 
@@ -258,22 +268,24 @@ async function findConflicts(plan: SavePlan): Promise<Conflict[]> {
   const listing = await transport.listRecipeDir(plan.dir);
   const present = new Set(listing.files.map((f) => f.name));
   const leaving = new Set([...plan.deletes.map((d) => d.file), ...plan.renames.map((r) => r.from)]);
-  /** 这个名字被一个这次不会先删、先挪走的文件占着。只差大小写也算：在 Windows 上是同一个文件。 */
-  const taken = (file: string) =>
-    listing.files.some((f) => f.name.toLowerCase() === file.toLowerCase() && !leaving.has(f.name));
+  /** 占着这个名字、这次又不会先删、先挪走的文件。只差大小写也算：在 Windows 上是同一个文件。 */
+  const occupants = (target: string): Conflict[] =>
+    listing.files
+      .filter((f) => f.name.toLowerCase() === target.toLowerCase() && !leaving.has(f.name))
+      .map((f) => ({ file: f.name, target, why: 'exists' }));
   const out: Conflict[] = [];
   const check = async (file: string) => {
     const was = known.get(file);
     if (was === undefined) {
-      if (taken(file)) out.push({ file, why: 'exists' });
+      out.push(...occupants(file));
       return;
     }
     if (!present.has(file)) {
-      out.push({ file, why: 'deleted' });
+      out.push({ file, target: file, why: 'deleted' });
       return;
     }
     const now = await readOrNull(joinPath(plan.dir, file));
-    if (now !== was) out.push({ file, why: 'modified' });
+    if (now !== was) out.push({ file, target: file, why: 'modified' });
   };
   for (const d of plan.deletes) await check(d.file);
   for (const r of plan.renames) await check(r.from);
@@ -281,11 +293,12 @@ async function findConflicts(plan: SavePlan): Promise<Conflict[]> {
     const rename = plan.renames.find((r) => r.id === w.entry.id);
     if (rename) continue; // 改名的源已经查过；目标名在下面按「新文件」查
     if (w.fresh && leaving.has(w.file)) continue; // 同名的旧文件这次会先删 / 先挪走
-    await check(w.file);
+    // 自己的文件在外面只改了大小写：不算删除，按盘上现在的名字报
+    const found = present.has(w.file) ? [] : occupants(w.file);
+    if (found.length > 0) out.push(...found);
+    else await check(w.file);
   }
-  for (const r of plan.renames) {
-    if (taken(r.to)) out.push({ file: r.to, why: 'exists' });
-  }
+  for (const r of plan.renames) out.push(...occupants(r.to));
   if (plan.indexText !== null) await check(RECIPE_INDEX);
   return out;
 }
@@ -296,17 +309,24 @@ const WHY: Record<Conflict['why'], string> = {
   exists: '目录里已经有同名文件（不是这个编辑器写的）',
 };
 
-/** 「覆盖」：源在外面被删了的改名做不成，直接写新文件（旧文件的簿记照删除清掉）；目标已经有文件的，改名前先删掉它。 */
+/** 「覆盖」：源在外面被删了的改名做不成，直接写新文件（旧文件的簿记照删除清掉）；目标名被占着的，记下占着它的文件。 */
 function overwritePlan(plan: SavePlan, conflicts: readonly Conflict[]): SavePlan {
-  const hit = (file: string, why: Conflict['why']) =>
-    conflicts.some((c) => c.file === file && c.why === why);
-  const gone = plan.renames.filter((r) => hit(r.from, 'deleted'));
+  const replace = (target: string) =>
+    conflicts.filter((c) => c.why === 'exists' && c.target === target).map((c) => c.file);
+  const gone = plan.renames.filter((r) =>
+    conflicts.some((c) => c.why === 'deleted' && c.file === r.from),
+  );
+  const renames = plan.renames
+    .filter((r) => !gone.includes(r))
+    .map((r) => ({ ...r, replace: replace(r.to) }));
+  const renamed = new Set(renames.map((r) => r.id));
   return {
     ...plan,
     deletes: [...plan.deletes, ...gone.map((r) => ({ id: r.id, file: r.from }))],
-    renames: plan.renames
-      .filter((r) => !gone.includes(r))
-      .map((r) => ({ ...r, replace: hit(r.to, 'exists') })),
+    renames,
+    writes: plan.writes.map((w) =>
+      renamed.has(w.entry.id) ? w : { ...w, replace: replace(w.file) },
+    ),
   };
 }
 
@@ -323,29 +343,36 @@ async function reloadConflicts(plan: SavePlan, conflicts: readonly Conflict[]): 
   for (const [id, f] of savedFiles) byFile.set(f, id);
   const read = await Promise.all(
     conflicts.map(async (c) => ({
-      file: c.file,
+      ...c,
       text: await readOrNull(joinPath(plan.dir, c.file)),
     })),
   );
-  const index = read.find((r) => r.file === RECIPE_INDEX);
-  const files = read.filter((r) => r.file !== RECIPE_INDEX);
+  const index = read.find((r) => r.target === RECIPE_INDEX);
+  const files = read.filter((r) => r.target !== RECIPE_INDEX);
   const parsed = await parseRecipes(
     files.filter((r) => r.text !== null).map((r) => ({ name: stemOf(r.file), text: r.text! })),
     index?.text ?? undefined,
   );
   let at = 0;
-  for (const { file, text } of files) {
-    // 这个文件对应的内存配方：按簿记认，新建的按名字认
-    const id = byFile.get(file) ?? recipes.find((e) => recipeFileName(e.name) === file)?.id;
+  const loaded = new Set<string>();
+  for (const { file, target, text } of files) {
+    const p = text === null ? null : parsed.recipes[at++]!;
+    // 这个文件对应的内存配方：按簿记认，新建的按要写的名字认
+    const old = rs.set.recipes.find((e) => recipeFileName(e.name) === target);
+    const id = byFile.get(file) ?? old?.id ?? newRecipeId();
+    if (loaded.has(id)) continue; // 盘上有两个只差大小写的，和打开图时一样只收前一个
     recipes = recipes.filter((e) => e.id !== id);
     savedRecipes = savedRecipes.filter((e) => e.id !== id);
-    if (id) savedFiles.delete(id);
-    const p = text === null ? null : parsed.recipes[at++]!;
+    const was = savedFiles.get(id);
+    if (was !== undefined) diskText.delete(was);
+    savedFiles.delete(id);
     if (text === null || !p || 'error' in p) {
       diskText.delete(file);
       continue;
     }
-    const entry = { ...entryFromParsed(p, stemOf(file)), id: id ?? newRecipeId() };
+    const entry = { ...entryFromParsed(p, stemOf(file)), id };
+    loaded.add(id);
+    if (defaultName !== null && defaultName === old?.name) defaultName = entry.name;
     recipes.push(entry);
     savedRecipes.push(entry);
     savedFiles.set(entry.id, file);
@@ -441,7 +468,7 @@ export async function commitRecipeSave(plan: SavePlan): Promise<void> {
     try {
       for (const r of temps) await move(r.id, r.from, r.tmp);
       for (const r of temps) {
-        if (r.replace) await transport.deleteRecipeFile(at(r.to));
+        for (const f of r.replace) await transport.deleteRecipeFile(at(f));
         await move(r.id, r.tmp, r.to);
       }
     } catch (e) {
@@ -450,6 +477,8 @@ export async function commitRecipeSave(plan: SavePlan): Promise<void> {
       throw e;
     }
     for (const w of plan.writes) {
+      for (const f of w.replace)
+        if (f !== w.file) await transport.renameRecipeFile(at(f), at(w.file));
       await transport.writeRecipeFile(at(w.file), w.text);
       savedFiles.set(w.entry.id, w.file);
       diskText.set(w.file, w.text);
