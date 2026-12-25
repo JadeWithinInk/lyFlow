@@ -1177,21 +1177,35 @@ fn eval_reports_rows_and_per_group_statistics() {
     }
 }
 
-/// Windows 上只要有程序开着目录里的文件就不让给目录改名，杀毒软件扫描刚写完的快照时就会这样。
+/// 杀毒软件扫描刚写完的快照时，Windows 不让删除、改名里面的文件，也不让给目录改名：等它放手后照常做完。
 #[cfg(windows)]
 #[test]
-fn a_snapshot_is_published_once_a_scanner_lets_go_of_its_files() {
+fn a_snapshot_is_moved_or_removed_once_a_scanner_lets_go_of_its_files() {
+    use std::os::windows::fs::OpenOptionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (from, to) = (dir.path().join("pending-1"), dir.path().join("1"));
-    std::fs::create_dir(&from).unwrap();
-    std::fs::write(from.join("snapshot.json"), "{}").unwrap();
-    let scanning = std::fs::File::open(from.join("snapshot.json")).unwrap();
-    let scanner = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(scanning);
-    });
-    super::snapshot::publish_dir(&from, &to).unwrap();
-    scanner.join().unwrap();
+    let file = from.join("snapshot.json");
+    let ops: [&dyn Fn() -> std::io::Result<()>; 3] = [
+        &|| std::fs::rename(&file, from.join("renamed")),
+        &|| std::fs::rename(&from, &to),
+        &|| std::fs::remove_dir_all(&from),
+    ];
+    for op in ops {
+        let _ = std::fs::create_dir(&from);
+        std::fs::write(&file, "{}").unwrap();
+        let scanning = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
+        assert!(op().is_err());
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(scanning);
+        });
+        super::snapshot::once_released(op).unwrap();
+        scanner.join().unwrap();
+    }
     assert!(to.join("snapshot.json").is_file() && !from.exists());
 }
 
