@@ -3,18 +3,21 @@
 
 #![cfg(feature = "host")]
 
+use std::future::Future;
 use std::path::Path;
+use std::task::{Context, Waker};
+use std::time::Duration;
 
 use lyflow_lib::commands::{rescan_library, save_as_library};
 use lyflow_lib::core_ffi;
-use lyflow_lib::execution::RunManager;
+use lyflow_lib::execution::{PauseMode, RunManager};
 use lyflow_lib::host::{self, HostConfig};
 use serde_json::{Value, json};
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 /// 库文件被引擎采用才算保存成功：覆盖时整份替换；没被采用的撤回，原来的文件和算子不变，同一个 id 改好后还能再存。
-/// 默认目录里没注册的文件不覆盖。
+/// 默认目录里没注册的文件、用户没被问过的同 id 算子不覆盖，等维护窗口期间才出现的也一样。
 #[test]
 fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
     let tmp = tempfile::Builder::new()
@@ -51,16 +54,17 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
             "old": voxel("old"), "new": voxel("new")
         }
     });
-    let save = |id: &str, subgraph: &str| {
-        tauri::async_runtime::block_on(save_as_library(
+    let start = |id: &str, subgraph: &str| {
+        save_as_library(
             app.handle().clone(),
             app.state::<RunManager>(),
             serde_json::from_value(doc.clone()).unwrap(),
             subgraph.into(),
             serde_json::from_value(json!({ "id": id })).unwrap(),
-        ))
-        .map(drop)
+        )
     };
+    let save =
+        |id: &str, subgraph: &str| tauri::async_runtime::block_on(start(id, subgraph)).map(drop);
     let registered = |id: &str| -> Option<String> {
         let raw = core_ffi::core()
             .unwrap()
@@ -116,13 +120,45 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
     assert_eq!(registered("shared").as_deref(), Some("new"));
     assert_eq!(read(&shared), before);
 
-    // 文件在而没注册：编辑器没法先问用户，拒绝，原文件不动
+    // 文件在而没注册：编辑器没法先问用户，拒绝，原文件不动。窗口被占着也当场返回：拒绝不停掉在跑的运行
     let foreign = root.join("draft.lyflow-op.json");
-    std::fs::write(&foreign, "手写到一半").unwrap();
+    std::fs::write(&foreign, "{ \"half\":").unwrap();
+    let window = app.state::<RunManager>().pause(PauseMode::KeepResults);
     let err = save("draft", "new").unwrap_err();
+    drop(window);
     assert!(
         err.contains("draft.lyflow-op.json") && err.contains("重扫"),
         "{err}"
     );
-    assert_eq!(read(&foreign), "手写到一半");
+    assert_eq!(read(&foreign), "{ \"half\":");
+
+    // 别的重扫占着窗口时发起保存，窗口放掉之前库变了
+    let save_while = |id: &str, change: &dyn Fn()| {
+        let window = app.state::<RunManager>().pause(PauseMode::KeepResults);
+        let mut saving = std::pin::pin!(start(id, "new"));
+        let first = saving
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(first.is_pending());
+        // 让保存走到等窗口那一步再改；没走到只是漏测，不会误报
+        std::thread::sleep(Duration::from_millis(200));
+        change();
+        drop(window);
+        tauri::async_runtime::block_on(saving).map(drop)
+    };
+    let at = |id: &str| root.join(format!("{id}.lyflow-op.json"));
+
+    let result = save_while("scanned", &|| put(&at("scanned"), "scanned"));
+    let err = result.expect_err("覆盖了刚扫进来、用户没被问过的算子");
+    assert!(err.contains("lib.scanned"), "{err}");
+    assert_eq!(registered("scanned").as_deref(), Some("old"));
+
+    for id in ["appeared", "whole"] {
+        let result = save_while(id, &|| {
+            std::fs::write(at(id), "{ \"half\":").unwrap();
+            rescan_library(app.handle()).unwrap();
+        });
+        result.expect_err("覆盖了没注册的文件");
+        assert_eq!(read(&at(id)), "{ \"half\":");
+    }
 }

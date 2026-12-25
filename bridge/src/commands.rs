@@ -1076,7 +1076,7 @@ pub struct LibraryMeta {
 }
 
 /// 把 doc 里的一个子图存成库文件。文件名就是 `<id>.lyflow-op.json`。
-/// 已注册的同 id 库算子由编辑器按 manifest 先问用户，这里照写。
+/// 已注册的同 id 库算子由编辑器按 manifest 先问用户，这里照写；没问过的不覆盖（`check_library_overwrite`）。
 /// 引擎没采用写出的文件时撤回并报错：留着它，界面报了成功却没有这个算子，改好后用同一个 id 又存不进去。
 #[tauri::command]
 pub async fn save_as_library<R: Runtime>(
@@ -1089,17 +1089,18 @@ pub async fn save_as_library<R: Runtime>(
     let dirs = library_dirs(&app)?;
     let root = PathBuf::from(dirs.first().ok_or("没有可写的库目录")?);
     let runs = runs.inner().clone();
+    let op_id = format!("lib.{}", meta.id);
+    // 编辑器问没问过用户，看发起保存时库里有没有它
+    let asked = library_registered(&op_id)?;
     off_main(move || {
-        let op_id = format!("lib.{}", meta.id);
-        let registered = || -> Result<bool, String> {
-            let def = core_ffi::core()?.library_definition(&op_id);
-            Ok(def.map_err(|e| e.to_string())?.is_some())
-        };
-        let (file, text) = library_file(&root, &doc, &subgraph_id, meta, registered()?)?;
+        let (file, text) = library_file(&root, &doc, &subgraph_id, meta)?;
+        // 该拒绝的在停掉运行之前就拒绝；等窗口期间别的重扫可能改了库，进了窗口再查一遍
+        check_library_overwrite(&file, &op_id, asked)?;
 
         // 写盘、重扫、撤回在同一个窗口里：中间不会有运行开跑，watcher 也不会拿没被采用的文件去重扫
         let mut paused = runs.pause(PauseMode::KeepResults);
         paused.drain();
+        check_library_overwrite(&file, &op_id, asked)?;
         let previous = match std::fs::read_to_string(&file) {
             Ok(text) => Some(text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -1114,7 +1115,7 @@ pub async fn save_as_library<R: Runtime>(
             let mut why = status.problems.clone();
             why.retain(|p| p.contains(&*path));
             if why.is_empty() {
-                if registered()? {
+                if library_registered(&op_id)? {
                     return Ok(status);
                 }
                 why = status.problems;
@@ -1140,13 +1141,37 @@ pub async fn save_as_library<R: Runtime>(
     .await
 }
 
-/// 把子图拼成自包含的库文件，返回写到哪里和内容，不写盘。`registered` 是同 id 的库算子此刻在不在注册表里。
+fn library_registered(op_id: &str) -> Result<bool, String> {
+    let def = core_ffi::core()?.library_definition(op_id);
+    Ok(def.map_err(|e| e.to_string())?.is_some())
+}
+
+/// 用户没被问过的不覆盖。`asked` 是发起保存时 `op_id` 已经在库里，编辑器问过了。
+fn check_library_overwrite(file: &Path, op_id: &str, asked: bool) -> Result<(), String> {
+    if library_registered(op_id)? {
+        if asked {
+            return Ok(());
+        }
+        return Err(format!(
+            "库里刚刚扫进了同 id 的 {op_id}，没有覆盖它。再保存一次会先问要不要覆盖，或者换一个 id"
+        ));
+    }
+    if file.exists() {
+        return Err(format!(
+            "{} 已经存在，但库里没有 {op_id}（可能刚放进来还没扫到、内容有误，或者里面写的是别的 id），没有覆盖它。\
+             先在工具栏「库 ▾」里点「重扫」再保存；还是这样就换一个 id，或者把这个文件移走",
+            file.display()
+        ));
+    }
+    Ok(())
+}
+
+/// 把子图拼成自包含的库文件，返回写到哪里和内容，不写盘。
 fn library_file(
     root: &Path,
     doc: &GraphDoc,
     subgraph_id: &str,
     meta: LibraryMeta,
-    registered: bool,
 ) -> Result<(PathBuf, String), String> {
     if meta.id.trim().is_empty() {
         return Err("库算子的 id 不能为空".into());
@@ -1192,15 +1217,6 @@ fn library_file(
     }
 
     let file = root.join(format!("{}.lyflow-op.json", meta.id));
-    // 编辑器只认得注册了的库算子：文件在而没注册时用户没被问过，不能替他覆盖
-    if !registered && file.exists() {
-        return Err(format!(
-            "{} 已经存在，但库里没有 lib.{}（可能刚放进来还没扫到、内容有误，或者里面写的是别的 id），没有覆盖它。\
-             先在工具栏「库 ▾」里点「重扫」再保存；还是这样就换一个 id，或者把这个文件移走",
-            file.display(),
-            meta.id
-        ));
-    }
     let mut text = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
     text.push('\n');
     Ok((file, text))
