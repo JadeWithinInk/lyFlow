@@ -301,7 +301,8 @@ export interface Transport {
     row: number,
     rows: number,
   ): Promise<ArrayBuffer>;
-  onExecutionEvent(cb: (e: ExecutionEvent) => void): Promise<Unlisten>;
+  /** `onInterrupted`：事件连接断开、连上时各调一次，表示这之前的事件可能没收到。连接不会断的传输不用理它。 */
+  onExecutionEvent(cb: (e: ExecutionEvent) => void, onInterrupted?: () => void): Promise<Unlisten>;
   onManifestUpdated(cb: (e: ManifestUpdated) => void): Promise<Unlisten>;
   onCoreReloadFailed(cb: (e: CoreReloadFailed) => void): Promise<Unlisten>;
 
