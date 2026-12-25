@@ -242,13 +242,10 @@ pub async fn save_graph<R: Runtime>(
 fn save_graph_at(path: &Path, doc: &GraphDoc) -> Result<(), String> {
     doc.validate_structure().map_err(|e| e.to_string())?;
 
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-    }
     // pretty 两空格 + 结尾换行：图文件是要进 git 的，diff 必须可读。
     let mut text = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
     text.push('\n');
-    std::fs::write(path, text).map_err(|e| format!("写入 {} 失败: {e}", path.display()))
+    crate::patch::write_atomic(path, &text)
 }
 
 #[tauri::command]
@@ -1082,6 +1079,21 @@ pub async fn save_as_library<R: Runtime>(
     subgraph_id: String,
     meta: LibraryMeta,
 ) -> Result<LibraryStatus, String> {
+    let dirs = library_dirs(&app)?;
+    let root = PathBuf::from(dirs.first().ok_or("没有可写的库目录")?);
+    save_library_at(&root, &doc, &subgraph_id, meta)?;
+
+    let runs = runs.inner().clone();
+    off_main(move || rescan_library_paused(&app, &runs).map(|refresh| refresh.status)).await
+}
+
+/// `save_as_library` 去掉 Tauri 那一层：只写库文件，不重扫。
+fn save_library_at(
+    root: &Path,
+    doc: &GraphDoc,
+    subgraph_id: &str,
+    meta: LibraryMeta,
+) -> Result<(), String> {
     if meta.id.trim().is_empty() {
         return Err("库算子的 id 不能为空".into());
     }
@@ -1094,7 +1106,7 @@ pub async fn save_as_library<R: Runtime>(
     }
     let def = doc
         .subgraphs
-        .get(&subgraph_id)
+        .get(subgraph_id)
         .ok_or_else(|| format!("doc 里没有子图 {subgraph_id}"))?
         .clone();
     // 库文件是自包含的：里面再引用别的子图就没人解得开了
@@ -1125,15 +1137,10 @@ pub async fn save_as_library<R: Runtime>(
         }
     }
 
-    let dirs = library_dirs(&app)?;
-    let root = PathBuf::from(dirs.first().ok_or("没有可写的库目录")?);
     let file = root.join(format!("{}.lyflow-op.json", meta.id));
     let mut text = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
     text.push('\n');
-    std::fs::write(&file, text).map_err(|e| format!("写入 {} 失败: {e}", file.display()))?;
-
-    let runs = runs.inner().clone();
-    off_main(move || rescan_library_paused(&app, &runs).map(|refresh| refresh.status)).await
+    crate::patch::write_atomic(&file, &text)
 }
 
 // ---- 最近文件与备份
@@ -1213,9 +1220,13 @@ pub fn write_backup<R: Runtime>(
     path: String,
     doc: GraphDoc,
 ) -> Result<(), String> {
-    let text = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-    let target = backup_path(&host::resolve_path(&host::config(&app), &path)?);
-    std::fs::write(&target, text).map_err(|e| format!("写入 {} 失败: {e}", target.display()))
+    write_backup_at(&host::resolve_path(&host::config(&app), &path)?, &doc)
+}
+
+/// `write_backup` 去掉 Tauri 那一层。
+fn write_backup_at(path: &Path, doc: &GraphDoc) -> Result<(), String> {
+    let text = serde_json::to_string(doc).map_err(|e| e.to_string())?;
+    crate::patch::write_atomic(&backup_path(path), &text)
 }
 
 #[derive(Serialize)]
@@ -1550,7 +1561,8 @@ mod tests {
     }
 
     /// 存盘再读回：节点、边、参数与 ui 原样回来，存成可 diff 的 pretty JSON；
-    /// 带完整规格的图参数与老格式的图参数一个字段都不丢、键顺序不变；结构坏了的图不写盘。
+    /// 带完整规格的图参数与老格式的图参数一个字段都不丢、键顺序不变；结构坏了的图不写盘；
+    /// 保存图、备份、存为库覆盖已有文件时都是整份替换。
     #[test]
     fn graph_survives_a_save_load_roundtrip() {
         let tmp = tempfile::Builder::new()
@@ -1629,6 +1641,41 @@ mod tests {
         let err = save_graph_at(&path, &broken).unwrap_err();
         assert!(err.contains("目标节点不存在"), "{err}");
         assert!(!path.exists(), "校验失败却还是写盘了");
+
+        // 覆盖已有文件时整份替换，不就地改写：给旧文件留一个硬链接，就地截断会让它跟着变
+        type Write = fn(&Path, &GraphDoc) -> Result<(), String>;
+        let writes: [(&str, &str, Write); 3] = [
+            ("保存图", "g.lyflow.json", |dir, doc| {
+                save_graph_at(&dir.join("g.lyflow.json"), doc)
+            }),
+            ("备份", "g.lyflow.json~", |dir, doc| {
+                write_backup_at(&dir.join("g.lyflow.json"), doc)
+            }),
+            ("存为库", "lib.lyflow-op.json", |dir, doc| {
+                let meta = serde_json::json!({"id": "lib"});
+                save_library_at(dir, doc, "s", serde_json::from_value(meta).unwrap())
+            }),
+        ];
+        for (what, name, write) in writes {
+            let dir = tmp.path().join(what);
+            std::fs::create_dir(&dir).unwrap();
+            let (file, kept) = (dir.join(name), dir.join("kept"));
+            let named = |name: &str| -> GraphDoc {
+                serde_json::from_value(serde_json::json!({
+                    "schemaVersion": 1, "id": "g", "name": name, "nodes": [], "edges": [],
+                    "subgraphs": {"s": {"name": name, "nodes": [], "edges": []}}
+                }))
+                .unwrap()
+            };
+            write(&dir, &named("旧内容")).unwrap();
+            std::fs::hard_link(&file, &kept).unwrap();
+            write(&dir, &named("新内容")).unwrap();
+            let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+            assert!(read(&file).contains("新内容"), "{what}");
+            assert!(read(&kept).contains("旧内容"), "{what}：就地改写了旧文件");
+            let left = std::fs::read_dir(&dir).unwrap().count();
+            assert_eq!(left, 2, "{what}：留下了临时文件");
+        }
     }
 
     fn graph_with(nodes: serde_json::Value, edges: serde_json::Value) -> GraphDoc {
