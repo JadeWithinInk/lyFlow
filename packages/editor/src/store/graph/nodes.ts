@@ -5,8 +5,10 @@ import { newLocalId } from '../../lib/ids';
 import { placeNodes } from '../../lib/layout';
 import {
   augmentOperators,
+  deleteBlocked,
   levelKeyOf,
   mergeSubgraphs,
+  remapDefRefs,
   remapGraphOutputs,
   subgraphReaches,
   subgraphsUsedBy,
@@ -170,8 +172,16 @@ export function createNodeSlice(kit: SliceContext) {
       };
     },
 
+    rejectDelete(ids) {
+      if (locked()) return true;
+      const { doc } = get();
+      const why = deleteBlocked(ctx(doc), doc, useUiStore.getState().path, ids);
+      if (why) set({ lastRejection: why });
+      return why !== null;
+    },
+
     deleteNodes(ids) {
-      if (ids.length === 0 || locked()) return [];
+      if (ids.length === 0 || get().rejectDelete(ids)) return [];
       const kill = new Set(ids);
       const label = ids.length === 1 ? '删除节点' : `删除 ${ids.length} 个节点`;
       const before = get().doc;
@@ -186,12 +196,13 @@ export function createNodeSlice(kit: SliceContext) {
         lvl.nodes = lvl.nodes.filter((n) => !kill.has(n.id));
         // 删节点自动清理相连边（交互清单 P0 #5）
         lvl.edges = lvl.edges.filter((e) => !kill.has(e.from.node) && !kill.has(e.to.node));
-        // 子图里：子图入口接到被删节点上的那几条（inputs[].to）也摘掉，以前留着，下次运行 core 报 unknown_port
-        if (lvl !== d) {
-          for (const input of (lvl as SubgraphDef).inputs ?? []) {
-            const kept = input.to?.filter((t) => !kill.has(t.node));
-            if (kept && kept.length !== input.to?.length) input.to = kept;
-          }
+        // 子图里：入口接到被删节点上的、外参绑着被删节点的也摘掉，不然整张图展不开。外参本身留着，同下面的图参数
+        const def = d.subgraphs?.[key];
+        if (def) {
+          remapDefRefs(def, {
+            input: (t) => (kill.has(t.node) ? [] : [t]),
+            param: (b) => (kill.has(b.node) ? [] : [b]),
+          });
         }
         // 顶层图参数指着被删节点的 bind 一并摘掉，否则存下来就是一条 unknown_bind。
         // 图参数本身留着（可能还绑着别人，也可能用户马上要重新绑）
@@ -206,7 +217,8 @@ export function createNodeSlice(kit: SliceContext) {
     },
 
     deleteNodesHealing(ids) {
-      if (ids.length === 0 || locked()) return { wired: 0, unresolved: 0, dropped: [] };
+      if (ids.length === 0 || get().rejectDelete(ids))
+        return { wired: 0, unresolved: 0, dropped: [] };
       const doc = get().doc;
       const plan = healPlan(ctx(doc), levelDoc(doc), new Set(ids));
       let wired = 0;

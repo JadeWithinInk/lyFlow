@@ -1,7 +1,7 @@
 // 子图在前端的三件事（ADR-0010）：把定义合成成 OperatorDesc 让节点画得出来、
 // 按当前路径取出该渲染的那一层、以及合成/解散两个 change 动作。
 
-import { graphParamBoundTo, joinBind } from './graphParams';
+import { graphParamBoundTo, joinBind, splitBind } from './graphParams';
 import { newLocalId } from './ids';
 import { valueEquals } from './params';
 import { ANY, findPort, inferAnyTypes, type GraphContext } from './typecheck';
@@ -16,7 +16,10 @@ import {
   type GraphNode,
   type PortRef,
   type SubgraphDef,
+  type SubInput,
+  type SubOutput,
   type SubParam,
+  type SubParamBind,
 } from '../types/graph';
 
 /** 当前所在的子图栈。nodeId 用来拼事件路径，subgraphId 用来在 doc 里取定义。 */
@@ -276,6 +279,39 @@ function boundaryOf(
   return { inputs, outputs };
 }
 
+/** 改写一份子图定义里指着内部节点的引用：入口的落点、外参的绑定一条换成 0..n 条，出口一条换一条。
+ *  合成、解散、删节点都会让内部节点换 id 或消失，漏改哪一种整张图都展不开。 */
+export function remapDefRefs(
+  def: SubgraphDef,
+  to: {
+    input?: (ref: PortRef, input: SubInput) => PortRef[];
+    output?: (ref: PortRef, output: SubOutput) => PortRef;
+    param?: (bind: SubParamBind, param: SubParam) => SubParamBind[];
+  },
+): void {
+  const { input, output, param } = to;
+  if (input) for (const i of def.inputs ?? []) i.to &&= i.to.flatMap((t) => input(t, i));
+  if (output) for (const o of def.outputs ?? []) o.from = output(o.from, o);
+  if (param) for (const p of def.params ?? []) p.binds = p.binds.flatMap((b) => param(b, p));
+}
+
+/** 删掉这一层的这些节点会不会让子图的出口悬空：会就返回原因，null = 能删。出口悬空的子图展不开，
+ *  连出口一起删又会断开每个实例外面的线。 */
+export function deleteBlocked(
+  ctx: GraphContext,
+  doc: GraphDoc,
+  path: SubPath,
+  ids: readonly string[],
+): string | null {
+  const def = doc.subgraphs?.[levelKeyOf(path)];
+  for (const { name, from } of def?.outputs ?? []) {
+    const node = ids.includes(from.node) ? def?.nodes.find((n) => n.id === from.node) : undefined;
+    if (node)
+      return `子图输出 ${name} 接的是 ${nodeTitle(doc, node, ctx.operatorsById)} 的 ${from.port}，删掉它这个输出就断了：把它换成别的算子，或先解散子图再删`;
+  }
+  return null;
+}
+
 export interface ComposeResult {
   subgraphId: string;
   nodeId: string;
@@ -310,42 +346,84 @@ export function composeSubgraph(
   }
   const position = { x: Math.round(x / inner.length), y: Math.round(y / inner.length) };
 
+  const inputs: SubInput[] = boundary.inputs.map((i) => ({ name: i.name, type: i.type, to: i.to }));
+  const outputs: SubOutput[] = boundary.outputs.map((o) => ({
+    name: o.name,
+    type: o.type,
+    from: o.from,
+  }));
+  const params: SubParam[] = [];
   const def: SubgraphDef = {
     name: `子图 ${Object.keys(doc.subgraphs ?? {}).length + 1}`,
     nodes: inner.map((n) => JSON.parse(JSON.stringify(n)) as GraphNode),
     edges: innerEdges.map((e) => JSON.parse(JSON.stringify(e)) as GraphEdge),
-    inputs: boundary.inputs.map((i) => ({ name: i.name, type: i.type, to: i.to })),
-    outputs: boundary.outputs.map((o) => ({ name: o.name, type: o.type, from: o.from })),
-    params: [],
+    inputs,
+    outputs,
+    params,
   };
+  const freshName = (list: readonly { name: string }[], base: string) =>
+    uniqueName(new Set(list.map((x) => x.name)), base);
 
-  // 被收进去的节点上有参数绑着顶层图参数（纳入配方）：在子图里把它提升成外参，绑定改指到新的
-  // 实例上 —— 与「在子图里纳入配方」走出来的是同一种形状（K2），图参数的值照样管着它。
-  // 不改的话 bind 指着一个已经不在顶层的节点，存下来就是 unknown_bind
-  if (path.length === 0) {
+  // 被收进去的节点上有参数由外面提供（顶层是图参数，子图里是所在子图的外参）：在新子图里把它提升成外参，
+  // 绑定改指到新的实例上 —— 与「在子图里纳入配方」走出来的是同一种形状（K2），外面的值照样管着它。
+  // 不改的话 bind 指着一个已经不在这一层的节点，存下来就是坏图
+  const lift = (
+    target: SubParamBind,
+    from: { type?: Param['type'] | undefined; default: unknown },
+  ): SubParamBind => {
+    const node = inner.find((n) => n.id === target.node);
+    const decl = node
+      ? ctx.operatorsById.get(node.op)?.params.find((p) => p.name === target.param)
+      : undefined;
+    const name = freshName(params, target.param);
+    const copy = JSON.parse(
+      JSON.stringify(decl ?? { type: from.type ?? 'float' }),
+    ) as Partial<Param>;
+    delete copy.roiBackdrop;
+    params.push({
+      ...(copy as Param),
+      name,
+      default: JSON.parse(JSON.stringify(from.default)) as unknown,
+      binds: [{ node: target.node, param: target.param }],
+    });
+    return { node: nodeId, param: name };
+  };
+  const outer = doc.subgraphs?.[levelKeyOf(path)];
+  if (!outer) {
     for (const gp of Object.values(doc.params ?? {})) {
       gp.binds = gp.binds.map((bind) => {
-        const dot = bind.lastIndexOf('.');
-        const target = { node: bind.slice(0, dot), param: bind.slice(dot + 1) };
-        if (dot <= 0 || !picked.has(target.node)) return bind;
-        const node = inner.find((n) => n.id === target.node);
-        const decl = node
-          ? ctx.operatorsById.get(node.op)?.params.find((p) => p.name === target.param)
-          : undefined;
-        const name = uniqueName(new Set((def.params ?? []).map((p) => p.name)), target.param);
-        const copy = JSON.parse(
-          JSON.stringify(decl ?? { type: gp.type ?? 'float' }),
-        ) as Partial<Param>;
-        delete copy.roiBackdrop;
-        (def.params ??= []).push({
-          ...(copy as Param),
-          name,
-          default: JSON.parse(JSON.stringify(gp.default)) as unknown,
-          binds: [{ node: target.node, param: target.param }],
-        });
-        return joinBind(nodeId, name);
+        const target = splitBind(bind);
+        if (!target || !picked.has(target.node)) return bind;
+        const at = lift(target, gp);
+        return joinBind(at.node, at.param);
       });
     }
+  } else {
+    // 所在子图的入口、出口接在被收进去的节点上：那几条不是边，boundaryOf 看不到，在新子图上补开端口
+    const opened = new Map<string, PortRef[]>();
+    remapDefRefs(outer, {
+      input: (t, input) => {
+        if (!picked.has(t.node)) return [t];
+        const same = opened.get(input.name);
+        if (same) {
+          same.push({ ...t });
+          return [];
+        }
+        const name = freshName(inputs, t.port);
+        const to = [{ ...t }];
+        opened.set(input.name, to);
+        inputs.push({ name, type: input.type, to });
+        return [{ node: nodeId, port: name }];
+      },
+      output: (from, output) => {
+        if (!picked.has(from.node)) return from;
+        const same = outputs.find((o) => o.from.node === from.node && o.from.port === from.port);
+        const name = same?.name ?? freshName(outputs, from.port);
+        if (!same) outputs.push({ name, type: output.type, from: { ...from } });
+        return { node: nodeId, port: name };
+      },
+      param: (b, p) => [picked.has(b.node) ? lift(b, p) : b],
+    });
   }
 
   doc.subgraphs = { ...(doc.subgraphs ?? {}), [subgraphId]: def };
@@ -427,6 +505,8 @@ export function dissolveSubgraph(
   const inlined: GraphNode[] = def.nodes.map((n) => {
     const copy = JSON.parse(JSON.stringify(n)) as GraphNode;
     copy.id = rename.get(n.id)!;
+    // 静音子图 = 静音它里面的每个节点（ADR-0010），内联出来的照样静音
+    if (host.bypass) copy.bypass = true;
     const base = host.ui?.position ?? { x: 0, y: 0 };
     copy.ui = {
       ...copy.ui,
@@ -437,6 +517,7 @@ export function dissolveSubgraph(
     };
     return copy;
   });
+  const inlinedAt = (innerId: string) => inlined.find((n) => n.id === rename.get(innerId));
   // 提升参数在解散时要落回内参，否则外面调过的值会凭空消失
   for (const p of def.params ?? []) {
     // 这个外参在顶层实例上绑着图参数（纳入配方）：绑定改指到内联出来的内参上，图参数的值照样
@@ -448,13 +529,39 @@ export function dissolveSubgraph(
         .filter((b) => rename.has(b.node))
         .map((b) => joinBind(rename.get(b.node)!, b.param));
       gp.binds = [...gp.binds.filter((b) => b !== joinBind(nodeId, p.name)), ...moved];
+      // 提升之前内参上写着的值还留在定义里，内联出来就成了与图参数并存的显式值
+      for (const bind of p.binds) delete inlinedAt(bind.node)?.params?.[bind.param];
       continue;
     }
     const value = params[p.name] ?? p.default;
     for (const bind of p.binds ?? []) {
-      const target = inlined.find((n) => n.id === rename.get(bind.node));
+      const target = inlinedAt(bind.node);
       if (target) target.params = { ...(target.params ?? {}), [bind.param]: value };
     }
+  }
+  const outer = doc.subgraphs?.[levelKeyOf(path)];
+  if (outer) {
+    remapDefRefs(outer, {
+      input: (t) =>
+        t.node === nodeId
+          ? (def.inputs?.find((i) => i.name === t.port)?.to ?? []).map((r) => ({
+              node: rename.get(r.node)!,
+              port: r.port,
+            }))
+          : [t],
+      output: (from) => {
+        const src =
+          from.node === nodeId ? def.outputs?.find((o) => o.name === from.port)?.from : undefined;
+        return src ? { node: rename.get(src.node)!, port: src.port } : from;
+      },
+      param: (b) =>
+        b.node === nodeId
+          ? (def.params?.find((p) => p.name === b.param)?.binds ?? []).map((r) => ({
+              node: rename.get(r.node)!,
+              param: r.param,
+            }))
+          : [b],
+    });
   }
 
   const newEdges: GraphEdge[] = [];
