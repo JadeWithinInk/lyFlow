@@ -71,7 +71,7 @@ MCP 服务（`lyflow mcp`，见 [mcp.md](mcp.md)）在进程内直接调用 brid
 
 `path` 查询参数是**相对工作区根**的路径。服务端必须拒绝逃出工作区的路径（返回 403）。
 
-Python 设置 GET 返回 `{supported, editable, config, status}`，PUT 接受 `{executable, packagePaths, timeoutMs}`，PUT/刷新返回 `{status, manifest}`。旧后端可不实现这三个端点，编辑器仅禁用该能力。宿主覆盖配置时 `editable:false`，后端同时拒绝写入。导入错误保存在 `status.problems`，包含路径、消息及可选 traceback；合法包继续进入 manifest。完整说明见 [Python 自定义节点](python-nodes.md)。
+Python 设置 GET 返回 `{supported, editable, config, status}`，PUT 接受 `{executable, packagePaths, timeoutMs}`，PUT/刷新返回 `{status, manifest}`。旧后端可不实现这三个端点，编辑器仅禁用该能力。宿主覆盖配置时 `editable:false`，后端同时拒绝写入。导入错误保存在 `status.problems`，包含路径、消息及可选 traceback；合法包继续进入 manifest。解释器起不来也按 200 返回 `status.ready:false` 和原因；用 `lyflow python configure`、`refresh` 实现的后端要注意，这时 CLI 以 `2` 退出，但 stdout 仍有完整结果，只有 stdout 没有结果时才回 4xx。完整说明见 [Python 自定义节点](python-nodes.md)。
 
 ---
 
@@ -394,6 +394,7 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 备份三件套（`/lyflow/files/backup`）语义与 Tauri 侧一致：写在正文旁边的 `<file>~`，
 `status` 返回 `{ exists, newer, backupModified, fileModified }`，时间戳是毫秒。
 `newer: true` 表示上次多半是异常退出的，编辑器会问用户要不要恢复。
+编辑器在正文读成功之后才删备份。正文读取失败而 `exists` 为 `true` 时，不论 `newer`，编辑器都会问用户要不要从备份打开。
 
 `PUT /lyflow/files/bytes?path=…`：请求体是**裸二进制**（`application/octet-stream`），
 3D 视图导出 PNG 用它。
@@ -497,7 +498,10 @@ magic 对不上时编辑器会当成「响应不是点云」直接报错，所�
 
 **重连**：`HttpTransport` 在连接断开后按 200/500/1000/2000/4000 ms 退避重连，
 只要还有订阅者就一直重连。断线期间的事件**会丢** —— 后端不需要缓冲重放，
-编辑器会在下一次运行时重新拿到完整的事件序列。
+编辑器会在下一次运行时重新拿到完整的事件序列。断开或重新连上时还在跑的那次，编辑器标成“状态未知”并放开界面，
+没算完的节点退回未运行；之后再收到它的事件就接着显示，`run_finished` 照常收场。等 `POST /lyflow/run` 回复时断过的，
+没等到 `run_finished` 也按状态未知处理。状态未知时再次发起失败不会丢掉它，也仍然可以取消：它可能早就结束、不会再有
+`run_finished`，所以 `POST /lyflow/cancel` 成功就先显示已取消，之后真等到 `run_finished` 再按它的状态改。
 
 ---
 

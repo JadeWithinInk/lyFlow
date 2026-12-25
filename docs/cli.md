@@ -136,7 +136,7 @@ lyflow cache clear --cache-dir .cache/lyflow --stale
 
 缓存判定由 C++ 执行器负责。只有全部输出都可序列化、且耗时达到默认 20 ms 门槛的节点才落盘；当前支持点云、原始比例的 Tensor 和 Image。预览命名空间、Error、非确定性结果及 Python 节点不借此跨运行复用，混有不支持输出类型的节点会重算。写入使用临时文件加原子改名，损坏文件按未命中处理。
 
-这不是输入文件的内容校验：同名输入被覆盖却保留 size/mtime 时，需要清理缓存或使用冻结输入。`cache clear --stale` 清理旧构建身份，省略 `--stale` 清理该缓存目录全部结果；调用前确认目录用途。当前没有自动配额、跨机器共享或编辑器跨会话计算缓存承诺。
+这不是输入文件的内容校验：同名输入被覆盖却保留 size/mtime 时，需要清理缓存或使用冻结输入。`cache clear --stale` 清理旧构建身份，省略 `--stale` 清理该缓存目录全部结果。`cache info` 与 `cache clear` 只认引擎按构建身份建的目录（`lfc1-v<版本>-source-<修订>`）；其余目录不列入也不删除，只在 stderr 点名，确认不需要的请自行删除。有目录删不掉（例如缓存文件正被占用）时，其余的照常删除，退出码为 `2`。当前没有自动配额、跨机器共享或编辑器跨会话计算缓存承诺。
 
 ## 输出与退出码
 
@@ -156,6 +156,8 @@ lyflow cache clear --cache-dir .cache/lyflow --stale
 | `2`    | 执行失败         |
 | `3`    | 被 Ctrl+C 取消   |
 | `4`    | 命令参数错误     |
+
+stdout 写不出去时（磁盘写满、网络盘断开、管道下游提前退出），stdout 上的结果不完整，一律以 `2` 退出，stderr 说明是接收端已关闭还是写入出错。`eval`、`sweep`、`perturb`、`replay` 的结果只写到 stdout 时，不再起新的运行；给了 `--csv`（或 `eval`、`sweep` 的 `--snapshot-root`）时照常跑完，表格和快照是完整的。单次 `run` 照常跑完，`record`、`publish` 照常录制和发送。
 
 CLI 当前的完整选项以 `lyflow --help` 为准。`lyflow mcp` 是 stdio 上的 MCP 服务，工具和字段见 [MCP 服务](mcp.md)，冻结试验与预算搜索见 [glue 调参流程](mcp-glue-tuning.md)。
 

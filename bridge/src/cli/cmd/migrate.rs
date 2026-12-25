@@ -113,11 +113,7 @@ pub(crate) fn cmd_migrate(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         };
         text.push('\n');
         if let Err(e) = patch::write_atomic(&loaded.path, &text) {
-            return fail(
-                err,
-                &format!("写入 {} 失败: {e}", loaded.path.display()),
-                EXIT_FAILED,
-            );
+            return fail(err, &e, EXIT_FAILED);
         }
         written = json!(loaded.path.to_string_lossy());
     }

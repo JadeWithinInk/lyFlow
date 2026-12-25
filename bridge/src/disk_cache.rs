@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Parsed, Sink, json_line, line};
+use crate::cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Parsed, Sink, fail, json_line, line};
 use crate::core_ffi::{self, Core};
 
 /// MCP 起的每个 CLI 进程都继承它 —— 在 MCP server 的环境里配一次，工具参数不用变。
@@ -21,20 +21,36 @@ pub(crate) fn dir_of(parsed: &Parsed) -> Option<String> {
         .filter(|d| !d.trim().is_empty())
 }
 
-fn identity_for(version: &str, revision: &str) -> Result<String, String> {
-    if !lyflow_client::abi_compatible(version)
-        || version.split('.').count() != 3
-        || !version
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err("缓存需要与客户端 ABI 兼容的完整引擎版本 X.Y.Z".into());
-    }
-    if revision.len() != 40
-        || !revision
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_version(text: &str, separator: char) -> bool {
+    text.split(separator).count() == 3 && text.split(separator).all(is_number)
+}
+
+fn is_revision(text: &str) -> bool {
+    text.len() == 40
+        && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+}
+
+/// 目录名是不是 `identity_for` 拼出来的，不限缓存格式号和引擎版本：旧格式、旧版本留下的也归缓存管。
+fn is_identity(name: &str) -> bool {
+    name.strip_prefix("lfc")
+        .and_then(|rest| rest.split_once("-v"))
+        .and_then(|(format, rest)| Some((format, rest.split_once("-source-")?)))
+        .is_some_and(|(format, (version, revision))| {
+            is_number(format) && is_version(version, '_') && is_revision(revision)
+        })
+}
+
+fn identity_for(version: &str, revision: &str) -> Result<String, String> {
+    if !lyflow_client::abi_compatible(version) || !is_version(version, '.') {
+        return Err("缓存需要与客户端 ABI 兼容的完整引擎版本 X.Y.Z".into());
+    }
+    if !is_revision(revision) {
         return Err("跨进程缓存需要干净构建的明确源码修订；请先提交源码并重新构建".into());
     }
     let directory_version = version.replace('.', "_");
@@ -78,16 +94,42 @@ fn tally(dir: &Path) -> (u64, u64) {
     (files, bytes)
 }
 
-fn identity_dirs(root: &Path) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .collect();
-    out.sort();
-    out
+/// 缓存根下各构建身份的目录。其余目录可能是用户的数据，不算缓存，只在 stderr 列出名字。
+fn identity_dirs(root: &Path, err: &Sink) -> Result<Vec<(String, PathBuf)>, String> {
+    let failed = |e: std::io::Error| format!("读取缓存目录 {} 失败: {e}", root.display());
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
+    };
+    let mut dirs = Vec::new();
+    let mut skipped = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(failed)?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_identity(&name) {
+            dirs.push((name, path));
+        } else {
+            skipped.push(name);
+        }
+    }
+    dirs.sort();
+    skipped.sort();
+    if !skipped.is_empty() {
+        line(
+            err,
+            &format!(
+                "跳过 {} 个不是结果缓存的目录：{}。确认不再需要的请自行删除",
+                skipped.len(),
+                skipped.join("、")
+            ),
+        );
+    }
+    Ok(dirs)
 }
 
 /// `lyflow cache info|clear --cache-dir <dir> [--stale]`。不做自动淘汰：占用靠 info 看、靠 clear 清。
@@ -113,7 +155,11 @@ pub(crate) fn cmd_cache(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let root = PathBuf::from(&dir);
     match action {
         Some("info") => {
-            let entries: Vec<_> = identity_dirs(&root)
+            let dirs = match identity_dirs(&root, err) {
+                Ok(dirs) => dirs,
+                Err(e) => return fail(err, &e, EXIT_FAILED),
+            };
+            let entries: Vec<_> = dirs
                 .into_iter()
                 .map(|(name, path)| {
                     let (files, bytes) = tally(&path);
@@ -128,21 +174,28 @@ pub(crate) fn cmd_cache(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         }
         Some("clear") => {
             let stale_only = parsed.has("stale");
+            let dirs = match identity_dirs(&root, err) {
+                Ok(dirs) => dirs,
+                Err(e) => return fail(err, &e, EXIT_FAILED),
+            };
             let mut removed = Vec::new();
-            for (name, path) in identity_dirs(&root) {
+            let mut code = EXIT_OK;
+            for (name, path) in dirs {
                 if stale_only && name == current {
                     continue;
                 }
                 match std::fs::remove_dir_all(&path) {
                     Ok(()) => removed.push(name),
-                    Err(e) => line(err, &format!("删不掉 {}: {e}", path.display())),
+                    Err(e) => {
+                        code = fail(err, &format!("删不掉 {}: {e}", path.display()), EXIT_FAILED)
+                    }
                 }
             }
             json_line(
                 out,
                 &json!({ "kind": "cache_cleared", "dir": dir, "removed": removed }),
             );
-            EXIT_OK
+            code
         }
         _ => {
             line(
