@@ -26,7 +26,7 @@
 | `pnpm run package` | 从锁定的原生 SDK 构建并组装公共工具。`./tests/release/test-public-tools.ps1 -AssetsDir <目录>` 从成包核对 `lyflow mcp` 能经 stdio 握手并列出工具，运行 P4/P5、外部 C++17 EXACT 与依赖拒绝用例、Profile/P6、场景图和外部 React 宿主。见[发包说明](deployment/packaging.md)。 |
 | `./tests/release/test-runtime-nuget-publish.ps1 -ReviewedAssetsDir <目录>` | 复用正式原包检验 Release 地址迁移前后的校验、包摘要及 NuGet 包复用规则。 |
 
-PR 和 main 的 CI 并行运行三个任务，均调用本地的 `scripts/check.ps1`。Linux 检查格式与公共契约（schema）。Windows 前端任务运行 frontend-checks。Windows x64 公共工具任务恢复并验证锁定的 SDK 原始 ZIP，运行 app-build、manifest、bridge、client、cli，另做 cargo fmt、其余 feature 组合的 clippy 与真实 WebView2 验收。桌面直接嵌入同一任务生成的 `app/dist`。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
+PR 和 main 的 CI 并行运行四个任务，均调用本地的 `scripts/check.ps1`。Linux 检查格式与公共契约（schema）。Windows 前端任务运行 frontend-checks。Windows x64 公共工具任务恢复并验证锁定的 SDK 原始 ZIP，运行 app-build、manifest、bridge、client、cli，另做 cargo fmt、其余 feature 组合的 clippy 与真实 WebView2 验收。Linux x64 公共工具任务恢复同一版本的 Linux SDK，运行 manifest、bridge、client、cli；bridge 在 Linux 上只编译和测试实际发布的 CLI、MCP 与 Rust 客户端，不含桌面。桌面直接嵌入同一任务生成的 `app/dist`。workflow 引用的第三方 action 固定到完整 SHA，Dependabot 每周检查 action、npm 与 cargo 依赖。
 
 ## 数量上限
 
