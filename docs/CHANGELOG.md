@@ -19,6 +19,8 @@
 - 编辑器：参数滑块的拖动被系统取消（例如触屏上手势变成滚动面板）、拖到一半滑块被移除、或在滑块上按右键到别处松开，都不再卡在预览状态；之前会一直提示“请先结束参数拖动，再切换工作流”，后续修改也会并进同一条撤销。
 - `lyflow publish` 能连上往返时延超过 50 ms 的接收端，以前无论 `--timeout-ms` 给多大都以超时结束。接收端没有启动时报 `connect_failed` 和系统给出的拒绝原因，不再等满整个期限后报超时；Windows 上约需 2 秒。
 - Rust 宿主（`lyflow-client`）注入点云时核对各通道长度：`intensity` 须为空或等于点数，`normals`、`rgb` 须为空或等于点数的 3 倍，`xyz` 须为 3 的倍数。不一致时运行、计划、清缓存和取生效参数都返回 `CoreError::Operation`，写明节点、端口和通道；以前通道偏短会越界读内存，`xyz` 多出的尾数被静默截掉。
+- MCP 的 `view_outputs`、`compare_views` 对预览运行（`mode: "preview"`）的快照出图时，缩小过的大图按原图坐标铺开，检测区、路径等叠画与图像对齐；标题标出 `preview image`，`statistics` 里的宽高是原图尺寸，并带 `previewScale`。此前图像缩在左上角，叠画落在错误位置。
+- MCP 的 `read_artifact`、`summarize_output` 用 `fields` 能取到键名带点的指标和参数，例如 `metrics.nodes.v.elementCount`、`params.g.seed`。路径不存在时报错并列出是哪几条，不再返回 `null`；逐行结果里某一行没有的路径在那一行省略，所有行都没有才报错。
 
 ## 2.0.14
 
