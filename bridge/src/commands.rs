@@ -1041,9 +1041,8 @@ pub async fn get_library_status<R: Runtime>(
 #[tauri::command]
 pub async fn get_library_definition(op_id: String) -> Result<Option<serde_json::Value>, String> {
     off_main(move || {
-        let core = core_ffi::core()?;
-        let raw = core.library_definition(&op_id).map_err(|e| e.to_string())?;
-        raw.map(|text| core_ffi::parse_core_json(&text, "库定义"))
+        library_definition(&op_id)?
+            .map(|text| core_ffi::parse_core_json(&text, "库定义"))
             .transpose()
     })
     .await
@@ -1076,7 +1075,7 @@ pub struct LibraryMeta {
 }
 
 /// 把 doc 里的一个子图存成库文件。文件名就是 `<id>.lyflow-op.json`。
-/// 已注册的同 id 库算子由编辑器按 manifest 先问用户，这里照写；没问过的不覆盖（`check_library_overwrite`）。
+/// 已注册的同 id 库算子由编辑器按 manifest 先问用户；这里只覆盖问过的那一份（`check_library_overwrite`）。
 /// 引擎没采用写出的文件时撤回并报错：留着它，界面报了成功却没有这个算子，改好后用同一个 id 又存不进去。
 #[tauri::command]
 pub async fn save_as_library<R: Runtime>(
@@ -1090,22 +1089,17 @@ pub async fn save_as_library<R: Runtime>(
     let root = PathBuf::from(dirs.first().ok_or("没有可写的库目录")?);
     let runs = runs.inner().clone();
     let op_id = format!("lib.{}", meta.id);
-    // 编辑器问没问过用户，看发起保存时库里有没有它
-    let asked = library_registered(&op_id)?;
+    // 编辑器问过用户的，当作就是发起保存时库里的这份
+    let confirmed = library_definition(&op_id)?;
     off_main(move || {
         let (file, text) = library_file(&root, &doc, &subgraph_id, meta)?;
-        // 该拒绝的在停掉运行之前就拒绝；等窗口期间别的重扫可能改了库，进了窗口再查一遍
-        check_library_overwrite(&file, &op_id, asked)?;
+        // 该拒绝的在停掉运行之前就拒绝；等窗口期间库和文件都可能变，进了窗口再查一遍
+        check_library_overwrite(&file, &op_id, confirmed.as_deref())?;
 
         // 写盘、重扫、撤回在同一个窗口里：中间不会有运行开跑，watcher 也不会拿没被采用的文件去重扫
         let mut paused = runs.pause(PauseMode::KeepResults);
         paused.drain();
-        check_library_overwrite(&file, &op_id, asked)?;
-        let previous = match std::fs::read_to_string(&file) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("读不出 {}，没有覆盖它: {e}", file.display())),
-        };
+        let previous = check_library_overwrite(&file, &op_id, confirmed.as_deref())?;
         crate::patch::write_atomic(&file, &text)?;
         let saved = rescan_on_main(&app, dirs.clone()).and_then(|refresh| {
             // 引擎不采用一个文件时，问题里写着它的路径。只看注册没注册不够：
@@ -1115,7 +1109,7 @@ pub async fn save_as_library<R: Runtime>(
             let mut why = status.problems.clone();
             why.retain(|p| p.contains(&*path));
             if why.is_empty() {
-                if library_registered(&op_id)? {
+                if library_definition(&op_id)?.is_some() {
                     return Ok(status);
                 }
                 why = status.problems;
@@ -1141,29 +1135,52 @@ pub async fn save_as_library<R: Runtime>(
     .await
 }
 
-fn library_registered(op_id: &str) -> Result<bool, String> {
+fn library_definition(op_id: &str) -> Result<Option<String>, String> {
     let def = core_ffi::core()?.library_definition(op_id);
-    Ok(def.map_err(|e| e.to_string())?.is_some())
+    def.map_err(|e| e.to_string())
 }
 
-/// 用户没被问过的不覆盖。`asked` 是发起保存时 `op_id` 已经在库里，编辑器问过了。
-fn check_library_overwrite(file: &Path, op_id: &str, asked: bool) -> Result<(), String> {
-    if library_registered(op_id)? {
-        if asked {
-            return Ok(());
-        }
+/// 能不能写进 `file`；能写时返回它现在的内容，没有这个文件是 None。`confirmed` 是用户确认覆盖的那份定义。
+/// 库里换成了别的定义、或者 `file` 不是库里注册的那份（同 id 的来自别的目录时，用户没被问过这个文件），都不覆盖。
+fn check_library_overwrite(
+    file: &Path,
+    op_id: &str,
+    confirmed: Option<&str>,
+) -> Result<Option<String>, String> {
+    let current = library_definition(op_id)?;
+    if current.is_some() && current.as_deref() != confirmed {
         return Err(format!(
-            "库里刚刚扫进了同 id 的 {op_id}，没有覆盖它。再保存一次会先问要不要覆盖，或者换一个 id"
+            "库里的 {op_id} 刚刚变了，没有覆盖它。再保存一次会先问要不要覆盖，或者换一个 id"
         ));
     }
-    if file.exists() {
-        return Err(format!(
-            "{} 已经存在，但库里没有 {op_id}（可能刚放进来还没扫到、内容有误，或者里面写的是别的 id），没有覆盖它。\
-             先在工具栏「库 ▾」里点「重扫」再保存；还是这样就换一个 id，或者把这个文件移走",
-            file.display()
-        ));
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读不出 {}，没有覆盖它: {e}", file.display())),
+    };
+    if current.is_some_and(|def| is_library_source(&text, op_id, &def)) {
+        return Ok(Some(text));
     }
-    Ok(())
+    Err(format!(
+        "{} 已经存在，但它不是库里注册的 {op_id}（可能刚放进来或刚改过还没扫到、内容有误、里面写的是别的 id，\
+         或者库里那份来自别的目录），没有覆盖它。先在工具栏「库 ▾」里点「重扫」再保存；还是这样就换一个 id，\
+         或者把这个文件移走",
+        file.display()
+    ))
+}
+
+/// `<id>.lyflow-op.json` 的内容就是库里注册的 `op_id`：id 对得上，其余与定义（引擎只去掉了 `id`）相同。
+fn is_library_source(text: &str, op_id: &str, def: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
+    let (Ok(mut body), Ok(def)) = (
+        serde_json::from_str::<serde_json::Value>(text),
+        serde_json::from_str::<serde_json::Value>(def),
+    ) else {
+        return false;
+    };
+    // 没写 id 时引擎用文件名，那就是 op_id
+    let id = body.as_object_mut().and_then(|o| o.remove("id"));
+    id.is_none_or(|id| id == "" || op_id.strip_prefix("lib.") == id.as_str()) && body == def
 }
 
 /// 把子图拼成自包含的库文件，返回写到哪里和内容，不写盘。
