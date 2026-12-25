@@ -102,7 +102,7 @@ interface DevBridge {
   /** 立刻校验一次（m8-plan L16 的实时校验走 debounce）。 */
   validate(): Promise<void>;
   /** 发起一次运行。走的是界面用的那条 startRun —— 直接调 transport 的话
-   *  execution store 认不出 runId，事件会全进 orphans。 */
+   *  execution store 认不出 runId，事件会全被丢掉。 */
   run(request?: RunRequest): Promise<void>;
   /** 节点状态变迁的流水账，用来断言「节点依次变色」。
    *  来自**事件**而不是 store 快照 —— 16 ms 的合并窗口会把中间态吃掉。 */
