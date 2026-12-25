@@ -5,6 +5,11 @@
 - 遇到缺少资料、决断不明确时，及时询问，避免大幅偏离目标。
 - Claude 优先使用 Sonnet、Opus 进行编码及各类任务。
 
+## 支持的系统
+
+- Windows 10、Windows 11（x64）支持桌面应用、CLI、MCP 和原生 SDK。
+- Ubuntu 24.04 LTS（x64、ARM64）支持 CLI、MCP 和原生 SDK，Linux 发行包不含桌面应用。
+
 ## GitHub 仓库与发布
 
 - `JadeWithinInk/lyFlow` 与 `STL-TECHNOLOGY/gluesight` 均托管在 GitHub，使用 GitHub PR、Actions 和 Releases，不走 Bitbucket 流程，也不使用 `bitbucket-pr` 技能。
