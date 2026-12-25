@@ -9,14 +9,21 @@ export function useViewerScene(
   hostRef: RefObject<HTMLDivElement | null>,
   sceneRef: { current: Scene | null },
   compareOn: boolean,
-): { sceneHost: Scene | null; split: SplitMode } {
+): { sceneHost: Scene | null; sceneError: string | null; split: SplitMode } {
   const [sceneHost, setSceneHost] = useState<Scene | null>(null);
+  const [sceneError, setSceneError] = useState<string | null>(null);
 
   // -- three.js 场景：只建一次 ---------------------------------------------
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const scene = createScene(host);
+    const created = createScene(host);
+    if ('error' in created) {
+      setSceneError(created.error);
+      return;
+    }
+    const { scene } = created;
+    setSceneError(null);
     sceneRef.current = scene;
     setSceneHost(scene);
 
@@ -59,5 +66,5 @@ export function useViewerScene(
     };
   }, [compareOn, sceneRef, hostRef]);
 
-  return { sceneHost, split };
+  return { sceneHost, sceneError, split };
 }

@@ -9,7 +9,12 @@ export {
   type PathPickRequest,
 } from './lib/dialogs';
 export { resolveUnsaved } from './lib/unsaved';
-export { flowsDirty, resolveAllUnsaved, useFlowTabsStore } from './store/flowTabs';
+export {
+  commitActiveField,
+  flowsDirty,
+  resolveAllUnsaved,
+  useFlowTabsStore,
+} from './store/flowTabs';
 export {
   backupWorkspace,
   readWorkspaceBackups,
