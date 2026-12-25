@@ -16,6 +16,7 @@ import type { GraphDoc, GraphEdge, GraphNode, SubgraphDef } from '../src/types/g
 import type {
   OperatorDesc,
   OperatorManifestBundle,
+  Param,
   Port,
   SnippetDesc,
 } from '../src/types/manifest.ts';
@@ -88,6 +89,8 @@ function ctx() {
 }
 
 const doc = () => useGraphStore.getState().doc;
+const decode = (text: string) =>
+  decodeNodeClipboard(text, useManifestStore.getState().operatorsById);
 const edgesInto = (node: string) => doc().edges.filter((e) => e.to.node === node);
 
 async function verifyCases(cases: [string, () => void | Promise<void>, boolean?][]) {
@@ -275,7 +278,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         assert.equal(clip.edges.length, 1, '两个节点之间自动连上了一条');
 
         // 经系统剪贴板走一圈：编码、解码，与原样相同
-        const round = decodeNodeClipboard(encodeNodeClipboard(clip));
+        const round = decode(encodeNodeClipboard(clip));
         assert.deepEqual(round, clip);
         const pasted = useGraphStore.getState().pasteNodes(round, { x: 1000, y: 500 });
         assert.equal(pasted.nodeIds.length, 2);
@@ -304,7 +307,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
         );
 
         // 整张图的 JSON 也认；外部连线（一端不在这批节点里）丢掉；别的文字不认
-        const fromDoc = decodeNodeClipboard(
+        const fromDoc = decode(
           JSON.stringify({
             schemaVersion: 1,
             nodes: clip.nodes,
@@ -322,8 +325,50 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           '{"nodes":[{"id":"a","op":"t.read"}]}',
           '{"kind":"lyflow.nodes","nodes":[]}',
         ]) {
-          assert.equal(decodeNodeClipboard(text), null, text);
+          assert.equal(decode(text), null, text);
         }
+      },
+    ],
+    [
+      '整张图的 JSON：图参数提供的值写进被绑定的节点（含子图实例的外参），残缺的图参数不挡粘贴',
+      () => {
+        const mode: Param = { name: 'mode', type: 'string', default: 'plain' };
+        useManifestStore.getState().replaceBundle(
+          {
+            ...structuredClone(bundle),
+            operators: bundle.operators.map((o) =>
+              o.id === 't.read' ? { ...o, params: [mode] } : o,
+            ),
+          },
+          0,
+        );
+        const source: GraphDoc = {
+          schemaVersion: 1,
+          id: 'src',
+          nodes: [
+            { id: 'r', op: 't.read' },
+            { id: 's', op: 'sub:A', params: { inner: 'stale' } },
+            { id: 'free', op: 't.read', params: { mode: 'own' } },
+          ],
+          edges: [],
+          subgraphs: {
+            A: {
+              name: 'A',
+              nodes: [{ id: 'a1', op: 't.read' }],
+              edges: [],
+              inputs: [],
+              outputs: [],
+              params: [{ ...mode, name: 'inner', binds: [{ node: 'a1', param: 'mode' }] }],
+            },
+          },
+          params: { mode: { default: 'registration', binds: ['r.mode', 's.inner'] } },
+        };
+        const text = JSON.stringify({ ...source, params: { broken: null, ...source.params } });
+        const pasted = useGraphStore.getState().pasteNodes(decode(text)!, { x: 0, y: 0 });
+        assert.deepEqual(
+          pasted.nodeIds.map((id) => doc().nodes.find((n) => n.id === id)!.params),
+          [{ mode: 'registration' }, { inner: 'registration' }, { mode: 'own' }],
+        );
       },
     ],
     [
@@ -422,7 +467,7 @@ test('节点剪贴板契约：普通节点与跨图子图定义的身份、连�
           '复制时带上它用到的，连同里面的',
         );
         assert.deepEqual(subgraphsUsedBy([source.nodes[1]!], defs), {}, '没有子图节点就不带');
-        const clip = decodeNodeClipboard(
+        const clip = decode(
           encodeNodeClipboard({
             nodes: source.nodes,
             edges: [],
