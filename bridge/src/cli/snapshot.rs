@@ -172,6 +172,48 @@ impl SnapshotError {
     }
 }
 
+/// 快照根的独占锁，线程之间、进程之间都有效。统计配额、改名发布和删除快照都要持锁：
+/// Windows 上只要有人开着目录里的文件（查看 snapshot.json 也算），这个目录就改不了名。
+fn lock_store(root: &Path) -> Result<std::fs::File, String> {
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(root.join(".snapshot-quota.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+
+/// 给刚写完的快照目录改名。Windows 上只要有程序开着目录里的文件就拒绝，而杀毒软件会短暂打开刚写好的文件：
+/// 等它放手再改，2 秒还占着才报错。
+pub(super) fn publish_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && started.elapsed() < std::time::Duration::from_secs(2) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// 扫描配额时，别的捕获可能正在删自己的超额输出，宿主也可能在改名或清理：已经消失的不计入，
+/// 其他读盘错误照报。
+fn still_there<T>(found: std::io::Result<T>) -> Result<Option<T>, String> {
+    match found {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// 一个快照根目录：`<root>/<snapshotId>/snapshot.json` 加输出文件。过期清理与读取都在这里。
 pub(crate) struct SnapshotStore {
     root: PathBuf,
@@ -215,6 +257,9 @@ impl SnapshotStore {
             return;
         };
         let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return;
+        };
+        let Ok(_lock) = lock_store(&self.root) else {
             return;
         };
         for entry in entries.flatten() {
@@ -338,12 +383,19 @@ impl Capture {
         result: &RunResult,
     ) -> Result<String, String> {
         let dir = self.dir.clone();
-        let dest = dir.parent().unwrap().join(result.run_id());
+        let root = dir.parent().unwrap().to_path_buf();
+        let dest = root.join(result.run_id());
         if dest.exists() {
             return Err("snapshot already exists".into());
         }
-        self.save(core, loaded, result)?;
-        std::fs::rename(dir, dest).map_err(|e| e.to_string())?;
+        let published = self
+            .write(core, loaded, result)
+            .and_then(|(_, _lock)| publish_dir(&dir, &dest).map_err(|e| e.to_string()));
+        if let Err(e) = published {
+            let _lock = lock_store(&root);
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
         Ok(result.run_id().to_string())
     }
 
@@ -428,6 +480,18 @@ impl Capture {
         loaded: &Loaded,
         result: &RunResult,
     ) -> Result<Value, String> {
+        self.write(core, loaded, result)
+            .map(|(manifest, _lock)| manifest)
+    }
+
+    /// 写好输出与清单，连同还没放开的配额锁一起返回：改名要在放锁之前做完，
+    /// 否则别的捕获扫到一半目录就换了名字。
+    fn write(
+        self,
+        core: &Arc<Core>,
+        loaded: &Loaded,
+        result: &RunResult,
+    ) -> Result<(Value, std::fs::File), String> {
         let mut outputs = Vec::new();
         let mut used = 0u64;
         let mut node_ids: Vec<String> = loaded.doc.nodes.iter().map(|n| n.id.clone()).collect();
@@ -567,14 +631,7 @@ impl Capture {
             .dir
             .parent()
             .ok_or("snapshot directory has no parent")?;
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(parent.join(".snapshot-quota.lock"))
-            .map_err(|e| e.to_string())?;
-        lock.lock().map_err(|e| e.to_string())?;
+        let lock = lock_store(parent)?;
         let mut total = manifest["outputs"]
             .as_array()
             .unwrap()
@@ -590,10 +647,15 @@ impl Capture {
             if dir == self.dir || (!dir.join("snapshot.json").is_file() && !pending) {
                 continue;
             }
-            for file in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-                let file = file.map_err(|e| e.to_string())?;
-                if file.file_type().map_err(|e| e.to_string())?.is_file() {
-                    total = total.saturating_add(file.metadata().map_err(|e| e.to_string())?.len());
+            let Some(files) = still_there(std::fs::read_dir(dir))? else {
+                continue;
+            };
+            for file in files {
+                let Some(meta) = still_there(file.and_then(|f| f.metadata()))? else {
+                    continue;
+                };
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
                 }
             }
         }
@@ -608,6 +670,6 @@ impl Capture {
         let tmp = self.dir.join("snapshot.json.tmp");
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(tmp, self.dir.join("snapshot.json")).map_err(|e| e.to_string())?;
-        Ok(manifest)
+        Ok((manifest, lock))
     }
 }
