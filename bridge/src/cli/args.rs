@@ -119,6 +119,7 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
         （--no-summary 还认，但已经是 no-op。）
         指标路径：outputs.<名字>[.字段...] / nodes.<节点>.<端口>[.字段...]
                   nodes.<节点>.durationMs|elementCount|byteSize / run.durationMs
+                  样本这次没有值（输出未激活、节点没跑到）时记 null、计入 metric_missing；路径写错退出 4 并列出能写的。
         --emit <path>：每行 eval_row 的 values 里原样带出该路径处的 JSON（对象、数组都保留，不归约），
                   字段取不到时为 null；图输出或节点端口本身不存在时与 --metric 一样报用法错并列出可用的根。
                   只认 outputs.<名字>[.字段...] 与 nodes.<节点>.<端口>[.字段...]，数组按数字段取下标（segment.dir.0）。

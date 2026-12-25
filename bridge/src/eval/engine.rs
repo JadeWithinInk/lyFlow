@@ -101,20 +101,16 @@ pub(super) fn row_exit(status: &str) -> i32 {
 
 struct Attempt {
     row: Row,
+    /// 与 `Engine::metrics` 一一对应；没跑成的行是空的，它说明不了路径对不对。
+    reach: Vec<Reach>,
+    /// 这次取得到的标量路径。只在 `--list-metrics` 或有指标路径对不上时列。
     available: Vec<String>,
-    /// 首跑时这张图上能 `--emit` 的根：`outputs.<名字>` 与 `nodes.<节点>.<端口>`。
-    emit_roots: Vec<String>,
-    resolved: Vec<bool>,
+    /// 有指标路径对不上时，图上有、这次没有值的输出与节点端口。
+    idle: Vec<String>,
 }
 
-/// `--emit` 路径的根（不含字段部分），与 `RunView::emit_roots` 的写法一致。
-fn emit_root(path: &MetricPath) -> Option<String> {
-    match &path.kind {
-        MetricKind::Output { name, .. } => Some(format!("outputs.{name}")),
-        MetricKind::NodePort { node, port, .. } => Some(format!("nodes.{node}.{port}")),
-        _ => None,
-    }
-}
+/// `Engine::roots` 的结果。由图决定，整批只问一次 core。
+type Roots = OnceLock<BTreeSet<String>>;
 
 impl<'a> Engine<'a> {
     fn variant(&self, ps: &ParamSet, sample: &Sample) -> Result<GraphDoc, String> {
@@ -159,11 +155,45 @@ impl<'a> Engine<'a> {
         Ok(doc)
     }
 
+    /// 图上能写的根：每个图输出 `outputs.<名字>`、每个节点（子图已展开）的每个输出端口
+    /// `nodes.<节点>.<端口>`，不管这次有没有跑到。
+    fn roots<'r>(&self, loaded: &Loaded, cell: &'r Roots) -> Result<&'r BTreeSet<String>, String> {
+        if let Some(roots) = cell.get() {
+            return Ok(roots);
+        }
+        let raw = self
+            .core
+            .effective_params(&loaded.json, &loaded.base_dir)
+            .map_err(|e| e.to_string())?;
+        let view: Value = parse_core_json(&raw, "参数视图")?;
+        let raw = self.core.manifest_json().map_err(|e| e.to_string())?;
+        let manifest: Value = parse_core_json(&raw, " manifest ")?;
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let operators = list(&manifest["operators"]);
+        let mut roots: BTreeSet<String> = loaded
+            .doc
+            .outputs
+            .keys()
+            .map(|name| format!("outputs.{name}"))
+            .collect();
+        for node in list(&view["nodes"]) {
+            let op = operators.iter().find(|op| op["id"] == node["op"]);
+            for port in op.map(|op| list(&op["outputs"])).unwrap_or_default() {
+                if let (Some(node), Some(port)) = (node["node"].as_str(), port["name"].as_str()) {
+                    roots.insert(format!("nodes.{node}.{port}"));
+                }
+            }
+        }
+        Ok(cell.get_or_init(|| roots))
+    }
+
+    /// `enumerate`：列出这次取得到的全部标量路径（`--list-metrics`）。
     fn attempt(
         &self,
         pi: usize,
         si: usize,
         enumerate: bool,
+        roots: &Roots,
         group: Option<&RunGroup>,
     ) -> Result<Attempt, String> {
         let ps = &self.param_sets[pi];
@@ -227,9 +257,9 @@ impl<'a> Engine<'a> {
                     summary: None,
                     quality: Some(quality),
                 },
+                reach: Vec::new(),
                 available: Vec::new(),
-                emit_roots: Vec::new(),
-                resolved: vec![false; self.metrics.len()],
+                idle: Vec::new(),
             });
         }
         let capture = crate::cli::snapshot::Capture::prepare_eval(self.parsed, self.core, &loaded)?;
@@ -260,14 +290,11 @@ impl<'a> Engine<'a> {
             || sample.truth.is_some()
             || self.metrics.iter().any(MetricPath::needs_outputs)
             || self.emits.iter().any(MetricPath::needs_outputs);
-        let outputs: Option<Value> = if wants_outputs {
-            self.core
-                .run_outputs(result.run_id())
-                .ok()
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        } else {
-            None
+        let fetch_outputs = || -> Option<Value> {
+            let raw = self.core.run_outputs(result.run_id()).ok()?;
+            serde_json::from_str(&raw).ok()
         };
+        let outputs = if wants_outputs { fetch_outputs() } else { None };
         let view = RunView {
             events: &result.events,
             outputs: outputs.as_ref(),
@@ -282,24 +309,36 @@ impl<'a> Engine<'a> {
             })
             .collect();
         let emitted: Vec<Option<Value>> = self.emits.iter().map(|p| view.value(p)).collect();
-        let emit_roots = if enumerate && !self.emits.is_empty() {
-            view.emit_roots()
+        let ok = result.status == "ok";
+        let none = BTreeSet::new();
+        let roots = if ok && (!self.emits.is_empty() || values.contains(&None)) {
+            self.roots(&loaded, roots)?
+        } else {
+            &none
+        };
+        let reach: Vec<Reach> = if ok {
+            self.metrics.iter().map(|m| view.reach(m, roots)).collect()
         } else {
             Vec::new()
         };
-        let available = if enumerate {
-            let mut paths = available_paths(&view);
-            paths.extend(
+        let mut available = Vec::new();
+        let mut idle = Vec::new();
+        if enumerate || reach.contains(&Reach::Unknown) {
+            let fetched = if wants_outputs { None } else { fetch_outputs() };
+            let view = RunView {
+                events: &result.events,
+                outputs: outputs.as_ref().or(fetched.as_ref()),
+            };
+            available = available_paths(&view);
+            available.extend(
                 quality["metrics"]
                     .as_object()
                     .unwrap()
                     .keys()
                     .map(|k| format!("quality.{k}")),
             );
-            paths
-        } else {
-            Vec::new()
-        };
+            idle = view.idle_roots(roots);
+        }
         let mut errors: Vec<RowError> = Vec::new();
         for e in &result.events {
             if e["kind"] != "node_state" {
@@ -322,7 +361,6 @@ impl<'a> Engine<'a> {
             "cancelled" => "cancelled",
             _ => "failed",
         };
-        let resolved = values.iter().map(Option::is_some).collect();
         Ok(Attempt {
             row: Row {
                 param_set: pi,
@@ -341,20 +379,20 @@ impl<'a> Engine<'a> {
                 },
                 quality: Some(quality),
             },
+            reach,
             available,
-            emit_roots,
-            resolved,
+            idle,
         })
     }
 
     /// `--list-metrics`：只跑第一个参数组 × 第一个样本，列出这张图在这批样本上能取的全部标量路径。
     /// 路径只有跑过才知道（Record 的字段、图输出的值都是运行期的），所以不做静态推导 ——
-    /// 与 eval 真跑时第一次运行是同一条路（`attempt(0, 0, true)`），列出来的就是 eval 认的。
+    /// 与 eval 真跑时是同一条路（`attempt`），列出来的 eval 都认。
     pub(crate) fn metric_paths(&self) -> Result<(Row, Vec<String>), String> {
         if self.param_sets.is_empty() || self.samples.is_empty() {
             return Err("没有参数组或样本，跑不了第一次运行".to_string());
         }
-        let a = self.attempt(0, 0, true, self.group)?;
+        let a = self.attempt(0, 0, true, &Roots::new(), self.group)?;
         Ok((a.row, a.available))
     }
 
@@ -365,93 +403,108 @@ impl<'a> Engine<'a> {
     }
 
     pub(crate) fn run(&self, on_row: &mut dyn FnMut(&Row)) -> Result<i32, EngineError> {
-        self.run_remaining(on_row, &BTreeSet::new(), usize::MAX)
+        let known = vec![false; self.metrics.len()];
+        self.run_remaining(on_row, &BTreeSet::new(), known, usize::MAX)
+    }
+
+    /// 路径写错是用法错误。`known`：已经对上过的指标路径，之后的样本取不到它只记 null。
+    /// 还没对上的，这次没有值就留给下一个样本核对。
+    fn check_paths(
+        &self,
+        a: &Attempt,
+        roots: Option<&BTreeSet<String>>,
+        known: &mut [bool],
+    ) -> Result<(), EngineError> {
+        let mut unknown: Vec<&str> = Vec::new();
+        for ((metric, reach), known) in self.metrics.iter().zip(&a.reach).zip(known) {
+            match reach {
+                Reach::Unknown if !*known => unknown.push(&metric.raw),
+                Reach::Found => *known = true,
+                _ => {}
+            }
+        }
+        if !unknown.is_empty() {
+            // 清单打印时会截断，没有值的排在前面才看得到。
+            let mut listed: Vec<String> = a
+                .idle
+                .iter()
+                .map(|r| format!("{r}（这次没有值）"))
+                .collect();
+            listed.extend(a.available.iter().cloned());
+            return Err(EngineError::Usage(
+                format!(
+                    "这些指标路径在图上不存在，或那里不是标量：{}",
+                    unknown.join(", ")
+                ),
+                listed,
+            ));
+        }
+        let Some(roots) = roots.filter(|_| a.row.status == "ok") else {
+            return Ok(());
+        };
+        let unknown: Vec<&str> = self
+            .emits
+            .iter()
+            .filter(|p| !p.root().is_some_and(|r| roots.contains(&r)))
+            .map(|p| p.raw.as_str())
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        Err(EngineError::Usage(
+            format!(
+                "这些 --emit 路径的图输出或节点端口在图上不存在：{}",
+                unknown.join(", ")
+            ),
+            roots.iter().cloned().collect(),
+        ))
     }
 
     pub(super) fn run_remaining(
         &self,
         on_row: &mut dyn FnMut(&Row),
         completed: &BTreeSet<(usize, usize)>,
+        mut known: Vec<bool>,
         max_runs: usize,
     ) -> Result<i32, EngineError> {
         let indices: Vec<usize> = (0..self.param_sets.len() * self.samples.len())
             .filter(|&k| !completed.contains(&self.split(k)))
             .take(max_runs)
             .collect();
-        let mut first: Option<Attempt> = None;
-        if let Some(&k) = indices.first() {
-            let (pi, si) = self.split(k);
-            let a = self
-                .attempt(pi, si, true, self.group)
-                .map_err(EngineError::Failed)?;
-            if a.row.status == "ok" {
-                let missing: Vec<String> = self
-                    .metrics
-                    .iter()
-                    .zip(&a.resolved)
-                    .filter(|(m, ok)| {
-                        !**ok
-                            && !matches!(m.kind, MetricKind::Quality(_))
-                            && !a.available.contains(&m.raw)
-                    })
-                    .map(|(m, _)| m.raw.clone())
-                    .collect();
-                if !missing.is_empty() {
-                    return Err(EngineError::Usage(
-                        format!("这些指标路径在图上取不到值：{}", missing.join(", ")),
-                        a.available,
-                    ));
-                }
-                let unknown: Vec<String> = self
-                    .emits
-                    .iter()
-                    .filter(|p| {
-                        !a.emit_roots
-                            .iter()
-                            .any(|r| emit_root(p).as_deref() == Some(r.as_str()))
-                    })
-                    .map(|p| p.raw.clone())
-                    .collect();
-                if !unknown.is_empty() {
-                    return Err(EngineError::Usage(
-                        format!(
-                            "这些 --emit 路径的图输出或节点端口在图上不存在：{}",
-                            unknown.join(", ")
-                        ),
-                        a.emit_roots,
-                    ));
-                }
-            }
-            first = Some(a);
-        }
+        let roots = Roots::new();
         let total = indices.len();
         let mut worst = EXIT_OK;
         // 另写表格或快照的，stdout 写不出去也要跑完：中途停下会拿残缺的表格盖掉已有的完整文件
         let only_stdout =
             self.parsed.one("csv").is_none() && self.parsed.one("snapshot-root").is_none();
         // 交出一行。Some(退出码) = 到此为止：这一行被取消了（Ctrl+C）或写不出去，后面的不再跑
-        let mut emit = |row: &Row| -> Option<i32> {
-            on_row(row);
+        let mut emit = |a: &Attempt| -> Result<Option<i32>, EngineError> {
+            self.check_paths(a, roots.get(), &mut known)?;
+            on_row(&a.row);
             if only_stdout && write_failed(self.out) {
-                return Some(EXIT_FAILED);
+                return Ok(Some(EXIT_FAILED));
             }
-            match row_exit(&row.status) {
+            Ok(match row_exit(&a.row.status) {
                 EXIT_CANCELLED => Some(EXIT_CANCELLED),
                 code => {
                     worst = worst.max(code);
                     None
                 }
-            }
+            })
         };
         let mut start = 0;
-        if let Some(a) = first.take() {
-            if let Some(code) = emit(&a.row) {
+        if let Some(&k) = indices.first() {
+            let (pi, si) = self.split(k);
+            let a = self
+                .attempt(pi, si, false, &roots, self.group)
+                .map_err(EngineError::Failed)?;
+            if let Some(code) = emit(&a)? {
                 return Ok(code);
             }
             start = 1;
         }
         let stopped = if self.jobs > 1 && total.saturating_sub(start) > 1 {
-            self.run_jobs(&indices[start..], &mut emit)?
+            self.run_jobs(&indices[start..], &roots, &mut emit)?
         } else {
             let mut stopped = None;
             for &index in &indices[start..] {
@@ -462,9 +515,9 @@ impl<'a> Engine<'a> {
                 }
                 let (pi, si) = self.split(index);
                 let a = self
-                    .attempt(pi, si, false, self.group)
+                    .attempt(pi, si, false, &roots, self.group)
                     .map_err(EngineError::Failed)?;
-                stopped = emit(&a.row);
+                stopped = emit(&a)?;
                 if stopped.is_some() {
                     break;
                 }
@@ -480,12 +533,13 @@ impl<'a> Engine<'a> {
     fn run_jobs(
         &self,
         indices: &[usize],
-        emit: &mut dyn FnMut(&Row) -> Option<i32>,
+        roots: &Roots,
+        emit: &mut dyn FnMut(&Attempt) -> Result<Option<i32>, EngineError>,
     ) -> Result<Option<i32>, EngineError> {
         let group = self.group.map_or_else(RunGroup::default, RunGroup::child);
         let work = |k: usize| -> Result<Attempt, String> {
             let (pi, si) = self.split(indices[k]);
-            let a = self.attempt(pi, si, false, Some(&group))?;
+            let a = self.attempt(pi, si, false, roots, Some(&group))?;
             if a.row.status == "cancelled" {
                 group.cancel();
             }
@@ -499,10 +553,11 @@ impl<'a> Engine<'a> {
             &work,
             &mut |a: Attempt| {
                 emitted += 1;
-                emit(&a.row)
+                emit(&a).transpose()
             },
         )
-        .map_err(EngineError::Failed)?;
+        .map_err(EngineError::Failed)?
+        .transpose()?;
         // 起池之前就已取消时没有哪一行回来是 cancelled，按没跑完的行数判定
         Ok(stopped.or((emitted < indices.len() && group.cancelled()).then_some(EXIT_CANCELLED)))
     }
