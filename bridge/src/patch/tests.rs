@@ -1,7 +1,12 @@
 //! patch.rs 的单元测试（从 patch.rs 里搬出来：原文件四成是测试）。
 
+use std::io::Write;
+use std::sync::{Barrier, Mutex, mpsc};
+use std::time::Duration;
+
 use super::*;
 use crate::cli::test_support::cli;
+use crate::cli::{run_cli, sink_of};
 
 fn workspace(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -430,4 +435,168 @@ fn connect_wires_a_node_added_in_the_same_patch_and_is_idempotent() {
     assert_eq!(res["noops"][0]["reason"], "same_edge", "{}", again.out);
     assert_eq!(res["wrote"], Value::Null, "全 no-op 的原地覆写不该落盘");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
+}
+
+/// 同时改同一张图：排队依次读图、改、写回，每一处改动都留在文件里。
+#[test]
+fn patches_racing_on_one_file_all_land() {
+    let dir = workspace("race");
+    let path = graph(dir.path(), false);
+    let ids: Vec<String> = (0..8).map(|i| format!("extra{i}")).collect();
+    let start = Barrier::new(ids.len());
+    let before = std::fs::read(&path).unwrap();
+    // 替别的进程占着图旁边的锁：位置只由图决定，各进程的临时目录不同也排得上队
+    let held = File::create(dir.path().join(".g.lyflow.json.patch.lock")).unwrap();
+    held.lock().unwrap();
+    std::thread::scope(|s| {
+        for id in &ids {
+            let (path, start) = (&path, &start);
+            s.spawn(move || {
+                let node = json!({ "id": id, "op": "gen.synthetic" }).to_string();
+                start.wait();
+                let r = cli(&["patch", path, "--add-node", &node, "--json"]);
+                assert_eq!(r.code, EXIT_OK, "{}", r.err);
+            });
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let waiting = std::fs::read(&path).unwrap() == before;
+        drop(held);
+        assert!(waiting, "锁还被占着就写了图");
+    });
+    let doc = read(&path);
+    let kept: HashSet<&str> = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    let lost: Vec<&String> = ids
+        .iter()
+        .filter(|id| !kept.contains(id.as_str()))
+        .collect();
+    assert!(lost.is_empty(), "报了成功却不在文件里：{lost:?}");
+}
+
+/// 夹在读图与写回之间的一步：替别的程序把第二条的内容存进第一条的文件。
+fn saved_by_someone_else(
+    _: &mut GraphDoc,
+    specs: &[String],
+    _: &mut Applied,
+) -> Result<(), String> {
+    std::fs::write(&specs[0], &specs[1]).map_err(|e| e.to_string())
+}
+
+/// 编辑器等不排队的程序在读图与写回之间存了要写的文件：不覆盖它，报错要求重新读图。
+/// 原地覆写、`-o` 指回原图、`-o` 指到别的文件（原来有没有都算）都一样。
+#[test]
+fn a_file_saved_by_someone_else_meanwhile_is_not_overwritten() {
+    let dir = workspace("meanwhile");
+    let path = graph(dir.path(), false);
+    let original = std::fs::read_to_string(&path).unwrap();
+    let theirs = original.replace("\"seed\": 11", "\"seed\": 12");
+    assert_ne!(theirs, original);
+    let beside = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let other = beside("other.lyflow.json");
+    std::fs::write(&other, &original).unwrap();
+    let core = crate::core_ffi::core().unwrap();
+    let set = ["a.leafSize=[0.05,0.05,0.05]".to_string()];
+    for out in [
+        None,
+        Some(path.clone()),
+        Some(other),
+        Some(beside("new.lyflow.json")),
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        let dest = out.clone().unwrap_or_else(|| path.clone());
+        let parsed = Parsed {
+            positional: vec![path.clone()],
+            values: out
+                .map(|o| ("output".into(), vec![o]))
+                .into_iter()
+                .collect(),
+            flags: HashSet::new(),
+        };
+        let saved = [dest.clone(), theirs.clone()];
+        let actions: [Action; 2] = [
+            ("set", apply_sets, &set),
+            ("", saved_by_someone_else, &saved),
+        ];
+        let (why, code) = edit(
+            &core,
+            &parsed,
+            &path,
+            &actions,
+            &mut Applied::default(),
+            &mut Vec::new(),
+        )
+        .expect_err(&dest);
+        assert!(code == EXIT_FAILED && why.contains("重新读图"), "{why}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), theirs, "{why}");
+    }
+    let half_written = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension() == Some("tmp".as_ref()))
+        .count();
+    assert_eq!(half_written, 0);
+}
+
+/// 第一次被写时，等另一次 patch 改完同一张图；等不到就记 None。
+struct Unread {
+    path: Option<String>,
+    others: Arc<Mutex<Vec<Option<i32>>>>,
+}
+
+impl Write for Unread {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(path) = self.path.take() {
+            let (done, code) = mpsc::channel();
+            std::thread::spawn(move || {
+                let other = cli(&["patch", &path, "--set", "g.pointCount=600"]);
+                let _ = done.send(other.code);
+            });
+            let code = code.recv_timeout(Duration::from_secs(20)).ok();
+            self.others.lock().unwrap().push(code);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 输出没人读（管道堵住）时不占着图：往 stdout、stderr 写第一个字时，另一次 patch 已经能改同一张图。
+#[test]
+fn nothing_is_printed_while_the_graph_is_still_held() {
+    let dir = workspace("unread");
+    let path = graph(dir.path(), false);
+    let cases: [(&[&str], i32); 3] = [
+        (
+            &["--remove-node", "nobody_*", "--set", "g.seed=12"],
+            EXIT_OK,
+        ),
+        (&["--set", "a.leafSize=[-1,-1,-1]"], EXIT_INVALID),
+        (&["--set", "nobody.seed=1", "--json"], EXIT_INVALID),
+    ];
+    for (actions, want) in cases {
+        let others = Arc::new(Mutex::new(Vec::new()));
+        let unread = || {
+            sink_of(Unread {
+                path: Some(path.clone()),
+                others: Arc::clone(&others),
+            })
+        };
+        let args: Vec<String> = ["patch", &path]
+            .iter()
+            .chain(actions)
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(run_cli(&args, &unread(), &unread()), want, "{actions:?}");
+        let others = others.lock().unwrap();
+        assert!(!others.is_empty(), "{actions:?}");
+        assert!(
+            others.iter().all(|code| *code == Some(EXIT_OK)),
+            "{actions:?}：另一次 patch 等不到这张图 {others:?}"
+        );
+    }
 }

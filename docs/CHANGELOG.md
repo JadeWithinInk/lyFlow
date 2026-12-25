@@ -36,6 +36,8 @@
 - `--metric nodes.<节点>.<端口>.<字段>.elementCount` 能取到 Bundle 字段的元素数，之前一直是 `null`。
 - `lyflow run --snapshot-dir` 记录 `--input` 实际读取的文件。之前相对路径按图所在目录去找，快照里会漏记这个输入，或记成图旁边的同名文件。
 - `lyflow record` 录制途中系统时间被往回调时，帧时间仍按先后递增，录制能正常回放。之前录制显示成功，回放、发布和导出日志却报时间戳乱序。
+- 几个 `lyflow patch` 或 MCP `patch_graph` 同时原地改一个图文件时排队执行，改动都会留下，不再互相覆盖却都报成功；多个 MCP 客户端与命令行同时改也一样。图旁边会多一个 `.<文件名>.patch.lock`，没有 patch 在跑时可以删掉。要写的文件在执行期间被别处改过（编辑器存盘，或另一次 patch 写了同一个 `-o`）时，这次改动报错、不写文件，重新读图后再执行。
+- MCP `validate_graph` 对只有警告的图返回 `ok: true`，与 `lyflow validate` 一致，警告照常列在 `diagnostics` 里。`run_graph` 的 `diagnostics` 现在包含运行前校验出的警告（例如节点存的算子版本与当前不同），`patch_graph` 的返回新增 `diagnostics` 列出改完之后的警告。
 
 ## 2.0.14
 

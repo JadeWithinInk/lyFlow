@@ -95,7 +95,7 @@ fn validate_graph(session: &Session, args: ValidateInput, _: &Call) -> Outcome {
         Err(r) => return Ok(r),
     };
     let diagnostics = diagnostics_of(&core_ffi::core()?, &p.loaded)?;
-    let valid = diagnostics.is_empty();
+    let valid = !has_errors(&diagnostics);
     Ok(ok(json!({ "diagnostics": diagnostics, "ok": valid })))
 }
 
@@ -267,6 +267,10 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
         None
     };
     let mut body = run_body(session, &core, &p, &result, status_override, args.detail)?;
+    // 走到这里的校验诊断只剩警告，排在运行自己报的前面
+    if let Some(reported) = body["diagnostics"].as_array_mut() {
+        reported.splice(..0, diagnostics);
+    }
     body["snapshotId"] = json!(snapshot_id);
     body["snapshotStatus"] = json!(if snapshot_id.is_some() {
         "ready"
@@ -507,7 +511,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         Tool::new(
             "validate_graph",
             "校验图",
-            "图合法时返回空数组，否则原样返回诊断。跑之前先校验。",
+            "没有 error 级诊断时 ok 为 true，图可以跑；警告照常列在 diagnostics 里。跑之前先校验。",
             output(
                 json!({ "diagnostics": { "type": "array" }, "ok": { "type": "boolean" } }),
                 &["diagnostics", "ok"],

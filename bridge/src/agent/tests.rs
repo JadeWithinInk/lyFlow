@@ -534,6 +534,46 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     server.await.unwrap();
 }
 
+/// 只有警告的图（节点存的次版本号与当前算子不同）：校验、运行、改图都放行，都把警告列出来。
+#[test]
+fn warnings_are_listed_without_failing_the_graph() {
+    let dir = workspace("warnings");
+    graph_file(dir.path(), 7330);
+    let file = dir.path().join("g.lyflow.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut doc: Value = serde_json::from_str(&text).unwrap();
+    doc["nodes"][0]["opVersion"] = json!("1.9.0");
+    std::fs::write(&file, doc.to_string()).unwrap();
+    let session = session_in(dir.path());
+    let all = tools();
+    let cases = [
+        ("validate_graph", json!({}), "ok", json!(true)),
+        ("run_graph", json!({}), "status", json!("ok")),
+        (
+            "patch_graph",
+            json!({ "set": ["g.pointCount=4000"] }),
+            "exitCode",
+            json!(0),
+        ),
+    ];
+    for (tool, mut args, key, want) in cases {
+        args["graphPath"] = json!("g.lyflow.json");
+        let (is_error, body) = call(&all, &session, tool, args);
+        assert!(!is_error && body[key] == want, "{tool}: {body}");
+        let listed: Vec<(&Value, &Value)> = body["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| (&d["code"], &d["severity"]))
+            .collect();
+        assert_eq!(
+            listed,
+            [(&json!("version_mismatch"), &json!("warning"))],
+            "{tool}: {body}"
+        );
+    }
+}
+
 /// 调用方取消时 eval 停下：--jobs 的几个线程里在跑的一起取消、不再起新的，返回 cancelled。
 #[test]
 fn eval_stops_all_jobs_when_the_caller_cancels() {

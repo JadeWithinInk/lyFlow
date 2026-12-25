@@ -306,6 +306,11 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
 - `--dry-run` 不写文件，stdout 是 `lyflow diff` 的那份渲染（`cli::diff_docs` / `cli::render_diff`
   两个子命令共用一份实现）。`--json` 时同一份差异在 `patch_result.diff` 里。
 - `-o` 省略时原地覆写。落盘先写同目录的临时文件再改名。
+- 原地覆写（`-o` 指回原图也算）时，同时改一张图的几条 `patch`（命令行与 MCP，跨进程）排队执行，后一条在前一条写完之后才读图。
+  排队靠图旁边的 `.<文件名>.patch.lock`：写完不删，没有 `patch` 在跑时可以手动删掉。
+- `-o` 写到别的文件时整份覆盖它，不与它原来的内容合并；目标旁边同样会留下锁文件。
+- 要写的文件在这条 `patch` 执行期间被别处改过（编辑器存盘，或另一条 `patch` 写了同一个 `-o`）时不覆盖它：
+  报错、不写、退出 2，重新读图后再执行。
 - `--json` 一行：
 
   ```jsonc
@@ -333,7 +338,7 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
   ```
 
 - 退出码：0 成功；1 = 动作对不上这张图（没有那个节点、id 撞了、图输出还指着被删节点）
-  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；4 = 用法错（一个动作都没给、写法不对）。
+  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；2 = 写不进去，或者要写的文件在这期间被别处改过；4 = 用法错（一个动作都没给、写法不对）。
 
 ## 库算子目录
 

@@ -100,7 +100,7 @@ lyflow diff before.lyflow.json after.lyflow.json --json
 lyflow patch demo.lyflow.json --remove-node unused --dry-run --json
 ```
 
-`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 比较节点及其参数、连线、子图、顶层参数和图输出的指向，参数先补上默认值（子图实例按子图声明的默认值），忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
+`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 比较节点及其参数、连线、子图、顶层参数和图输出的指向，参数先补上默认值（子图实例按子图声明的默认值），忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。几条 `patch` 同时原地改一张图时排队执行，改动都会留下，图旁边会多一个 `.<文件名>.patch.lock`（没有 `patch` 在跑时可以删掉）；`-o` 写到别的文件时整份覆盖它，几条 `patch` 的改动不会叠加。要写的文件在执行期间被别处改过时报错不写，重新读图后再执行。
 
 ## 样本评估与灵敏度
 
