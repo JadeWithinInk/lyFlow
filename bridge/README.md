@@ -98,7 +98,7 @@ D3：同一时刻一个活跃 run，**新 run 抢占旧 run**。抢占**不阻�
   上一次完成的，`ReleaseAll`（热重载）连上一次完成的一起放掉。
 
 前端拿到新 runId 时，被抢占的那个可能还没发出它的 `run_finished(cancelled)`：前端按 runId 分流事件，
-对不上的当孤儿暂存、下一次 `beginRun` 清掉，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
+只在等 `run_graph` 回复时暂存对不上的，其余时候直接丢弃，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
 带 targets 的运行等它的 `run_started` 才换 —— 排队时 core 里还没有它的任何结果。
 
 内存上界也在这里：最多同时持有**两份** run 的结果（在算的 —— `active` 或 `draining` —— 加上一次完成的，

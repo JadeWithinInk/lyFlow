@@ -29,11 +29,14 @@ path = "src/bin/lyflow.rs"
 # 时并集，cargo build 不编 dev-deps，所以生产构建里它仍然不存在。
 [dev-dependencies]
 lyflow-client = { workspace = true, features = ["test-util"] }
-# mock_builder / get_ipc_response 关在 tauri 的 test feature 后面。写成 dev-dependency
-# 而不是给 lib 加 feature：它只在编测试时生效，`--features host` 的产物里没有它。
-tauri = { version = "2", features = ["test"] }
 tempfile.workspace = true
 rmcp = { version = "3.13", default-features = false, features = ["client", "transport-io"] }
+
+# mock_builder / get_ipc_response 关在 tauri 的 test feature 后面。写成 dev-dependency
+# 而不是给 lib 加 feature：它只在编测试时生效，`--features host` 的产物里没有它。
+# 桌面只在 Windows 上发布；Linux 上只测 CLI 与 MCP，不该为此要求装 GTK / WebKit。
+[target.'cfg(windows)'.dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }

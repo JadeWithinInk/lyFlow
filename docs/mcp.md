@@ -314,6 +314,10 @@ Record / Bundle 支持 `fields` 点路径（`data` 可省略）、`offset`、`li
 嵌套的坐标向量（不超过 4 个数）完整给出，更深的嵌套列表从头取 `limit` 个；返回 `{value, arrays, truncated}`，`arrays` 里是每个数组的全量分布
 （数值数组的 count/valid/missing/min/max/mean/std/p50/p95，类别数组的计数），另给完整值的 `artifact`，之后用 `read_artifact` 分页读。
 
+`summarize_output` 与 `read_artifact` 的 `fields` 是同一套点路径。键名本身带点时照原样写，例如评估逐行结果里的
+`metrics.nodes.v.elementCount`、`params.g.seed`。路径不存在时报错并列出是哪几条；返回 `null` 表示值本来就是 `null`。
+jsonl 各行的键可以不同：某一行没有的路径在那一行里省略，所有行都没有才报错。
+
 ### `view_output_image`
 
 调用方拿到的是一张能直接看的图：二值化分得对不对、框落在哪里、推理的掩膜长什么样。
@@ -426,6 +430,7 @@ CLI 的 `--samples-jsonl-out` 与 `--parallel` 没有对应的 MCP 字段；冻�
 - `view_outputs` 接受快照与节点端口图层，返回 PNG 图片内容，并把高清 PNG、SVG、SceneSpec 落到 `<工作目录>/visualizations/`（文件名是 ULID）。
   `frame`（`id` `unit` `axes` `yDirection`）与每个图层的 `frame` 必填，点云图层必须给 `axes` 投影轴；图层另有 `label?` `color?`
   `transform?` `kind?` `valuePath?` `fields?` `position?`。快照里没有的输出列在 `missing`；`assessments` 列出图层里 Measurement 的有效性、数值与单位。
+  图像图层按原图坐标画；预览运行里源头缩小过的图也铺满原图范围，标题带 `preview image`，`statistics` 里这一项带 `previewScale`。
 - `compare_views` 先核对两份快照的输入内容身份，不同就报错；两边用统一的坐标范围。并排图保持各自图层配色，`overlay` 时 A 蓝 B 橙。
 - `view_evaluation` 按指标值或相对基线评估的绝对差值排序，支持样本、参数组、失败筛选和分页。每条 `entries` 带 `snapshotId`，可直接交给
   `view_outputs` 下钻；没有捕获快照的行在 `missing` 里说明，不补跑。

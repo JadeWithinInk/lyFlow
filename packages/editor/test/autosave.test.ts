@@ -8,7 +8,7 @@ import {
   autosaveTick,
   discardUntitledBackup,
   findUntitledBackup,
-  openSourceFor,
+  openGraphFile,
   restoreUntitled,
   untitledBackupPath,
 } from '../src/lib/autosave.ts';
@@ -19,7 +19,7 @@ import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
 import type { Transport } from '../src/transport/types.ts';
 import type { GraphDoc } from '../src/types/graph.ts';
-import { installTransport, readManifest } from './helpers.ts';
+import { asRules, installTransport, readManifest } from './helpers.ts';
 
 const manifest = readManifest();
 const UNTITLED = 'C:/appdata/untitled.lyflow.json';
@@ -27,6 +27,10 @@ const UNTITLED = 'C:/appdata/untitled.lyflow.json';
 interface FakeOptions {
   untitled?: string | null;
   corrupt?: boolean;
+  /** 有备份时它是不是比正文新。 */
+  newer?: boolean;
+  /** 正文读不出来时的报错；不给就读得出来。 */
+  damaged?: string;
 }
 
 type ChoiceModal = Extract<
@@ -36,8 +40,14 @@ type ChoiceModal = Extract<
 const choiceModal = () => useModalStore.getState().current as ChoiceModal | null;
 
 /** 只实现备份那几个口；`untitled: null` 模拟没有那个口的传输（HTTP、静态快照）。 */
-function fakeTransport({ untitled = UNTITLED, corrupt = false }: FakeOptions = {}) {
+function fakeTransport({
+  untitled = UNTITLED,
+  corrupt = false,
+  newer = true,
+  damaged,
+}: FakeOptions = {}) {
   const files = new Map<string, { doc: GraphDoc; at: number }>(); // `<path>~` → { doc, at }
+  const recipeFiles = new Set<string>();
   let clock = 1_000;
   const fake = {
     async writeBackup(path: string, doc: GraphDoc) {
@@ -47,7 +57,7 @@ function fakeTransport({ untitled = UNTITLED, corrupt = false }: FakeOptions = {
       const f = files.get(`${path}~`);
       return {
         exists: Boolean(f),
-        newer: Boolean(f),
+        newer: Boolean(f) && newer,
         backupModified: f?.at ?? null,
         fileModified: null,
       };
@@ -60,10 +70,21 @@ function fakeTransport({ untitled = UNTITLED, corrupt = false }: FakeOptions = {
     async discardBackup(path: string) {
       files.delete(`${path}~`);
     },
+    async loadGraph() {
+      if (damaged) throw new Error(damaged);
+      return { doc: { schemaVersion: 1, id: 'saved', name: '正文', nodes: [], edges: [] } };
+    },
+    recipeRules: asRules(async (req) => {
+      assert.ok(req.op === 'dir');
+      return req.graphPath.replace(/\.lyflow\.json$/, '.recipes');
+    }),
+    async deleteRecipeFile(path: string) {
+      recipeFiles.delete(path);
+    },
     ...(untitled ? { untitledBackupPath: async () => untitled } : {}),
   } satisfies Partial<Transport>;
   installTransport(fake);
-  return { ...fake, files };
+  return { ...fake, files, recipeFiles };
 }
 
 const g = () => useGraphStore.getState();
@@ -138,40 +159,84 @@ test('未命名备份：未保存/已保存写入条件、恢复后的未保存�
   }
 });
 
-test('打开时备份比正文新：编辑器里问恢复 / 丢弃 / 取消 —— 取消与 Esc 不打开、备份留着；丢弃才删；没挂对话框退回原生的是 / 否', async () => {
-  const t = fresh();
+test('打开有备份的图：正文读成功才删图与配方的备份；读不出来就留着，并问要不要从备份打开', async () => {
   const P = 'C:/w/点2.lyflow.json';
+  const RECIPES = 'C:/w/点2.recipes/autosave~.json';
   const tick = () => new Promise((r) => setTimeout(r, 0));
+  const NEWER = ['restore', 'discard', 'cancel'];
+  const UNREADABLE = ['restore', 'cancel'];
+  const damaged = `${P} 不是合法的 GraphDoc`;
   const unhost = registerModalHost();
   try {
-    const cases: [string, string | null, string | null, boolean][] = [
-      // [说明, 点了哪个（null = Esc）, 期望从哪开（null = 不开）, 期望备份还在]
-      ['恢复备份', 'restore', 'backup', true],
-      ['丢弃备份，打开上次保存的', 'discard', 'file', false],
-      ['取消', 'cancel', null, true],
-      ['Esc', null, null, true],
+    const cases: [string, FakeOptions, [string[], string | null][], string | null, boolean][] = [
+      // [说明, 传输, 依次问的选项与点了哪个（null = Esc）, 期望打开哪份（null = 不开）, 期望备份还在]
+      ['恢复备份', {}, [[NEWER, 'restore']], '备份', true],
+      ['丢弃备份，打开上次保存的', {}, [[NEWER, 'discard']], '正文', false],
+      ['取消', {}, [[NEWER, 'cancel']], null, true],
+      ['Esc', {}, [[NEWER, null]], null, true],
+      ['备份不比正文新：不问，直接开正文', { newer: false }, [], '正文', false],
+      [
+        '备份不比正文新、正文读不出来，改从备份打开',
+        { newer: false, damaged },
+        [[UNREADABLE, 'restore']],
+        '备份',
+        true,
+      ],
+      [
+        '备份不比正文新、正文读不出来，取消',
+        { newer: false, damaged },
+        [[UNREADABLE, 'cancel']],
+        null,
+        true,
+      ],
+      [
+        '选了丢弃、正文却读不出来，改从备份打开',
+        { damaged },
+        [
+          [NEWER, 'discard'],
+          [UNREADABLE, 'restore'],
+        ],
+        '备份',
+        true,
+      ],
     ];
-    for (const [name, choice, want, kept] of cases) {
-      await t.writeBackup(P, g().doc);
-      const pending = openSourceFor(P);
-      await tick();
-      const modal = choiceModal();
+    for (const [name, options, asks, want, kept] of cases) {
+      const t = fresh(options);
+      await t.writeBackup(P, { ...g().doc, name: '备份' });
+      t.recipeFiles.add(RECIPES);
+      const pending = openGraphFile(P);
+      for (const [ids, choice] of asks) {
+        await tick();
+        const modal = choiceModal();
+        assert.deepEqual(
+          modal?.choices.map((c) => c.id),
+          ids,
+          `${name}：恢复排第一（默认拿焦点）`,
+        );
+        assert.match(
+          modal?.message ?? '',
+          ids === NEWER
+            ? /^点2\.lyflow\.json 有一份比上次保存更新的自动备份（备份于 .+，文件上次保存于 不详）/
+            : /^点2\.lyflow\.json 读取失败：.+不是合法的 GraphDoc。.*自动备份还在（备份于 .+），可以从备份打开/,
+          name,
+        );
+        settleModal(choice);
+      }
+      const opened = await pending;
       assert.deepEqual(
-        modal?.choices.map((c) => c.id),
-        ['restore', 'discard', 'cancel'],
-        `${name}：恢复排第一（默认拿焦点）`,
-      );
-      assert.match(
-        modal?.message ?? '',
-        /^点2\.lyflow\.json 有一份比上次保存更新的自动备份（备份于 .+，文件上次保存于 不详）/,
+        [opened?.loaded.doc.name ?? null, opened?.restored ?? false],
+        [want, want === '备份'],
         name,
       );
-      settleModal(choice);
-      assert.deepEqual([await pending, t.files.has(`${P}~`)], [want, kept], name);
+      assert.deepEqual(
+        [t.files.has(`${P}~`), t.recipeFiles.has(RECIPES)],
+        [kept, kept],
+        `${name}：图与配方的备份`,
+      );
+      assert.equal(useModalStore.getState().current, null, name);
     }
-    t.files.delete(`${P}~`);
-    assert.equal(await openSourceFor(P), 'file', '没有备份：不问，直接开正文');
-    assert.equal(useModalStore.getState().current, null);
+    fresh({ damaged });
+    await assert.rejects(openGraphFile(P), { message: damaged }, '没有备份：不问，照原样报错');
 
     // 开 app 时没存过盘的那张：同样三选一，取消就是先留着
     const untitled = askRestoreUntitled({
@@ -187,11 +252,18 @@ test('打开时备份比正文新：编辑器里问恢复 / 丢弃 / 取消 —�
     settleModal(null);
   }
 
-  // 编辑器整个卸掉了（没挂对话框）：退回原生的是 / 否，否 = 丢弃（与以前一样）
+  // 编辑器整个卸掉了（没挂对话框）：退回原生的是 / 否。备份更新时否 = 丢弃；正文读不出来时否 = 不打开、备份留着
   setDialogs({ ...browserDialogs, confirmRestore: async () => false });
   try {
-    await t.writeBackup(P, g().doc);
-    assert.deepEqual([await openSourceFor(P), t.files.has(`${P}~`)], ['file', false]);
+    for (const [options, want, kept] of [
+      [{}, '正文', false],
+      [{ damaged }, null, true],
+    ] as const) {
+      const t = fresh(options);
+      await t.writeBackup(P, g().doc);
+      const opened = await openGraphFile(P);
+      assert.deepEqual([opened?.loaded.doc.name ?? null, t.files.has(`${P}~`)], [want, kept]);
+    }
   } finally {
     setDialogs(undefined);
   }

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -422,6 +423,7 @@ pub(crate) fn free_corner(doc: &GraphDoc) -> Value {
 // ------------------------------------------------------------------ 落盘
 
 /// 先写同目录下的临时文件再改名。写一半的图比没写更糟 —— 原地覆写时尤其。
+/// 改名之前先落盘：否则断电时可能改名生效了、内容还没写下去。
 pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
     write_atomic_if(dest, text, || Ok(()))
 }
@@ -434,10 +436,30 @@ fn write_atomic_if(
 ) -> Result<(), String> {
     // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
     let tmp = beside(dest, &format!("patch-{}.tmp", crate::ulid::new()))?;
-    std::fs::write(&tmp, text).map_err(|e| format!("写 {} 失败: {e}", tmp.display()))?;
-    let replaced = check().and_then(|()| {
-        std::fs::rename(&tmp, dest).map_err(|e| format!("改名到 {} 失败: {e}", dest.display()))
+    let mut create = OpenOptions::new();
+    create.write(true).create_new(true);
+    // 权限跟原文件走：创建时就不比它宽，umask 去掉的位在写内容之前补回
+    #[cfg(unix)]
+    let kept = std::fs::metadata(dest).ok().map(|meta| meta.permissions());
+    #[cfg(unix)]
+    if let Some(kept) = &kept {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        create.mode(kept.mode());
+    }
+    let written = create.open(&tmp).and_then(|mut file| {
+        #[cfg(unix)]
+        if let Some(kept) = kept {
+            file.set_permissions(kept)?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
     });
+    let replaced = written
+        .map_err(|e| format!("写入 {} 失败: {e}", dest.display()))
+        .and_then(|()| check())
+        .and_then(|()| {
+            std::fs::rename(&tmp, dest).map_err(|e| format!("写入 {} 失败: {e}", dest.display()))
+        });
     if replaced.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
