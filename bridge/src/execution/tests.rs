@@ -242,6 +242,29 @@ fn a_pause_queues_requests_until_it_ends_and_then_runs_only_the_latest() {
         "被停掉的那一次留作上一次完成的"
     );
 
+    // 读点云文件的运行（左右模板各一个）不在上面的状态机里，手里同样握着算子描述：窗口要等它们全部退出，
+    // 持锁的线程 panic 过、锁中毒之后也一样
+    let poisoner = manager.clone();
+    std::thread::spawn(move || {
+        let _st = lock(&poisoner.inner);
+        panic!("让锁中毒");
+    })
+    .join()
+    .unwrap_err();
+    let readings = [manager.aux_run(), manager.aux_run()];
+    let mut paused = manager.pause(PauseMode::KeepResults);
+    let waiter = std::thread::spawn(move || paused.drain());
+    for reading in readings {
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !waiter.is_finished(),
+            "还有 {} 个辅助运行没退出，drain 就返回了",
+            lock(&manager.inner).aux
+        );
+        drop(reading);
+    }
+    waiter.join().unwrap();
+
     // 重扫（线程池上）与热重载（watcher 线程上）可能同时来：同一时刻只有一个窗口，后来的等前一个结束
     let first = manager.pause(PauseMode::KeepResults);
     let second = {

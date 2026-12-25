@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Session;
+use super::evaluations::{State, Status, settle_abandoned};
 use super::registry::{Call, Tool, tools};
 use super::server::Server;
 use super::tuning::{Constraint, Objective, Scores};
@@ -973,11 +974,20 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         );
     }
 
-    // 另一个进程拿着运行锁时：记着 running 的不改成 interrupted，也不续跑
+    // 读到 running 之后、拿到运行锁之前，另一个进程刚好写完收尾状态：以磁盘上的为准，不改写它
     let record = dir.path().join("work").join("evaluations").join(&job);
-    let mut running: Value =
-        serde_json::from_str(&std::fs::read_to_string(record.join("state.json")).unwrap()).unwrap();
+    let finished = std::fs::read_to_string(record.join("state.json")).unwrap();
+    let mut running: Value = serde_json::from_str(&finished).unwrap();
     running["status"] = json!("running");
+    let stale: State = serde_json::from_value(running.clone()).unwrap();
+    let kept = settle_abandoned(&record, &job, stale).unwrap();
+    assert_eq!(kept.status, Status::Complete);
+    assert_eq!(
+        std::fs::read_to_string(record.join("state.json")).unwrap(),
+        finished
+    );
+
+    // 另一个进程拿着运行锁时：记着 running 的不改成 interrupted，也不续跑
     std::fs::write(record.join("state.json"), running.to_string()).unwrap();
     let other = std::fs::OpenOptions::new()
         .create(true)
