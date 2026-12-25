@@ -111,9 +111,9 @@ if (Want "bridge") {
   Step "Rust bridge"
   # clippy 的结果随 toolchain 变，升级 rust-toolchain.toml 时这里先报出来；各 feature 组合在 CI 里逐一检查。
   # 桌面与 Rust 宿主只在 Windows 上发布；Linux 上编译和测试实际发布的 CLI、MCP 与客户端。
-  $scope = if ($IsWindows) { @("--workspace") } else {
-    @("-p", "lyflow-client", "-p", "lyflow-app", "--no-default-features", "--features", "mcp")
-  }
+  $scope = @(if ($IsWindows) { "--workspace" } else {
+    "-p", "lyflow-client", "-p", "lyflow-app", "--no-default-features", "--features", "mcp"
+  })
   Push-Location $root
   try {
     cargo clippy --quiet --locked @scope --all-targets -- -D warnings
