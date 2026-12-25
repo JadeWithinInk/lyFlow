@@ -41,7 +41,7 @@
 - 修复二维拖框还在读底图点云时，重扫库目录、存为库、刷新 Python 节点或热重载可能让桌面编辑器崩溃：现在先等点云读完再更新算子，更新期间打开的底图等更新结束后再读，等待时界面不卡。
 - 修复两个 `lyflow mcp` 进程共用工作目录时，一个进程查询评估或调参任务，可能把另一个进程刚跑完的那次改成 `interrupted` 并丢掉汇总。真正中途退出的运行仍记为 `interrupted`。
 - 图里有 `io.save_pcd`、`io.save_image` 这类保存节点，或给 `ml.onnx_run` 设了 `engineCacheDir` 时，MCP 的 `eval` 和 `start_tuning` 可以正常评估。以前输出文件还不存在就报读取失败，评估中被改写又会判为 `failed`。`inspect_graph` 不再把这些路径列为输入：`role` 由 `input` 变为 `unspecified`，也不出现在 `dependencies` 里。
-- 快照总配额用满或快照写不进去时，`eval`、`start_tuning`、`resume_job` 以及带 `--snapshot-root` 的 `lyflow eval` / `sweep` 继续跑完，不再中止并丢掉当前这一次的结果。没有快照的行 `snapshotId` 为 `null`，`eval_row` 的 `errors` 里以 `snapshot_unavailable` 写明原因。`eval`、`get_evaluation`、`get_job` 的 `snapshotUnavailableCount` 与命令行的 stderr 给出这样的行数。
+- 快照总配额用满或快照写不进去时，`eval`、`start_tuning`、`resume_job` 以及带 `--snapshot-root` 的 `lyflow eval` / `sweep` 继续跑完，不再中止并丢掉当前这一次的结果。没有快照的行 `snapshotId` 为 `null`，`eval_row` 的 `errors` 里以 `snapshot_unavailable` 写明原因。`eval`、`get_evaluation`、`get_job` 的 `snapshotUnavailableCount` 与命令行的 stderr 给出这样的行数。Windows 上杀毒软件短暂占着刚写好的快照文件时，等它放开再改名或清理，不再把配额用满报成“文件被占用”，也不再留下占配额的 `pending-*` 目录。
 - `eval` 因评估期间输入文件或构建改变而返回 `failed` 时，直接在 `integrity` 和 `stderrTail` 里写明变了哪些，不用再另外调用 `get_evaluation`。
 - 编辑器：在参数框里打了字、没按回车就按 `F8` / `Shift+F8` 跳到另一个出错节点时，打的值先提交给原来的节点。以前会写进跳过去的那个同类节点，或者直接丢掉。
 - 编辑器：配方文件读不懂（手工改坏、留着 git 冲突标记）时，再存同名的配方会先问要不要覆盖。以前不问就盖掉，只差大小写的文件名也一样。

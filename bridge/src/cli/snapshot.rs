@@ -194,15 +194,15 @@ fn lock_store(root: &Path) -> Result<std::fs::File, String> {
     Ok(lock)
 }
 
-/// 给刚写完的快照目录改名。Windows 上只要有程序开着目录里的文件就拒绝，而杀毒软件会短暂打开刚写好的文件：
-/// 等它放手再改，2 秒还占着才报错。
-pub(super) fn publish_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+/// 改名或删除刚写好的快照文件和目录。杀毒软件会短暂打开刚写好的文件，Windows 上这时报拒绝访问（5）
+/// 或文件被占用（32）：等它放手再试，2 秒还占着才报错。
+pub(super) fn once_released(op: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     let started = std::time::Instant::now();
     loop {
-        match std::fs::rename(from, to) {
+        match op() {
             Err(e)
                 if cfg!(windows)
-                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && matches!(e.raw_os_error(), Some(5 | 32))
                     && started.elapsed() < std::time::Duration::from_secs(2) =>
             {
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -398,12 +398,12 @@ impl Capture {
         if dest.exists() {
             return Err("snapshot already exists".into());
         }
-        let published = self
-            .write(core, loaded, result)
-            .and_then(|(_, _lock)| publish_dir(&dir, &dest).map_err(|e| e.to_string()));
+        let published = self.write(core, loaded, result).and_then(|(_, _lock)| {
+            once_released(|| std::fs::rename(&dir, &dest)).map_err(|e| e.to_string())
+        });
         if let Err(e) = published {
             let _lock = lock_store(&root);
-            let _ = std::fs::remove_dir_all(&dir);
+            let _ = once_released(|| std::fs::remove_dir_all(&dir));
             return Err(e);
         }
         Ok(result.run_id().to_string())
@@ -672,7 +672,7 @@ impl Capture {
         }
         let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         if total.saturating_add(bytes.len() as u64) > self.max_total_bytes {
-            std::fs::remove_dir_all(&self.dir).map_err(|e| e.to_string())?;
+            let _ = once_released(|| std::fs::remove_dir_all(&self.dir));
             return Err(format!(
                 "snapshot store quota exceeded ({} bytes); published snapshots and pending captures are counted; stop captures before manually inspecting/removing abandoned pending-* directories, or increase --snapshot-max-total-bytes",
                 self.max_total_bytes
@@ -680,7 +680,8 @@ impl Capture {
         }
         let tmp = self.dir.join("snapshot.json.tmp");
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(tmp, self.dir.join("snapshot.json")).map_err(|e| e.to_string())?;
+        once_released(|| std::fs::rename(&tmp, self.dir.join("snapshot.json")))
+            .map_err(|e| e.to_string())?;
         Ok((manifest, lock))
     }
 }
