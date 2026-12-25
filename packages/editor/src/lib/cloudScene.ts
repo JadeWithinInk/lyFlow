@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+import { errorMessage } from './errors';
 import type { Viewport } from './pick';
 import { RAMPS, writeRgbColors, type RampName } from './ramps';
 import { disposeOverlay } from './shapes2d';
@@ -62,8 +63,17 @@ export interface Scene {
   dispose(): void;
 }
 
-export function createScene(host: HTMLDivElement): Scene {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+/** 拿不到 WebGL 上下文时 three 在构造里抛错。调用处都在 effect 里，没接住的异常会让 React 卸掉整个编辑器，
+ *  所以返回原因，由调用处写在自己的预览区里。 */
+export function createScene(host: HTMLDivElement): { scene: Scene } | { error: string } {
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  } catch (e) {
+    return {
+      error: `无法创建 WebGL 上下文，点云与三维结果显示不了，编辑、运行和保存不受影响。请启用图形加速或更新显卡驱动，再重新打开编辑器（${errorMessage(e)}）`,
+    };
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const theme = getComputedStyle(host);
   renderer.setClearColor(theme.getPropertyValue('--surface-lowest').trim(), 1);
@@ -296,7 +306,7 @@ export function createScene(host: HTMLDivElement): Scene {
   const observer = new ResizeObserver(resize);
   observer.observe(host);
   tick();
-  return state;
+  return { scene: state };
 }
 
 // ------------------------------------------------------------ 测量标记

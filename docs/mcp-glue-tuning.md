@@ -14,7 +14,7 @@
 | `geometry` | nozzle、zone、sector、模板 anchor | 默认固定；明确给 `allowedRoles:["detection","geometry"]` 才能搜索 |
 | `detection` | 对比度、搜索范围、边缘选择、断口最短长度 | 默认搜索入口 |
 | `acceptance` | judge 的宽度/边距限值、允许断口长度 | 搜索始终锁定，比较时要求相同 |
-| `unspecified` | 未声明角色的非路径参数（路径参数默认 `input`） | 搜索锁定，先补 manifest |
+| `unspecified` | 未声明角色的参数，含运行自己写的路径（保存路径、`ml.onnx_run` 的 `engineCacheDir`）；其余路径参数默认 `input` | 搜索锁定，先补 manifest |
 
 绑定到顶层图参数的节点字段只通过 `graphParams` 修改。`n_breaks.minLength` 绑到 `breakMin` 时，搜索写 `space:{"breakMin":[8,12]}`；写节点字段返回 `param_conflict`，并给出顶层名。
 
@@ -91,7 +91,7 @@ glue 使用完整 u8 灰度/RGB/RGBA 图像和 `mode:"full"`；不从预览或�
 
 ## 4. 记录、预算与失败回放
 
-每个 evaluationId 保存图及原图、各参数冻结时的生效值与角色（`parameters`）、配方、候选、样本/真值、划分、缓存策略、manifest、core 身份、本进程可执行文件的 SHA-256（`build.executable`）和外部文件 SHA-256。运行前后核对依赖，变化则评估失败；续跑和导出也重新核对。输入文件不复制，需保留其路径和内容。图/样本/配方快照和 artifact 位于 `LYFLOW_WORK_DIR`；评估记录、任务状态和 artifact 引用带 `schemaVersion`，版本不符的记录不读，需要重新评估。
+每个 evaluationId 保存图及原图、各参数冻结时的生效值与角色（`parameters`）、配方、候选、样本/真值、划分、缓存策略、manifest、core 身份、本进程可执行文件的 SHA-256（`build.executable`）和外部文件 SHA-256。运行前后核对依赖，变化则评估失败，`integrity` 与 stderr 的末行写明变了哪些；续跑和导出也重新核对。图自己写的保存路径和引擎缓存目录不是输入，不冻结也不核对。输入文件不复制，需保留其路径和内容。图/样本/配方快照和 artifact 位于 `LYFLOW_WORK_DIR`；评估记录、任务状态和 artifact 引用带 `schemaVersion`，版本不符的记录不读，需要重新评估。
 
 eval 每交出一行就追加到评估目录的 rows.jsonl，并更新任务状态。`get_evaluation` 只回 stderr 的最后一段。超时或取消时停止这次评估起的全部运行，已完成的行保留，取消掉的行在续跑时重跑。
 

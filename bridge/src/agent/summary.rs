@@ -6,32 +6,35 @@ use serde_json::{Map, Value, json};
 
 use crate::core_ffi::{CloudView, IndicesView, TensorView};
 
-pub(crate) fn value_at<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    let mut current = value;
+/// 一层对象里的键：`data` 可省略，Bundle 按字段名取。点云字段没有值，给出它的类型与元素数。
+fn member<'a>(o: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    let data = o.get("data").and_then(|d| d.get(key));
+    o.get(key)
+        .or(data.filter(|v| !v.is_null()))
+        .or_else(|| {
+            let fields = o.get("fields")?.as_array()?;
+            let field = fields.iter().find(|f| f["name"] == key)?;
+            Some(field.get("value").unwrap_or(field))
+        })
+        .or(data)
+}
+
+/// 点分路径上的值，路径不存在时是 None。指标、参数这类键名本身带点，每一层先按最长的键名匹配。
+fn value_at<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     if path.is_empty() {
-        return Some(current);
+        return Some(value);
     }
-    for key in path.split('.') {
-        current = match current {
-            Value::Array(items) => key.parse::<usize>().ok().and_then(|i| items.get(i))?,
-            Value::Object(o) => o
-                .get(key)
-                .or_else(|| {
-                    o.get("data")
-                        .and_then(|d| d.get(key))
-                        .filter(|v| !v.is_null())
-                })
-                .or_else(|| {
-                    o.get("fields")
-                        .and_then(Value::as_array)?
-                        .iter()
-                        .find(|f| f["name"] == key)?
-                        .get("value")
-                })?,
-            _ => return None,
-        };
+    let rest = |end: usize| path.get(end + 1..).unwrap_or_default();
+    match value {
+        Value::Array(items) => {
+            let end = path.find('.').unwrap_or(path.len());
+            value_at(items.get(path[..end].parse::<usize>().ok()?)?, rest(end))
+        }
+        Value::Object(o) => std::iter::once(path.len())
+            .chain(path.rmatch_indices('.').map(|(at, _)| at))
+            .find_map(|end| value_at(member(o, &path[..end])?, rest(end))),
+        _ => None,
     }
-    Some(current)
 }
 
 fn statistics(values: &[Value]) -> Value {
@@ -60,10 +63,8 @@ fn statistics(values: &[Value]) -> Value {
     })
 }
 
-/// 复杂值的分页：`fields` 选值路径，每个数组只给 `offset` 起的 `limit` 个（嵌套数组不再按页裁），
-/// 数值 / 类别数组另给全量分布。
+/// 复杂值的分页：每个数组只给 `offset` 起的 `limit` 个（嵌套数组不再按页裁），数值 / 类别数组另给全量分布。
 pub(crate) struct Projection {
-    pub fields: Option<Vec<String>>,
     pub offset: usize,
     pub limit: usize,
 }
@@ -71,7 +72,6 @@ pub(crate) struct Projection {
 impl Default for Projection {
     fn default() -> Self {
         Projection {
-            fields: None,
             offset: 0,
             limit: 8,
         }
@@ -166,32 +166,49 @@ pub(crate) fn merge(into: &mut Value, from: Value) {
     }
 }
 
-/// 只留 `fields` 里的值路径（点分），没给就是整个值。
+/// 只留 `fields` 里的值路径（点分），键就是路径本身；取不到的路径不写进结果，没给 `fields` 就是整个值。
 pub(crate) fn select(value: &Value, fields: Option<&[String]>) -> Value {
     match fields {
         Some(fields) => Value::Object(
             fields
                 .iter()
-                .map(|p| {
-                    (
-                        p.clone(),
-                        value_at(value, p).cloned().unwrap_or(Value::Null),
-                    )
-                })
+                .filter_map(|p| Some((p.clone(), value_at(value, p)?.clone())))
                 .collect(),
         ),
         None => value.clone(),
     }
 }
 
+/// 同 `select`，有取不到的路径就报错。
+pub(crate) fn select_all(value: &Value, fields: Option<&[String]>) -> Result<Value, String> {
+    let chosen = select(value, fields);
+    let missing: Vec<&str> = fields
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|p| chosen.get(p).is_none())
+        .collect();
+    refuse_missing(&missing)?;
+    Ok(chosen)
+}
+
+pub(crate) fn refuse_missing(paths: &[&str]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "fields 里有不存在的路径：{}。去掉 fields 再读一次，按返回的键名改写（键名里的点照原样写）",
+        paths.join("、")
+    ))
+}
+
 pub(crate) fn project_value(value: &Value, projection: &Projection) -> Value {
-    let chosen = select(value, projection.fields.as_deref());
     let mut walk = Walk {
         projection,
         arrays: Map::new(),
         truncated: false,
     };
-    let shown = walk.walk(&chosen, "", 0, false);
+    let shown = walk.walk(value, "", 0, false);
     json!({ "value": shown, "arrays": walk.arrays, "truncated": walk.truncated })
 }
 

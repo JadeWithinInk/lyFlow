@@ -258,6 +258,7 @@ lyflow eval graph.lyflow.json --samples frames.jsonl \
 `nodes.<节点>.<端口>[.字段...]`、`nodes.<节点>.durationMs|elementCount|byteSize`、`run.durationMs`。
 Measurement 自动拆包（`outputs.gap` 直接是个数），bool 按 0/1（`outputs.gap.ok` 求 mean 就是通过率）。
 **路径拼错会退出 4 并在 stderr 列出这张图上所有可用的标量路径** —— 第一次拼错是常态，照着列表改。
+路径没错、某个样本这次没有值（输出未激活、节点没跑到、值为空）时只把它记为 `null`，计入 `metric_missing`。
 
 ### 批量回放：一个进程跑全部样本，逐行带出结构化结果
 
@@ -308,6 +309,7 @@ Record 的 `data` 层与 `--metric` 一样透明。`--list-metrics` 列出的是
 ```
 
 失败分类按 `errors[].nodeId` 找出错节点，再按它的 op 判断失败发生在哪一步；图级诊断（校验没过、图没执行）的 `nodeId` 为 `null`。
+是否失败看 `status`，不看 `errors` 是否为空：带 `--snapshot-root` 时，快照没存下也记一条 `snapshot_unavailable`（`nodeId` 为 `null`，排在最后），它不是运行失败。
 最后每个指标还有一行 `eval_summary`，`failCodes` 按行计数。下游脚本只读 `kind` 为 `eval_row` 的行即可。
 
 几点经验：

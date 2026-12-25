@@ -5,15 +5,19 @@
 //! 改边的源端口）与 `perturb::insert_after` 是同一套写法，只是这里由命令行指定。
 
 use std::collections::{BTreeMap, HashSet};
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use crate::cli::{
     EXIT_FAILED, EXIT_INVALID, EXIT_OK, EXIT_USAGE, Loaded, Parsed, Sink, defaults_by_op,
-    diagnostics_of, diff_docs, fail, has_errors, json_line, line, load_graph, render_diff,
+    diagnostics_of, diff_docs, fail, has_errors, json_line, line, load_exit, load_graph,
+    render_diff, sink_of,
 };
+use crate::core_ffi::Core;
 use crate::eval::wildcard_match_cs;
 use crate::graph::{Edge, GraphDoc, Node, PortRef};
 
@@ -77,6 +81,9 @@ impl Applied {
 }
 
 type Step = fn(&mut GraphDoc, &[String], &mut Applied) -> Result<(), String>;
+
+/// 动作名、怎么做、命令行给它的那几条。
+type Action<'a> = (&'a str, Step, &'a [String]);
 
 // ------------------------------------------------------------------ 七个动作
 
@@ -418,6 +425,49 @@ pub(crate) fn free_corner(doc: &GraphDoc) -> Value {
 /// 先写同目录下的临时文件再改名。写一半的图比没写更糟 —— 原地覆写时尤其。
 /// 改名之前先落盘：否则断电时可能改名生效了、内容还没写下去。
 pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
+    write_atomic_if(dest, text, || Ok(()))
+}
+
+/// 同上，改名之前再问一次 `check`；它不同意就不动目标文件。
+fn write_atomic_if(
+    dest: &Path,
+    text: &str,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
+    let tmp = beside(dest, &format!("patch-{}.tmp", crate::ulid::new()))?;
+    let mut create = OpenOptions::new();
+    create.write(true).create_new(true);
+    // 权限跟原文件走：创建时就不比它宽，umask 去掉的位在写内容之前补回
+    #[cfg(unix)]
+    let kept = std::fs::metadata(dest).ok().map(|meta| meta.permissions());
+    #[cfg(unix)]
+    if let Some(kept) = &kept {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        create.mode(kept.mode());
+    }
+    let written = create.open(&tmp).and_then(|mut file| {
+        #[cfg(unix)]
+        if let Some(kept) = kept {
+            file.set_permissions(kept)?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
+    let replaced = written
+        .map_err(|e| format!("写入 {} 失败: {e}", dest.display()))
+        .and_then(|()| check())
+        .and_then(|()| {
+            std::fs::rename(&tmp, dest).map_err(|e| format!("写入 {} 失败: {e}", dest.display()))
+        });
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    replaced
+}
+
+/// `dest` 旁边的隐藏文件 `.<文件名>.<后缀>`。目录还没有就建。
+fn beside(dest: &Path, suffix: &str) -> Result<PathBuf, String> {
     if let Some(dir) = dest.parent()
         && !dir.as_os_str().is_empty()
     {
@@ -427,24 +477,35 @@ pub(crate) fn write_atomic(dest: &Path, text: &str) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "graph".to_string());
-    // 每次调用一个临时文件：同一进程里可能有几次写在并发（MCP 的工具调用各占一个线程）
-    let tmp = dest.with_file_name(format!(".{name}.patch-{}.tmp", crate::ulid::new()));
-    std::fs::File::create(&tmp)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, dest))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("写入 {} 失败: {e}", dest.display())
-        })
+    Ok(dest.with_file_name(format!(".{name}.{suffix}")))
+}
+
+/// 排队写同一个目标。线程之间、进程之间都管用，关掉返回的文件就放锁，进程中途退出由系统放。
+///
+/// 锁文件放在目标旁边：改名换掉的正是那个目录里的那个名字，谁来写都找得到同一个锁，不受各进程的临时目录影响。
+/// 写完不删：正在等它的进程手里是旧文件，删掉之后新来的会另建一个，两边就各锁各的了。
+fn lock_target(dest: &Path) -> Result<File, String> {
+    let path = beside(dest, "patch.lock")?;
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        // 别的用户建的锁文件可能只读，照样能锁
+        .or_else(|e| File::open(&path).map_err(|_| e))
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|e| format!("拿不到写图用的锁 {}: {e}", path.display()))
 }
 
 // ------------------------------------------------------------------ 子命令
 
 pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
-    let Some(path) = parsed.positional.first().cloned() else {
+    patch(parsed, out, err, &mut Vec::new())
+}
+
+/// `cmd_patch` 的本体。core 对改完的图的诊断放进 `diagnostics`：写成了就只剩警告。
+pub(crate) fn patch(parsed: &Parsed, out: &Sink, err: &Sink, diagnostics: &mut Vec<Value>) -> i32 {
+    let Some(path) = parsed.positional.first() else {
         line(
             err,
             "用法：lyflow patch <graph> [--remove-node <id|glob>]... [--add-node <json>]... \
@@ -453,7 +514,7 @@ pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         );
         return EXIT_USAGE;
     };
-    let actions: [(&str, Step, &[String]); 7] = [
+    let actions: [Action; 7] = [
         ("remove-node", apply_removes, parsed.many("remove-node")),
         ("add-node", apply_adds, parsed.many("add-node")),
         ("rewire", apply_rewires, parsed.many("rewire")),
@@ -474,93 +535,23 @@ pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_FAILED),
     };
-    // 刻意不让 load_graph 应用 --set：这里的 --set 是四个动作里的一个，
-    // 要判「同值 no-op」，而且它排在 rewire 之后。
-    let mut bare = Parsed {
-        positional: Vec::new(),
-        values: BTreeMap::new(),
-        flags: HashSet::new(),
-    };
-    if let Some(dir) = parsed.one("base-dir") {
-        bare.values
-            .insert("base-dir".to_string(), vec![dir.to_string()]);
-    }
-    let before = match load_graph(&bare, &path, err) {
-        Ok(l) => l,
-        Err(e) => return fail(err, &e, EXIT_INVALID),
-    };
-
-    let mut doc = before.doc.clone();
     let mut applied = Applied::default();
-    for (label, step, specs) in actions {
-        if specs.is_empty() {
-            continue;
-        }
-        if let Err(e) = step(&mut doc, specs, &mut applied) {
-            return fail(err, &e, crate::cli::load_exit(&e));
-        }
-        // 每一步之后过一遍形状校验：坏在哪一个动作上，比「最后整张图不合法」有用得多
-        if let Err(e) = doc.validate_structure() {
-            return fail(err, &format!("{label} 之后图不合法：\n{e}"), EXIT_INVALID);
-        }
-    }
+    let edited = edit(&core, parsed, path, &actions, &mut applied, diagnostics);
     for noop in &applied.noops {
         line(err, noop["message"].as_str().unwrap_or_default());
     }
     for hint in &applied.hints {
         line(err, hint);
     }
-
-    let json = match serde_json::to_string(&doc) {
-        Ok(j) => j,
-        Err(e) => return fail(err, &e.to_string(), EXIT_FAILED),
-    };
-    let after = Loaded {
-        doc,
-        json,
-        base_dir: before.base_dir.clone(),
-        path: before.path.clone(),
-    };
-    let diags = match diagnostics_of(&core, &after) {
-        Ok(d) => d,
-        Err(e) => return fail(err, &e, EXIT_FAILED),
-    };
-    if has_errors(&diags) {
-        json_line(out, &Value::Array(diags.clone()));
-        line(
-            err,
-            &format!("改完之后图不合法（{} 条诊断），没有写任何文件", diags.len()),
-        );
-        return EXIT_INVALID;
-    }
-
-    let defaults = match defaults_by_op(&core) {
-        Ok(d) => d,
-        Err(e) => return fail(err, &e, EXIT_FAILED),
-    };
-    let diff = diff_docs(&defaults, &before.doc, &after.doc);
-
-    let dry_run = parsed.has("dry-run");
-    // 全是 no-op 的原地覆写不落盘：内容一个字节都不会变，但会动 mtime，
-    // 而编辑器与 watcher 盯的正是 mtime。给了 -o 就照写，那是「我要这个文件」。
-    let idle = applied.nothing_applied() && diff["empty"] == true;
-    let in_place = parsed.one("output").is_none();
-    let mut wrote = Value::Null;
-    if !dry_run && !(idle && in_place) {
-        let dest = parsed
-            .one("output")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| before.path.clone());
-        let mut text = match serde_json::to_string_pretty(&after.doc) {
-            Ok(t) => t,
-            Err(e) => return fail(err, &e.to_string(), EXIT_FAILED),
-        };
-        text.push('\n');
-        if let Err(e) = write_atomic(&dest, &text) {
-            return fail(err, &e, EXIT_FAILED);
+    let (diff, wrote) = match edited {
+        Ok(done) => done,
+        Err((why, code)) => {
+            if has_errors(diagnostics) {
+                json_line(out, &json!(diagnostics));
+            }
+            return fail(err, &why, code);
         }
-        wrote = json!(dest.to_string_lossy());
-    }
+    };
 
     if parsed.has("json") {
         json_line(
@@ -588,7 +579,7 @@ pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         applied.params.len(),
         applied.noops.len()
     );
-    let tail = match (dry_run, wrote.as_str()) {
+    let tail = match (parsed.has("dry-run"), wrote.as_str()) {
         (true, _) => "--dry-run，没有写文件".to_string(),
         (false, Some(p)) => format!("写到 {p}"),
         (false, None) => "全是 no-op，原地覆写跳过，文件一个字节没动".to_string(),
@@ -598,6 +589,111 @@ pub(crate) fn cmd_patch(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         line(err, "图没有任何语义变化（ui 不算）");
     }
     EXIT_OK
+}
+
+/// 读图、改、校验、写回。返回差异与写到的路径（没写是 null）；没做成时返回原因与退出码。
+///
+/// 这一段可能占着图的锁，所以什么都不往外写：输出堵住（管道没人读）时，等着写同一张图的都得跟着等。
+fn edit(
+    core: &Arc<Core>,
+    parsed: &Parsed,
+    path: &str,
+    actions: &[Action],
+    applied: &mut Applied,
+    diagnostics: &mut Vec<Value>,
+) -> Result<(Value, Value), (String, i32)> {
+    let failed = |e: String| (e, EXIT_FAILED);
+    let dry_run = parsed.has("dry-run");
+    let source = PathBuf::from(path);
+    let in_place = parsed.one("output").is_none();
+    let dest = parsed
+        .one("output")
+        .map_or_else(|| source.clone(), PathBuf::from);
+    // 写回原图的几次 patch 从读图起就排队，后一次才接着前一次的结果改。图不存在时不排，免得给打错的路径留下锁文件
+    let onto_source = in_place
+        || matches!((source.canonicalize(), dest.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let turn = if !dry_run && onto_source && source.is_file() {
+        // 拿不到先不报：可能全是 no-op，用不着写；真要写时再拿一次
+        lock_target(&dest).ok()
+    } else {
+        None
+    };
+    // 编辑器等别的程序不排这个队，改名之前要拿目标的原文再比一次。先留原文再读图：夹在中间的修改也比得出来
+    let seen = std::fs::read(&dest).ok();
+    // 刻意不让 load_graph 应用 --set：这里的 --set 是七个动作里的一个，
+    // 要判「同值 no-op」，而且它排在 rewire 之后。
+    let mut bare = Parsed {
+        positional: Vec::new(),
+        values: BTreeMap::new(),
+        flags: HashSet::new(),
+    };
+    if let Some(dir) = parsed.one("base-dir") {
+        bare.values
+            .insert("base-dir".to_string(), vec![dir.to_string()]);
+    }
+    let before =
+        load_graph(&bare, path, &sink_of(std::io::sink())).map_err(|e| (e, EXIT_INVALID))?;
+
+    let mut doc = before.doc.clone();
+    let mut done = Applied::default();
+    for (label, step, specs) in actions {
+        if specs.is_empty() {
+            continue;
+        }
+        step(&mut doc, specs, &mut done).map_err(|e| {
+            let code = load_exit(&e);
+            (e, code)
+        })?;
+        // 每一步之后过一遍形状校验：坏在哪一个动作上，比「最后整张图不合法」有用得多
+        doc.validate_structure()
+            .map_err(|e| (format!("{label} 之后图不合法：\n{e}"), EXIT_INVALID))?;
+    }
+    *applied = done;
+
+    let json = serde_json::to_string(&doc).map_err(|e| failed(e.to_string()))?;
+    let after = Loaded {
+        doc,
+        json,
+        base_dir: before.base_dir.clone(),
+        path: before.path.clone(),
+    };
+    *diagnostics = diagnostics_of(core, &after).map_err(failed)?;
+    if has_errors(diagnostics) {
+        return Err((
+            format!(
+                "改完之后图不合法（{} 条诊断），没有写任何文件",
+                diagnostics.len()
+            ),
+            EXIT_INVALID,
+        ));
+    }
+
+    let defaults = defaults_by_op(core).map_err(failed)?;
+    let diff = diff_docs(&defaults, &before.doc, &after.doc);
+
+    // 全是 no-op 的原地覆写不落盘：内容一个字节都不会变，但会动 mtime，
+    // 而编辑器与 watcher 盯的正是 mtime。给了 -o 就照写，那是「我要这个文件」。
+    let idle = applied.nothing_applied() && diff["empty"] == true;
+    if dry_run || (idle && in_place) {
+        return Ok((diff, Value::Null));
+    }
+    let mut text = serde_json::to_string_pretty(&after.doc).map_err(|e| failed(e.to_string()))?;
+    text.push('\n');
+    let _turn = match turn {
+        Some(lock) => lock,
+        None => lock_target(&dest).map_err(failed)?,
+    };
+    write_atomic_if(&dest, &text, || {
+        if std::fs::read(&dest).ok() == seen {
+            return Ok(());
+        }
+        Err(format!(
+            "{} 在这次 patch 执行期间被别处改过，没有写入。重新读图，确认这些改动仍然适用，再执行一次",
+            dest.display()
+        ))
+    })
+    .map_err(failed)?;
+    Ok((diff, json!(dest.to_string_lossy())))
 }
 
 #[cfg(test)]

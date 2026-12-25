@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import {
   copyNodes,
   copyParams,
+  deleteHealing,
   deleteSelection,
   pasteParams,
   resetParams,
@@ -527,10 +528,6 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
       assert.equal(g().past.length, steps + 1);
       assert.deepEqual(doc().params![name]!.default, [0.05, 0.05, 0.05]);
       g().undo();
-    } else if (param === 'leafSize') {
-      g().unpromoteParam('leafSize');
-      assert.deepEqual(doc().params!.leafSize!.binds, [], '取消子图提升连带移除顶层bind');
-      g().undo();
     }
     g().undo();
     assert.equal(doc(), promoted, `${scenario}：一次撤销编辑`);
@@ -595,6 +592,55 @@ test('图参数绑定与规格：拒绝重复/类型不符、解绑及删除保�
           g().removeGraphParam('planeTol');
           assert.equal(node('n_plane').params!.distanceThreshold, 0.006);
           assert.equal('params' in doc(), false, '最后一个删了，params 键也不留');
+        },
+      ],
+      [
+        '取消子图提升：此刻生效的值写回内参，指着这个外参的绑定都摘掉；各实例的值不同时拦下',
+        () => {
+          const voxel = () => node('s_voxel', doc().subgraphs!.sg_clean);
+          inClean();
+          const before = doc();
+          g().unpromoteParam('leafSize');
+          assert.equal(doc(), before, 'n_clean 写着 0.01、n_clean2 用默认的 0.005：不动');
+          assert.match(
+            g().lastRejection!,
+            /^子图参数 leafSize 在各实例上的值不同（去噪子图 是 \[0\.01, 0\.01, 0\.01\]，去噪 是 \[0\.005, 0\.005, 0\.005\]）/,
+          );
+
+          useUiStore.getState().setPath([]);
+          g().setParamMany(['n_clean', 'n_clean2'], 'leafSize', [0.02, 0.02, 0.02]);
+          inClean();
+          g().unpromoteParam('leafSize');
+          assert.deepEqual(
+            [
+              voxel().params!.leafSize,
+              node('n_clean').params,
+              node('n_clean2').params,
+              doc().subgraphs!.sg_clean!.params,
+            ],
+            [[0.02, 0.02, 0.02], {}, {}, []],
+            '两个实例都是 0.02：写回的是它，不是提升时的 0.005',
+          );
+
+          // 由图参数提供、当前配方又盖了一层；外面再套一层子图、那里也提升过
+          reset();
+          g().deleteNodes(['n_clean2']);
+          const outer = g().composeSubgraph(['n_clean'])!;
+          const inOuter = { nodeId: outer.nodeId, subgraphId: outer.subgraphId };
+          const inner = [inOuter, { nodeId: 'n_clean', subgraphId: 'sg_clean' }];
+          const name = g().promoteToGraphParam('s_voxel', 'leafSize', inner)!;
+          resetRecipes('g.recipes', 'ready');
+          g().createRecipe('夜班');
+          selectRecipe('夜班');
+          g().editGraphParamValue(name, [0.03, 0.03, 0.03]);
+          g().unpromoteParam('leafSize', inner);
+          const outerParam = () => doc().subgraphs![outer.subgraphId]!.params![0]!;
+          assert.deepEqual(
+            [voxel().params!.leafSize, outerParam().binds, doc().params![name]!.binds],
+            [[0.03, 0.03, 0.03], [], [`${outer.nodeId}.leafSize`]],
+            '写回配方里的值；外层子图参数只摘掉绑定，它自己与图参数留着',
+          );
+          resetRecipes(null, 'none');
         },
       ],
       [
@@ -939,23 +985,23 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
 
           // 子图定义里改：两个实例上标的输出都跟着走（levelKeyOf 取的是定义 id）
           reset();
-          const o1 = g().markGraphOutput({ node: 'n_clean/s_sor', port: 'cloud' }, 'o1');
-          const o2 = g().markGraphOutput({ node: 'n_clean2/s_sor', port: 'cloud' }, 'o2');
+          const o1 = g().markGraphOutput({ node: 'n_clean/s_voxel', port: 'cloud' }, 'o1');
+          const o2 = g().markGraphOutput({ node: 'n_clean2/s_voxel', port: 'cloud' }, 'o2');
           inClean();
-          const c = g().composeSubgraph(['s_sor'])!;
+          const c = g().composeSubgraph(['s_voxel'])!;
           assert.deepEqual(
             [doc().outputs![o1]!.node, doc().outputs![o2]!.node],
-            [`n_clean/${c.nodeId}/s_sor`, `n_clean2/${c.nodeId}/s_sor`],
+            [`n_clean/${c.nodeId}/s_voxel`, `n_clean2/${c.nodeId}/s_voxel`],
             '子图里合成：两个实例都多一层',
           );
-          const sor = g().dissolveSubgraph(c.nodeId)[0]!;
+          const voxelId = g().dissolveSubgraph(c.nodeId)[0]!;
           assert.deepEqual(
             [doc().outputs![o1]!.node, doc().outputs![o2]!.node],
-            [`n_clean/${sor}`, `n_clean2/${sor}`],
+            [`n_clean/${voxelId}`, `n_clean2/${voxelId}`],
             '子图里解散：两个实例都少一层',
           );
           assert.deepEqual(
-            g().deleteNodes([sor]).sort(),
+            g().deleteNodes([voxelId]).sort(),
             [o1, o2].sort(),
             '子图里删：两个实例上的都删',
           );
@@ -965,6 +1011,11 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
           reset();
           const ia = g().markGraphOutput({ node: 'n_clean/s_sor', port: 'cloud' }, 'ia');
           const ib = g().markGraphOutput({ node: 'n_clean2/s_sor', port: 'cloud' }, 'ib');
+          inClean();
+          g().setParam('s_voxel', 'minPointsPerVoxel', 5);
+          g().promoteToGraphParam('s_voxel', 'minPointsPerVoxel');
+          useUiStore.getState().setPath([]);
+          g().setBypass(['n_clean'], true);
           const inl = g().dissolveSubgraph('n_clean');
           const sorAt = doc().subgraphs!.sg_clean!.nodes.findIndex((n) => n.id === 's_sor');
           assert.deepEqual(
@@ -974,6 +1025,128 @@ test('子图结构变换：合成/解散及库展开保持绑定、输出和撤�
               { node: 'n_clean2/s_sor', port: 'cloud' },
             ],
             '解散 n_clean：它里面的改指到内联出来的节点，n_clean2 里的不动',
+          );
+          assert.deepEqual(
+            inl.map((id) => node(id).bypass),
+            [true, true],
+            '解散静音的子图：内联出来的节点都静音',
+          );
+          const [bind] = doc().params!.minPointsPerVoxel!.binds;
+          assert.ok(inl.some((id) => bind === `${id}.minPointsPerVoxel`));
+          assert.deepEqual(
+            inl.map((id) => node(id).params!.minPointsPerVoxel),
+            [undefined, undefined],
+            '定义里写着的值归图参数管之后不留在节点上：留着就是 param_conflict',
+          );
+        },
+      ],
+      [
+        '子图里合成 / 解散 / 删节点：入口、出口、提升参数都改指到还在的节点上；会断开子图出口的删除拦下',
+        () => {
+          // 再加一个体素与入口、外参的第二个落点；s_voxel 既接着 s_sor、又是第二个出口
+          const wide = fixture();
+          const sg = wide.subgraphs!.sg_clean!;
+          sg.nodes.push({ id: 's_voxel2', op: 'filter.voxel_grid', params: {} });
+          sg.inputs![0]!.to!.push({ node: 's_voxel2', port: 'cloud' });
+          sg.params![0]!.binds.push({ node: 's_voxel2', param: 'leafSize' });
+          const raw = { name: 'raw', type: 'PointCloud', from: { node: 's_voxel', port: 'cloud' } };
+          sg.outputs!.push(raw);
+          const def = (id = 'sg_clean') => doc().subgraphs![id]!;
+          /** 一份定义的边界；节点写算子名，指着不存在的节点时写「没有」。 */
+          const boundary = (d: SubgraphDef) => {
+            const at = (id: string) => node(id, d)?.op.replace(/^sub:.*/, 'sub') ?? '没有';
+            return [
+              ...d.inputs!.map(
+                (i) => `${i.name}>${i.to!.map((t) => `${at(t.node)}.${t.port}`).join()}`,
+              ),
+              ...d.outputs!.map((o) => `${o.name}<${at(o.from.node)}.${o.from.port}`),
+              ...d.params!.map(
+                (p) => `${p.name}=${p.binds.map((b) => `${at(b.node)}.${b.param}`).join()}`,
+              ),
+            ];
+          };
+          const [V, S] = ['filter.voxel_grid', 'filter.statistical_outlier'];
+          const original = [
+            `cloud>${V}.cloud,${V}.cloud`,
+            `cloud<${S}.cloud`,
+            `raw<${V}.cloud`,
+            `leafSize=${V}.leafSize,${V}.leafSize`,
+          ];
+          const cases: [string[], string[], string[]][] = [
+            [
+              ['s_voxel', 's_sor', 's_voxel2'],
+              [
+                'cloud>sub.cloud',
+                'cloud<sub.cloud',
+                'raw<sub.cloud_2',
+                'leafSize=sub.leafSize,sub.leafSize_2',
+              ],
+              [
+                `cloud>${V}.cloud,${V}.cloud`,
+                `cloud<${S}.cloud`,
+                `cloud_2<${V}.cloud`,
+                `leafSize=${V}.leafSize`,
+                `leafSize_2=${V}.leafSize`,
+              ],
+            ],
+            [
+              ['s_voxel'],
+              [
+                `cloud>sub.cloud,${V}.cloud`,
+                `cloud<${S}.cloud`,
+                'raw<sub.cloud',
+                `leafSize=sub.leafSize,${V}.leafSize`,
+              ],
+              [`cloud>${V}.cloud`, `cloud<${V}.cloud`, `leafSize=${V}.leafSize`],
+            ],
+            [
+              ['s_sor'],
+              [original[0]!, 'cloud<sub.cloud', original[2]!, original[3]!],
+              [`cloud>${S}.cloud`, `cloud<${S}.cloud`],
+            ],
+          ];
+          for (const [ids, outside, inside] of cases) {
+            reset(structuredClone(wide));
+            inClean();
+            assert.deepEqual(boundary(def()), original);
+            const made = g().composeSubgraph(ids)!;
+            const what = `合成 ${ids.join('、')}`;
+            assert.deepEqual(boundary(def()), outside, `${what}：外层`);
+            assert.deepEqual(boundary(def(made.subgraphId)), inside, `${what}：新子图`);
+            g().dissolveSubgraph(made.nodeId);
+            assert.deepEqual(boundary(def()).sort(), [...original].sort(), `${what}再解散`);
+          }
+
+          reset();
+          inClean();
+          g().deleteNodes(['s_voxel']);
+          assert.deepEqual(boundary(def()), ['cloud>', `cloud<${S}.cloud`, 'leafSize=']);
+          g().undo();
+
+          const frozen = doc();
+          const clip = useUiStore.getState().clipboard;
+          useUiStore.getState().setSelection(['s_sor'], ['s_e1']);
+          const gestures: [string, () => unknown, unknown][] = [
+            ['deleteNodes', () => g().deleteNodes(['s_voxel', 's_sor']), []],
+            [
+              'deleteNodesHealing',
+              () => g().deleteNodesHealing(['s_sor']),
+              { wired: 0, unresolved: 0, dropped: [] },
+            ],
+            ['剪切', () => copyNodes(new Set(['s_sor']), true), 0],
+            ['删除选中', () => deleteSelection(['s_sor'], ['s_e1']), undefined],
+            ['删除并接通', () => deleteHealing(['s_sor']), undefined],
+          ];
+          for (const [what, act, want] of gestures) {
+            g().clearRejection();
+            assert.deepEqual(act(), want, what);
+            assert.match(g().lastRejection!, /^子图输出 cloud 接的是 .+ 的 cloud，/, what);
+            assert.equal(doc(), frozen, `${what}：doc 不动`);
+          }
+          assert.deepEqual(
+            [useUiStore.getState().clipboard, [...useUiStore.getState().selectedNodes]],
+            [clip, ['s_sor']],
+            '剪贴板与选中不动',
           );
         },
       ],
