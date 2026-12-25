@@ -393,8 +393,29 @@ fn cloud_layer(
     Ok((Value::Object(layer), stats))
 }
 
+/// 预览运行会在源头缩小大图：一个像素对应原图几个像素（边长），没缩小时是 1。
+/// 参数、几何与坐标一律是原图像素，图像的尺寸要乘上它才对得齐。
+fn source_scale(output: &Value) -> f64 {
+    output["value"]["scale"]
+        .as_f64()
+        .filter(|s| *s > 1.0)
+        .unwrap_or(1.0)
+}
+
+fn preview_note<'a>(statistics: impl IntoIterator<Item = &'a Value>) -> &'static str {
+    if statistics
+        .into_iter()
+        .any(|s| s.get("previewScale").is_some())
+    {
+        " · preview image"
+    } else {
+        ""
+    }
+}
+
 fn image_layer(
     path: &Path,
+    scale: f64,
     spec: &LayerInput,
     range: Option<[f64; 2]>,
     mut layer: Map<String, Value>,
@@ -402,16 +423,18 @@ fn image_layer(
     let bytes = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
     let raster = Raster::decode(&bytes)?;
     let picture = Picture::of(&raster, SCENE_IMAGE_EDGE, range)?;
+    let width = f64::from(raster.full_width) * scale;
+    let height = f64::from(raster.full_height) * scale;
     layer.insert("kind".into(), json!("image"));
-    layer.insert(
-        "bounds".into(),
-        json!([0, 0, raster.full_width, raster.full_height]),
-    );
+    layer.insert("bounds".into(), json!([0, 0, width, height]));
     layer.insert("dataUrl".into(), json!(picture.data_url()?));
-    let stats = json!({
+    let mut stats = json!({
         "nodeId": spec.node_id, "port": spec.port,
-        "width": raster.full_width, "height": raster.full_height, "range": picture.range,
+        "width": width, "height": height, "range": picture.range,
     });
+    if scale > 1.0 {
+        stats["previewScale"] = json!(scale);
+    }
     Ok((Value::Object(layer), stats))
 }
 
@@ -483,8 +506,9 @@ fn build_scene(id: &str, dir: &Path, snapshot: Value, a: SceneArgs) -> Result<Bu
                 statistics.push(stats);
             }
             Some("Image") => {
+                let path = output_file(dir, output)?;
                 let (layer, stats) =
-                    image_layer(&output_file(dir, output)?, spec, a.image_range, base)?;
+                    image_layer(&path, source_scale(output), spec, a.image_range, base)?;
                 layers.push(layer);
                 statistics.push(stats);
             }
@@ -580,6 +604,7 @@ fn build_scene(id: &str, dir: &Path, snapshot: Value, a: SceneArgs) -> Result<Bu
         })
         .collect();
     let status = as_text(&snapshot["status"]);
+    let preview = preview_note(&statistics);
     let suffix = if missing.is_empty() {
         String::new()
     } else {
@@ -587,7 +612,7 @@ fn build_scene(id: &str, dir: &Path, snapshot: Value, a: SceneArgs) -> Result<Bu
     };
     let mut scene = obj(json!({
         "schemaVersion": 1,
-        "title": format!("{id} · {status}{suffix}"),
+        "title": format!("{id} · {status}{preview}{suffix}"),
         "frame": a.frame,
         "annotations": annotations,
         "layers": layers,
@@ -794,7 +819,8 @@ fn compare_views(session: &Session, args: CompareInput, _: &Call) -> Outcome {
         .collect();
     let svg = if overlay {
         let mut merged = scenes[0].clone();
-        merged["title"] = json!("A / B · same input");
+        let preview = preview_note(left.statistics.iter().chain(&right.statistics));
+        merged["title"] = json!(format!("A / B · same input{preview}"));
         let mut notes = Vec::new();
         let mut layers = Vec::new();
         for (i, s) in scenes.iter().enumerate() {
@@ -1281,11 +1307,7 @@ fn view_output_image(session: &Session, args: ImageInput, _: &Call) -> Outcome {
         level_to_fit(full_w, full_h, max_edge)
     };
     let raster = source.image(session, &args.run_id, &info, level)?;
-    // 预览运行里源头缩小过的图：size 报原图尺寸，坐标与参数、几何同一套
-    let source_scale = info["value"]["scale"]
-        .as_f64()
-        .filter(|s| *s > 1.0)
-        .unwrap_or(1.0);
+    let source_scale = source_scale(&info);
     let input_scale = f64::from(1u32 << raster.level) * source_scale;
     let (mut x0, mut y0, mut width, mut height) = (0, 0, raster.width, raster.height);
     if let Some([rx, ry, rw, rh]) = args.roi {
@@ -1473,7 +1495,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "view_outputs",
             "从不可变运行快照出图",
             "从同次运行保存的点云、图像和实际几何输出原生渲染。必须声明坐标系、单位及投影轴；不重新执行或重新拟合。\
-             缺失输出明确列出。直接返回 PNG 与高清文件、SVG、SceneSpec 的路径。",
+             缺失输出明确列出；预览运行里缩小过的图像按原图坐标画，statistics 带 previewScale。直接返回 PNG 与高清文件、SVG、SceneSpec 的路径。",
             output(
                 with(
                     json!({
