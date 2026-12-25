@@ -1085,6 +1085,24 @@ fn eval_reports_rows_and_per_group_statistics() {
     }
 }
 
+/// Windows 上只要有程序开着目录里的文件就不让给目录改名，杀毒软件扫描刚写完的快照时就会这样。
+#[cfg(windows)]
+#[test]
+fn a_snapshot_is_published_once_a_scanner_lets_go_of_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("pending-1"), dir.path().join("1"));
+    std::fs::create_dir(&from).unwrap();
+    std::fs::write(from.join("snapshot.json"), "{}").unwrap();
+    let scanning = std::fs::File::open(from.join("snapshot.json")).unwrap();
+    let scanner = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(scanning);
+    });
+    super::snapshot::publish_dir(&from, &to).unwrap();
+    scanner.join().unwrap();
+    assert!(to.join("snapshot.json").is_file() && !from.exists());
+}
+
 /// 参数组与样本相乘；`--jobs` 同时跑几次，输出与一次接一次时逐行相同（durationMs 除外），出错时停在同一行。
 #[test]
 fn eval_crosses_parameter_sets_with_samples() {

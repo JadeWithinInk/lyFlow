@@ -192,6 +192,24 @@ fn lock_store(root: &Path) -> Result<std::fs::File, String> {
     Ok(lock)
 }
 
+/// 给刚写完的快照目录改名。Windows 上只要有程序开着目录里的文件就拒绝，而杀毒软件会短暂打开刚写好的文件：
+/// 等它放手再改，2 秒还占着才报错。
+pub(super) fn publish_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && started.elapsed() < std::time::Duration::from_secs(2) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// 扫描配额时，别的捕获可能正在删自己的超额输出，宿主也可能在改名或清理：已经消失的不计入，
 /// 其他读盘错误照报。
 fn still_there<T>(found: std::io::Result<T>) -> Result<Option<T>, String> {
@@ -387,7 +405,7 @@ impl Capture {
         }
         let published = self
             .write(core, loaded, result)
-            .and_then(|(_, _lock)| std::fs::rename(&dir, dest).map_err(|e| e.to_string()));
+            .and_then(|(_, _lock)| publish_dir(&dir, &dest).map_err(|e| e.to_string()));
         if let Err(e) = published {
             let _lock = lock_store(&root);
             let _ = std::fs::remove_dir_all(&dir);
