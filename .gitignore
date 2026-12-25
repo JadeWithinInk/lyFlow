@@ -46,6 +46,7 @@ __pycache__/
 
 # LyFlow runtime output
 *.lyflow.autosave
+.*.patch.lock
 /samples/out/
 /logs/
 /work/

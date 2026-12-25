@@ -167,7 +167,7 @@ export function Viewer3D({
     if (storedPin && !pinnedId) setPinnedId(null);
   }, [storedPin, pinnedId, setPinnedId]);
 
-  const { sceneHost, split } = useViewerScene(hostRef, sceneRef, compareOn);
+  const { sceneHost, sceneError, split } = useViewerScene(hostRef, sceneRef, compareOn);
 
   const pointSizeRef = useScenePoints(sceneRef, {
     cloud,
@@ -569,6 +569,11 @@ export function Viewer3D({
       )}
       {!compareOn && content === 'cloud' && poses.length > 0 && (
         <ViewerPoseBar pose={pose} cloud={cloud} overlayShapes={overlayShapes} />
+      )}
+      {sceneError && stageContent === 'cloud' && (
+        <div className="lyflow-viewer__error" role="alert" data-testid="viewer-scene-error">
+          {sceneError}
+        </div>
       )}
       <div className="lyflow-viewer__stage">
         <div className="lyflow-viewer__canvas" ref={hostRef} data-testid="viewer3d-canvas" />

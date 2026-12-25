@@ -74,6 +74,7 @@ lyflow mcp      [--root 工作区] [--cache-dir d] [--snapshot-max-total-bytes n
 `eval` 与 `perturb` 的 `--metric` 是**值路径**：`outputs.gap`、`nodes.n_fit.quality.rmsResidualMm`、
 `nodes.v.elementCount`、`run.durationMs`。路径拼错时 stderr 会列出这张图上所有可用的标量路径，
 `eval --list-metrics` 也能直接列出来（[ADR-0020](adr/0020-eval-and-perturb-as-cli.md)）。
+路径没错、只是某个样本这次没有值（输出未激活、节点没跑到、值为空）时，该样本记 `null`，计入 `metric_missing`，其余样本照常跑。
 `--metric` 只取标量（数组归约成 count/mean/p95 等）；要逐样本拿结构化结果时用 `eval --emit <值路径>`，
 `outputs.bundle`、`nodes.n_gap.segment` 这类对象或数组原样写进每行 `eval_row` 的 `values`，字段取不到时为 `null`；
 图输出或节点端口本身不存在时报用法错。每行的 `errors` 是 `[{nodeId, code, message}]`，图级诊断的 `nodeId` 为 `null`；
@@ -99,7 +100,7 @@ lyflow diff before.lyflow.json after.lyflow.json --json
 lyflow patch demo.lyflow.json --remove-node unused --dry-run --json
 ```
 
-`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。
+`info` 给出当前 core 的版本、ABI 版本（`abiVersion`）、源码修订（`sourceRevision`）、构建身份（`buildIdentity`）、实际 DLL 路径、算子总数和库目录；切换构建或比较 HTTP/CLI 环境时先检查它。算子包与具体算子通过 `manifest` 查看。`diff` 比较节点及其参数、连线、子图、顶层参数和图输出的指向，参数先补上默认值（子图实例按子图声明的默认值），忽略节点坐标等 UI 布局差异。`patch` 会修改图文件，先用 `--dry-run` 检查；动作顺序是 remove → add → rewire → connect → set → recipe → param，任一步校验失败都不写回。几条 `patch` 同时原地改一张图时排队执行，改动都会留下，图旁边会多一个 `.<文件名>.patch.lock`（没有 `patch` 在跑时可以删掉）；`-o` 写到别的文件时整份覆盖它，几条 `patch` 的改动不会叠加。要写的文件在执行期间被别处改过时报错不写，重新读图后再执行。
 
 ## 样本评估与灵敏度
 
@@ -136,7 +137,7 @@ lyflow cache clear --cache-dir .cache/lyflow --stale
 
 缓存判定由 C++ 执行器负责。只有全部输出都可序列化、且耗时达到默认 20 ms 门槛的节点才落盘；当前支持点云、原始比例的 Tensor 和 Image。预览命名空间、Error、非确定性结果及 Python 节点不借此跨运行复用，混有不支持输出类型的节点会重算。写入使用临时文件加原子改名，损坏文件按未命中处理。
 
-这不是输入文件的内容校验：同名输入被覆盖却保留 size/mtime 时，需要清理缓存或使用冻结输入。`cache clear --stale` 清理旧构建身份，省略 `--stale` 清理该缓存目录全部结果；调用前确认目录用途。当前没有自动配额、跨机器共享或编辑器跨会话计算缓存承诺。
+这不是输入文件的内容校验：同名输入被覆盖却保留 size/mtime 时，需要清理缓存或使用冻结输入。`cache clear --stale` 清理旧构建身份，省略 `--stale` 清理该缓存目录全部结果。`cache info` 与 `cache clear` 只认引擎按构建身份建的目录（`lfc1-v<版本>-source-<修订>`）；其余目录不列入也不删除，只在 stderr 点名，确认不需要的请自行删除。有目录删不掉（例如缓存文件正被占用）时，其余的照常删除，退出码为 `2`。当前没有自动配额、跨机器共享或编辑器跨会话计算缓存承诺。
 
 ## 输出与退出码
 
@@ -156,6 +157,8 @@ lyflow cache clear --cache-dir .cache/lyflow --stale
 | `2`    | 执行失败         |
 | `3`    | 被 Ctrl+C 取消   |
 | `4`    | 命令参数错误     |
+
+stdout 写不出去时（磁盘写满、网络盘断开、管道下游提前退出），stdout 上的结果不完整，一律以 `2` 退出，stderr 说明是接收端已关闭还是写入出错。`eval`、`sweep`、`perturb`、`replay` 的结果只写到 stdout 时，不再起新的运行；给了 `--csv`（或 `eval`、`sweep` 的 `--snapshot-root`）时照常跑完，表格和快照是完整的。单次 `run` 照常跑完，`record`、`publish` 照常录制和发送。
 
 CLI 当前的完整选项以 `lyflow --help` 为准。`lyflow mcp` 是 stdio 上的 MCP 服务，工具和字段见 [MCP 服务](mcp.md)，冻结试验与预算搜索见 [glue 调参流程](mcp-glue-tuning.md)。
 

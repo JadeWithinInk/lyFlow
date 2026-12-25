@@ -39,7 +39,7 @@ pub(crate) fn cmd_run(parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
         }
         Err(e) => return fail(err, &e, EXIT_FAILED),
     }
-    let capture = match snapshot::Capture::prepare(parsed, &core, &loaded) {
+    let capture = match snapshot::Capture::prepare(parsed, &inputs.files, &core, &loaded) {
         Ok(c) => c,
         Err(e) => return fail(err, &e, EXIT_USAGE),
     };

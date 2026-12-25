@@ -95,10 +95,11 @@ D3：同一时刻一个活跃 run，**新 run 抢占旧 run**。抢占**不阻�
   被新请求顶掉的不补发（前端只认最后发起的那次）。排队的请求启动失败（只在内存不足时）补发 `run_finished(error)`；
 - **维护窗口**（`pause`，重扫库目录与热重载）：在算的与排干中的取消掉，交给返回的 `Paused` 去等（`drain`，不在主线程上）；
   窗口里来的请求只排队、只留最新一个，`Paused` 放掉时才开跑。同一时刻只有一个窗口。`KeepResults`（重扫）把被停掉的那一次留作
-  上一次完成的，`ReleaseAll`（热重载）连上一次完成的一起放掉。
+  上一次完成的，`ReleaseAll`（热重载）连上一次完成的一起放掉。`load_cloud_file` 读点云文件也要跑一次图，不进这个状态机，
+  用 `aux_run` 登记：`drain` 等它读完（不取消），窗口里来的读取在线程池上等到窗口结束。
 
 前端拿到新 runId 时，被抢占的那个可能还没发出它的 `run_finished(cancelled)`：前端按 runId 分流事件，
-对不上的当孤儿暂存、下一次 `beginRun` 清掉，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
+只在等 `run_graph` 回复时暂存对不上的，其余时候直接丢弃，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
 带 targets 的运行等它的 `run_started` 才换 —— 排队时 core 里还没有它的任何结果。
 
 内存上界也在这里：最多同时持有**两份** run 的结果（在算的 —— `active` 或 `draining` —— 加上一次完成的，
@@ -306,6 +307,11 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
 - `--dry-run` 不写文件，stdout 是 `lyflow diff` 的那份渲染（`cli::diff_docs` / `cli::render_diff`
   两个子命令共用一份实现）。`--json` 时同一份差异在 `patch_result.diff` 里。
 - `-o` 省略时原地覆写。落盘先写同目录的临时文件再改名。
+- 原地覆写（`-o` 指回原图也算）时，同时改一张图的几条 `patch`（命令行与 MCP，跨进程）排队执行，后一条在前一条写完之后才读图。
+  排队靠图旁边的 `.<文件名>.patch.lock`：写完不删，没有 `patch` 在跑时可以手动删掉。
+- `-o` 写到别的文件时整份覆盖它，不与它原来的内容合并；目标旁边同样会留下锁文件。
+- 要写的文件在这条 `patch` 执行期间被别处改过（编辑器存盘，或另一条 `patch` 写了同一个 `-o`）时不覆盖它：
+  报错、不写、退出 2，重新读图后再执行。
 - `--json` 一行：
 
   ```jsonc
@@ -333,7 +339,7 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
   ```
 
 - 退出码：0 成功；1 = 动作对不上这张图（没有那个节点、id 撞了、图输出还指着被删节点）
-  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；4 = 用法错（一个动作都没给、写法不对）。
+  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；2 = 写不进去，或者要写的文件在这期间被别处改过；4 = 用法错（一个动作都没给、写法不对）。
 
 ## 库算子目录
 
