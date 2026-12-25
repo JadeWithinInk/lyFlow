@@ -153,7 +153,7 @@ C ABI 签名以 [c_api.h](https://github.com/STL-TECHNOLOGY/lyflow-engine/blob/m
 ## 对话框
 
 打开、另存这几件事要弹系统对话框，编辑器不知道怎么弹，
-由宿主注入（有没存的改动时那一问「保存 / 不保存 / 取消」、恢复备份那一问「恢复 / 丢弃 / 取消」是编辑器自己画的，`lib/unsaved.ts`、`lib/autosave.ts`，不经宿主 —— `confirmRestore` 只在编辑器整个卸掉、画不出对话框时才用；
+由宿主注入（有没存的改动时那一问「保存 / 不保存 / 取消」、恢复备份那一问「恢复 / 丢弃 / 取消」、正文读不出来时「从备份打开 / 取消」是编辑器自己画的，`lib/unsaved.ts`、`lib/autosave.ts`，不经宿主 —— `confirmRestore` 只在编辑器整个卸掉、画不出对话框时才用；
 宿主关窗口前应调导出的 `resolveAllUnsaved("关闭窗口")` 检查全部工作流，`resolveUnsaved` 只处理当前工作流：
 
 ```ts
