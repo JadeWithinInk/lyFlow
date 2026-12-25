@@ -10,12 +10,15 @@ import { useCompareStore } from './compare';
 import {
   blockExecution,
   cancelCurrentRun,
+  currentTally,
+  emptyTally,
   executionBusy,
   invalidateExecutionRequests,
   judgedNodesOf,
   restoreExecutionState,
   useExecutionStore,
   type NodeExecution,
+  type RunTally,
 } from './execution';
 import { useGraphStore } from './graph';
 import { usePeekStore } from './peek';
@@ -66,6 +69,7 @@ interface FlowSnapshot {
   ui: DocumentUi;
   execution: Data<ReturnType<typeof useExecutionStore.getState>>;
   judgedNodes: ReadonlyMap<string, NodeExecution>;
+  tally: RunTally;
   cache: Pick<ReturnType<typeof useCacheStore.getState>, 'plan' | 'ranWith' | 'unavailable'>;
   history: Data<ReturnType<typeof useRunHistoryStore.getState>>;
   validation: Data<ReturnType<typeof useValidationStore.getState>>;
@@ -161,6 +165,7 @@ function capture(): FlowSnapshot {
     ui: documentUi(useUiStore.getState()),
     execution: dataOnly(useExecutionStore.getState()),
     judgedNodes: judgedNodesOf(useExecutionStore.getState()),
+    tally: currentTally(),
     cache: { plan, ranWith, unavailable },
     history: dataOnly(useRunHistoryStore.getState()),
     validation: dataOnly(useValidationStore.getState()),
@@ -338,6 +343,7 @@ function restore(id: string): void {
     restoreExecutionState(
       { ...snapshot.execution, orphans: [], cancelling: false },
       snapshot.judgedNodes,
+      snapshot.tally,
     );
     useRunHistoryStore.setState(snapshot.history);
     useValidationStore.setState(snapshot.validation);
@@ -615,6 +621,7 @@ export function restoreFlowDocuments(payload: { activeId: string; tabs: FlowDocu
       ui: { ...documentUi(useUiStore.getInitialState()), path: tab.path ?? [] },
       execution: dataOnly(useExecutionStore.getInitialState()),
       judgedNodes: new Map(),
+      tally: emptyTally(),
       cache: { plan: new Map(), ranWith: new Map(), unavailable: false },
       history: dataOnly(useRunHistoryStore.getInitialState()),
       validation: dataOnly(useValidationStore.getInitialState()),

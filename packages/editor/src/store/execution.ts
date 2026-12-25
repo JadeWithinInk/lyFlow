@@ -119,18 +119,31 @@ function inIsolate(isolate: readonly string[], nodeId: string): boolean {
   return isolate.some((t) => nodeId === t || nodeId.startsWith(`${t}/`));
 }
 
-/** 本次单节点运行里撞上 upstream_not_ready 的上游（展开后的 id）。开跑前的那批在
- *  run_finished.diagnostics 里；被 demand 的惰性上游是执行期才发现的，走 node_state，
- *  这里先攒着，run_finished 时一起提示（U5）。 */
-let notReady: string[] = [];
+/** 本次运行攒到 run_finished 才用的记账。断线后状态未知的运行可以切走标签再回来，所以跟着标签快照走。 */
+export interface RunTally {
+  /** 本次单节点运行里撞上 upstream_not_ready 的上游（展开后的 id）。开跑前的那批在
+   *  run_finished.diagnostics 里；被 demand 的惰性上游是执行期才发现的，走 node_state，
+   *  这里先攒着，run_finished 时一起提示（U5）。 */
+  notReady: string[];
+  /** 本次单节点运行里「在计划里、没重算、但输出照样可取」的节点（上游命中缓存的那些）。
+   *  它们的 node_state 不落库，run_finished 时要靠它和 attached 一起判谁的输出还取得到（R7）。 */
+  served: Set<string>;
+  /** 本次部分运行（带 targets、非 isolate）里发过 node_state 的节点。收场时它们的显示都是这次的，
+   *  不用再问 attached（V2）。 */
+  touched: Set<string>;
+}
 
-/** 本次单节点运行里「在计划里、没重算、但输出照样可取」的节点（上游命中缓存的那些）。
- *  它们的 node_state 不落库，run_finished 时要靠它和 attached 一起判谁的输出还取得到（R7）。 */
-let served = new Set<string>();
+export const emptyTally = (): RunTally => ({
+  notReady: [],
+  served: new Set(),
+  touched: new Set(),
+});
 
-/** 本次部分运行（带 targets、非 isolate）里发过 node_state 的节点。收场时它们的显示都是这次的，
- *  不用再问 attached（V2）。 */
-let touched = new Set<string>();
+let tally = emptyTally();
+
+export function currentTally(): RunTally {
+  return tally;
+}
 
 // -------------------------------------------------------------- 事件合并
 
@@ -209,8 +222,10 @@ export function useJudgedNodes(): ReadonlyMap<string, NodeExecution> {
 export function restoreExecutionState(
   state: Partial<ExecutionState>,
   formalNodes: ReadonlyMap<string, NodeExecution>,
+  runTally: RunTally,
 ): void {
   judgedNodes = formalNodes;
+  tally = runTally;
   useExecutionStore.setState(state);
 }
 
@@ -241,9 +256,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
       .orphans.filter((e) => e.runId === runId)
       .sort((a, b) => a.seq - b.seq);
     dropStaged();
-    notReady = [];
-    served = new Set();
-    touched = new Set();
+    tally = emptyTally();
     // 带 targets 的运行都是「部分运行」：节点表留着（修订一 V2）
     const only = isolate.length > 0 || targets.length > 0;
     set({
@@ -376,19 +389,19 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
           // 否则一次「只跑 b」会把 a 刷成「已缓存」、耗时清零。唯一要看的是执行期才发现的
           // upstream_not_ready（被 demand 的惰性上游），攒着留给 run_finished 提示
           if (event.state === 'error' && event.errors?.[0]?.code === 'upstream_not_ready') {
-            notReady.push(event.nodeId);
+            tally.notReady.push(event.nodeId);
           }
           if (
             (event.state === 'done' || event.state === 'skipped') &&
             event.stats?.outputsAvailable !== false
           ) {
-            served.add(event.nodeId);
+            tally.served.add(event.nodeId);
           }
           break;
         }
         const nodes = stage();
         const prev = nodes.get(event.nodeId) ?? emptyNode();
-        touched.add(event.nodeId);
+        tally.touched.add(event.nodeId);
         nodes.set(event.nodeId, {
           ...prev,
           state: event.state,
@@ -464,7 +477,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
 
   reset() {
     dropStaged();
-    notReady = [];
+    tally = emptyTally();
     judgedNodes = new Map();
     set({
       runId: null,
@@ -495,6 +508,7 @@ export const useExecutionStore = create<ExecutionState>((set, get) => ({
  *  按新 runId 已经取不到输出了 —— 退回 idle，不能显示「完成」却点开是空的。stale 不动（那是
  *  cache store 的事）。 */
 function dropUnreachable(isolate: readonly string[], attached: readonly string[]): void {
+  const { served, touched } = tally;
   const keep = new Set(attached);
   const current = useExecutionStore.getState().nodes;
   let next: Map<string, NodeExecution> | null = null;
@@ -507,8 +521,7 @@ function dropUnreachable(isolate: readonly string[], attached: readonly string[]
     next.set(id, emptyNode());
     for (const fn of transitionListeners) fn({ nodeId: id, state: 'idle', at });
   }
-  served = new Set();
-  touched = new Set();
+  tally = { ...emptyTally(), notReady: tally.notReady };
   if (next) useExecutionStore.setState({ nodes: next });
 }
 
@@ -532,9 +545,9 @@ function settleUnfinished(state: 'cancelled' | 'idle'): void {
 function reportNotReady(diagnostics: readonly RunDiagnostic[] | undefined): void {
   const ids = [
     ...(diagnostics ?? []).filter((d) => d.code === 'upstream_not_ready').map((d) => d.nodeId),
-    ...notReady,
+    ...tally.notReady,
   ].filter((id, i, all) => id !== '' && all.indexOf(id) === i);
-  notReady = [];
+  tally.notReady = [];
   if (ids.length === 0) return;
   // 与 core 那句同一个模板（R2）。不直接用 run_finished.error：执行期才发现的那种，
   // error 是「N 个节点未能完成」
@@ -787,9 +800,7 @@ export function blockExecution(blocked: boolean): void {
 export function invalidateExecutionRequests(): void {
   runTicket += 1;
   dropStaged();
-  notReady = [];
-  served = new Set();
-  touched = new Set();
+  tally = emptyTally();
 }
 
 /** 宿主给的点云会话 id。`setRunSceneId` 由 `<LyFlowEditor sceneId>` 在渲染期装上，和

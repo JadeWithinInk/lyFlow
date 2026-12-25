@@ -22,6 +22,7 @@ import {
 import { describeEventNode, locateEventNode } from '../src/lib/subgraph.ts';
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
+import { prepareNewTab, switchTab, useFlowTabsStore } from '../src/store/flowTabs.ts';
 import { useRunHistoryStore } from '../src/store/runHistory.ts';
 import {
   aggregatedNodes,
@@ -945,7 +946,7 @@ test('运行中换传输：旧后端的运行作废、回到空闲，取消不�
   );
 });
 
-test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住界面、仍能取消，再次发起失败也不丢；它的事件再到就接着显示，收场照常落库', async () => {
+test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住界面、仍能取消，再次发起失败也不丢；切走标签再回来后它的事件再到就接着显示，收场照常落库', async () => {
   const originalFetch = globalThis.fetch;
   const originalSocket = globalThis.WebSocket;
   const sockets: EventTarget[] = [];
@@ -987,6 +988,8 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
   };
   const lost = (runId: string) => [runId, 'error', true, 'error', false, 'on'];
   const running = (runId: string) => [runId, 'running', false, 'running', true, 'on'];
+  const value = { kind: 'Measurement', value: 1.5, unit: 'mm' };
+  const stats = { outputs: [{ port: 'gap', type: 'Measurement', value }] };
   const http = new HttpTransport(base);
   try {
     installTransport(http);
@@ -994,7 +997,7 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
     signal('open');
     await startRun(sgDoc, null, { targets: ['top', 'lib1'] });
     receive(ev('H1', 'run_started', { plan: ['top', 'lib1'], targets: ['top', 'lib1'] }));
-    receive(ev('H1', 'node_state', { nodeId: 'top', state: 'done' }));
+    receive(ev('H1', 'node_state', { nodeId: 'top', state: 'done', stats }));
     receive(ev('H1', 'node_state', { nodeId: 'lib1', state: 'running' }));
     await cancelCurrentRun();
     assert.deepEqual(look(), ['H1', 'running', false, 'running', true, 'cancelling']);
@@ -1010,15 +1013,21 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
     assert.equal(useExecutionStore.getState().error, 'Failed to fetch');
     await reconnect();
     assert.deepEqual(look(), lost('H1'), '连上了，还没有它的事件');
+    prepareNewTab()!.commit();
+    assert.deepEqual(useRunHistoryStore.getState().records, []);
+    assert.equal(await switchTab(useFlowTabsStore.getState().tabs[0]!.id), true);
+    assert.deepEqual(look(), lost('H1'), '切到别的标签再回来');
 
     receive(ev('H1', 'node_state', { nodeId: 'lib1', state: 'running' }));
     assert.deepEqual(look(), running('H1'), '它还在跑：接着显示、能取消');
-    const value = { kind: 'Measurement', value: 1.5, unit: 'mm' };
-    const stats = { outputs: [{ port: 'gap', type: 'Measurement', value }] };
     receive(ev('H1', 'node_state', { nodeId: 'lib1', state: 'done', stats }));
-    receive(ev('H1', 'run_finished', { status: 'ok' }));
+    receive(ev('H1', 'run_finished', { status: 'ok', attached: [], attachedStale: [] }));
     assert.deepEqual(look(), ['H1', 'ok', false, 'ok', false, 'off']);
-    assert.equal(useRunHistoryStore.getState().records[0]!.readings[0]?.value, 1.5);
+    assert.deepEqual(
+      useRunHistoryStore.getState().records[0]!.readings.map((r) => r.id),
+      ['lib1', 'top'],
+      '断线前后算完的读数都记上',
+    );
 
     signal('close');
     assert.equal(useExecutionStore.getState().runStatus, 'ok', '已经收场的不受影响');
