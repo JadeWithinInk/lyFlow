@@ -326,10 +326,13 @@ async function reloadConflicts(dir: string, conflicts: readonly Conflict[]): Pro
   const named = (file: string) =>
     rs.set.recipes.find((e) => sameName(recipeFileName(e.name), file))?.id;
   const files = conflicts.filter((c) => c.why !== 'deleted').map((c) => c.file);
-  // 名字让给了盘上的文件，没存的改名就作罢：旧文件还在盘上，一起读回来（循环里加的也会走到）
+  // 名字让给了盘上的文件，没存的改名就作罢：旧文件还在盘上，一起读回来（循环里加的也会走到）。
+  // 旧文件的名字已经归了别的配方就不读：对话框没列它，换掉的会是那个配方没存的改动
   for (const file of files) {
-    const old = savedFiles.get(named(file) ?? '');
-    if (old !== undefined && !files.includes(old)) files.push(old);
+    const id = named(file);
+    const old = savedFiles.get(id ?? '');
+    if (old !== undefined && !files.includes(old) && [undefined, id].includes(named(old)))
+      files.push(old);
   }
   const read = await readRecipes(dir, files);
 
@@ -341,8 +344,10 @@ async function reloadConflicts(dir: string, conflicts: readonly Conflict[]): Pro
   for (const [id, file] of savedFiles) if (files.includes(file)) savedFiles.delete(id);
   for (const { file, text, entry } of read.recipes) {
     const old = owner.get(file);
-    const id = named(file) ?? (old !== undefined && !byName.has(old) ? old : entry.id);
-    loaded.set(id, { ...entry, id });
+    const slot = named(file) ?? (old !== undefined && !byName.has(old) ? old : entry.id);
+    // 簿记还记着旧文件，说明上面没读它：原来的配方按删掉算（存盘时删旧文件），读回来的是新的一个
+    const id = savedFiles.has(slot) ? entry.id : slot;
+    loaded.set(slot, { ...entry, id });
     savedFiles.set(id, file);
     diskText.set(file, text);
   }
@@ -356,16 +361,25 @@ async function reloadConflicts(dir: string, conflicts: readonly Conflict[]): Pro
         : sameName(c.file, recipeFileName(e.name)),
     );
   const kept = rs.set.recipes.flatMap((e) => loaded.get(e.id) ?? (gone(e) ? [] : e));
-  const added = [...loaded.values()].filter((e) => !rs.set.recipes.some((r) => r.id === e.id));
-  const recipes = [...kept, ...added];
-  const defaultId = findRecipe(rs.set, rs.set.defaultName)?.id;
-  const defaultName = read.index
-    ? read.index.defaultName
-    : recipes.find((e) => e.id === defaultId)?.name;
-  const next: RecipeSet = {
-    recipes: read.index ? orderEntries(recipes, read.index.order) : recipes,
-    defaultName: recipes.find((e) => e.name === defaultName)?.name ?? null,
-  };
+  const added = [...loaded].filter(([slot]) => !rs.set.recipes.some((r) => r.id === slot));
+  const recipes = [...kept, ...added.map(([, e]) => e)];
+  // index.json 按盘上的文件名记配方，改了名还没存的先按簿记认
+  const current = (name: string) =>
+    recipes.find((e) => savedFiles.get(e.id) === recipeFileName(name))?.name ??
+    recipes.find((e) => e.name === name)?.name;
+  const defaultId = findRecipe(rs.set, rs.set.defaultName)?.id ?? '';
+  let defaultName = recipes.find((e) => e.id === (loaded.get(defaultId)?.id ?? defaultId))?.name;
+  let ordered = recipes;
+  if (read.index) {
+    const { defaultName: onDisk, order } = read.index;
+    // 盘上的默认配方编辑器没读进来（外面新加的）时，沿用编辑器里的
+    defaultName = onDisk === null ? undefined : (current(onDisk) ?? defaultName);
+    ordered = orderEntries(
+      recipes,
+      order.map((name) => current(name) ?? name),
+    );
+  }
+  const next: RecipeSet = { recipes: ordered, defaultName: defaultName ?? null };
   useGraphStore.getState().replaceRecipes(`重新载入配方文件（${conflicts.length} 个）`, next);
   useRecipeStore.setState({
     saved: {

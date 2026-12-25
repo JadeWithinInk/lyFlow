@@ -1009,17 +1009,73 @@ test('配方存盘：盖掉没读进来的同名文件前先问；撞上外部�
       after: { A: 5, B: 1 },
     },
     {
-      name: '对换名字的一个在外面被改了，重新载入：对换作罢',
+      name: '改名后又新建了原名的，改名的目标在外面冒出来了，重新载入：没列出的新建那个照常存',
+      before: { A: recipe(1) },
+      edit: () => {
+        renameAToDefaultB();
+        create('A', 2);
+      },
+      outside: () => (disk.B = recipe(9)),
+      answer: 'reload',
+      asked: [taken('B')],
+      after: { A: 2, B: 9 },
+      defaultName: 'B',
+    },
+    {
+      name: '对换名字的一个在外面被改了，重新载入：另一个照编辑器里的存',
       before: { A: recipe(1), B: recipe(2) },
       edit: () => {
         g().renameRecipe('A', 'C');
         g().renameRecipe('B', 'A');
         g().renameRecipe('C', 'B');
+        setLeafSize('B', 7);
       },
       outside: () => (disk.A = recipe(5)),
       answer: 'reload',
       asked: [modified('A')],
-      after: { A: 5, B: 2 },
+      after: { A: 5, B: 7 },
+    },
+    {
+      name: '接连改名，最后一个的目标在外面冒出来了，重新载入：前一个照编辑器里的存',
+      before: { A: recipe(1), B: recipe(2) },
+      edit: () => {
+        g().renameRecipe('B', 'C');
+        renameAToDefaultB();
+        setLeafSize('B', 8);
+      },
+      outside: () => (disk.C = recipe(9)),
+      answer: 'reload',
+      asked: [taken('C')],
+      after: { B: 8, C: 9 },
+    },
+    {
+      name: '改了名还没存，索引在外面换了顺序，重新载入：默认配方还是它',
+      before: { A: recipe(1), [indexFile]: index('A', ['A']) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk[indexFile] = index('A', ['C', 'A'])),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { B: 1 },
+    },
+    {
+      name: '改了名还没存，索引在外面把默认换成了它，重新载入：跟着换',
+      before: { A: recipe(1), D: recipe(4), [indexFile]: index('D', ['A', 'D']) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk[indexFile] = index('A', ['A', 'D'])),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { B: 1, D: 4 },
+      defaultName: 'B',
+    },
+    {
+      name: '索引在外面把默认换成编辑器没读进来的配方，重新载入：默认配方不变',
+      before: { A: recipe(1), [indexFile]: index('A', ['A']) },
+      edit: () => create('D', 4),
+      outside: () => (disk = { ...disk, C: recipe(3), [indexFile]: index('C', ['A', 'C']) }),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { A: 1, C: 3, D: 4 },
+      loaded: { A: 1, D: 4 },
     },
     {
       name: '索引（文件名大小写不拘）在外面换了默认配方，重新载入：跟着换',
