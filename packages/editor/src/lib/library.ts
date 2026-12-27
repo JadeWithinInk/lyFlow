@@ -1,7 +1,7 @@
 // 「保存到库」：默认 id、覆盖同 id 的库算子之前问一句，以及写库文件、换上新 manifest。
 
 import { askChoice } from './modal';
-import { transport } from '../transport';
+import { holdTransport } from '../transport';
 import type { LibraryMeta, LibraryStatus } from '../transport/types';
 import { LIBRARY_OP_PREFIX } from '../types/graph';
 import { useGraphStore } from '../store/graph';
@@ -19,6 +19,7 @@ export async function saveSubgraphToLibrary(
   meta: LibraryMeta,
 ): Promise<LibraryStatus | null> {
   const doc = useGraphStore.getState().doc;
+  const { host, current } = holdTransport();
   const opId = `${LIBRARY_OP_PREFIX}${meta.id}`;
   const existing = useManifestStore.getState().operatorsById.get(opId);
   if (existing) {
@@ -34,8 +35,13 @@ export async function saveSubgraphToLibrary(
     });
     if (choice !== 'overwrite') return null;
   }
-  const status = await transport.saveAsLibrary(doc, subgraphId, meta);
-  const refreshed = await transport.refreshLibrary();
-  useManifestStore.getState().replaceBundle(refreshed.manifest, 0);
+  if (!current()) return null;
+  const status = await host.saveAsLibrary(doc, subgraphId, meta, !!existing);
+  if (!current()) return null;
+  const manifest =
+    host.kind === 'tauri' ? await host.getManifest() : (await host.refreshLibrary()).manifest;
+  if (!current()) return null;
+  const state = useManifestStore.getState();
+  state.replaceBundle(manifest, state.coreInfo?.generation ?? 0);
   return status;
 }

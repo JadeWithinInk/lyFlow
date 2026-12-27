@@ -466,8 +466,14 @@ export class HttpTransport implements Transport {
   refreshPythonNodes(): Promise<PythonRefresh> {
     return this.#send<PythonRefresh>('POST', '/lyflow/python/refresh');
   }
-  getLibraryStatus(): Promise<LibraryStatus> {
-    return this.#get<LibraryStatus>('/lyflow/library');
+  async getLibraryStatus(): Promise<LibraryStatus> {
+    try {
+      return await this.#get<LibraryStatus>('/lyflow/library');
+    } catch (error) {
+      if (error instanceof HttpStatusError && error.status === 501)
+        return { dirs: [], count: 0, problems: [] };
+      throw error;
+    }
   }
   getLibrarySettings(): Promise<LibrarySettings> {
     return this.#get<LibrarySettings>('/lyflow/library/settings');

@@ -90,24 +90,11 @@ pub fn attach<R: tauri::Runtime>(builder: tauri::Builder<R>, cfg: HostConfig) ->
 /// `attach()` 的 setup 里做的那些事，单独拿出来给「自己要 setup」的宿主调。
 /// 一件都不 fatal：库目录扫不出来只是少几个算子，不该拦住宿主启动。
 pub fn setup<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let hot_reload = config(app).hot_reload;
-    if hot_reload {
+    crate::commands::start_catalogs(app);
+    if config(app).hot_reload {
         crate::watcher::spawn(app.clone());
-    }
-    // 库算子目录（ADR-0010）。这时还没有运行，也还在主线程上：直接扫，不用维护窗口
-    match crate::commands::rescan_library(app) {
-        Ok(status) if !status.problems.is_empty() => {
-            for p in &status.problems {
-                eprintln!("库算子: {p}");
-            }
-        }
-        Err(e) => eprintln!("库算子目录不可用: {e}"),
-        Ok(_) => {}
-    }
-    if hot_reload {
         crate::watcher::spawn_library(app.clone());
     }
-    crate::commands::initialize_python(app);
 }
 
 /// 取 managed 的 `HostConfig`。宿主忘了 `attach()` 时退回一份默认配置，

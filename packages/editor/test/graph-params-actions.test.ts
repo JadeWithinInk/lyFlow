@@ -1215,18 +1215,19 @@ test('保存到库：名字带中文时默认 id 留空；库里已有同 id 的
     label: '去噪',
     category: 'Library/Cleanup',
   });
-  const written: string[] = [];
+  const written: [string, boolean | undefined][] = [];
   installTransport({
-    async saveAsLibrary(_doc, _subgraphId, meta) {
-      written.push(meta.id);
+    kind: 'tauri',
+    async saveAsLibrary(_doc, _subgraphId, meta, overwrite) {
+      written.push([meta.id, overwrite]);
       return status;
     },
-    refreshLibrary: async () => ({ status, manifest: library }),
+    getManifest: async () => library,
   });
   const modal = () => useModalStore.getState().current;
 
   assert.equal(await saveSubgraphToLibrary('sg_clean', { id: 'clean' }), status);
-  assert.deepEqual([modal(), written], [null, ['clean']], '没有同 id 的：不问，直接写');
+  assert.deepEqual([modal(), written], [null, [['clean', false]]], '没有同 id 的：不允许覆盖');
 
   for (const answer of ['cancel', null, 'overwrite']) {
     written.length = 0;
@@ -1236,7 +1237,7 @@ test('保存到库：名字带中文时默认 id 留空；库里已有同 id 的
     settleModal(answer);
     const saved = answer === 'overwrite';
     assert.equal(await saving, saved ? status : null, `${answer}`);
-    assert.deepEqual(written, saved ? ['clean'] : [], `${answer}`);
+    assert.deepEqual(written, saved ? [['clean', true]] : [], `${answer}`);
   }
 });
 

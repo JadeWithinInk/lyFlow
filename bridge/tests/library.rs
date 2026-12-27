@@ -57,17 +57,18 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
             "old": voxel("old"), "new": voxel("new")
         }
     });
-    let start = |id: &str, subgraph: &str| {
+    let start = |id: &str, subgraph: &str, overwrite: bool| {
         save_as_library(
             app.handle().clone(),
             app.state::<RunManager>(),
             serde_json::from_value(doc.clone()).unwrap(),
             subgraph.into(),
-            serde_json::from_value(json!({ "id": id })).unwrap(),
+            serde_json::from_value(json!({ "id": id, "overwrite": overwrite })).unwrap(),
         )
     };
-    let save =
-        |id: &str, subgraph: &str| tauri::async_runtime::block_on(start(id, subgraph)).map(drop);
+    let save = |id: &str, subgraph: &str| {
+        tauri::async_runtime::block_on(start(id, subgraph, true)).map(drop)
+    };
     let registered = |id: &str| -> Option<String> {
         let raw = core_ffi::core()
             .unwrap()
@@ -99,11 +100,16 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
     let err = save("whole", "closed").unwrap_err();
     assert!(err.contains("neither inputs nor outputs"), "{err}");
     assert!(!file.exists(), "没被采用的文件还留着");
-    save("whole", "old").unwrap();
+    tauri::async_runtime::block_on(start("whole", "old", false)).unwrap();
     assert_eq!(registered("whole").as_deref(), Some("old"));
 
     // 覆盖没被采用：原来的文件和算子都回来
     let before = read(&file);
+    let err = tauri::async_runtime::block_on(start("whole", "new", false))
+        .err()
+        .unwrap();
+    assert!(err.contains("没有覆盖"), "{err}");
+    assert_eq!(read(&file), before);
     save("whole", "closed").unwrap_err();
     assert_eq!(read(&file), before);
     assert_eq!(registered("whole").as_deref(), Some("old"));
@@ -167,7 +173,7 @@ fn save_as_library_succeeds_only_when_the_engine_adopts_the_file() {
     // 别的重扫占着窗口时发起保存，窗口放掉之前库变了
     let save_while = |id: &str, change: &dyn Fn()| {
         let window = app.state::<RunManager>().pause(PauseMode::KeepResults);
-        let mut saving = std::pin::pin!(start(id, "new"));
+        let mut saving = std::pin::pin!(start(id, "new", true));
         let first = saving
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()));

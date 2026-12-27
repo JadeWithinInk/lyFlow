@@ -1,14 +1,14 @@
 // 底部状态栏：这一层的节点 / 连线数、选中、库算子、缓存、core 版本与热重载、传输方式。
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import { docNodeKey, listGraphNodes } from '../lib/findNodes';
 import { levelOf } from '../lib/subgraph';
 import { formatBytes, useCacheStore } from '../store/cache';
 import { useGraphStore } from '../store/graph';
+import { useLibraryStore } from '../store/library';
 import { useManifestStore } from '../store/manifest';
 import { useUiStore } from '../store/ui';
-import { transport } from '../transport';
 
 const TRANSPORT_LABEL: Record<string, string> = {
   tauri: 'Tauri · 实时',
@@ -43,23 +43,33 @@ export function StatusBar() {
     );
     return { total: keys.size, here: level.nodes.filter((n) => n.bypass === true).length };
   }, [doc, ops, level]);
-  const [libraryCount, setLibraryCount] = useState(0);
-
-  useEffect(() => {
-    void transport
-      .getLibraryStatus()
-      .then((s) => setLibraryCount(s.count))
-      .catch(() => setLibraryCount(0));
-  }, []);
+  const library = useLibraryStore((s) => s.status);
 
   return (
     <footer className="lyflow-statusbar">
       <span className="lyflow-statusbar__milestone">工作流</span>
       <span>{nodeCount} 节点</span>
       <span>{edgeCount} 连线</span>
-      {libraryCount > 0 && (
+      {coreInfo && !library && (
+        <span
+          data-testid="statusbar-library-scanning"
+          title="扫完之前，库算子的节点显示为「算子缺失」，发起的运行排队等着。库目录在连不上的网络盘上时，要等到连接超时"
+        >
+          正在扫描库目录…
+        </span>
+      )}
+      {library && library.count > 0 && (
         <span data-testid="statusbar-library" title="库算子（app data 下的 library/）">
-          库 {libraryCount}
+          库 {library.count}
+        </span>
+      )}
+      {library && library.problems.length > 0 && (
+        <span
+          className="lyflow-statusbar__problems"
+          data-testid="statusbar-library-problems"
+          title={`${library.problems.join('\n')}\n完整列表也在工具栏「算子库」里`}
+        >
+          库算子有 {library.problems.length} 个问题
         </span>
       )}
       {selected > 0 && <span>已选 {selected}</span>}

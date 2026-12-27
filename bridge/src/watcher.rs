@@ -130,9 +130,7 @@ fn reload<R: Runtime>(app: &AppHandle<R>, source: &Path) {
 
     match core_ffi::reload_from(source) {
         Ok(generation) => {
-            if let Err(error) = crate::commands::configure_python_catalog(app) {
-                emit_failed(app, vec![format!("Python 节点: {error}")]);
-            }
+            crate::commands::load_catalogs(app, |error| emit_failed(app, vec![error]));
             let payload = core_ffi::manifest_json()
                 .and_then(|raw| core_ffi::parse_core_json(&raw, " manifest "));
             match payload {
@@ -155,10 +153,10 @@ fn reload<R: Runtime>(app: &AppHandle<R>, source: &Path) {
 
 /// 盯着库目录。库文件变了走的是和热重载同一条 `manifest-updated` 通路（ADR-0010）。
 pub fn spawn_library<R: Runtime>(app: AppHandle<R>) {
-    let Ok(dirs) = crate::commands::library_dirs(&app) else {
-        return;
-    };
     std::thread::spawn(move || {
+        let Ok(dirs) = crate::commands::library_dirs(&app) else {
+            return;
+        };
         let (tx, rx) = mpsc::channel();
         let Ok(mut watcher): Result<RecommendedWatcher, _> =
             notify::recommended_watcher(move |res| {
@@ -195,11 +193,14 @@ fn reload_library<R: Runtime>(app: &AppHandle<R>) {
     let Some(runs) = app.try_state::<RunManager>() else {
         return;
     };
-    let Ok(dirs) = crate::commands::library_dirs(app) else {
-        return;
-    };
-    if !crate::commands::library_changed_since_scan(&dirs) {
-        return;
+    {
+        let _aux = runs.aux_run();
+        let Ok(dirs) = crate::commands::library_dirs(app) else {
+            return;
+        };
+        if !crate::commands::library_changed_since_scan(&dirs) {
+            return;
+        }
     }
     // 维护窗口里重扫（ADR-0027）：以前这里先 stop_active 再扫，两步之间主线程上来的 run_graph 能当场开跑，
     // 它手里的 OperatorDesc 指针随即被重建注册表释放掉
@@ -207,9 +208,6 @@ fn reload_library<R: Runtime>(app: &AppHandle<R>) {
         Ok(refresh) => {
             println!("库算子已重扫：{} 个库算子", refresh.status.count);
             emit_manifest_updated(app, core_ffi::generation(), refresh.manifest);
-            if !refresh.status.problems.is_empty() {
-                emit_failed(app, refresh.status.problems);
-            }
         }
         Err(e) => emit_failed(app, vec![e]),
     }

@@ -1455,6 +1455,7 @@
 .lyflow-statusbar__muted:hover {
   background: color-mix(in srgb, var(--warn) 28%, transparent);
 }
+.lyflow-statusbar__problems,
 .lyflow-statusbar__hot {
   padding: 0 6px;
   border-radius: var(--r-sm);

@@ -306,6 +306,15 @@
   flex: 1;
   color: var(--on-surface-variant);
 }
+.lyflow-library-menu__problems {
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 0 8px 0 24px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--lyflow-warn);
+  line-height: 1.5;
+}
 .lyflow-library-menu__note {
   margin-top: 8px;
   padding: 0 8px;
