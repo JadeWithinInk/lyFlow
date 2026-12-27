@@ -25,11 +25,12 @@ import { useExecutionStore } from '../store/execution';
 import { useManifestStore } from '../store/manifest';
 import { usePeekStore } from '../store/peek';
 import { useUiStore } from '../store/ui';
-import { transport, type RecentEntry } from '../transport';
+import type { RecentEntry } from '../transport';
 import type { GraphDoc } from '../types/graph';
 
 import { levelView } from '../lib/canvasLevel';
 import { baseName, parentName, recentFiles } from '../lib/files';
+import { defaultLibraryId, saveSubgraphToLibrary } from '../lib/library';
 import { EdgePeekLayer } from './EdgePeekLayer';
 import { FlowEdge } from './FlowEdge';
 import { EdgeContextMenu } from './EdgeContextMenu';
@@ -251,19 +252,18 @@ function Breadcrumb() {
 /** 保存到库的小表单。id 决定文件名与算子 id，所以必须让人自己填。 */
 function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: () => void }) {
   const def = useGraphStore((s) => s.doc.subgraphs?.[subgraphId]);
-  const [id, setId] = useState((def?.name || subgraphId).replace(/[^\w.-]+/g, '_'));
+  const [id, setId] = useState(defaultLibraryId(def?.name || subgraphId));
   const [category, setCategory] = useState(def?.category?.replace(/^Library\//, '') || 'General');
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
     setBusy(true);
     try {
-      const status = await transport.saveAsLibrary(useGraphStore.getState().doc, subgraphId, {
-        id,
-        category,
-      });
-      const refreshed = await transport.refreshLibrary();
-      useManifestStore.getState().replaceBundle(refreshed.manifest, 0);
+      const status = await saveSubgraphToLibrary(subgraphId, { id, category });
+      if (!status) {
+        setBusy(false);
+        return;
+      }
       useUiStore.getState().showToast(`已保存到库：lib.${id}（库里现在有 ${status.count} 个算子）`);
       onClose();
     } catch (e) {
@@ -280,6 +280,7 @@ function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: (
         <input
           data-testid="library-id"
           value={id}
+          placeholder="字母、数字、下划线、短横线和点"
           spellCheck={false}
           onChange={(e) => setId(e.target.value)}
         />
@@ -294,7 +295,8 @@ function LibraryDialog({ subgraphId, onClose }: { subgraphId: string; onClose: (
         />
       </label>
       <p className="lyflow-modal__hint">
-        会写成 <code>{id}.lyflow-op.json</code>，在面板的 <code>Library/{category}</code> 下出现。
+        会写成 <code>{id || '<id>'}.lyflow-op.json</code>，在面板的 <code>Library/{category}</code>{' '}
+        下出现。
       </p>
       <div className="lyflow-modal__row">
         <button type="button" onClick={onClose}>

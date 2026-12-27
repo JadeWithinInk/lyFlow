@@ -72,7 +72,8 @@ export class HttpTransport implements Transport {
   readonly eventsUrl: string;
 
   #socket: WebSocket | null = null;
-  #listeners = new Set<Listener>();
+  /** 值是这个订阅的 onInterrupted。 */
+  #listeners = new Map<Listener, (() => void) | undefined>();
   #closed = false;
   #attempt = 0;
 
@@ -323,6 +324,7 @@ export class HttpTransport implements Transport {
     this.#socket = socket;
     socket.addEventListener('open', () => {
       this.#attempt = 0;
+      this.#interrupted();
     });
     socket.addEventListener('message', (e: MessageEvent) => {
       if (typeof e.data !== 'string') return;
@@ -332,11 +334,12 @@ export class HttpTransport implements Transport {
       } catch {
         return;
       }
-      for (const fn of [...this.#listeners]) fn(frame);
+      for (const fn of [...this.#listeners.keys()]) fn(frame);
     });
     socket.addEventListener('close', () => {
       this.#socket = null;
       if (this.#closed || this.#listeners.size === 0) return;
+      this.#interrupted();
       const delay = RECONNECT_MS[Math.min(this.#attempt, RECONNECT_MS.length - 1)] ?? 4000;
       this.#attempt += 1;
       setTimeout(() => this.#ensureSocket(), delay);
@@ -346,20 +349,27 @@ export class HttpTransport implements Transport {
     });
   }
 
-  #subscribe(fn: Listener): Unlisten {
-    this.#listeners.add(fn);
+  #interrupted(): void {
+    for (const notify of [...this.#listeners.values()]) notify?.();
+  }
+
+  #subscribe(fn: Listener, onInterrupted?: () => void): Unlisten {
+    this.#listeners.set(fn, onInterrupted);
     this.#ensureSocket();
     return () => {
       this.#listeners.delete(fn);
     };
   }
 
-  async onExecutionEvent(cb: (e: ExecutionEvent) => void): Promise<Unlisten> {
+  async onExecutionEvent(
+    cb: (e: ExecutionEvent) => void,
+    onInterrupted?: () => void,
+  ): Promise<Unlisten> {
     return this.#subscribe((frame) => {
       const kind = frame['kind'];
       if (kind === MANIFEST_UPDATED || kind === CORE_RELOAD_FAILED) return;
       cb(frame as unknown as ExecutionEvent);
-    });
+    }, onInterrupted);
   }
 
   async onManifestUpdated(cb: (e: ManifestUpdated) => void): Promise<Unlisten> {
@@ -456,8 +466,14 @@ export class HttpTransport implements Transport {
   refreshPythonNodes(): Promise<PythonRefresh> {
     return this.#send<PythonRefresh>('POST', '/lyflow/python/refresh');
   }
-  getLibraryStatus(): Promise<LibraryStatus> {
-    return this.#get<LibraryStatus>('/lyflow/library');
+  async getLibraryStatus(): Promise<LibraryStatus> {
+    try {
+      return await this.#get<LibraryStatus>('/lyflow/library');
+    } catch (error) {
+      if (error instanceof HttpStatusError && error.status === 501)
+        return { dirs: [], count: 0, problems: [] };
+      throw error;
+    }
   }
   getLibrarySettings(): Promise<LibrarySettings> {
     return this.#get<LibrarySettings>('/lyflow/library/settings');

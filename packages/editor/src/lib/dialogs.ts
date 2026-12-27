@@ -20,8 +20,8 @@ export interface EditorDialogs {
   /** 返回 null 表示用户取消。 */
   pickOpenPath(): Promise<string | null>;
   pickSavePath(suggested: string): Promise<string | null>;
-  /** 备份比正文新时问一句。返回 true 表示用户要恢复。平时那一问是编辑器自己画的三选一（lib/autosave 的 openSourceFor），
-   *  这个只在编辑器整个卸掉、画不出对话框时才用。 */
+  /** 备份比正文新、或者正文读不出来而备份还在时问一句。返回 true 表示用户要从备份恢复。平时那一问是编辑器自己画的
+   *  （lib/autosave 的 openGraphFile），这个只在编辑器整个卸掉、画不出对话框时才用。 */
   confirmRestore(path: string, message: string): Promise<boolean>;
   /** 可选：配方的导入（open）与导出（save）选文件（param-recipe P3.6）。不给就退回 pickPath，
    *  再没有就在编辑器里让人输一个路径。suggested 是导出时建议的文件名。 */

@@ -70,7 +70,7 @@ test('旧图原样打开：不改写、不标脏；迁移诊断是 error，挂�
   }
 });
 
-test('库状态：扫完之前显示为扫描中，扫完补上库算子；问题变了才提示，宿主没有库目录时不提示', async () => {
+test('库状态：启动后补齐库算子和 Python 节点；问题变了才提示，只有不支持的宿主静默', async () => {
   const op = (id: string): OperatorDesc => ({
     id,
     label: id,
@@ -87,15 +87,19 @@ test('库状态：扫完之前显示为扫描中，扫完补上库算子；问�
   });
   const broken = 'D:/libs/broken.lyflow-op.json 不是合法 JSON';
   const copied = '库算子 id 重复: lib.clean（D:/libs/copy.lyflow-op.json）';
+  const denied = '创建 D:/libs 失败：拒绝访问';
+  const originalFetch = globalThis.fetch;
   const answers: (() => Promise<LibraryStatus>)[] = [];
   let fetched = 0;
   let validated = 0;
+  let catalog = bundle('native.keep', 'lib.clean');
   installTransport({
     kind: 'tauri',
+    getCoreInfo: async () => ({ version: 'test', operatorCount: 1, typeCount: 0 }),
     getLibraryStatus: () => answers.shift()!(),
     getManifest: async () => {
       fetched++;
-      return bundle('native.keep', 'lib.clean');
+      return catalog;
     },
     planGraph: async () => [],
     validateGraph: async () => {
@@ -108,7 +112,6 @@ test('库状态：扫完之前显示为扫描中，扫完补上库算子；问�
   const settle = () => new Promise((done) => setTimeout(done, 0));
   const toast = () => useUiStore.getState().toast?.text ?? null;
   const manifests = useManifestStore.getState();
-  useLibraryStore.setState({ status: null });
   useUiStore.getState().hideToast();
   const stop = followLibrary();
   try {
@@ -132,7 +135,7 @@ test('库状态：扫完之前显示为扫描中，扫完补上库算子；问�
       ['问题变了', () => answer(1, copied), true],
       ['问题没了', () => answer(1), false],
       ['个数一直对不上的后端', () => answer(5), false],
-      ['没有库目录的宿主', () => answers.push(async () => Promise.reject(new Error('501'))), false],
+      ['目录不可用', () => answers.push(() => Promise.reject(new Error(denied))), true],
     ];
     for (const [name, prepare, warned] of cases) {
       useUiStore.getState().hideToast();
@@ -142,9 +145,43 @@ test('库状态：扫完之前显示为扫描中，扫完补上库算子；问�
       assert.equal(toast() !== null, warned, name);
       assert.equal(answers.length, 0, name);
     }
-    assert.deepEqual(useLibraryStore.getState().status, { dirs: [], count: 0, problems: [] });
+    assert.ok(toast()?.includes(denied));
+    assert.ok(useLibraryStore.getState().status?.problems[0]?.includes(denied));
     assert.equal(fetched, 2, '个数对得上就不重取 manifest，对不上也只重取一次');
+
+    catalog = bundle('native.keep');
+    const loading = manifests.load();
+    catalog = bundle('native.keep', 'py.test.ready');
+    answer(0);
+    answer(0);
+    await loading;
+    await settle();
+    assert.ok(
+      useManifestStore.getState().operatorsById.has('py.test.ready'),
+      '库为空也补齐 Python 节点',
+    );
+    assert.equal(fetched, 4, '初始清单晚于更新通知到达时只补取一次');
+
+    const late = deferred<LibraryStatus>();
+    answers.push(() => late.promise);
+    manifests.replaceBundle(bundle('native.keep'), 3);
+    answer(0);
+    manifests.replaceBundle(bundle('native.keep'), 3);
+    late.reject(new Error(denied));
+    await settle();
+    assert.deepEqual(useLibraryStore.getState().status?.problems, [], '迟到的失败不覆盖新结果');
+
+    installTransport(new HttpTransport('http://localhost:9000'));
+    for (const status of [500, 501]) {
+      useUiStore.getState().hideToast();
+      globalThis.fetch = async () => new Response(JSON.stringify({ error: denied }), { status });
+      manifests.replaceBundle(bundle('native.keep'), 3);
+      await settle();
+      assert.equal(toast()?.includes(denied) ?? false, status === 500, `HTTP ${status}`);
+    }
+    assert.deepEqual(useLibraryStore.getState().status, { dirs: [], count: 0, problems: [] });
   } finally {
+    globalThis.fetch = originalFetch;
     stop();
     useUiStore.getState().hideToast();
   }

@@ -11,7 +11,8 @@ publish = false
 [workspace.dependencies]
 lyflow-client = { path = "crates/lyflow-client" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# float_roundtrip：默认的浮点解析可能差最后一位，图存回去时没碰过的参数会跟着变。
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 thiserror = "2"
 tempfile = "3"
 

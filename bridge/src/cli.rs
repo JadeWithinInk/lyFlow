@@ -24,17 +24,42 @@ pub const EXIT_CANCELLED: i32 = 3;
 pub const EXIT_USAGE: i32 = 4;
 
 /// 输出汇。测试把它接到内存缓冲上，真跑时接 stdout/stderr。
-pub type Sink = Arc<Mutex<Box<dyn Write + Send>>>;
+pub type Sink = Arc<Mutex<Output>>;
+
+pub struct Output {
+    writer: Box<dyn Write + Send>,
+    failure: Option<std::io::Error>,
+}
+
+impl Output {
+    /// 第一次写失败之后不再写：中途恢复时接着写，会在结果中间留下看不出来的缺行。
+    pub(crate) fn write(&mut self, text: std::fmt::Arguments<'_>) {
+        if self.failure.is_none() {
+            self.failure = self
+                .writer
+                .write_fmt(text)
+                .and_then(|()| self.writer.flush())
+                .err();
+        }
+    }
+}
 
 pub fn sink_of<W: Write + Send + 'static>(w: W) -> Sink {
-    Arc::new(Mutex::new(Box::new(w) as Box<dyn Write + Send>))
+    Arc::new(Mutex::new(Output {
+        writer: Box::new(w),
+        failure: None,
+    }))
 }
 
 pub(crate) fn line(sink: &Sink, text: &str) {
     if let Ok(mut w) = sink.lock() {
-        let _ = writeln!(w, "{text}");
-        let _ = w.flush();
+        w.write(format_args!("{text}\n"));
     }
+}
+
+/// 这个汇是不是已经写不出去了。结果只去 stdout 的批量命令据此不再起新的运行。
+pub(crate) fn write_failed(sink: &Sink) -> bool {
+    sink.lock().is_ok_and(|w| w.failure.is_some())
 }
 
 pub(crate) fn json_line(sink: &Sink, value: &Value) {
@@ -53,7 +78,7 @@ use args::{USAGE, command_spec, parse_args, usage_of};
 use cmd::{
     MAX_EXPLAINED, cmd_dump, cmd_import, cmd_info, cmd_manifest, cmd_migrate, cmd_plan, cmd_python,
     cmd_render, cmd_run, cmd_samples, cmd_sweep, cmd_validate, explain_diagnostics, explain_line,
-    input_diagnostics,
+    input_diagnostics, report_python_problems,
 };
 pub(crate) use cmd::{
     cmd_diff, cmd_params, component_count, defaults_by_op, diagnostics_of, diff_docs, has_errors,
@@ -89,7 +114,24 @@ pub(crate) fn parse_command(command: &str, args: &[String]) -> Result<Parsed, St
     parse_args(spec, args)
 }
 
+/// stdout 有写失败时一律按执行失败退出：命令自己算成了，结果也没有完整交出去。
 pub fn run_cli(args: &[String], out: &Sink, err: &Sink) -> i32 {
+    let code = dispatch(args, out, err);
+    let failure = out.lock().ok().and_then(|w| {
+        w.failure.as_ref().map(|e| match e.kind() {
+            std::io::ErrorKind::BrokenPipe => {
+                "标准输出的接收端已关闭，后面的结果没有写到标准输出".to_string()
+            }
+            _ => format!("标准输出写入失败：{e}。标准输出上的结果不完整，请检查输出位置的剩余空间和连接后重跑"),
+        })
+    });
+    match failure {
+        Some(message) => fail(err, &message, EXIT_FAILED),
+        None => code,
+    }
+}
+
+fn dispatch(args: &[String], out: &Sink, err: &Sink) -> i32 {
     let Some(command) = args.first().cloned() else {
         line(err, USAGE);
         return EXIT_USAGE;
@@ -242,11 +284,7 @@ pub fn main() -> i32 {
                 return Ok(());
             }
             let status = crate::python_settings::apply(&config)?;
-            if let Some(problems) = status["problems"].as_array() {
-                for problem in problems {
-                    line(&err, &format!("Python 节点: {problem}"));
-                }
-            }
+            report_python_problems(&status, &err);
             Ok(())
         }) {
             Ok(()) => {}
@@ -311,17 +349,18 @@ pub(crate) mod test_support {
 
     pub(crate) fn cli_owned(owned: &[String]) -> Ran {
         let obuf = Arc::new(Mutex::new(Vec::new()));
+        let (code, err) = cli_into(owned, &sink_of(SharedBuf(Arc::clone(&obuf))));
+        let out = String::from_utf8_lossy(&obuf.lock().unwrap()).into_owned();
+        Ran { code, out, err }
+    }
+
+    /// stdout 接到给定的汇上跑一遍，返回退出码与 stderr。
+    pub(crate) fn cli_into(owned: &[String], out: &Sink) -> (i32, String) {
         let ebuf = Arc::new(Mutex::new(Vec::new()));
-        let out = sink_of(SharedBuf(Arc::clone(&obuf)));
         let err = sink_of(SharedBuf(Arc::clone(&ebuf)));
-        let code = run_cli(owned, &out, &err);
-        let out_text = String::from_utf8_lossy(&obuf.lock().unwrap()).into_owned();
+        let code = run_cli(owned, out, &err);
         let err_text = String::from_utf8_lossy(&ebuf.lock().unwrap()).into_owned();
-        Ran {
-            code,
-            out: out_text,
-            err: err_text,
-        }
+        (code, err_text)
     }
 
     /// g → v 的直链外加 h；count 绑 g.pointCount，leaf 绑 v.leafSize，都有完整规格。

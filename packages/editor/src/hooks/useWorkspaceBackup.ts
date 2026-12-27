@@ -9,16 +9,10 @@ import {
   askRestoreUntitled,
 } from '../lib/autosave';
 import { BACKUP_INTERVAL_MS } from '../lib/files';
-import { clearFlowBackup } from '../lib/flowBackup';
+import { otherInstances } from '../lib/flowBackup';
 import { watchInitialWorkspace } from '../lib/flowSession';
-import { askChoice } from '../lib/modal';
 import { FIT_VIEW_OPTIONS } from '../lib/viewportHandle';
-import {
-  backupWorkspace,
-  readWorkspaceBackup,
-  restoreWorkspaceBackup,
-  deferWorkspaceBackups,
-} from '../lib/workspaceRecovery';
+import { backupWorkspace, offerWorkspaceBackups } from '../lib/workspaceRecovery';
 import { useFlowTabsStore } from '../store/flowTabs';
 import { useUiStore } from '../store/ui';
 
@@ -64,37 +58,14 @@ export function useWorkspaceBackup({
       let deferred = false;
       const blank = initial.unchanged;
       try {
-        const workspace = await readWorkspaceBackup();
-        if (workspace && blank()) {
-          const answer = await askChoice({
-            title: '恢复工作区？',
-            message: `上次有 ${workspace.tabs.length} 个工作流，包含未保存的改动。是否恢复？`,
-            choices: [
-              { id: 'restore', label: '恢复工作区', tone: 'primary' },
-              { id: 'discard', label: '丢弃备份', tone: 'danger' },
-              { id: 'cancel', label: '稍后' },
-            ],
-          });
-          if (answer === 'restore') {
-            if (blank()) restoreWorkspaceBackup(workspace);
-            else {
-              deferred = true;
-              deferWorkspaceBackups();
-            }
-          }
-          if (answer === 'discard') {
-            await clearFlowBackup();
-            await discardUntitledBackup();
-          }
-          if (answer !== 'restore' && answer !== 'discard') {
-            deferred = true;
-            deferWorkspaceBackups();
-          }
+        const outcome = await offerWorkspaceBackups(blank);
+        deferred = outcome === 'deferred';
+        if (outcome === 'deferred' || outcome === 'restored') return;
+        // 没存过盘的图只有一处备份，别的编辑器还开着时那份可能正是它的：不问也不删
+        if ((await otherInstances()).size > 0) return;
+        if (outcome === 'discarded') {
+          await discardUntitledBackup();
           return;
-        }
-        if (workspace) {
-          deferred = true;
-          deferWorkspaceBackups();
         }
         const backup = await findUntitledBackup();
         // 只在还是那张空白的新图时问：宿主可能一开就载入了别的图，那就不打扰（备份留到下次）

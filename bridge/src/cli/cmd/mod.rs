@@ -29,7 +29,7 @@ pub(crate) use params::cmd_params;
 #[cfg(feature = "mcp")]
 pub(crate) use params::param_row;
 pub(crate) use plan::cmd_plan;
-pub(crate) use python::cmd_python;
+pub(crate) use python::{cmd_python, report_python_problems};
 pub(crate) use render::cmd_render;
 pub(crate) use run::cmd_run;
 pub(crate) use samples::cmd_samples;

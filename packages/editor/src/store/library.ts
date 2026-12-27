@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 
+import { errorMessage } from '../lib/errors';
 import { holdTransport, type LibraryStatus } from '../transport';
 import { LIBRARY_OP_PREFIX } from '../types/graph';
 import type { OperatorManifestBundle } from '../types/manifest';
@@ -11,9 +12,11 @@ import { useManifestStore } from './manifest';
 import { useUiStore } from './ui';
 import { scheduleValidate } from './validation';
 
+type LibrarySummary = Pick<LibraryStatus, 'count' | 'problems'>;
+
 interface LibraryState {
   /** null = 后端还没答复：桌面端启动时在后台扫库目录，扫完才答。 */
-  status: LibraryStatus | null;
+  status: LibrarySummary | null;
 }
 
 export const useLibraryStore = create<LibraryState>(() => ({ status: null }));
@@ -26,29 +29,37 @@ const libraryOps = (bundle: OperatorManifestBundle | null) =>
 
 let latest = 0;
 
-async function syncLibrary(): Promise<void> {
+async function syncLibrary(initialLoad: boolean): Promise<void> {
   const { host, current: sameHost } = holdTransport();
   const ticket = ++latest;
   const current = () => ticket === latest && sameHost();
-  let status: LibraryStatus;
+  let status: LibrarySummary;
   try {
     status = await host.getLibraryStatus();
-  } catch {
-    // 宿主可以没有库目录（HTTP 回 501）
-    if (current()) useLibraryStore.setState({ status: { dirs: [], count: 0, problems: [] } });
-    return;
+  } catch (error) {
+    status = {
+      count: libraryOps(useManifestStore.getState().bundle),
+      problems: [`读取库状态失败：${errorMessage(error)}`],
+    };
   }
   if (!current()) return;
-  const known = useLibraryStore.getState().status?.problems ?? [];
+  const previous = useLibraryStore.getState().status;
+  const known = previous?.problems ?? [];
   useLibraryStore.setState({ status });
   if (status.problems.length > 0 && status.problems.join('\n') !== known.join('\n'))
     useUiStore.getState().showToast(libraryProblemText(status.problems), 'warn');
 
-  // 个数对不上：手里的 manifest 是启动扫描结束之前取的，而扫完的通知可能早于事件订阅
-  if (status.count === libraryOps(useManifestStore.getState().bundle)) return;
+  // 启动通知可能早于事件订阅。桌面端首次拿到库状态时，Python 节点也可能刚装好。
+  const startup = host.kind === 'tauri' && (!previous || initialLoad);
+  if (!startup && status.count === libraryOps(useManifestStore.getState().bundle)) return;
   const fresh = await host.getManifest().catch(() => null);
   const manifest = useManifestStore.getState();
-  if (!fresh || !current() || libraryOps(fresh) === libraryOps(manifest.bundle)) return;
+  if (!fresh || !current()) return;
+  if (
+    fresh.operators.length === manifest.bundle?.operators.length &&
+    fresh.operators.every((op) => manifest.operatorsById.has(op.id))
+  )
+    return;
   manifest.replaceBundle(fresh, manifest.coreInfo?.generation ?? 0);
   const graph = useGraphStore.getState();
   schedulePlan(graph.doc, graph.filePath);
@@ -57,7 +68,13 @@ async function syncLibrary(): Promise<void> {
 
 /** 启动、重扫、保存到库、热重载都会换一份 manifest：每换一次就重新问一次库状态。返回停止函数。 */
 export function followLibrary(): () => void {
-  return useManifestStore.subscribe((state, prev) => {
-    if (state.bundle && state.bundle !== prev.bundle) void syncLibrary();
+  useLibraryStore.setState({ status: null });
+  const stop = useManifestStore.subscribe((state, prev) => {
+    if (state.bundle && state.bundle !== prev.bundle)
+      void syncLibrary(!prev.coreInfo && !!state.coreInfo);
   });
+  return () => {
+    latest++;
+    stop();
+  };
 }

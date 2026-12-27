@@ -1,7 +1,7 @@
 // 数字框与滑块：参数表单里所有数字（int / float、向量分量、transform、curve 的控制点）共用这一个。
 // 撤销粒度：打字失焦/回车才提交（一次编辑一条撤销），横向拖动与滑块用 begin()/commit() 包住一整段。
 
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { useDraftText } from '../hooks/useDraftText';
 import { clamp } from '../lib/math';
@@ -289,6 +289,16 @@ export function Slider({
   testId?: string | undefined;
   onDrag: (v: number) => void;
 }) {
+  const dragging = useRef(false);
+  /** 松手、被系统取消（触屏上手势变成滚动面板）、拖到一半被卸掉或换了节点，都走这一个收尾。 */
+  const finish = useCallback(() => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    useGraphStore.getState().commit();
+    endPreview(nodeId);
+  }, [nodeId]);
+  useEffect(() => finish, [finish]);
+
   return (
     <input
       className="lyflow-ctl lyflow-ctl--slider"
@@ -299,14 +309,15 @@ export function Slider({
       max={max}
       step={step ?? (max - min) / 200}
       value={clamp(value, min, max)}
-      onPointerDown={() => {
+      onPointerDown={(e) => {
+        // 右键、中键拖不动滑块，到外面松开时也没有 pointerup
+        if (e.button !== 0) return;
+        dragging.current = true;
         useGraphStore.getState().begin();
         if (nodeId) beginPreview(nodeId);
       }}
-      onPointerUp={() => {
-        useGraphStore.getState().commit();
-        endPreview(nodeId);
-      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
       onChange={(e) => {
         onDrag(parseFloat(e.target.value));
         if (nodeId) schedulePreview(nodeId);

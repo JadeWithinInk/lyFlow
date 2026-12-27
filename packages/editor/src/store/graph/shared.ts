@@ -43,9 +43,9 @@ export function plain<T>(x: T): T {
   return structuredClone(isDraft(x) ? (current(x as never) as T) : x);
 }
 
-/** 解除绑定 / 删图参数时把当前值写回节点（行为不变）。仍走稀疏存储：值回到算子默认就删键。 */
+/** 解除绑定 / 删图参数 / 取消子图提升时把当前值写回节点（行为不变）。仍走稀疏存储：值回到算子默认就删键。 */
 export function writeBack(
-  d: GraphDoc,
+  d: GraphLevel,
   ops: ReadonlyMap<string, OperatorDesc>,
   bind: string,
   value: unknown,

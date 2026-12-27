@@ -1,4 +1,7 @@
-import { splitBind } from '../../lib/graphParams';
+import { listGraphNodes } from '../../lib/findNodes';
+import { joinBind, promotedValue, splitBind } from '../../lib/graphParams';
+import { valueEquals } from '../../lib/params';
+import { shortValue } from '../../lib/runHistory';
 import {
   composeSubgraph as composeInto,
   dissolveSubgraph as dissolveFrom,
@@ -7,21 +10,16 @@ import {
   levelKeyOf,
   levelOf,
   promotedBy,
+  remapDefRefs,
   remapGraphOutputs,
   type ComposeResult,
 } from '../../lib/subgraph';
 import { planReplace } from '../../lib/replace';
-import {
-  LIBRARY_OP_PREFIX,
-  subgraphIdOf,
-  type GraphNode,
-  type SubgraphDef,
-  type SubParam,
-} from '../../types/graph';
-import { clearBaseEdit } from '../recipe';
+import { LIBRARY_OP_PREFIX, subgraphIdOf, type GraphNode, type SubParam } from '../../types/graph';
+import { clearBaseEdit, currentOverrides } from '../recipe';
 import { useUiStore } from '../ui';
 import type { SliceContext } from './context';
-import { allIds, ctx, level } from './shared';
+import { allIds, ctx, level, writeBack } from './shared';
 import type { GraphState } from './types';
 
 export function createSubgraphSlice(kit: SliceContext) {
@@ -110,19 +108,11 @@ export function createSubgraphSlice(kit: SliceContext) {
             if (kept.length !== gp.binds.length) gp.binds = kept;
           }
         } else {
-          const def = lvl as SubgraphDef;
-          for (const sp of def.params ?? []) {
-            const kept = (sp.binds ?? []).filter(
-              (b) => !(b.node === nodeId && unbind.has(b.param)),
-            );
-            if (kept.length !== (sp.binds ?? []).length) sp.binds = kept;
-          }
-          for (const input of def.inputs ?? []) {
-            const kept = input.to?.filter(
-              (t) => t.node !== nodeId || !dropInputs.has(`${input.name}\u0000${t.port}`),
-            );
-            if (kept && kept.length !== input.to?.length) input.to = kept;
-          }
+          remapDefRefs(lvl, {
+            input: (t, input) =>
+              t.node === nodeId && dropInputs.has(`${input.name}\u0000${t.port}`) ? [] : [t],
+            param: (b) => (b.node === nodeId && unbind.has(b.param) ? [] : [b]),
+          });
         }
         for (const name of plan.droppedOutputs) {
           if (d.outputs) delete d.outputs[name];
@@ -187,32 +177,59 @@ export function createSubgraphSlice(kit: SliceContext) {
     unpromoteParam(paramName, at) {
       if (locked()) return;
       const path = at ?? useUiStore.getState().path;
-      const last = path[path.length - 1];
-      if (!last) return;
+      const subgraphId = path[path.length - 1]?.subgraphId;
+      const { doc } = get();
+      const promoted = subgraphId
+        ? doc.subgraphs?.[subgraphId]?.params?.find((p) => p.name === paramName)
+        : undefined;
+      if (!subgraphId || !promoted) return;
+      const ops = ctx(doc).operatorsById;
+      // 每个实例上此刻生效的值：内参只有一份，写得回去的前提是它们都一样
+      const [bind] = promoted.binds;
+      const seen = listGraphNodes(doc, ops).flatMap((e) =>
+        bind && subgraphIdOf(e.opId) === subgraphId
+          ? {
+              name: [...e.parents, e.title].join(' / '),
+              value: promotedValue(
+                doc,
+                [...e.path, { nodeId: e.localId, subgraphId }],
+                bind.node,
+                bind.param,
+                currentOverrides(),
+              ),
+            }
+          : [],
+      );
+      const first = seen[0];
+      const other = seen.find((x) => !valueEquals(x.value, first?.value));
+      if (first && other) {
+        set({
+          lastRejection: `子图参数 ${paramName} 在各实例上的值不同（${first.name} 是 ${shortValue(first.value)}，${other.name} 是 ${shortValue(other.value)}），取消提升后只能留一个：先改成一样再取消`,
+        });
+        return;
+      }
       transact(`取消提升 ${paramName}`, (d) => {
-        const def = d.subgraphs?.[last.subgraphId];
+        const def = d.subgraphs?.[subgraphId];
         if (!def) return;
-        const promoted = def.params?.find((p) => p.name === paramName);
-        if (!promoted) return;
-        // 把外参当前的默认值写回内参，取消提升不该悄悄改变行为
-        for (const bind of promoted.binds ?? []) {
-          const node = def.nodes.find((n) => n.id === bind.node);
-          if (node) node.params = { ...(node.params ?? {}), [bind.param]: promoted.default };
+        for (const b of promoted.binds) {
+          writeBack(def, ops, joinBind(b.node, b.param), first ? first.value : promoted.default);
         }
         def.params = (def.params ?? []).filter((p) => p.name !== paramName);
-        // 外层节点上那个键也要跟着走，否则展开时会报 unknown_param
-        const strip = (nodes: GraphNode[]) => {
-          for (const n of nodes) {
-            if (subgraphIdOf(n.op) === last.subgraphId && n.params) delete n.params[paramName];
-          }
+        // 外参没了：每一层的实例上写着的值、绑着它的外层子图参数与图参数都跟着摘掉，留着就是 unknown_param / unknown_bind。
+        // 那些参数本身留着（可能还绑着别人）
+        const release = (nodes: readonly GraphNode[]) => {
+          const instances = nodes.filter((n) => subgraphIdOf(n.op) === subgraphId);
+          for (const n of instances) delete n.params?.[paramName];
+          return new Set(instances.map((n) => n.id));
         };
-        strip(d.nodes);
-        for (const other of Object.values(d.subgraphs ?? {})) strip(other.nodes);
-        // 顶层实例上这个外参要是绑着图参数（纳入配方的提升链），那条 bind 也跟着走 ——
-        // 外参没了，留着它就是一条 unknown_bind
-        const instances = new Set(
-          d.nodes.filter((n) => subgraphIdOf(n.op) === last.subgraphId).map((n) => n.id),
-        );
+        for (const other of Object.values(d.subgraphs ?? {})) {
+          const instances = release(other.nodes);
+          if (instances.size === 0) continue;
+          remapDefRefs(other, {
+            param: (b) => (b.param === paramName && instances.has(b.node) ? [] : [b]),
+          });
+        }
+        const instances = release(d.nodes);
         for (const gp of Object.values(d.params ?? {})) {
           const kept = gp.binds.filter((b) => {
             const t = splitBind(b);

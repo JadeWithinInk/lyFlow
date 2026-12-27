@@ -393,6 +393,8 @@ pub(crate) fn read_cloud_file(
 pub(super) struct LoadedInputs {
     pub(super) clouds: Vec<RunInput>,
     pub(super) profiles: Vec<RunProfileInput>,
+    /// 实际读取的文件，绝对路径。
+    pub(super) files: Vec<PathBuf>,
 }
 
 impl LoadedInputs {
@@ -434,6 +436,7 @@ pub(super) fn load_inputs(core: &Arc<Core>, parsed: &Parsed) -> Result<LoadedInp
         if !path.is_file() {
             return Err(format!("--input {spec}: 文件不存在 {}", path.display()));
         }
+        out.files.push(path.clone());
         let mut magic = [0; 4];
         let mut source = std::fs::File::open(&path).map_err(|e| format!("--input {spec}: {e}"))?;
         let magic_len = source

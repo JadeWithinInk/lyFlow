@@ -162,12 +162,12 @@ pub(crate) fn summarize(
                     .or_default() += 1;
             }
             (status, _) => {
-                if row.errors.is_empty() {
+                let codes = row.error_codes();
+                if codes.is_empty() {
                     *entry.fail_codes.entry(status.to_string()).or_default() += 1;
-                } else {
-                    for code in row.error_codes() {
-                        *entry.fail_codes.entry(code.to_string()).or_default() += 1;
-                    }
+                }
+                for code in codes {
+                    *entry.fail_codes.entry(code.to_string()).or_default() += 1;
                 }
             }
         }

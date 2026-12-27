@@ -306,8 +306,13 @@ export class TauriTransport implements Transport {
     doc: GraphDoc,
     subgraphId: string,
     meta: LibraryMeta,
+    overwrite = false,
   ): Promise<LibraryStatus> {
-    return this.#invoke<LibraryStatus>('save_as_library', { doc, subgraphId, meta });
+    return this.#invoke<LibraryStatus>('save_as_library', {
+      doc,
+      subgraphId,
+      meta: { ...meta, overwrite },
+    });
   }
   async importGraph(kind: string, text: string, baseDir: string | null): Promise<GraphDoc> {
     return this.#invoke<GraphDoc>('import_graph', { kind, text, baseDir });

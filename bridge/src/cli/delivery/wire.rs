@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"LYFPUB1\0";
@@ -93,14 +94,25 @@ fn connect(
     cancelled: &impl Fn() -> bool,
 ) -> Result<TcpStream, Error> {
     loop {
-        check(deadline, cancelled, false)?;
-        match TcpStream::connect_timeout(&address, remaining(deadline, false)?) {
+        // 一次尝试用满剩余期限：短时限到点会丢掉还在握手的套接字，往返更慢的链路永远连不上，
+        // Windows 对无人监听的端口重试约 2 秒才报拒绝，也等不到。放到线程里是为了随时响应取消。
+        let timeout = remaining(deadline, false)?;
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(TcpStream::connect_timeout(&address, timeout));
+        });
+        let attempt = loop {
+            check(deadline, cancelled, false)?;
+            match receiver.recv_timeout(remaining(deadline, false)?.min(POLL)) {
+                Ok(attempt) => break attempt,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(e) => break Err(std::io::Error::other(e)),
+            }
+        };
+        match attempt {
             Ok(stream) => return Ok(stream),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) => {}
+            // 系统自己的建连时限可能比总期限短，期限内继续尝试。
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(e) => return Err(error("connect_failed", e.to_string(), false)),
         }
     }
@@ -110,7 +122,6 @@ fn remaining(deadline: Instant, sent: bool) -> Result<Duration, Error> {
     deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
-        .map(|d| d.min(POLL))
         .ok_or_else(|| error("timeout", "publication deadline exceeded", sent))
 }
 
@@ -124,7 +135,7 @@ fn write(
     while !data.is_empty() {
         check(deadline, cancelled, *sent)?;
         stream
-            .set_write_timeout(Some(remaining(deadline, *sent)?))
+            .set_write_timeout(Some(remaining(deadline, *sent)?.min(POLL)))
             .map_err(|e| error("io", e.to_string(), *sent))?;
         match stream.write(data) {
             Ok(0) => {
@@ -290,7 +301,7 @@ pub(super) fn publish(
     loop {
         check(deadline, &cancelled, true)?;
         stream
-            .set_read_timeout(Some(remaining(deadline, true)?))
+            .set_read_timeout(Some(remaining(deadline, true)?.min(POLL)))
             .map_err(|e| error("io", e.to_string(), true))?;
         let mut chunk = [0u8; 512];
         match stream.read(&mut chunk) {
@@ -448,14 +459,11 @@ mod tests {
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
                 receive(&mut stream);
-                match mode {
-                    "disconnect" => {}
-                    "cancel" => {
-                        signal.store(true, Ordering::SeqCst);
-                        std::thread::sleep(Duration::from_millis(150));
-                    }
-                    _ => std::thread::sleep(Duration::from_millis(250)),
-                };
+                signal.store(mode == "cancel", Ordering::SeqCst);
+                if mode != "disconnect" {
+                    // 等发布端自己收场、关掉连接
+                    let _ = stream.read(&mut [0]);
+                }
                 listener.set_nonblocking(true).unwrap();
                 assert!(
                     matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
@@ -468,7 +476,7 @@ mod tests {
                 &meta,
                 &address,
                 "results",
-                Duration::from_millis(100),
+                Duration::from_millis(if mode == "timeout" { 1000 } else { 30_000 }),
                 100,
                 || cancelled.load(Ordering::SeqCst),
             )
@@ -488,5 +496,37 @@ mod tests {
         assert!(endpoint("tcp://hostname.example:123").is_err());
         assert!(endpoint("http://127.0.0.1:123").is_err());
         assert!(endpoint("tcp://127.0.0.1:0").is_err());
+    }
+    #[test]
+    fn connecting_reports_refusal_and_stays_responsive_to_deadline_and_cancel() {
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        // Linux 立即拒绝；Windows 对无人监听的端口先重试约 2 秒才拒绝，期间正好检验期限与取消。
+        let mut cases = vec![("connect_failed", 10_000, None)];
+        if cfg!(windows) {
+            cases.extend([("timeout", 300, None), ("cancelled", 10_000, Some(300))]);
+        }
+        let path = archive();
+        for (kind, timeout, cancel_after) in cases {
+            let started = Instant::now();
+            let result = publish(
+                &path,
+                &json!({"frameId":"f"}),
+                &format!("tcp://{closed}"),
+                "results",
+                Duration::from_millis(timeout),
+                100,
+                || cancel_after.is_some_and(|ms| started.elapsed() >= Duration::from_millis(ms)),
+            )
+            .unwrap_err();
+            assert_eq!(result.kind, kind, "{result}");
+            assert!(!result.unconfirmed);
+            if kind != "connect_failed" {
+                assert!(started.elapsed() < Duration::from_millis(1500), "{kind}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

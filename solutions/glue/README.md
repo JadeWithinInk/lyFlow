@@ -293,8 +293,8 @@ io.load_image ─→ glue.locate ─→ glue.station_calipers ←─ image.load_
   ```
 
   图级输出：`ok`、`verdict`、`pathInfo`、`coverage`、`widthMean` / `widthMin` / `widthMax`、`breakCount`、`longestBreak`、
-  `breaks`、`distanceMean`、`overlay`（判定的叠画）。没找到胶的帧里胶宽、边距是 `null` —— `lyflow eval` 在第一个样本上
-  取不到值的指标路径会报错退出，逐帧的胶宽、断口位置从 `--summary` 的图级输出读（tools 就是这么做的）。
+  `breaks`、`distanceMean`、`overlay`（判定的叠画）。没找到胶的帧里胶宽、边距是 `null`，`lyflow eval` 把这一帧
+  计入 `metric_missing`；断口位置这类结构化结果从 `--summary` 的图级输出读（tools 就是这么做的）。
 - **示例图** `graphs/taught.lyflow.json`（逐拍照点示教胶路，见上面「示教胶路」）：读图 → 示教胶路 → 量胶宽 → 查断胶 → 判定，
   不量边距、不接标定；顶层参数逐拍照点给，`points` 没有默认值。拿文件跑：
 

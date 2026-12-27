@@ -237,7 +237,10 @@ fn patch_graph(session: &Session, args: PatchInput, _: &Call) -> Outcome {
     }
     push_opt(&mut argv, "-o", resolved(session, args.out.as_deref())?);
     argv.push("--json".into());
-    let (invoked, lines) = invoke_collect(&argv, crate::patch::cmd_patch)?;
+    let mut warnings = Vec::new();
+    let (invoked, lines) = invoke_collect(&argv, |parsed, out, err| {
+        crate::patch::patch(parsed, out, err, &mut warnings)
+    })?;
     let Some(Value::Object(result)) = objects(&lines)
         .find(|v| v["kind"] == "patch_result")
         .cloned()
@@ -254,7 +257,7 @@ fn patch_graph(session: &Session, args: PatchInput, _: &Call) -> Outcome {
             }),
         ));
     };
-    let mut body = json!({ "exitCode": invoked.code, "argv": argv });
+    let mut body = json!({ "exitCode": invoked.code, "argv": argv, "diagnostics": warnings });
     if let Some(obj) = body.as_object_mut() {
         obj.extend(result);
         obj.insert("stderrTail".into(), json!(stderr_tail(&invoked.stderr)));
@@ -321,14 +324,17 @@ pub(crate) fn tools() -> Vec<Tool> {
             "改图结构",
             "lyflow patch：删节点、加节点、改接线、加边、改参数，顺序定死 remove → add → rewire → connect → set。\
              **dryRun 默认 true**，先看 diff 再写。幂等：删不存在的 id、没有出边的 rewire、已经在的边、同值的 set 都是 no-op，\
-             所以同一条调用跑两遍第二遍 diff 为空。每步过形状校验、最后过 validate，任一步不过整体不写。",
+             所以同一条调用跑两遍第二遍 diff 为空。每步过形状校验、最后过 validate，任一步不过整体不写。\
+             同时原地改一张图的几次调用排队执行，改动都留下；out 写到别的文件是整份覆盖，几次调用不叠加。\
+             要写的文件在执行期间被别处改过就报错不写，重新读图后再改。",
             output(
                 json!({
                     "exitCode": { "type": "number" }, "argv": argv,
                     "stderrTail": { "type": "string" },
+                    "diagnostics": { "type": "array" },
                     "applied": {}, "noops": {}, "wrote": {}, "diff": {},
                 }),
-                &["exitCode", "argv", "stderrTail"],
+                &["exitCode", "argv", "stderrTail", "diagnostics"],
             ),
             Effect::Writes {
                 destructive: true,

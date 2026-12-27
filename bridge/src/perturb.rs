@@ -583,8 +583,9 @@ pub(crate) fn cmd_perturb(
         let anchor_metrics: Vec<MetricPath> = anchors.iter().map(|a| a.metric.clone()).collect();
         let zero = displacement_param_sets(&perturb_id, axis_index, &[0.0]);
         let pre = Engine {
-            capture: None,
-            started: None,
+            parsed,
+            out,
+            progress_json: false,
             core: &core,
             base: &loaded,
             pinned: &[],
@@ -645,8 +646,9 @@ pub(crate) fn cmd_perturb(
     };
 
     let engine = Engine {
-        capture: None,
-        started: None,
+        parsed,
+        out,
+        progress_json: false,
         core: &core,
         base: &loaded,
         pinned: &[],

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import {
   clearFlowBackup,
-  readFlowBackup,
+  readStaleFlowBackups,
   writeFlowBackup,
   type FlowTabBackup,
   type FlowWorkspaceBackup,
@@ -22,18 +22,27 @@ import {
   startFlowTabs,
   useFlowTabsStore,
 } from '../src/store/flowTabs.ts';
-import { settleModal } from '../src/lib/modal.ts';
+import { settleModal, useModalStore } from '../src/lib/modal.ts';
 import {
   PEEK_LAYOUT_KEY,
   restorePeekLayout,
   startPeekLayoutSync,
   storedPeeks,
 } from '../src/lib/peekLayout.ts';
-import { restoreWorkspaceBackup } from '../src/lib/workspaceRecovery.ts';
+import {
+  backupWorkspace,
+  clearWorkspaceBackup,
+  offerWorkspaceBackups,
+  restoreWorkspaceBackup,
+  resumeWorkspaceBackups,
+} from '../src/lib/workspaceRecovery.ts';
 import { usePeekStore } from '../src/store/peek.ts';
 import type { RecipeSet } from '../src/lib/recipes.ts';
 import { setTransport, StaticTransport } from '../src/transport/index.ts';
+import type { Transport } from '../src/transport/types.ts';
 import type { GraphDoc } from '../src/types/graph.ts';
+import { needsInitialLayout } from '../src/lib/layout.ts';
+import { asRules, installTransport } from './helpers.ts';
 
 const emptyRecipes = (): RecipeSet => ({ recipes: [], defaultName: null });
 
@@ -193,19 +202,27 @@ function workspace(): FlowWorkspaceBackup {
 }
 
 function memoryBackend() {
+  const records = new Map<string, string>();
   return {
-    value: null as string | null,
-    async read(): Promise<unknown> {
-      return this.value === null ? null : (JSON.parse(this.value) as unknown);
+    records,
+    keys: async () => [...records.keys()],
+    async read(id: string): Promise<unknown> {
+      return JSON.parse(records.get(id)!) as unknown;
     },
-    async write(payload: FlowWorkspaceBackup) {
-      this.value = JSON.stringify(payload);
+    async write(id: string, payload: FlowWorkspaceBackup) {
+      records.set(id, JSON.stringify(payload));
     },
-    async clear() {
-      this.value = null;
+    async clear(id: string) {
+      records.delete(id);
     },
   };
 }
+
+type FlowBackupModule = typeof import('../src/lib/flowBackup.ts');
+
+/** 带不同查询串导入的是各自独立的模块，相当于另一个窗口里的编辑器。 */
+const openInstance = async (name: string) =>
+  (await import(`../src/lib/flowBackup.ts?${name}.ts`)) as FlowBackupModule;
 
 test('工作区备份同时保留多个未保存文档、活动tab及配方独立保存基线', async () => {
   const backend = memoryBackend();
@@ -248,24 +265,21 @@ test('工作区备份同时保留多个未保存文档、活动tab及配方独�
     },
   };
 
-  assert.equal(await writeFlowBackup(payload, backend), true);
-  const restored = (await readFlowBackup(backend))!;
-  assert.deepEqual(restored, payload);
-  Object.assign(restored.tabs[1]!.recipe.set.recipes[0]!.values, { threshold: 99 });
-  assert.equal(
-    (await readFlowBackup(backend))!.tabs[1]!.recipe.set.recipes[0]!.values.threshold,
-    12,
-  );
-  assert.equal(await clearFlowBackup(backend), true);
-  assert.equal(await readFlowBackup(backend), null);
+  const previous = await openInstance('previous');
+  assert.equal(await previous.writeFlowBackup(payload, backend), true);
+  const [stale] = await readStaleFlowBackups(backend);
+  assert.deepEqual(stale!.workspace, payload);
+  assert.equal(await clearFlowBackup(stale!.id, backend), true);
+  assert.deepEqual(await readStaleFlowBackups(backend), []);
 });
 
 test('备份安全矩阵：损坏载荷不覆盖/恢复，配额与权限失败可重试且不冒充成功', async () => {
   const backend = memoryBackend();
   const valid = workspace();
   const first = valid.tabs[0]!;
-  assert.equal(await writeFlowBackup(valid, backend), true);
-  const original = backend.value;
+  const previous = await openInstance('previous');
+  assert.equal(await previous.writeFlowBackup(valid, backend), true);
+  const [[id, original]] = [...backend.records] as [[string, string]];
   const invalid: [string, unknown][] = [
     ['无载荷', null],
     ['不支持的版本', { ...valid, version: 2 }],
@@ -312,35 +326,39 @@ test('备份安全矩阵：损坏载荷不覆盖/恢复，配额与权限失败�
   ];
   for (const [name, payload] of invalid) {
     assert.deepEqual(
-      [await writeFlowBackup(payload as FlowWorkspaceBackup, backend), backend.value],
+      [
+        await previous.writeFlowBackup(payload as FlowWorkspaceBackup, backend),
+        backend.records.get(id),
+      ],
       [false, original],
       `${name}：不覆盖已有备份`,
     );
-    backend.value = JSON.stringify(payload);
-    assert.equal(await readFlowBackup(backend), null, `${name}：不恢复损坏载荷`);
-    backend.value = original;
+    backend.records.set(id, JSON.stringify(payload));
+    assert.deepEqual(await readStaleFlowBackups(backend), [], `${name}：不恢复损坏载荷`);
+    assert.equal(backend.records.size, 0, `${name}：损坏载荷不留着`);
+    backend.records.set(id, original);
   }
 
-  await clearFlowBackup(backend);
+  await clearFlowBackup(id, backend);
   let fail = true;
   const write = backend.write.bind(backend);
-  backend.write = async (payload) => {
+  backend.write = async (key, payload) => {
     if (fail) throw new Error('QuotaExceededError');
-    await write(payload);
+    await write(key, payload);
   };
-  assert.equal(await writeFlowBackup(workspace(), backend), false);
-  assert.equal(await readFlowBackup(backend), null);
+  assert.equal(await previous.writeFlowBackup(workspace(), backend), false);
+  assert.deepEqual(await readStaleFlowBackups(backend), []);
   fail = false;
-  assert.equal(await writeFlowBackup(workspace(), backend), true);
-  assert.deepEqual(await readFlowBackup(backend), workspace());
+  assert.equal(await previous.writeFlowBackup(workspace(), backend), true);
+  assert.deepEqual(await readStaleFlowBackups(backend), [{ id, workspace: workspace() }]);
   backend.read = async () => {
     throw new Error('SecurityError');
   };
   backend.clear = async () => {
     throw new Error('SecurityError');
   };
-  assert.equal(await readFlowBackup(backend), null);
-  assert.equal(await clearFlowBackup(backend), false);
+  assert.deepEqual(await readStaleFlowBackups(backend), []);
+  assert.equal(await clearFlowBackup(id, backend), false);
 });
 
 test('关闭清理排在正在写入的备份后面，旧写入不会在清理后复活，入队时已冻结文档', async () => {
@@ -348,42 +366,27 @@ test('关闭清理排在正在写入的备份后面，旧写入不会在清理�
   let gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let value: FlowWorkspaceBackup | null = null;
-  const calls: string[] = [];
-  const backend = {
-    async write(payload: FlowWorkspaceBackup) {
-      calls.push('write');
-      await gate;
-      value = structuredClone(payload);
-    },
-    async clear() {
-      calls.push('clear');
-      value = null;
-    },
-    async read() {
-      calls.push('read');
-      return value;
-    },
+  const backend = memoryBackend();
+  const write = backend.write.bind(backend);
+  backend.write = async (id, payload) => {
+    await gate;
+    await write(id, payload);
   };
   const payload = workspace();
   const writing = writeFlowBackup(payload, backend);
   payload.tabs[0]!.doc.nodes.push({ id: 'late', op: 'util.reroute' });
-  await Promise.resolve();
   release();
   assert.equal(await writing, true);
-  assert.equal((await readFlowBackup(backend))!.tabs[0]!.doc.nodes.length, 1);
+  assert.deepEqual([...backend.records.values()], [JSON.stringify(workspace())]);
 
   gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const writingAgain = writeFlowBackup(workspace(), backend);
-  const clearing = clearFlowBackup(backend);
-  const reading = readFlowBackup(backend);
-  await Promise.resolve();
-  assert.deepEqual(calls, ['write', 'read', 'write']);
+  const clearing = clearFlowBackup(undefined, backend);
   release();
-  assert.deepEqual(await Promise.all([writingAgain, clearing, reading]), [true, true, null]);
-  assert.deepEqual(calls, ['write', 'read', 'write', 'clear', 'read']);
+  assert.deepEqual(await Promise.all([writingAgain, clearing]), [true, true]);
+  assert.equal(backend.records.size, 0);
 });
 
 test(
@@ -391,10 +394,301 @@ test(
   { skip: typeof indexedDB !== 'undefined' },
   async () => {
     assert.equal(await writeFlowBackup(workspace()), false);
-    assert.equal(await readFlowBackup(), null);
+    assert.deepEqual(await readStaleFlowBackups(), []);
     assert.equal(await clearFlowBackup(), false);
   },
 );
+
+/** 只有备份用到的那几个请求；records 就是库里的内容。 */
+function installIndexedDb() {
+  const records = new Map<string, unknown>();
+  const settle = (target: Record<string, unknown>, event: string) =>
+    setImmediate(() => (target[event] as (() => void) | undefined)?.());
+  const request = (result: unknown) => {
+    const target = { result };
+    settle(target, 'onsuccess');
+    return target;
+  };
+  const store = {
+    getAllKeys: () => request([...records.keys()]),
+    get: (key: string) => request(structuredClone(records.get(key))),
+    put: (value: unknown, key: string) => request(void records.set(key, structuredClone(value))),
+    delete: (key: string) => request(void records.delete(key)),
+  };
+  const database = {
+    close() {},
+    transaction() {
+      const target = { objectStore: () => store };
+      setImmediate(() => settle(target, 'oncomplete'));
+      return target;
+    },
+  };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: { open: () => request(database) },
+    configurable: true,
+  });
+  return { records, uninstall: () => Reflect.deleteProperty(globalThis, 'indexedDB') };
+}
+
+test('多个编辑器实例各存各的备份：互不覆盖、互不删除，只列出已失效实例的，处理完就删掉', async () => {
+  const { records, uninstall } = installIndexedDb();
+  const navigatorBefore = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+  const channelBefore = globalThis.BroadcastChannel;
+  const channels: BroadcastChannel[] = [];
+  globalThis.BroadcastChannel = class extends channelBefore {
+    constructor(name: string) {
+      super(name);
+      channels.push(this);
+    }
+  };
+  try {
+    for (const mode of ['Web Locks', '非安全上下文没有 Web Locks']) {
+      if (mode !== 'Web Locks')
+        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+      records.clear();
+      const [crashed, running, idle] = await Promise.all(
+        ['crashed', 'running', 'idle'].map((name) => openInstance(`${mode}-${name}`)),
+      );
+      const lost = workspace();
+      const open = { ...workspace(), activeId: 'tab-a' };
+      assert.equal(await crashed!.writeFlowBackup(lost), true, mode);
+      assert.equal(await idle!.clearFlowBackup(), true, mode);
+      assert.deepEqual([...records.values()], [lost], `${mode}：没有改动的实例不删别人的备份`);
+
+      running!.announceInstance();
+      assert.equal(await running!.writeFlowBackup(open), true, mode);
+      assert.equal(records.size, 2, `${mode}：两份备份都在`);
+      const stale = await idle!.readStaleFlowBackups();
+      assert.deepEqual(
+        stale.map((backup) => backup.workspace),
+        [lost],
+        `${mode}：还开着的实例不算失效`,
+      );
+      assert.equal(await idle!.clearFlowBackup(stale[0]!.id), true, mode);
+      assert.deepEqual([...records.values()], [open], `${mode}：处理完只删那一份`);
+      assert.deepEqual(await idle!.readStaleFlowBackups(), [], mode);
+    }
+  } finally {
+    channels.forEach((channel) => channel.close());
+    globalThis.BroadcastChannel = channelBefore;
+    Object.defineProperty(globalThis, 'navigator', navigatorBefore);
+    uninstall();
+  }
+});
+
+test('启动询问：丢弃或已被别的编辑器恢复就接着问下一份，恢复后换成自己的备份，没恢复成或选稍后则都留着', async () => {
+  const { records, uninstall } = installIndexedDb();
+  const stopTabs = blankSession();
+  const asked = async (offered: Promise<unknown>, message: RegExp) => {
+    let finished = false;
+    void offered.then(() => (finished = true));
+    while (!useModalStore.getState().current) {
+      assert.ok(!finished, `没有等到询问 ${message}`);
+      await new Promise(setImmediate);
+    }
+    assert.match(useModalStore.getState().current!.message!, message);
+  };
+  const crash = async (name: string) => {
+    const lost = workspace();
+    lost.tabs[0]!.doc.name = name;
+    assert.equal(await (await openInstance(name)).writeFlowBackup(lost), true);
+  };
+  const nameIn = (id: string) => (records.get(id) as FlowWorkspaceBackup).tabs[0]!.doc.name;
+  try {
+    resumeWorkspaceBackups();
+    for (const name of ['crashed-1', 'crashed-2', 'crashed-3']) await crash(name);
+    const lost = [...records.keys()].sort();
+    const [oldest, middle] = lost.map(nameIn);
+
+    const offered = offerWorkspaceBackups(() => true);
+    await asked(offered, /另有 2 份/);
+    settleModal('discard');
+    await asked(offered, /另有 1 份/);
+    const other = await openInstance('other');
+    await other.writeFlowBackup(records.get(lost[1]!) as FlowWorkspaceBackup);
+    await other.clearFlowBackup(lost[1]);
+    settleModal('restore');
+    await asked(offered, /是否恢复？$/);
+    assert.match(useUiStore.getState().toast!.text, /另一个编辑器/);
+    settleModal('restore');
+    assert.equal(await offered, 'restored');
+    assert.ok(!lost.some((id) => records.has(id)), '内容已写进自己的备份，旧的删掉');
+    assert.deepEqual(
+      [...records.keys()].map(nameIn).sort(),
+      [oldest, middle].sort(),
+      '两个编辑器各恢复一份，没有重复',
+    );
+    assert.deepEqual(
+      getFlowSnapshots().tabs.map(({ id, snapshot }) => [
+        id,
+        snapshot.graph.doc.name,
+        snapshot.graph.dirty,
+      ]),
+      [
+        ['tab-a', oldest, true],
+        ['tab-b', undefined, true],
+      ],
+    );
+
+    assert.equal(await clearWorkspaceBackup(), true);
+    await other.clearFlowBackup();
+    resumeWorkspaceBackups();
+    await crash('crashed-4');
+    const kept = new Map(records);
+    const before = useGraphStore.getState().doc;
+    let blank = true;
+    const interrupted = offerWorkspaceBackups(() => blank);
+    await asked(interrupted, /是否恢复？$/);
+    blank = false;
+    settleModal('restore');
+    assert.equal(await interrupted, 'deferred', '读盘期间工作区有了改动：不覆盖');
+    assert.equal(useGraphStore.getState().doc, before);
+    assert.deepEqual(records, kept);
+
+    const later = offerWorkspaceBackups(() => true);
+    await asked(later, /是否恢复？$/);
+    settleModal('cancel');
+    assert.equal(await later, 'deferred');
+    assert.equal(await backupWorkspace(), true);
+    assert.deepEqual(records, kept);
+    assert.equal(await offerWorkspaceBackups(() => false), 'deferred', '工作区不是空的就不问');
+    assert.deepEqual(records, kept);
+  } finally {
+    resumeWorkspaceBackups();
+    stopTabs();
+    uninstall();
+  }
+});
+
+test('恢复工作区：没改过的图和配方以磁盘上的为准，读不出来才用备份并标成未保存', async () => {
+  const stopTabs = blankSession();
+  const filePath = 'C:/flows/B.lyflow.json';
+  const recipeFile = '高速.lyflow-recipe.json';
+  // 备份里没有的坏配方文件不影响其余配方以磁盘为准
+  const strayFile = '草稿.lyflow-recipe.json';
+  const recipes = (threshold: number): RecipeSet => ({
+    recipes: [{ id: 'r1', name: '高速', values: { threshold }, graph: null, updatedAt: null }],
+    defaultName: null,
+  });
+  const onDisk: GraphDoc = {
+    schemaVersion: 1,
+    id: 'graph-tab-b',
+    name: '磁盘上的新图',
+    nodes: [
+      { id: 'n1', op: 'util.reroute' },
+      { id: 'n2', op: 'util.reroute' },
+    ],
+    edges: [],
+  };
+  const cases: {
+    name: string;
+    edited?: { graph?: boolean; recipe?: boolean };
+    unreadable?: 'graph' | 'recipeDir' | 'recipeFile' | 'recipeText';
+    graph: ['磁盘' | '备份', dirty: boolean];
+    recipe: [threshold: number, dirty: boolean];
+  }[] = [
+    { name: '都没改过', graph: ['磁盘', false], recipe: [20, false] },
+    { name: '只改过图', edited: { graph: true }, graph: ['备份', true], recipe: [20, false] },
+    { name: '只改过配方', edited: { recipe: true }, graph: ['磁盘', false], recipe: [8, true] },
+    { name: '图文件读不出来', unreadable: 'graph', graph: ['备份', true], recipe: [8, true] },
+    {
+      name: '配方目录读不出来',
+      unreadable: 'recipeDir',
+      graph: ['磁盘', false],
+      recipe: [8, true],
+    },
+    {
+      name: '配方文件读不出来',
+      unreadable: 'recipeFile',
+      graph: ['磁盘', false],
+      recipe: [8, true],
+    },
+    { name: '配方文件写坏了', unreadable: 'recipeText', graph: ['磁盘', false], recipe: [8, true] },
+  ];
+  try {
+    for (const { name, edited, unreadable, graph, recipe } of cases) {
+      installTransport({
+        kind: 'tauri',
+        async loadGraph() {
+          if (unreadable === 'graph') throw new Error('读取失败');
+          return { doc: onDisk };
+        },
+        async listRecipeDir() {
+          if (unreadable === 'recipeDir') throw new Error('读取失败');
+          return {
+            exists: true,
+            files: [recipeFile, strayFile].map((name) => ({ name, modified: null })),
+          };
+        },
+        async readRecipeFile(path) {
+          if (unreadable === 'recipeFile' || path.endsWith(strayFile)) throw new Error('读取失败');
+          return unreadable === 'recipeText' ? '{"values":' : '{"values":{"threshold":20}}';
+        },
+        recipeRules: asRules(async (req) => {
+          if (req.op === 'dir') return 'C:/flows/B.recipes';
+          assert.ok(req.op === 'parse');
+          return {
+            recipes: req.files.map((file) =>
+              unreadable === 'recipeText'
+                ? { error: '不是合法的 JSON' }
+                : {
+                    name: file.name,
+                    values: (JSON.parse(file.text) as { values: Record<string, unknown> }).values,
+                    graph: null,
+                    updatedAt: null,
+                  },
+            ),
+            index: null,
+          };
+        }),
+      } satisfies Partial<Transport>);
+      useUiStore.setState({ toast: null });
+      const backup = workspace();
+      const tab = backup.tabs[1]!;
+      Object.assign(tab, {
+        filePath,
+        dirty: edited?.graph === true,
+        recipeDirty: edited?.recipe === true,
+        recipe: {
+          ...tab.recipe,
+          set: recipes(8),
+          saved: recipes(edited?.recipe ? 5 : 8),
+          current: '高速',
+          currentId: 'r1',
+          dir: 'C:/flows/B.recipes',
+          savedFiles: [['r1', recipeFile]],
+          diskText: [[recipeFile, '{}']],
+        },
+      });
+      assert.equal(await restoreWorkspaceBackup(backup), true, name);
+      const tabs = getFlowSnapshots().tabs;
+      assert.equal(tabs[0]!.snapshot.graph.doc, backup.tabs[0]!.doc, `${name}：没存过盘的标签不动`);
+      const restored = tabs[1]!.snapshot;
+      const { doc, dirty, savedDoc } = restored.graph;
+      assert.deepEqual([doc.name ? '磁盘' : '备份', dirty], graph, `${name}：图`);
+      assert.equal(savedDoc === doc, !dirty, name);
+      assert.deepEqual(
+        [restored.recipe.overrides.threshold, restored.recipe.set !== restored.recipe.saved],
+        recipe,
+        `${name}：配方`,
+      );
+      assert.equal(
+        needsInitialLayout(doc),
+        graph[0] === '备份',
+        `${name}：磁盘上的图缺坐标时先排好`,
+      );
+      const toast = useUiStore.getState().toast?.text ?? '';
+      assert.equal(toast.includes('B.lyflow.json'), unreadable !== undefined, `${name}：${toast}`);
+      assert.equal(
+        toast.includes(recipeFile),
+        unreadable === 'recipeFile' || unreadable === 'recipeText',
+        `${name}：${toast}`,
+      );
+    }
+  } finally {
+    stopTabs();
+  }
+});
 
 test('查看窗口布局：存过盘的图按路径记在本机（另存为跟到新路径），未存盘的随工作区备份恢复；锁定解除、坏项丢弃', async () => {
   const mem = new Map<string, string>();
@@ -488,7 +782,7 @@ test('查看窗口布局：存过盘的图按路径记在本机（另存为跟�
     const backup = workspace();
     backup.tabs[0]!.doc = subDoc;
     backup.tabs[0]!.peek = [{ edgeId: 'bad' } as never, ...nested];
-    assert.equal(restoreWorkspaceBackup(backup), true);
+    assert.equal(await restoreWorkspaceBackup(backup), true);
     assert.equal(useFlowTabsStore.getState().activeId, 'tab-b');
     assert.deepEqual(usePeekStore.getState().windows, []);
     const untitled = getFlowSnapshots().tabs.find((tab) => tab.id === 'tab-a')!.snapshot;

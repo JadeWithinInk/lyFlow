@@ -61,8 +61,8 @@ export function rebaseHistoryRecipes(from: RecipeSet, to: RecipeSet): void {
   if (past !== s.past || future !== s.future) useGraphStore.setState({ past, future });
 }
 
-/** 界面上不经 store 动作就会先做掉一半的手势（剪切先写剪贴板、删除先清选中）在动手前问一句：
- *  拓扑锁着就写 lastRejection、返回 true。 */
+/** 界面上不经 store 动作就会先做掉一半的手势在动手前问一句：拓扑锁着就写 lastRejection、返回 true。
+ *  删除类的手势问 rejectDelete。 */
 export function rejectIfTopologyLocked(): boolean {
   if (!useGraphStore.getState().topologyLocked) return false;
   useGraphStore.setState({ lastRejection: TOPOLOGY_LOCKED });

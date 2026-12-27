@@ -35,6 +35,8 @@ export interface RunRecord {
   recipeId?: string | null;
   /** 运行到哪几个节点（完整 id）；空 = 整张图。 */
   targets: readonly string[];
+  /** run_started 的计划（完整 id）；没收到就没有。 */
+  plan?: readonly string[];
   status: RunStatus | 'running';
   durationMs: number | null;
   readings: RunReading[];

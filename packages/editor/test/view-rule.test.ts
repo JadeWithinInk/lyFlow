@@ -549,3 +549,19 @@ test('色带：NaN（缺测的轮廓槽、空像素）画成低端颜色，不�
     assert.deepEqual(nan.toArray(), low.toArray(), name);
   }
 });
+
+test('点云场景：拿不到 WebGL 上下文时返回原因，不抛错', async (t) => {
+  const { createScene } = await import('../src/lib/cloudScene.ts');
+  const canvas = {
+    style: {},
+    addEventListener() {},
+    removeEventListener() {},
+    getContext: () => null,
+  };
+  Object.assign(globalThis, { document: { createElementNS: () => canvas } });
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'));
+  // three 抛错之前自己先往控制台写一条
+  t.mock.method(console, 'error', () => {});
+  const created = createScene({} as HTMLDivElement);
+  assert.match('error' in created ? created.error : '', /WebGL/);
+});

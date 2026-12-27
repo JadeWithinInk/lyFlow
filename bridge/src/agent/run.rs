@@ -13,7 +13,7 @@ use super::graph::{Prepared, graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use super::session::is_id;
 use super::summary::{
-    Projection, indices_head, merge, project_value, summarize_cloud, tensor_head,
+    Projection, indices_head, merge, project_value, select_all, summarize_cloud, tensor_head,
 };
 use crate::cli::snapshot::{Capture, CaptureOptions, SnapshotError, StoreLimits};
 use crate::cli::{RunGroup, RunRequest, RunResult, diagnostics_of, execute, has_errors};
@@ -95,7 +95,7 @@ fn validate_graph(session: &Session, args: ValidateInput, _: &Call) -> Outcome {
         Err(r) => return Ok(r),
     };
     let diagnostics = diagnostics_of(&core_ffi::core()?, &p.loaded)?;
-    let valid = diagnostics.is_empty();
+    let valid = !has_errors(&diagnostics);
     Ok(ok(json!({ "diagnostics": diagnostics, "ok": valid })))
 }
 
@@ -223,7 +223,7 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
     }
     let options = capture_options(session.snapshots.limits(), args.capture.as_ref())?;
     let (capture, mut snapshot_error) =
-        match Capture::pending(session.snapshots.root(), options, &[], &core, &p.loaded) {
+        match Capture::pending(session.snapshots.root(), options, &core, &p.loaded) {
             Ok(c) => (Some(c), None),
             Err(e) => (None, Some(e)),
         };
@@ -267,6 +267,10 @@ fn run_graph(session: &Session, args: RunInput, call: &Call) -> Outcome {
         None
     };
     let mut body = run_body(session, &core, &p, &result, status_override, args.detail)?;
+    // 走到这里的校验诊断只剩警告，排在运行自己报的前面
+    if let Some(reported) = body["diagnostics"].as_array_mut() {
+        reported.splice(..0, diagnostics);
+    }
     body["snapshotId"] = json!(snapshot_id);
     body["snapshotStatus"] = json!(if snapshot_id.is_some() {
         "ready"
@@ -403,7 +407,7 @@ struct SummarizeInput {
     max_points: Option<u32>,
     /// 前几个值，默认 8
     head: Option<u32>,
-    /// Record/Bundle 选择字段（点分路径），data 可省略
+    /// Record/Bundle 选择字段（点分路径），data 可省略；路径不存在时报错
     fields: Option<Vec<String>>,
     /// 复杂值每个数组从第几个开始
     offset: Option<u32>,
@@ -485,14 +489,14 @@ fn summarize_live(session: &Session, core: &std::sync::Arc<Core>, args: Summariz
         }),
         _ if ty == "Record" || ty.starts_with("Bundle<") => {
             let projection = Projection {
-                fields: args.fields,
                 offset: args.offset.unwrap_or(0) as usize,
                 limit: args
                     .limit
                     .map_or(Projection::default().limit, |n| n.get() as usize),
             };
             let mut out = json!({ "kind": "value" });
-            merge(&mut out, project_value(value, &projection));
+            let chosen = select_all(value, args.fields.as_deref())?;
+            merge(&mut out, project_value(&chosen, &projection));
             out["artifact"] = session.artifacts.put(value)?;
             out
         }
@@ -507,7 +511,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         Tool::new(
             "validate_graph",
             "校验图",
-            "图合法时返回空数组，否则原样返回诊断。跑之前先校验。",
+            "没有 error 级诊断时 ok 为 true，图可以跑；警告照常列在 diagnostics 里。跑之前先校验。",
             output(
                 json!({ "diagnostics": { "type": "array" }, "ok": { "type": "boolean" } }),
                 &["diagnostics", "ok"],

@@ -552,6 +552,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                 json!({
                     "evaluationId": { "type": "string" }, "status": { "type": "string" },
                     "rows": objects, "total": { "type": "number" }, "offset": { "type": "number" },
+                    "snapshotUnavailableCount": { "type": "number" },
+                    "snapshotError": { "type": "string" },
                     "truncated": { "type": "boolean" }, "snapshot": object,
                     "snapshotArtifact": artifact_ref(),
                 }),
@@ -662,6 +664,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                 json!({
                     "evaluationId": { "type": "string" }, "status": { "type": "string" },
                     "candidates": objects, "candidateCount": { "type": "number" },
+                    "snapshotUnavailableCount": { "type": "number" },
+                    "snapshotError": { "type": "string" },
                     "ranking": objects, "sensitivity": objects, "validationArgs": {},
                 }),
                 &["evaluationId", "status"],

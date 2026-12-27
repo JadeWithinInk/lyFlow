@@ -79,8 +79,7 @@ impl Progress {
 
     fn write(&self, text: &str) {
         if let Ok(mut w) = self.err.lock() {
-            let _ = w.write_all(text.as_bytes());
-            let _ = w.flush();
+            w.write(format_args!("{text}"));
         }
     }
 }
@@ -168,6 +167,13 @@ pub(crate) fn failure_digest(rows: &[Row]) -> Option<String> {
         })
         .collect();
     Some(format!("没成的 {} 次：{}", bad.len(), parts.join("、")))
+}
+
+/// 没存下快照的那几次归成一行给 stderr，带上第一次的原因；都存下了（或没要快照）时是 None。
+pub(crate) fn snapshot_digest(rows: &[Row]) -> Option<String> {
+    let reasons: Vec<&str> = rows.iter().filter_map(Row::snapshot_error).collect();
+    let first = reasons.first()?;
+    Some(format!("{} 次运行没有存下快照：{first}", reasons.len()))
 }
 
 fn csv_cell(v: &Value) -> String {

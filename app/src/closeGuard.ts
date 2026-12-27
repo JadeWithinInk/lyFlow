@@ -10,6 +10,7 @@
 // 想保住改动只能先取消、存盘、再点一次 ×。
 
 import {
+  commitActiveField,
   modalHostReady,
   flowsDirty,
   resolveAllUnsaved,
@@ -20,8 +21,10 @@ import {
 export const closeGuard = { installed: false };
 
 /** 要不要关：没有没存的改动（图或配方）直接关；有就问，存成了或选了不保存才关。
+ *  Alt+F4、任务栏的关闭不经过页面里的点击，正在打字的框不会先失焦：先让它提交，再看有没有改动。
  *  decide 单独拿出来，验收脚本经 devbridge 知道问没问。 */
 export async function shouldClose(decide: () => Promise<boolean> = askUnsaved): Promise<boolean> {
+  commitActiveField();
   if (!flowsDirty()) return true;
   return decide();
 }
@@ -29,6 +32,10 @@ export async function shouldClose(decide: () => Promise<boolean> = askUnsaved): 
 /** 平时问编辑器画的那一问。编辑器整个没了（渲染出错卸掉了根）时它弹不出来、永远等不到答案，
  *  窗口就再也关不掉 —— 那时退回原生的「关闭 / 取消」。 */
 async function askUnsaved(): Promise<boolean> {
+  // 那一问画在页面里：窗口最小化着（从任务栏关）或压在后面时先拿出来，不然像是点了 × 没反应
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const w = getCurrentWindow();
+  await Promise.allSettled([w.unminimize(), w.show(), w.setFocus()]);
   if (modalHostReady()) return resolveAllUnsaved('关闭窗口');
   const { ask } = await import('@tauri-apps/plugin-dialog');
   return ask('当前图有未保存的改动，关闭窗口会丢掉它们。确定关闭吗？', {
@@ -51,11 +58,6 @@ export async function installCloseGuard(): Promise<void> {
     }
     asking = true;
     try {
-      // 那一问画在页面里：窗口最小化着（从任务栏关）或压在后面时先拿出来，不然像是点了 × 没反应
-      if (flowsDirty()) {
-        const w = getCurrentWindow();
-        await Promise.allSettled([w.unminimize(), w.show(), w.setFocus()]);
-      }
       if (!(await shouldClose())) event.preventDefault();
       else await clearWorkspaceBackup();
     } finally {

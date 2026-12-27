@@ -1730,6 +1730,18 @@ async function suitePanels(cdp, report, ws) {
     save: { ...(await shouldClose('save')), file: savedSeed() },
     clean: await shouldClose(null),
   };
+  // Alt+F4 不经过页面里的点击，正在打字的框不会先失焦：图是干净的，但框里的字还没进图
+  await cdp.eval(
+    `document.querySelector('[data-testid="param-drag-pointCount"]').focus(); return true;`,
+  );
+  await pressKey(cdp, 'a', 65, ['ctrl']);
+  await cdp.send('Input.insertText', { text: '1357' });
+  closing.typing = {
+    ...(await shouldClose('cancel')),
+    pointCount: await cdp.eval(
+      `return window.__lyflow.stores.graph.getState().doc.nodes.find((n) => n.id === ${lit(ids.gen)}).params.pointCount;`,
+    ),
+  };
   // 有监听时 tauri 不自己关、由 JS 来 destroy：壳得有这个权限，没有的话点 × 就再也关不掉。
   // 拿一个不存在的窗口名真调一次：权限不够是 ACL 先拒，够了才走到「找不到窗口」
   const destroyCheck = await cdp.eval(`
@@ -1739,7 +1751,7 @@ async function suitePanels(cdp, report, ws) {
     } catch (e) { return String(e); }
   `);
   report.ok(
-    '有没存的改动时点 ×：问「保存 / 不保存 / 取消」——取消不关、不保存关且文件不动、保存先存盘再关；没改动直接关不问；壳有 destroy 窗口的权限',
+    '有没存的改动时点 ×：问「保存 / 不保存 / 取消」——取消不关、不保存关且文件不动、保存先存盘再关；没改动直接关不问，框里有没提交的字先提交再问；壳有 destroy 窗口的权限',
     guardInstalled === true &&
       titlebarCancel === true &&
       JSON.stringify(closing) ===
@@ -1748,6 +1760,7 @@ async function suitePanels(cdp, report, ws) {
           discard: { asked: true, close: true, dirty: true, file: seedOnDisk },
           save: { asked: true, close: true, dirty: false, file: 9 },
           clean: { asked: false, close: true, dirty: false },
+          typing: { asked: true, close: false, dirty: true, pointCount: 1357 },
         }) &&
       !/not allowed|denied|permission/i.test(destroyCheck),
     JSON.stringify({ guardInstalled, titlebarCancel, closing, destroyCheck }),
@@ -2174,15 +2187,38 @@ async function suiteViewerBody(cdp, report) {
     10_000,
   );
   const pSel = await portView();
-  // 从接在 rest 上的那条线开连线查看器，点「在主 3D 视图打开」：主视图钉住 pick、看的是 rest
+  // 从接在 rest 上的那条线开连线查看器，点「在主 3D 视图打开」：主视图钉住 pick、看的是 rest。
+  // 开窗时拿不到 WebGL 上下文：编辑器还在，窗口里写原因
   const restEdge = await cdp.eval(`
     return window.__lyflow.stores.graph.getState().doc.edges.find((e) => e.from.node === ${lit(sp.pick)} && e.from.port === 'rest')?.id ?? null;
   `);
-  await cdp.eval(`
-    window.__lyflow.stores.peek.getState().open({ edgeId: ${lit(restEdge)}, path: [], from: { node: ${lit(sp.pick)}, port: 'rest' },
-      screen: { x: 260, y: 160 }, view: 'cloud3d' });
-    return true;
+  const noWebgl = await cdp.eval(`
+    const canvas = HTMLCanvasElement.prototype;
+    const getContext = canvas.getContext;
+    const consoleError = console.error;
+    const doc = window.__lyflow.stores.graph.getState().doc;
+    canvas.getContext = function (type, ...rest) {
+      return type === 'webgl2' ? null : getContext.call(this, type, ...rest);
+    };
+    // three 抛错之前自己先往控制台写一条，不算进「没有控制台报错」
+    console.error = (...args) => {
+      if (!String(args[0]).startsWith('THREE.WebGLRenderer')) consoleError(...args);
+    };
+    try {
+      window.__lyflow.stores.peek.getState().open({ edgeId: ${lit(restEdge)}, path: [], from: { node: ${lit(sp.pick)}, port: 'rest' },
+        screen: { x: 260, y: 160 }, view: 'cloud3d' });
+      await new Promise((d) => setTimeout(d, 500));
+    } finally {
+      canvas.getContext = getContext;
+      console.error = consoleError;
+    }
+    return {
+      editor: !!document.querySelector('.lyflow-viewer'),
+      reason: /WebGL/.test(document.querySelector('[data-testid="edge-peek"] [data-testid="peek-cloud-status"]')?.textContent ?? ''),
+      docKept: window.__lyflow.stores.graph.getState().doc === doc,
+    };
   `);
+  mustOk(noWebgl.editor, '拿不到 WebGL 上下文时编辑器没被卸掉', JSON.stringify(noWebgl));
   await settle(
     cdp,
     `!!document.querySelector('[data-testid="edge-peek"] [data-testid="peek-open-main"]')`,
@@ -2205,15 +2241,16 @@ async function suiteViewerBody(cdp, report) {
     return { node: v.getAttribute('data-node'), port: document.querySelector('[data-testid="viewer-port"]')?.value ?? null };
   `);
   report.ok(
-    '多个点云输出：预览栏下拉框默认 selected，换到 rest 画 rest 的点；检查器里真点 selected 那一行换回来；连线查看器（rest 那条线）点「在主 3D 视图打开」：主视图钉住 pick、看 rest',
-    JSON.stringify({ p0, pRest, pSel, mainView }) ===
+    '多个点云输出：预览栏下拉框默认 selected，换到 rest 画 rest 的点；检查器里真点 selected 那一行换回来；连线查看器（rest 那条线）拿不到 WebGL 上下文时写原因、图不动，点「在主 3D 视图打开」：主视图钉住 pick、看 rest',
+    JSON.stringify({ p0, pRest, pSel, noWebgl, mainView }) ===
       JSON.stringify({
         p0: { port: 'selected', total: nSel },
         pRest: { port: 'rest', total: nRest },
         pSel: { port: 'selected', total: nSel },
+        noWebgl: { editor: true, reason: true, docKept: true },
         mainView: { node: sp.pick, port: 'rest' },
       }),
-    JSON.stringify({ p0, pRest, pSel, mainView, nSel, nRest }),
+    JSON.stringify({ p0, pRest, pSel, noWebgl, mainView, nSel, nRest }),
   );
   await cdp.eval(`
     const ui = window.__lyflow.stores.ui.getState();

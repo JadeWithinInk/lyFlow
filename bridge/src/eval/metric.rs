@@ -2,6 +2,11 @@ use super::*;
 
 const MAX_LEAF_DEPTH: usize = 6;
 
+/// 数组末尾能写的归约，见 `numeric_at`。
+const REDUCERS: [&str; 9] = [
+    "count", "valid", "missing", "min", "max", "mean", "std", "p50", "p95",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MetricKind {
     Quality(String),
@@ -31,6 +36,15 @@ impl MetricPath {
             self.kind,
             MetricKind::Output { .. } | MetricKind::Quality(_)
         )
+    }
+
+    /// 不含字段部分的根：`outputs.<名字>` 或 `nodes.<节点>.<端口>`。
+    pub(super) fn root(&self) -> Option<String> {
+        match &self.kind {
+            MetricKind::Output { name, .. } => Some(format!("outputs.{name}")),
+            MetricKind::NodePort { node, port, .. } => Some(format!("nodes.{node}.{port}")),
+            _ => None,
+        }
     }
 }
 
@@ -181,6 +195,40 @@ fn scalar_of(v: &Value) -> Option<f64> {
     }
 }
 
+fn reducible(items: &[Value]) -> bool {
+    items.iter().all(|v| v.is_null() || scalar_of(v).is_some())
+}
+
+/// 取不到标量的路径，名字在这次运行里核对到哪一步。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Reach {
+    /// 名字对得上；值可以是空的（null、数组里没有有效数）。
+    Found,
+    /// 输出或端口在图上，这次没有值，后面的字段名还没法核对。
+    Pending,
+    /// 图上没有这个输出、节点或端口，或值里没有这个字段，或那里不是标量。
+    Unknown,
+}
+
+fn field_reach(v: &Value, rest: &[String]) -> Reach {
+    let known = |found| if found { Reach::Found } else { Reach::Unknown };
+    let Some((key, tail)) = rest.split_first() else {
+        return known(v.is_null() || v.get("value").is_some_and(Value::is_null));
+    };
+    match v {
+        Value::Null => Reach::Pending,
+        Value::Array(a) if tail.is_empty() && REDUCERS.contains(&key.as_str()) => {
+            known(reducible(a))
+        }
+        // 数组多长由数据决定，下标超出是这次没有这一项
+        Value::Array(a) => match key.parse::<usize>() {
+            Ok(i) => a.get(i).map_or(Reach::Pending, |v| field_reach(v, tail)),
+            Err(_) => Reach::Unknown,
+        },
+        _ => descend(v, std::slice::from_ref(key)).map_or(Reach::Unknown, |v| field_reach(v, tail)),
+    }
+}
+
 pub(super) fn quantile(values: &[f64], p: f64) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -230,44 +278,70 @@ impl<'a> RunView<'a> {
             .filter(move |e| e["kind"] == "node_state" && e["nodeId"] == node.as_str())
     }
 
-    /// 能 `--emit` 的根：每个图输出 `outputs.<名字>`、每个跑过的节点端口 `nodes.<节点>.<端口>`。
-    pub(super) fn emit_roots(&self) -> Vec<String> {
-        let mut out = BTreeSet::new();
-        if let Some(outputs) = self.outputs.and_then(Value::as_object) {
-            out.extend(outputs.keys().map(|k| format!("outputs.{k}")));
+    fn port(&self, node: &str, port: &str) -> Option<&'a Value> {
+        self.node_states(node).find_map(|e| {
+            e["stats"]["outputs"]
+                .as_array()?
+                .iter()
+                .find(|o| o["port"] == port)
+        })
+    }
+
+    /// 路径的根在这次运行里的那一项。图上没有、输出没激活、节点没跑到时是 None。
+    fn entry(&self, kind: &MetricKind) -> Option<&'a Value> {
+        match kind {
+            MetricKind::NodePort { node, port, .. } => self.port(node, port),
+            MetricKind::Output { name, .. } => self
+                .outputs?
+                .get(name.as_str())
+                .filter(|o| o["missing"] != true),
+            _ => None,
         }
-        for e in self.events {
-            if e["kind"] != "node_state" {
-                continue;
-            }
-            let (Some(node), Some(ports)) =
-                (e["nodeId"].as_str(), e["stats"]["outputs"].as_array())
-            else {
-                continue;
-            };
-            for port in ports.iter().filter_map(|p| p["port"].as_str()) {
-                out.insert(format!("nodes.{node}.{port}"));
-            }
-        }
-        out.into_iter().collect()
     }
 
     /// `--emit`：路径处的 JSON 原样。取不到（输出未激活、节点没跑、字段不存在）是 None。
     pub(crate) fn value(&self, path: &MetricPath) -> Option<Value> {
         match &path.kind {
-            MetricKind::NodePort { node, port, rest } => self.node_states(node).find_map(|e| {
-                let entry = e["stats"]["outputs"]
-                    .as_array()?
-                    .iter()
-                    .find(|o| o["port"] == port.as_str())?;
-                descend(entry.get("value")?, rest).cloned()
-            }),
-            MetricKind::Output { name, rest } => {
-                let entry = self.outputs?.get(name.as_str())?;
-                descend(entry.get("value")?, rest).cloned()
+            MetricKind::NodePort { rest, .. } | MetricKind::Output { rest, .. } => {
+                descend(self.entry(&path.kind)?.get("value")?, rest).cloned()
             }
             _ => None,
         }
+    }
+
+    /// `roots`：图上全部的输出与节点端口（`Engine::roots`），用来认出这次没跑到的。
+    pub(super) fn reach(&self, path: &MetricPath, roots: &BTreeSet<String>) -> Reach {
+        if self.resolve(path).is_some() {
+            return Reach::Found;
+        }
+        match &path.kind {
+            MetricKind::Quality(_) | MetricKind::RunDuration => Reach::Found,
+            // 没跑到的节点也有一条 skipped 的状态，所以有没有这个节点看事件就够
+            MetricKind::NodeDuration(node) | MetricKind::NodeStat(node, _) => {
+                match self.node_states(node).next() {
+                    Some(_) => Reach::Found,
+                    None => Reach::Unknown,
+                }
+            }
+            MetricKind::NodePort { rest, .. } | MetricKind::Output { rest, .. } => {
+                match self.entry(&path.kind) {
+                    Some(entry) => entry
+                        .get("value")
+                        .map_or(Reach::Unknown, |v| field_reach(v, rest)),
+                    None if path.root().is_some_and(|r| roots.contains(&r)) => Reach::Pending,
+                    None => Reach::Unknown,
+                }
+            }
+        }
+    }
+
+    /// `roots` 里这次没有值的那些。
+    pub(super) fn idle_roots(&self, roots: &BTreeSet<String>) -> Vec<String> {
+        roots
+            .iter()
+            .filter(|r| parse_emit(r).is_ok_and(|p| self.entry(&p.kind).is_none()))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn resolve(&self, metric: &MetricPath) -> Option<f64> {
@@ -285,22 +359,19 @@ impl<'a> RunView<'a> {
             MetricKind::NodeStat(node, field) => self
                 .node_states(node)
                 .find_map(|e| e["stats"][field.as_str()].as_f64()),
-            MetricKind::NodePort { node, port, rest } => self.node_states(node).find_map(|e| {
-                let entry = e["stats"]["outputs"]
-                    .as_array()?
-                    .iter()
-                    .find(|o| o["port"] == port.as_str())?;
-                if rest.len() == 1
-                    && (rest[0] == "elementCount" || rest[0] == "byteSize")
-                    && let Some(v) = entry[rest[0].as_str()].as_f64()
+            MetricKind::NodePort { node, port, rest } => {
+                // Bundle 的字段在事件里另有 `<端口>.<字段>` 一项，元素数记在那里
+                if let Some((stat, fields)) = rest.split_last()
+                    && (stat == "elementCount" || stat == "byteSize")
+                    && let port = [std::slice::from_ref(port), fields].concat().join(".")
+                    && let Some(v) = self.port(node, &port).and_then(|o| o[stat].as_f64())
                 {
                     return Some(v);
                 }
-                numeric_at(entry.get("value")?, rest)
-            }),
-            MetricKind::Output { name, rest } => {
-                let entry = self.outputs?.get(name.as_str())?;
-                numeric_at(entry.get("value")?, rest)
+                numeric_at(self.entry(&metric.kind)?.get("value")?, rest)
+            }
+            MetricKind::Output { rest, .. } => {
+                numeric_at(self.entry(&metric.kind)?.get("value")?, rest)
             }
         }
     }
@@ -338,10 +409,8 @@ fn leaf_or_recurse(prefix: &str, key: &str, v: &Value, depth: usize, out: &mut B
             out.insert(path);
         }
         Value::Object(_) => collect_leaves(&path, v, depth + 1, out),
-        Value::Array(a) if a.iter().all(|v| v.is_null() || scalar_of(v).is_some()) => {
-            for reducer in [
-                "count", "valid", "missing", "min", "max", "mean", "std", "p50", "p95",
-            ] {
+        Value::Array(a) if reducible(a) => {
+            for reducer in REDUCERS {
                 out.insert(format!("{path}.{reducer}"));
             }
         }

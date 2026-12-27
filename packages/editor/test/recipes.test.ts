@@ -25,10 +25,13 @@ import {
   importRecipeInteractive,
 } from '../src/components/recipeActions.ts';
 import {
+  commitRecipeSave,
   exportRecipeTo,
   followGraphPath,
   importRecipeFrom,
   invalidateRecipeLoad,
+  loadRecipesFor,
+  prepareRecipeSave,
 } from '../src/store/recipeFiles.ts';
 import { restoreFlowDocuments, startFlowTabs, switchTab } from '../src/store/flowTabs.ts';
 import { useExecutionStore } from '../src/store/execution.ts';
@@ -49,6 +52,8 @@ import {
 
 type ReportRequest = Extract<RecipeRulesRequest, { op: 'report' }>;
 type Report = RecipeRulesResponse['report'][number];
+
+type RecipeIndex = NonNullable<RecipeRulesResponse['parse']['index']>;
 
 interface WrittenRecipe {
   graphId: string;
@@ -75,25 +80,26 @@ function fakeRules(
   return asRules(async (req) => {
     calls.push(req);
     switch (req.op) {
+      case 'dir':
+        return req.graphPath.replace(/\.lyflow\.json$/, '.recipes');
       case 'report':
         return req.recipes.map(reportOf);
       case 'parse':
         return {
           recipes: req.files.map((f) => {
+            if (!f.text.startsWith('{')) return { error: '不是合法的 JSON' };
             const o = JSON.parse(f.text) as { name?: string; values?: Record<string, unknown> };
             return { name: o.name ?? f.name, values: o.values ?? {}, graph: null, updatedAt: null };
           }),
-          index: null,
+          index: req.index === undefined ? null : (JSON.parse(req.index) as RecipeIndex),
         };
       case 'serialize':
         return {
           recipes: req.recipes.map((e) =>
             JSON.stringify({ graphId: req.graph.id, values: e.values }),
           ),
-          index: null,
+          index: req.index ? JSON.stringify(req.index) : null,
         };
-      default:
-        throw new Error(`替身不认识 ${req.op}`);
     }
   });
 }
@@ -714,6 +720,487 @@ test('新图第一次存盘时问不到配方目录：不停在 loading（否则
     g().createRecipe('A');
     assert.equal(r().set.recipes.length, 1, '配方照样能建，目录等存盘时再算');
   } finally {
+    installTransport({ kind: 'static' });
+  }
+});
+
+test('配方存盘：盖掉没读进来的同名文件前先问；撞上外部改动时，覆盖只留编辑器里的，重新载入把列出的都读进来、默认配方不丢；改名中途失败改回原名', async () => {
+  const path = 'C:/flows/g.lyflow.json';
+  const ext = '.lyflow-recipe.json';
+  const broken = '<<<<<<< HEAD';
+  const recipe = (leafSize: number) => JSON.stringify({ values: { leafSize } });
+  const taken = (name: string) => `${name}${ext}：目录里已经有同名文件（不是这个编辑器写的）`;
+  const modified = (name: string) => `${name}${ext}：在编辑器外被修改过`;
+  const deleted = (name: string) => `${name}${ext}：在编辑器外被删除了`;
+  const indexFile = 'index.json';
+  const isIndex = (name: string) => name.toLowerCase() === indexFile;
+  const index = (defaultName: string | null, order: string[]) =>
+    JSON.stringify({ defaultName, order } satisfies RecipeIndex);
+  /** 盘上的文件：配方名（或 index.json）→ 原文。 */
+  let disk: Record<string, string> = {};
+  /** 像 Windows 那样不分大小写：只差大小写的名字指的是同一个文件。 */
+  let ignoreCase = false;
+  let renamesLeft = Infinity;
+  const nameOf = (file: string) => file.slice(file.lastIndexOf('/') + 1).replace(ext, '');
+  const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const find = (file: string) =>
+    Object.keys(disk).find((k) => (ignoreCase ? sameName(k, nameOf(file)) : k === nameOf(file)));
+  const remove = (file: string) => {
+    const at = find(file);
+    if (at !== undefined) delete disk[at];
+  };
+  const put = (file: string, text: string) => {
+    remove(file);
+    disk[nameOf(file)] = text;
+  };
+  const setLeafSize = (name: string, leafSize: number) => {
+    selectRecipe(name);
+    g().setParam('n_voxel', 'leafSize', leafSize);
+  };
+  const create = (name: string, leafSize: number) => {
+    g().createRecipe(name);
+    setLeafSize(name, leafSize);
+  };
+  const createA = () => {
+    create('A', 1);
+    g().setDefaultRecipe('A');
+  };
+  const renameAToDefaultB = () => {
+    g().renameRecipe('A', 'B');
+    g().setDefaultRecipe('B');
+  };
+
+  /** 存一次：返回问到的文件；没给答案就按取消。 */
+  async function save(answer: string | null = null) {
+    const pending = prepareRecipeSave(g().doc, path);
+    await tick();
+    const modal = useModalStore.getState().current;
+    const asked = modal?.kind === 'choice' ? modal.items : [];
+    settleModal(answer);
+    const plan = await pending;
+    if (plan && plan !== 'cancelled') await commitRecipeSave(plan);
+    return asked;
+  }
+  /** 盘上每个配方的 leafSize；读不懂的给原文。 */
+  const onDisk = () =>
+    Object.fromEntries(
+      Object.entries(disk)
+        .filter(([name]) => !isIndex(name))
+        .map(([name, text]) => [
+          name,
+          text === broken ? text : (JSON.parse(text) as WrittenRecipe).values.leafSize,
+        ]),
+    );
+
+  const cases: {
+    name: string;
+    before: Record<string, string>;
+    edit: () => void;
+    outside?: () => void;
+    answer: string;
+    asked: string[];
+    after: Record<string, unknown>;
+    /** 存完内存里的配方，不写就和盘上一样。 */
+    loaded?: Record<string, unknown>;
+    /** 默认配方换成了哪个，不写就还是存盘前那个。 */
+    defaultName?: string;
+    /** 盘上同时有只差大小写的两个文件，不分大小写的目录里摆不出来。 */
+    caseSensitive?: boolean;
+  }[] = [
+    {
+      name: '同名的坏文件：问了，取消就不动它',
+      before: { A: broken },
+      edit: () => g().createRecipe('A'),
+      answer: 'cancel',
+      asked: [taken('A')],
+      after: { A: broken },
+    },
+    {
+      name: '只差大小写的坏文件：照样问，报的是盘上的文件名',
+      before: { a: broken },
+      edit: () => g().createRecipe('A'),
+      answer: 'cancel',
+      asked: [taken('a')],
+      after: { a: broken },
+    },
+    {
+      name: '外面冒出只差大小写的文件，重新载入：读进来的是盘上那个',
+      before: {},
+      edit: createA,
+      outside: () => (disk.a = recipe(9)),
+      answer: 'reload',
+      asked: [taken('a')],
+      after: { a: 9 },
+    },
+    {
+      name: '外面冒出只差大小写的文件，覆盖：只留编辑器里的那个',
+      before: {},
+      edit: createA,
+      outside: () => (disk.a = recipe(9)),
+      answer: 'overwrite',
+      asked: [taken('a')],
+      after: { A: 1 },
+    },
+    {
+      name: '自己的文件在外面只改了大小写，重新载入：读进来的是盘上那个',
+      before: { A: recipe(1) },
+      edit: () => setLeafSize('A', 2),
+      outside: () => (disk = { a: recipe(9) }),
+      answer: 'reload',
+      asked: [modified('a')],
+      after: { a: 9 },
+    },
+    {
+      name: '自己的文件在外面只改了大小写，覆盖：只留编辑器里的那个',
+      before: { A: recipe(1) },
+      edit: () => setLeafSize('A', 2),
+      outside: () => (disk = { a: recipe(9) }),
+      answer: 'overwrite',
+      asked: [modified('a')],
+      after: { A: 2 },
+    },
+    {
+      name: '自己的文件在外面只改了大小写，编辑器里删掉重建了一个，覆盖：只留重建的那个',
+      before: { A: recipe(7) },
+      edit: () => {
+        g().deleteRecipe('A');
+        createA();
+      },
+      outside: () => (disk = { a: recipe(9) }),
+      answer: 'overwrite',
+      asked: [modified('a')],
+      after: { A: 1 },
+    },
+    {
+      name: '自己的文件在外面只改了大小写，编辑器里改了名又新建了一个，覆盖：编辑器里的两个都在',
+      before: { A: recipe(7) },
+      edit: () => {
+        renameAToDefaultB();
+        create('A', 1);
+      },
+      outside: () => (disk = { a: recipe(9) }),
+      answer: 'overwrite',
+      asked: [modified('a')],
+      after: { A: 1, B: 7 },
+    },
+    {
+      name: '自己的文件还在，外面又多出只差大小写的，覆盖：只留编辑器里的那个',
+      before: { A: recipe(1) },
+      edit: () => setLeafSize('A', 2),
+      outside: () => (disk.a = recipe(9)),
+      answer: 'overwrite',
+      asked: [taken('a')],
+      after: { A: 2 },
+      caseSensitive: true,
+    },
+    {
+      name: '外面冒出两个只差大小写的，重新载入：只收一个',
+      before: {},
+      edit: createA,
+      outside: () => (disk = { A: recipe(8), a: recipe(9) }),
+      answer: 'reload',
+      asked: [taken('A'), taken('a')],
+      after: { A: 8, a: 9 },
+      loaded: { A: 8 },
+      caseSensitive: true,
+    },
+    {
+      name: '外面冒出两个只差大小写的，覆盖：只留编辑器里的那个',
+      before: {},
+      edit: createA,
+      outside: () => (disk = { A: recipe(8), a: recipe(9) }),
+      answer: 'overwrite',
+      asked: [taken('A'), taken('a')],
+      after: { A: 1 },
+      caseSensitive: true,
+    },
+    {
+      name: '改名的源在外面被删了：直接写新文件',
+      before: { A: recipe(1) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => delete disk.A,
+      answer: 'overwrite',
+      asked: [deleted('A')],
+      after: { B: 1 },
+    },
+    {
+      name: '改名的目标在外面冒出来了：换成编辑器里的版本',
+      before: { A: recipe(1) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk.B = recipe(9)),
+      answer: 'overwrite',
+      asked: [taken('B')],
+      after: { B: 1 },
+    },
+    {
+      name: '改名的目标在外面冒出只差大小写的：只留编辑器里的那个',
+      before: { A: recipe(1) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk.b = recipe(9)),
+      answer: 'overwrite',
+      asked: [taken('b')],
+      after: { B: 1 },
+    },
+    {
+      name: '改名的源被删了，目标又冒出只差大小写的：只留编辑器里的那个',
+      before: { A: recipe(1) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk = { b: recipe(9) }),
+      answer: 'overwrite',
+      asked: [deleted('A'), taken('b')],
+      after: { B: 1 },
+    },
+    {
+      name: '改名的源在外面被改了，重新载入：改名作罢，默认配方还是它',
+      before: { A: recipe(1) },
+      edit: renameAToDefaultB,
+      outside: () => (disk.A = recipe(5)),
+      answer: 'reload',
+      asked: [modified('A')],
+      after: { A: 5 },
+    },
+    {
+      name: '改名的源在外面被改坏了，重新载入：改了名的照常存',
+      before: { A: recipe(1) },
+      edit: renameAToDefaultB,
+      outside: () => (disk.A = broken),
+      answer: 'reload',
+      asked: [modified('A')],
+      after: { A: broken, B: 1 },
+      loaded: { B: 1 },
+    },
+    {
+      name: '改名的目标在外面冒出来了，重新载入：旧文件也读回来',
+      before: { A: recipe(1) },
+      edit: renameAToDefaultB,
+      outside: () => (disk.B = recipe(9)),
+      answer: 'reload',
+      asked: [taken('B')],
+      after: { A: 1, B: 9 },
+    },
+    {
+      name: '改名的源被改了、目标也冒出来了，重新载入：两个都读进来',
+      before: { A: recipe(1) },
+      edit: renameAToDefaultB,
+      outside: () => (disk = { A: recipe(5), B: recipe(9) }),
+      answer: 'reload',
+      asked: [modified('A'), taken('B')],
+      after: { A: 5, B: 9 },
+    },
+    {
+      name: '改名的源被改了、目标冒出只差大小写的，重新载入：两个都读进来',
+      before: { A: recipe(1) },
+      edit: renameAToDefaultB,
+      outside: () => (disk = { A: recipe(5), b: recipe(9) }),
+      answer: 'reload',
+      asked: [modified('A'), taken('b')],
+      after: { A: 5, b: 9 },
+    },
+    {
+      name: '改名后又新建了原名的，原文件在外面被改了，重新载入：只换掉新建的那个',
+      before: { A: recipe(1) },
+      edit: () => {
+        renameAToDefaultB();
+        create('A', 2);
+      },
+      outside: () => (disk.A = recipe(5)),
+      answer: 'reload',
+      asked: [modified('A')],
+      after: { A: 5, B: 1 },
+    },
+    {
+      name: '改名后又新建了原名的，改名的目标在外面冒出来了，重新载入：没列出的新建那个照常存',
+      before: { A: recipe(1) },
+      edit: () => {
+        renameAToDefaultB();
+        create('A', 2);
+      },
+      outside: () => (disk.B = recipe(9)),
+      answer: 'reload',
+      asked: [taken('B')],
+      after: { A: 2, B: 9 },
+      defaultName: 'B',
+    },
+    {
+      name: '对换名字的一个在外面被改了，重新载入：另一个照编辑器里的存',
+      before: { A: recipe(1), B: recipe(2) },
+      edit: () => {
+        g().renameRecipe('A', 'C');
+        g().renameRecipe('B', 'A');
+        g().renameRecipe('C', 'B');
+        setLeafSize('B', 7);
+      },
+      outside: () => (disk.A = recipe(5)),
+      answer: 'reload',
+      asked: [modified('A')],
+      after: { A: 5, B: 7 },
+    },
+    {
+      name: '接连改名，最后一个的目标在外面冒出来了，重新载入：前一个照编辑器里的存',
+      before: { A: recipe(1), B: recipe(2) },
+      edit: () => {
+        g().renameRecipe('B', 'C');
+        renameAToDefaultB();
+        setLeafSize('B', 8);
+      },
+      outside: () => (disk.C = recipe(9)),
+      answer: 'reload',
+      asked: [taken('C')],
+      after: { B: 8, C: 9 },
+    },
+    {
+      name: '改了名还没存，索引在外面换了顺序，重新载入：默认配方还是它',
+      before: { A: recipe(1), [indexFile]: index('A', ['A']) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk[indexFile] = index('A', ['C', 'A'])),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { B: 1 },
+    },
+    {
+      name: '改了名还没存，索引在外面把默认换成了它，重新载入：跟着换',
+      before: { A: recipe(1), D: recipe(4), [indexFile]: index('D', ['A', 'D']) },
+      edit: () => g().renameRecipe('A', 'B'),
+      outside: () => (disk[indexFile] = index('A', ['A', 'D'])),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { B: 1, D: 4 },
+      defaultName: 'B',
+    },
+    {
+      name: '索引在外面把默认换成编辑器没读进来的配方，重新载入：默认配方不变',
+      before: { A: recipe(1), [indexFile]: index('A', ['A']) },
+      edit: () => create('D', 4),
+      outside: () => (disk = { ...disk, C: recipe(3), [indexFile]: index('C', ['A', 'C']) }),
+      answer: 'reload',
+      asked: [`${indexFile}：在编辑器外被修改过`],
+      after: { A: 1, C: 3, D: 4 },
+      loaded: { A: 1, D: 4 },
+    },
+    {
+      name: '索引（文件名大小写不拘）在外面换了默认配方，重新载入：跟着换',
+      before: { A: recipe(1), B: recipe(2), 'Index.json': index('A', ['A', 'B']) },
+      edit: () => create('D', 4),
+      outside: () => (disk['Index.json'] = index('B', ['A', 'B'])),
+      answer: 'reload',
+      asked: ['Index.json：在编辑器外被修改过'],
+      after: { A: 1, B: 2, D: 4 },
+      defaultName: 'B',
+    },
+    {
+      name: '只改大小写：碰到的是自己的旧文件，不问',
+      before: { A: recipe(1) },
+      edit: () => g().renameRecipe('A', 'a'),
+      answer: 'overwrite',
+      asked: [],
+      after: { a: 1 },
+    },
+    {
+      name: '只改大小写撞上另一个坏文件',
+      before: { A: recipe(1), a: broken },
+      edit: () => g().renameRecipe('A', 'a'),
+      answer: 'overwrite',
+      asked: [taken('a')],
+      after: { a: 1 },
+      caseSensitive: true,
+    },
+    {
+      name: '删掉旧的再建只差大小写的，撞上另一个坏文件，重新载入：只问一次，旧的照常删',
+      before: { A: recipe(1), a: broken, B: recipe(2) },
+      edit: () => {
+        g().deleteRecipe('A');
+        g().createRecipe('a');
+      },
+      answer: 'reload',
+      asked: [taken('a')],
+      after: { a: broken, B: 2 },
+      loaded: { B: 2 },
+      caseSensitive: true,
+    },
+  ];
+  installTransport({
+    kind: 'tauri',
+    recipeRules: fakeRules(),
+    listRecipeDir: async () => ({
+      exists: true,
+      files: Object.keys(disk)
+        .sort()
+        .map((name) => ({ name: isIndex(name) ? name : name + ext, modified: null })),
+    }),
+    readRecipeFile: async (file) => {
+      const at = find(file);
+      if (at === undefined) throw new Error('没有这个文件');
+      return disk[at]!;
+    },
+    writeRecipeFile: async (file, text) => put(file, text),
+    deleteRecipeFile: async (file) => remove(file),
+    renameRecipeFile: async (from, to) => {
+      const at = find(from);
+      const blocked = find(to) !== undefined && !sameName(nameOf(from), nameOf(to));
+      if (at === undefined || blocked) throw new Error('改不了名');
+      renamesLeft -= 1;
+      if (renamesLeft === 0) throw new Error('文件被占用');
+      const text = disk[at]!;
+      delete disk[at];
+      put(to, text);
+    },
+  });
+  try {
+    for (ignoreCase of [false, true]) {
+      for (const c of cases) {
+        if (ignoreCase && c.caseSensitive) continue;
+        const label = `${ignoreCase ? '不分' : '分'}大小写的目录，${c.name}`;
+        setup();
+        disk = { ...c.before };
+        await loadRecipesFor(path);
+        c.edit();
+        c.outside?.();
+        const defaultId = r().set.recipes.find((e) => e.name === r().set.defaultName)?.id;
+        assert.deepEqual(await save(c.answer), c.asked, label);
+        assert.deepEqual(onDisk(), c.after, label);
+        if (c.answer === 'cancel') continue;
+        assert.equal(recipesDirty(), false, label);
+        const loaded = c.loaded ?? c.after;
+        const { recipes, defaultName } = r().set;
+        assert.deepEqual(
+          Object.fromEntries(recipes.map((e) => [e.name, e.values.leafSize])),
+          loaded,
+          `${label}：内存里的配方`,
+        );
+        if (c.defaultName) assert.equal(defaultName, c.defaultName, label);
+        else
+          assert.equal(
+            recipes.find((e) => e.name === defaultName)?.id,
+            defaultId,
+            `${label}：默认配方还是它`,
+          );
+        assert.equal(
+          (JSON.parse(disk[indexFile]!) as RecipeIndex).defaultName,
+          defaultName,
+          `${label}：index.json 记的默认配方`,
+        );
+        assert.deepEqual(
+          new Set(r().diskText.keys()),
+          new Set([...Object.keys(loaded).map((name) => name + ext), indexFile]),
+          `${label}：不再记着旧文件`,
+        );
+      }
+    }
+
+    // 两个配方对换名字，第二段改到一半失败：一个已经到位、一个还停在临时名上，都改回去；原因没了再存就成
+    setup();
+    disk = { A: recipe(1), B: recipe(2) };
+    await loadRecipesFor(path);
+    g().renameRecipe('A', 'C');
+    g().renameRecipe('B', 'A');
+    g().renameRecipe('C', 'B');
+    renamesLeft = 4;
+    await assert.rejects(save(), /文件被占用/);
+    assert.deepEqual(onDisk(), { A: 1, B: 2 });
+    assert.deepEqual(await save(), [], '改回去之后不当成外部修改');
+    assert.deepEqual(onDisk(), { A: 2, B: 1 });
+  } finally {
+    settleModal(null);
     installTransport({ kind: 'static' });
   }
 });

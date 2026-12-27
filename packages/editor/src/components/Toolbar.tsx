@@ -625,6 +625,8 @@ function RunClock({ startedAt }: { startedAt: number }) {
   return <span className="lyflow-toolbar__elapsed">{formatDuration(now - startedAt)}</span>;
 }
 
+const EVENTS_LOST = '事件连接中断，这次运行的状态未知；重新连上后仍未恢复的话，请取消它或重新运行';
+
 function RunControls({
   onRun,
   onRerun,
@@ -643,6 +645,7 @@ function RunControls({
   const summary = useExecutionStore(useShallow((s) => summarize(s.nodes)));
   const stale = useExecutionStore((s) => s.stale);
   const error = useExecutionStore((s) => s.error);
+  const eventsLost = useExecutionStore((s) => s.eventsLost);
   const nodeCount = useGraphStore((s) => s.doc.nodes.length);
 
   const running = runStatus === 'running';
@@ -714,6 +717,11 @@ function RunControls({
         </span>
       )}
       <Recompute />
+      {eventsLost && (
+        <span className="lyflow-toolbar__runerror" title={EVENTS_LOST}>
+          {EVENTS_LOST}
+        </span>
+      )}
       {error && (
         <span className="lyflow-toolbar__runerror" title={error}>
           {error}

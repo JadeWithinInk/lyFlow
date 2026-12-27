@@ -335,7 +335,7 @@ fn eval(session: &Session, args: EvalInput, call: &Call) -> Outcome {
     let store = &session.evaluations;
     let id = store.prepare(request, |_, _| Ok(()))?;
     let state = store.execute(&id, &call.group, call.progress.clone())?;
-    let failures = store.describe(
+    let described = store.describe(
         &id,
         &Query {
             limit: args.failures_limit.map_or(DEFAULT_FAILURES, |n| n as usize),
@@ -358,10 +358,17 @@ fn eval(session: &Session, args: EvalInput, call: &Call) -> Outcome {
         "qualitySummaries": state.quality_summaries,
         "rowCount": state.row_count,
         "rowsPath": store.dir(&id)?.join("rows.jsonl"),
-        "failureCount": failures["total"],
-        "failures": failures["rows"],
-        "failuresTruncated": failures["truncated"],
+        "failureCount": described["total"],
+        "failures": described["rows"],
+        "failuresTruncated": described["truncated"],
+        "snapshotUnavailableCount": described["snapshotUnavailableCount"],
     });
+    if let Some(e) = described.get("snapshotError") {
+        body["snapshotError"] = e.clone();
+    }
+    if !state.integrity.is_empty() {
+        body["integrity"] = json!(state.integrity);
+    }
     if let Some(rows) = state.rows_artifact {
         body["rowsArtifact"] = rows;
     }
@@ -518,6 +525,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         "compact",
         "rowCount",
         "qualitySummaries",
+        "snapshotUnavailableCount",
     ]);
     let mut perturb_required = common.to_vec();
     perturb_required.extend(["sampleCount", "samplesPath"]);
@@ -530,6 +538,8 @@ pub(crate) fn tools() -> Vec<Tool> {
              只回统计与失败清单，逐行的 eval_row 落盘（rowsPath / rowsArtifact）。\
              读 summary 先看 ok/n 与 failCodes，再看 std。失败清单含执行失败与标注质量失败。\
              样本集可以内联 samples、给 samplesPath，也可以用 samplesDir + bindPair + pattern 让它自己配对与打 tag。\
+             快照存不下时行照常保留指标，snapshotUnavailableCount 给出这样的行数，原因在 snapshotError。\
+             评估期间冻结的输入或构建变了时 status 为 failed，integrity 列出变了的。\
              默认 cold（不用执行缓存）。客户端带 progressToken 时每出一行发一条进度；\
              取消时停下全部运行，返回 cancelled:true。",
             output(
@@ -542,6 +552,9 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "compact": { "type": "boolean" },
                     "qualitySummaries": { "type": "array" },
                     "rowCount": { "type": "number" },
+                    "snapshotUnavailableCount": { "type": "number" },
+                    "snapshotError": { "type": "string" },
+                    "integrity": { "type": "array", "items": { "type": "string" } },
                 })),
                 &eval_required,
             ),

@@ -63,15 +63,15 @@ impl RunProfileInput {
         if self.retained.is_some() {
             return Ok(());
         }
-        let n = self.xyz.len() / 3;
-        if !self.xyz.len().is_multiple_of(3)
-            || n > u32::MAX as usize
-            || self.validity.len() != n
-            || self.source_indices.len() != n
-            || (!self.intensity.is_empty() && self.intensity.len() != n)
-            || (!self.normals.is_empty() && self.normals.len() != 3 * n)
-            || (!self.rgb.is_empty() && self.rgb.len() != 3 * n)
-        {
+        let n = checked_point_count(
+            &self.node_id,
+            &self.port,
+            &self.xyz,
+            &self.intensity,
+            &self.normals,
+            &self.rgb,
+        )? as usize;
+        if self.validity.len() != n || self.source_indices.len() != n {
             return Err(CoreError::Operation(
                 "Profile input buffer lengths do not agree".into(),
             ));

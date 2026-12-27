@@ -142,3 +142,33 @@ jobs:
           pnpm e2e:packaged --only noderun:suiteSmart
       - shell: pwsh
         run: ./tests/release/test-runtime-nuget-publish.ps1
+
+  linux-tools:
+    name: Linux x64 正式 SDK / CLI / MCP
+    # 与发版构建同一个系统版本，glibc 不会比用户机器新
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r scripts/requirements.txt
+      - name: 恢复并验证锁定的 SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $sdk = ./scripts/restore-native-sdk.ps1 -Destination "$env:RUNNER_TEMP/native-sdk"
+          "LYFLOW_NATIVE_SDK=$sdk" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: 校验 SDK、Rust（含 MCP）与 CLI（scripts/check.ps1）
+        shell: pwsh
+        run: ./scripts/check.ps1 -Steps manifest,bridge,client,cli

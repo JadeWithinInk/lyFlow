@@ -8,15 +8,16 @@ use super::evaluations::digest;
 use super::graph::{graph_input, prepare};
 use super::registry::{Call, Effect, Outcome, Tool, bad, ok, output};
 use crate::cli::param_row;
+use crate::cli::snapshot::is_input_path;
 use crate::core_ffi;
 
 graph_input!(InspectInput {});
 
-/// 参数的调参角色：算子描述里的 tuningRole；没写时路径参数算 input，其余算 unspecified。
-pub(crate) fn tuning_role(spec: &Value) -> String {
+/// 参数的调参角色：算子描述里的 tuningRole；没写时读文件的路径参数算 input，其余（含运行自己写的路径）算 unspecified。
+pub(crate) fn tuning_role(op: &str, spec: &Value) -> String {
     match spec["tuningRole"].as_str() {
         Some(role) => role.to_string(),
-        None if spec["type"] == "path" => "input".to_string(),
+        None if is_input_path(op, spec) => "input".to_string(),
         None => "unspecified".to_string(),
     }
 }
@@ -27,7 +28,7 @@ fn annotate(row: Value, spec: &Value) -> Value {
     if let Value::Object(row) = &row {
         out.extend(row.clone());
     }
-    let role = tuning_role(spec);
+    let role = tuning_role(row["op"].as_str().unwrap_or_default(), spec);
     let edit = match row["graphParam"].as_str() {
         Some(name) => format!("graphParams.{name}"),
         None => format!(
@@ -100,7 +101,7 @@ fn inspect_graph(session: &Session, args: InspectInput, _: &Call) -> Outcome {
     let base = Path::new(&p.loaded.base_dir);
     let dependencies: Vec<Value> = params
         .iter()
-        .filter(|row| row["type"] == "path")
+        .filter(|row| is_input_path(row["op"].as_str().unwrap_or_default(), row))
         .filter_map(|row| {
             let value = row["value"].as_str().filter(|v| !v.is_empty())?;
             let local = base.join(value);

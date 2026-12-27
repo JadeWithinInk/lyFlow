@@ -60,7 +60,7 @@ Tauri 桌面壳。职责：IPC、序列化、文件读写、进程生命周期�
 | `write_backup` / `backup_status` / `read_backup` / `discard_backup` | 磁盘 ↔ 前端 | `<file>~` 自动备份与崩溃恢复。                                                                                                                       |
 | `write_file_bytes`                                                  | 前端 → 磁盘  | 写一段二进制到用户选的路径。3D 视图导出 PNG 走它。                                                                                                   |
 | `get_library_status` / `refresh_library`                            | C++ ↔ 前端  | 库算子目录的状态与重扫（ADR-0010）。                                                                                                                 |
-| `save_as_library`                                                   | 前端 → 磁盘  | 把 doc 里的一个子图写成 `<id>.lyflow-op.json`。                                                                                                      |
+| `save_as_library`                                                   | 前端 → 磁盘  | 把 doc 里的一个子图写成 `<id>.lyflow-op.json` 并重扫；引擎没采用就撤回并报错。                                                                       |
 
 `run_graph` 多了 `mode` / `previewMaxPoints` / `previewBudgetMs`
 （[ADR-0011](../docs/adr/0011-preview-as-decimated-run.md)）。`mode: "preview"` 时
@@ -99,7 +99,7 @@ D3：同一时刻一个活跃 run，**新 run 抢占旧 run**。抢占**不阻�
   用 `aux_run` 登记：`drain` 等它读完（不取消），窗口里来的读取在线程池上等到窗口结束。
 
 前端拿到新 runId 时，被抢占的那个可能还没发出它的 `run_finished(cancelled)`：前端按 runId 分流事件，
-对不上的当孤儿暂存、下一次 `beginRun` 清掉，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
+只在等 `run_graph` 回复时暂存对不上的，其余时候直接丢弃，晚到的无害。取数则按执行 store 的 `resultRunId`（节点表反映的那一次）：
 带 targets 的运行等它的 `run_started` 才换 —— 排队时 core 里还没有它的任何结果。
 
 内存上界也在这里：最多同时持有**两份** run 的结果（在算的 —— `active` 或 `draining` —— 加上一次完成的，
@@ -307,6 +307,11 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
 - `--dry-run` 不写文件，stdout 是 `lyflow diff` 的那份渲染（`cli::diff_docs` / `cli::render_diff`
   两个子命令共用一份实现）。`--json` 时同一份差异在 `patch_result.diff` 里。
 - `-o` 省略时原地覆写。落盘先写同目录的临时文件再改名。
+- 原地覆写（`-o` 指回原图也算）时，同时改一张图的几条 `patch`（命令行与 MCP，跨进程）排队执行，后一条在前一条写完之后才读图。
+  排队靠图旁边的 `.<文件名>.patch.lock`：写完不删，没有 `patch` 在跑时可以手动删掉。
+- `-o` 写到别的文件时整份覆盖它，不与它原来的内容合并；目标旁边同样会留下锁文件。
+- 要写的文件在这条 `patch` 执行期间被别处改过（编辑器存盘，或另一条 `patch` 写了同一个 `-o`）时不覆盖它：
+  报错、不写、退出 2，重新读图后再执行。
 - `--json` 一行：
 
   ```jsonc
@@ -334,7 +339,7 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
   ```
 
 - 退出码：0 成功；1 = 动作对不上这张图（没有那个节点、id 撞了、图输出还指着被删节点）
-  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；4 = 用法错（一个动作都没给、写法不对）。
+  或者改完之后不合法（诊断照旧一行 JSON 打在 stdout）；2 = 写不进去，或者要写的文件在这期间被别处改过；4 = 用法错（一个动作都没给、写法不对）。
 
 ## 库算子目录
 
@@ -347,8 +352,8 @@ lyflow patch 4.lyflow.json --rewire n_fb_line:out=n_fit_base:line -o short.lyflo
 而 `Registry::setLibraryOperators` 一扩容 `std::vector<OperatorDesc>`，**全部**算子的指针都悬空。窗口先停下运行、等它们退出，
 再扫描、重建注册表并取新 manifest。整个过程不在主线程上（`refresh_library` / `set_library_dirs` / `save_as_library` 是 async 命令）：
 等的可能是停不下来的算子，也可能是连不上的网络盘。validate / plan / manifest 在别的线程上读注册表，由 core 的读写锁挡开。
-启动扫描（`commands::start_library_scan`）同样在后台线程上，窗口在 `host::setup` 返回之前就占好：之后发起的运行排队，
-`get_library_status` 等到扫完才回。
+启动时，`commands::start_catalogs` 在 `host::setup` 返回前占好维护窗口。后台线程在同一个窗口内扫描库目录、初始化已配置的 Python 节点，
+再通知编辑器更新清单。期间发起的运行排队，`get_library_status` 等到窗口结束才回。热重载换代后也会为新引擎重新加载这两类算子。
 上一次跑完的那个**留着** —— 重扫不换 DLL，它在结果仓里的数据照样有效；以前这里放掉过它，
 存库后 400 ms watcher 再扫一遍时界面显示「完成」、按它的 runId 却取不到输出。只有热重载连它一起放掉（ADR-0009）。
 watcher 扫之前先比一遍库文件的（路径, 大小, 修改时间）：存库、手动重扫已经扫过的那次写盘不再扫第二遍。

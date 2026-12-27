@@ -3,17 +3,33 @@ use crate::cli::*;
 // ---------------------------------------------------------------------- diff
 
 /// 合并默认值之后的参数。稀疏存储让「没写」和「写了个等于默认的值」在文件里长得不一样。
+/// 子图实例的默认值在图自己的子图声明里，不在 manifest 里。
 fn effective_params(
-    defaults: &BTreeMap<String, Value>,
+    defaults: &BTreeMap<String, BTreeMap<String, Value>>,
+    doc: &GraphDoc,
+    op: &str,
     node: &crate::graph::Node,
 ) -> BTreeMap<String, Value> {
-    let mut out = defaults.clone();
-    for (k, v) in &node.params {
-        if out.contains_key(k) {
-            out.insert(k.clone(), v.clone());
-        }
-    }
+    let mut out = match op.strip_prefix("sub:") {
+        Some(id) => doc
+            .subgraphs
+            .get(id)
+            .map(|def| default_params(&def["params"]))
+            .unwrap_or_default(),
+        None => defaults.get(op).cloned().unwrap_or_default(),
+    };
+    out.extend(node.params.clone());
     out
+}
+
+/// 参数声明数组 → 名字对默认值。manifest 的算子与图里的子图用同一种写法。
+fn default_params(decls: &Value) -> BTreeMap<String, Value> {
+    decls
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["default"].clone())))
+        .collect()
 }
 
 pub(crate) fn defaults_by_op(
@@ -30,13 +46,7 @@ pub(crate) fn defaults_by_op(
         let Some(id) = op["id"].as_str() else {
             continue;
         };
-        let mut defaults = BTreeMap::new();
-        for p in op["params"].as_array().cloned().unwrap_or_default() {
-            if let Some(name) = p["name"].as_str() {
-                defaults.insert(name.to_string(), p["default"].clone());
-            }
-        }
-        out.insert(id.to_string(), defaults);
+        out.insert(id.to_string(), default_params(&op["params"]));
     }
     Ok(out)
 }
@@ -97,7 +107,6 @@ pub(crate) fn diff_docs(
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut changed = Vec::new();
-    let no_defaults = BTreeMap::new();
 
     for node in &b.nodes {
         match a.nodes.iter().find(|n| n.id == node.id) {
@@ -113,14 +122,13 @@ pub(crate) fn diff_docs(
                         json!({ "from": old.bypass, "to": node.bypass }),
                     );
                 }
-                let d = defaults.get(&node.op).unwrap_or(&no_defaults);
-                let pa = effective_params(d, old);
-                let pb = effective_params(d, node);
+                let pa = effective_params(defaults, a, &node.op, old);
+                let pb = effective_params(defaults, b, &node.op, node);
                 let mut params = serde_json::Map::new();
-                for (k, v) in &pb {
-                    let before = pa.get(k);
-                    if before != Some(v) {
-                        params.insert(k.clone(), json!({ "from": before, "to": v }));
+                for k in pa.keys().chain(pb.keys()) {
+                    let (before, after) = (pa.get(k), pb.get(k));
+                    if before != after {
+                        params.insert(k.clone(), json!({ "from": before, "to": after }));
                     }
                 }
                 if !params.is_empty() {
@@ -180,13 +188,35 @@ pub(crate) fn diff_docs(
         }
     }
 
+    // 图输出是宿主按名字取值的入口，换了指向就是换了结果；label 只是显示名。
+    let target = |o: &crate::graph::GraphOutput| json!({ "node": o.node, "port": o.port });
+    let mut outputs = Vec::new();
+    for (name, output) in &b.outputs {
+        match a.outputs.get(name) {
+            None => outputs.push(json!({ "name": name, "change": "added" })),
+            Some(old) if target(old) != target(output) => outputs.push(json!({
+                "name": name,
+                "change": "modified",
+                "from": target(old),
+                "to": target(output),
+            })),
+            _ => {}
+        }
+    }
+    for name in a.outputs.keys() {
+        if !b.outputs.contains_key(name) {
+            outputs.push(json!({ "name": name, "change": "removed" }));
+        }
+    }
+
     let empty_diff = added.is_empty()
         && removed.is_empty()
         && changed.is_empty()
         && edges_added.is_empty()
         && edges_removed.is_empty()
         && subgraphs.is_empty()
-        && graph_params.is_empty();
+        && graph_params.is_empty()
+        && outputs.is_empty();
 
     json!({
         "nodesAdded": added,
@@ -196,6 +226,7 @@ pub(crate) fn diff_docs(
         "edgesRemoved": edges_removed,
         "subgraphs": subgraphs,
         "graphParams": graph_params,
+        "outputs": outputs,
         "empty": empty_diff,
     })
 }
@@ -255,6 +286,18 @@ pub(crate) fn render_diff(out: &Sink, diff: &Value) {
             );
         } else {
             line(out, &format!("~ 顶层参数 {} {}", p["name"], p["change"]));
+        }
+    }
+    let target = |v: &Value| {
+        let of = |key: &str| v[key].as_str().unwrap_or_default();
+        format!("{}:{}", of("node"), of("port"))
+    };
+    for o in &list("outputs") {
+        if o["change"] == "modified" {
+            let (from, to) = (target(&o["from"]), target(&o["to"]));
+            line(out, &format!("~ 图输出 {}: {from} -> {to}", o["name"]));
+        } else {
+            line(out, &format!("~ 图输出 {} {}", o["name"], o["change"]));
         }
     }
 }

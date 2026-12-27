@@ -397,8 +397,12 @@ fn main() {
 ```
 
 `attach()` 做三件事：`manage(RunManager)`、`manage(Arc<HostConfig>)`、
-一个 `setup`（库算子重扫 + 可选的热重载 watcher）。库目录在后台线程上扫，`setup` 不等它：扫完之前 `get_manifest` 里没有库算子，
-`get_library_status` 等到扫完才返回，扫到了库算子还会发一条 `manifest-updated`。编辑器已经处理好这些；宿主自己读 manifest 时照此等。
+一个 `setup`（初始化算子和可选的热重载 watcher）。库目录扫描和 Python 节点初始化共用一个后台维护窗口，`setup` 不等它们。
+需要完整清单的宿主应先等 `get_library_status` 返回，再读 `get_manifest`。提前读可能缺少库算子或 Python 节点，清单更新时会收到 `manifest-updated`。
+启动期间发起的运行排队，两个步骤结束后才开跑。
+
+直接调用 Tauri 的 `save_as_library` 时，只有用户确认覆盖同 id 算子后才在 `meta` 里传 `overwrite: true`。
+省略该字段或传 `false` 时，发现已注册的同 id 算子会拒绝保存，即使编辑器还没有收到启动后的完整清单。
 
 `RunManager` 的抢占不阻塞（[ADR-0027](adr/0027-non-blocking-preemption.md)）：`run_graph` 立即返回新 runId，
 被抢占的那个在后台算完它手上那个停不下来的算子，期间的请求只留最新一个。宿主自己的命令同样跑在主线程上的话，

@@ -65,6 +65,14 @@
   color: var(--primary);
 }
 
+/* 画不了三维视图的原因：排在画布上面一行，不盖住下面的运行状态与它的按钮 */
+.lyflow-viewer__error {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--lyflow-border);
+  color: var(--lyflow-danger);
+  font-size: 12px;
+}
+
 /* 空态文案要盖住画布而不是压住工具栏；老规则写死的 inset:28px 在两行栏下会错位。 */
 .lyflow-viewer__stage {
   position: relative;

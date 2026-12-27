@@ -240,6 +240,7 @@ export function useShortcuts(handlers: ShortcutHandlers, root: RefObject<HTMLEle
           return;
         case 'nextError':
         case 'prevError':
+          commitFocusedField(e.target);
           // 没有出错的节点时不吞掉按键
           if (revealError(hit.id === 'nextError' ? 1 : -1)) e.preventDefault();
           return;
@@ -542,7 +543,9 @@ export function useShortcuts(handlers: ShortcutHandlers, root: RefObject<HTMLEle
       const ui = useUiStore.getState();
       if (ui.searchPopup || ui.finderOpen || ui.viewerMaximized) return;
       const text = e.clipboardData?.getData('text/plain') ?? '';
-      const decoded = text ? decodeNodeClipboard(text) : null;
+      const decoded = text
+        ? decodeNodeClipboard(text, useManifestStore.getState().operatorsById)
+        : null;
       const clip = decoded ?? (text === '' || ui.clipboardOnlyInApp ? ui.clipboard : null);
       if (!clip || clip.nodes.length === 0) {
         if (text !== '' && !decoded) ui.showToast('剪贴板里不是节点', 'warn');

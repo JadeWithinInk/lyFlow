@@ -175,8 +175,8 @@ pub(crate) fn parameter_roles(
     let mut out: BTreeMap<String, Parameter> = BTreeMap::new();
     for row in effective {
         let text = |k: &str| row[k].as_str().unwrap_or_default();
-        let role = param_spec(manifest, text("op"), text("param"))
-            .map_or_else(|| tuning_role(&Value::Null), tuning_role);
+        let spec = param_spec(manifest, text("op"), text("param")).unwrap_or(&Value::Null);
+        let role = tuning_role(text("op"), spec);
         let bound = row["graphParam"].as_str().map(str::to_string);
         out.insert(
             format!("{}.{}", text("node"), text("param")),

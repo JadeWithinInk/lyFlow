@@ -34,11 +34,10 @@ interface RunHistoryState {
     durationMs: number | null,
     nodes: ReadonlyMap<string, NodeExecution>,
   ): void;
+  /** 断线时先按出错收场的那次又来了事件：回到运行中，之后照常收场，被顶掉时记成取消。 */
+  resume(runId: string): void;
   clear(): void;
 }
-
-/** 每条记录的计划（不进 RunRecord：只在收场时用一次）。 */
-const plans = new Map<string, ReadonlySet<string>>();
 
 export const useRunHistoryStore = create<RunHistoryState>((set, get) => ({
   records: [],
@@ -83,11 +82,12 @@ export const useRunHistoryStore = create<RunHistoryState>((set, get) => ({
         ? all.find((r) => r.runId === baseline)
         : undefined;
     const records = base ? [...keep.slice(0, MAX_RUN_RECORDS - 1), base] : keep;
-    for (const dropped of all) if (!records.includes(dropped)) plans.delete(dropped.runId);
     set({ seq, records });
   },
   planned(runId, plan) {
-    if (get().records.some((r) => r.runId === runId)) plans.set(runId, new Set(plan));
+    const records = get().records;
+    if (!records.some((r) => r.runId === runId)) return;
+    set({ records: records.map((r) => (r.runId === runId ? { ...r, plan } : r)) });
   },
   finish(runId, status, durationMs, nodes) {
     const records = get().records;
@@ -96,15 +96,20 @@ export const useRunHistoryStore = create<RunHistoryState>((set, get) => ({
     const record = records[i]!;
     // 运行到某个节点时节点表里留着上一次的别的节点：只记这一次算了的。没收到 run_started（编译就失败了、排队时被取消）
     // 的就一个都没算，节点表里的全是上一次的
-    const plan = record.targets.length > 0 ? (plans.get(runId) ?? new Set<string>()) : undefined;
+    const plan = record.targets.length > 0 ? new Set(record.plan) : undefined;
     const readings = runReadingsOf(nodes).filter((r) => !plan || plan.has(r.id));
-    plans.delete(runId);
     const next = records.slice();
     next[i] = { ...record, status, durationMs, readings };
     set({ records: next });
   },
+  resume(runId) {
+    set({
+      records: get().records.map((r) =>
+        r.runId === runId ? { ...r, status: 'running' as const, readings: [] } : r,
+      ),
+    });
+  },
   clear() {
-    plans.clear();
     if (get().records.length === 0 && get().seq === 0 && get().baseline === null) return;
     set({ records: [], seq: 0, baseline: null });
   },

@@ -200,7 +200,8 @@ fn list_port_types(_: &Session, _: NoInput, _: &Call) -> Outcome {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ReadArtifact {
     artifact_id: String,
-    /// 只取这些值路径（点分）；jsonl 作用在每一行上
+    /// 只取这些值路径（点分，键名里的点照原样写，如 metrics.nodes.v.elementCount），路径不存在时报错；
+    /// jsonl 作用在每一行上，某一行没有的路径在那一行里省略，所有行都没有才报错
     fields: Option<Vec<String>>,
     /// json：每个数组从第几个开始；jsonl：从第几行开始。默认 0
     offset: Option<u32>,

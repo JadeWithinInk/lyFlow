@@ -959,11 +959,52 @@ async function suitePreview(cdp, report) {
     return { preview: window.__lyflow.snapshot().run.preview,
              emptied: window.__m4.marks.filter((m) => m.view === 'empty').length };
   `);
+  // 没有 pointerup 的三种结束：右键在滑块上按下、到外面松开（不算拖动），系统取消，拖到一半滑块被卸掉
+  const dragState = () =>
+    cdp.eval(`return { previewing: window.__lyflow.stores.ui.getState().previewing,
+      pending: window.__lyflow.stores.graph.getState().pendingSnapshot !== null };`);
+  const onSlider = (type) =>
+    cdp.eval(`
+      document.querySelector('[data-testid="param-slider-keepRatio"]').dispatchEvent(
+        new PointerEvent(${lit(type)}, { bubbles: true, pointerId: 7, pointerType: 'touch', isPrimary: true }));
+      return true;
+    `);
+  const ended = {};
+  await dragMouse(cdp, slider, await centerOf(cdp, '[data-testid="viewer3d-canvas"]'), {
+    button: 'right',
+  });
+  ended.right = await dragState();
+  await onSlider('pointerdown');
+  ended.down = await dragState();
+  await onSlider('pointercancel');
+  ended.cancel = await dragState();
+  await onSlider('pointerdown');
+  await select(cdp, ids.gen);
+  await settle(
+    cdp,
+    `!document.querySelector('[data-testid="param-slider-keepRatio"]')`,
+    '换选中，滑块被卸掉',
+  );
+  ended.unmount = await dragState();
+  await cdp.waitFor(`window.__lyflow.stores.execution.getState().runStatus !== 'running'`, {
+    timeoutMs: 20_000,
+    what: '收尾补的正式运行结束',
+  });
   // 拖动中每次重跑，预览都留着上一片云（只在角上写「正在计算…」），不先摘掉点再盖上整块「正在计算…」
+  const idle = { previewing: false, pending: false };
   report.ok(
-    '真鼠标拖滑块：拖动中的预览运行画到了视图上、预览一直没变空，松手补了一次正式运行',
-    timing.previewDrawn >= 1 && afterDrag.preview === false && afterDrag.emptied === 0,
-    JSON.stringify({ timing, afterDrag }),
+    '真鼠标拖滑块：拖动中的预览运行画到了视图上、预览一直没变空，松手补了一次正式运行；右键不算拖动，被系统取消、拖到一半卸掉都收尾',
+    timing.previewDrawn >= 1 &&
+      afterDrag.preview === false &&
+      afterDrag.emptied === 0 &&
+      JSON.stringify(ended) ===
+        JSON.stringify({
+          right: idle,
+          down: { previewing: true, pending: true },
+          cancel: idle,
+          unmount: idle,
+        }),
+    JSON.stringify({ timing, afterDrag, ended }),
   );
 
   // 预览钉在下游（真按 P），去拖上游的比例：钉住的那个跟着重算（以前只算改的节点，画面一动不动，像是参数没起作用）。

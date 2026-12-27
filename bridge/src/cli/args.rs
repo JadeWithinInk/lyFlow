@@ -45,7 +45,8 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
                  另一个进程跑同一张图时贵的上游直接命中。默认关；按构建指纹分目录，重编 core 之后旧结果不再复用。
                  只落盘确定性、耗时 ≥ 20 ms、输出均支持原生二进制缓存的节点。见 docs/operator-optimization.md。
   lyflow cache    info|clear --cache-dir <dir> [--stale]
-        info：各个指纹目录的文件数与字节数，current 标出当前 core 的那一个；clear 删掉（--stale 只删旧指纹的）
+        info：各个指纹目录的文件数与字节数，current 标出当前 core 的那一个；clear 删掉（--stale 只删旧指纹的）。
+        不是引擎建的目录不算缓存，只在 stderr 列出名字，不删
   lyflow import   <file> --kind <kind> [--fine] [-o <out.lyflow.json>] [--base-dir <dir>]
         --fine：产出细粒度图（每一步一个节点）而不是默认的积木图，
         等价于 --kind <kind>:fine；导入器没注册那种 kind 时报错。
@@ -118,10 +119,12 @@ lyflow —— LyFlow 的 headless 命令行（stdout 是 JSON Lines，stderr 给
         （--no-summary 还认，但已经是 no-op。）
         指标路径：outputs.<名字>[.字段...] / nodes.<节点>.<端口>[.字段...]
                   nodes.<节点>.durationMs|elementCount|byteSize / run.durationMs
+                  样本这次没有值（输出未激活、节点没跑到）时记 null、计入 metric_missing；路径写错退出 4 并列出能写的。
         --emit <path>：每行 eval_row 的 values 里原样带出该路径处的 JSON（对象、数组都保留，不归约），
                   字段取不到时为 null；图输出或节点端口本身不存在时与 --metric 一样报用法错并列出可用的根。
                   只认 outputs.<名字>[.字段...] 与 nodes.<节点>.<端口>[.字段...]，数组按数字段取下标（segment.dir.0）。
         eval_row 的 errors 是 [{nodeId, code, message}]：出错节点（图级诊断为 null）、错误码与说明。
+                  快照没存下时也记一条 snapshot_unavailable（nodeId 为 null），status 与指标不受影响，不进 failCodes。
         --list-metrics：不跑统计，只用第一个参数组 × 第一个样本跑一次，输出一行
                   {\"kind\":\"metric_paths\",\"paths\":[...]} —— 这张图在这批样本上能写的全部指标路径。
         样本集三选一：

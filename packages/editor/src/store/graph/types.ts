@@ -87,7 +87,10 @@ export interface GraphState {
   addNodeAuto(opId: string, position: { x: number; y: number }): AutoConnectResult;
   /** 插入片段：带自动连线的粘贴（L14）。插完是普通节点，没有展开 / 收回。 */
   insertSnippet(snippet: SnippetDesc, at: { x: number; y: number }): AutoConnectResult;
-  /** 返回连带删掉的图级输出名（它们指着被删的节点）。 */
+  /** 这几个节点删不得（拓扑锁着、子图的出口接在上面）：写 lastRejection、返回 true。界面上会先做掉一半的手势
+   *  （剪切先写剪贴板、删除先断线再清选中）在动手前问它，deleteNodes / deleteNodesHealing 自己也问。 */
+  rejectDelete(ids: readonly string[]): boolean;
+  /** 返回连带删掉的图级输出名（它们指着被删的节点）。子图里接着入口、被外参绑着的一并摘掉。 */
   deleteNodes(ids: readonly string[]): string[];
   /** 删节点并把上下游接回去（规则同静音透传，lib/autoconnect 的 healPlan）。一条撤销。 */
   deleteNodesHealing(ids: readonly string[]): {
@@ -207,7 +210,8 @@ export interface GraphState {
 
   /** 把当前子图里某个内参提升成对外参数（F4）。返回外参名。 */
   promoteParam(nodeId: string, paramName: string, at?: SubPath): string | null;
-  /** 取消提升。内参回到可编辑，值保持提升时的那个。at 同 setParam。 */
+  /** 取消提升。内参回到可编辑，值是此刻生效的那个（实例上写着的、图参数与当前配方给的都算）；指着这个外参的
+   *  绑定摘掉。各实例的值不同、写不回同一个内参时不动，写 lastRejection。at 同 setParam。 */
   unpromoteParam(paramName: string, at?: SubPath): void;
   renameSubgraph(subgraphId: string, name: string): void;
 

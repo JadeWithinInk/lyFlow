@@ -446,6 +446,21 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       started.resolve('late');
       await running;
       assert.equal(useExecutionStore.getState().runId, null);
+
+      const cancels: string[] = [];
+      installTransport({
+        kind: 'http',
+        async cancelRun(id) {
+          cancels.push(id);
+        },
+      } satisfies Partial<Transport>);
+      useExecutionStore.setState({ runId: 'lost', runStatus: 'error', eventsLost: true });
+      assert.equal(await switchTab(b), true);
+      assert.equal(await switchTab('a'), true);
+      const { runId, eventsLost } = useExecutionStore.getState();
+      assert.deepEqual([runId, eventsLost, cancels], ['lost', true, []], '切走再回来还能取消');
+      assert.equal(await closeTab('a'), true);
+      assert.deepEqual(cancels, ['lost'], '关掉标签之后就没法取消了：先取消');
     } finally {
       installTransport({ kind: 'static' } satisfies Partial<Transport>);
       stop();

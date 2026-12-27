@@ -110,8 +110,7 @@ def run_eval(lyflow: Path, graph: Path, samples: Path, metrics: list[str], sets:
              log: Path | None = None, csv: Path | None = None) -> list[dict]:
     """lyflow eval <graph> --samples <jsonl> --metric … --summary，返回每个样本的 eval_row（带 summary）。
 
-    指标只放每一帧都取得到值的（没找到胶时胶宽、边距是 null，eval 在第一帧取不到值就退出 4）；
-    胶宽、边距、断口的位置从 summary 里的图级输出读。"""
+    胶宽、边距、断口的位置从 summary 里的图级输出读，没找到胶的帧里胶宽、边距是 null。"""
     cmd = [str(lyflow), "eval", str(graph), "--samples", str(samples), "--summary"]
     for k, v in (sets or {}).items():
         cmd += ["--set", f"{k}={json.dumps(v, ensure_ascii=False)}"]

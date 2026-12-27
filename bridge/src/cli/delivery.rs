@@ -172,7 +172,7 @@ fn hash_file(path: &Path, max: u64, cancel: &Cancellation) -> Result<(u64, Strin
 pub(super) fn command(command: &str, parsed: &Parsed, out: &Sink, err: &Sink) -> i32 {
     let cancel = Cancellation::new();
     let result = match command {
-        "record" => record(parsed, out, err, &cancel),
+        "record" => record(parsed, out, err, &cancel, &now_ns),
         "replay" => replay(parsed, out, err, &cancel),
         "publish" => publish(parsed, out, &cancel),
         "log" => log(parsed, out, &cancel),
@@ -192,7 +192,13 @@ pub(super) fn command(command: &str, parsed: &Parsed, out: &Sink, err: &Sink) ->
     }
 }
 
-fn record(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Result<(), String> {
+fn record(
+    parsed: &Parsed,
+    out: &Sink,
+    err: &Sink,
+    cancel: &Cancellation,
+    wall_clock: &dyn Fn() -> Result<u64, String>,
+) -> Result<(), String> {
     let path = parsed.positional.first().ok_or("record requires a graph")?;
     let dir = PathBuf::from(required(parsed, "recording")?);
     let count = integer(parsed, "count", 1, 10_000)?;
@@ -271,6 +277,8 @@ fn record(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
     checkpoint(&dir, &index)?;
     let parallel = parallel_of(parsed)?;
     let mut total_bytes = 0u64;
+    // 系统时钟只在开始时读一次，之后按单调时钟推算：录制途中系统时间被往回调，帧仍按先后排序
+    let (started_ns, started) = (wall_clock()?, Instant::now());
     for sequence in 0..count {
         cancel.check()?;
         if sequence > 0 {
@@ -304,7 +312,8 @@ fn record(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
                 run_errors(&result)
             ));
         }
-        let timestamp = integer(parsed, "timestamp-ns", now_ns()?, u64::MAX)?;
+        let host_ns = started_ns.saturating_add(started.elapsed().as_nanos() as u64);
+        let timestamp = integer(parsed, "timestamp-ns", host_ns, u64::MAX)?;
         let metadata = json!({"type":"lyflow.Frame.v1","schemaVersion":1,"frameId":ulid::new(),"timestampNs":timestamp.to_string(),"frame":parsed.one("frame").unwrap_or(""),"calibrationVersion":parsed.one("calibration-version"),"context":{"timestampKind":if parsed.one("timestamp-ns").is_some(){"explicit"}else{"host_capture"},"sourceNodes":sources,"recordingSequence":sequence.to_string()}});
         let frame = core
             .capture_frame(
@@ -535,6 +544,10 @@ fn replay(parsed: &Parsed, out: &Sink, err: &Sink, cancel: &Cancellation) -> Res
     let start = Instant::now();
     for row in &recording.rows {
         cancel.check()?;
+        // 回放的结果只写到 stdout；写不出去的说明和退出码由 run_cli 给
+        if write_failed(out) {
+            break;
+        }
         if parsed.has("paced") {
             let elapsed = Duration::from_nanos(
                 decimal(&row["metadata"]["timestampNs"], "timestampNs")? - first,
@@ -911,6 +924,31 @@ mod tests {
                 .unwrap_err()
                 .contains("absent")
         );
+    }
+    /// 录制途中系统时间被往回调：帧时刻仍从开始那一刻往后走，录制能打开。
+    #[test]
+    fn a_wall_clock_set_back_while_recording_keeps_the_frames_in_order() {
+        let dir = directory();
+        let graph = dir.path().join("g.lyflow.json");
+        let doc = json!({"schemaVersion":1,"id":"clock","nodes":[{"id":"g","op":"gen.synthetic","params":{"pointCount":100}}],"edges":[]});
+        std::fs::write(&graph, doc.to_string()).unwrap();
+        let recording = dir.path().join("recording");
+        let mut options = parsed(&graph);
+        options.values.insert(
+            "recording".into(),
+            vec![recording.to_string_lossy().into_owned()],
+        );
+        options.values.insert("count".into(), vec!["3".into()]);
+        let wall = std::cell::Cell::new(5_000_000_000_000u64);
+        let sink = sink_of(std::io::sink());
+        record(&options, &sink, &sink, &Cancellation::new(), &|| {
+            Ok(wall.replace(wall.get() - 1_000_000_000_000))
+        })
+        .unwrap();
+        let recording = Recording::open(&parsed(&recording)).unwrap();
+        assert_eq!(recording.rows.len(), 3);
+        let first = decimal(&recording.rows[0]["metadata"]["timestampNs"], "timestampNs").unwrap();
+        assert!((5_000_000_000_000..6_000_000_000_000).contains(&first));
     }
     #[test]
     fn recording_index_contract_preserves_last_checkpoint_selection_integrity_and_containment() {

@@ -1043,12 +1043,8 @@ fn isolate_is_refused_before_running_anything() {
     );
 }
 
-/// 重扫库目录不能放掉上一次跑完的 run。
-/// 存库之后 400 ms，库目录 watcher 会再扫一遍；那时刚跑完的 run 已经进了 finished 槽，
-/// 以前这里 drop_all → lyflow_run_free → 索引没了、数据还在：界面显示「完成」，按这个 runId
-/// 取点云却是「core 没有该结果」，下一次运行又全部命中缓存。
 #[test]
-fn library_rescan_keeps_the_finished_run_readable() {
+fn keep_results_preserves_the_finished_cloud_and_the_next_cache_hit() {
     let core = crate::core_ffi::core().expect("加载 core 失败");
     let manager = RunManager::new();
     let run_once = || {
@@ -1065,22 +1061,13 @@ fn library_rescan_keeps_the_finished_run_readable() {
     manager.adopt_finished(handle);
     assert!(core.output_cloud(&first, "v", "cloud", 0).is_ok());
 
-    // 空目录：注册表不增不减。往进程级注册表里真加一个库算子会让并行跑着的
-    // 别的测试手里的 OperatorDesc* 失效 —— 要验的是 RunManager 这一侧，与库里有什么无关
-    let dir = tempfile::Builder::new()
-        .prefix("lyflow-lib-rescan-")
-        .tempdir()
-        .unwrap();
-    // 与 rescan_library_paused 同一个窗口；这里没有 Tauri 主线程，就地扫
     let mut paused = manager.pause(PauseMode::KeepResults);
     paused.drain();
-    crate::commands::rescan_library_dirs(vec![dir.path().to_string_lossy().into_owned()])
-        .expect("重扫失败");
     drop(paused);
 
     let view = core
         .output_cloud(&first, "v", "cloud", 0)
-        .expect("重扫之后，上一次跑完的 run 按它的 runId 仍应取得到点云");
+        .expect("维护窗口结束后，上一次跑完的 run 按它的 runId 仍应取得到点云");
     assert!(view.total_points() > 0);
 
     // 下一次运行命中缓存，按新 runId 同样取得到

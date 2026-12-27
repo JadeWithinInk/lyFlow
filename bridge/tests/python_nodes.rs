@@ -148,6 +148,56 @@ def signature(inputs, params, ctx):
             String::from_utf8_lossy(&query.stderr)
         );
         assert!(!marker.exists());
+        if arguments == ["python", "settings"] {
+            let settings: Value = serde_json::from_slice(&query.stdout).unwrap();
+            let status = &settings["status"];
+            assert_eq!(status["configured"], true, "{status}");
+            assert_eq!(status["ready"], false, "{status}");
+            assert_eq!(status["executable"], config["executable"]);
+            assert_eq!(status["packagePaths"], query_config["packagePaths"]);
+            assert!(
+                status["problems"][0]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("没有启动 Python")),
+                "{status}"
+            );
+        }
+    }
+    let requested = root.path().join("requested.json");
+    let requested_s = requested.to_string_lossy();
+    // 解释器起不来：退出码非零，stdout 仍给宿主结构化的 status；清空解释器是合法配置
+    for (executable, arguments, code) in [
+        (
+            "missing-python.exe",
+            &["python", "configure", "--config", &requested_s][..],
+            2,
+        ),
+        ("missing-python.exe", &["python", "refresh"][..], 2),
+        (
+            "",
+            &["python", "configure", "--config", &requested_s][..],
+            0,
+        ),
+    ] {
+        std::fs::write(&requested, json!({"executable": executable}).to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_lyflow"))
+            .args(arguments)
+            .env("LYFLOW_PYTHON_CONFIG", &settings_file)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}: {stderr}");
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(reply["manifest"]["operators"].is_array());
+        let status = &reply["status"];
+        assert_eq!(status["ready"], false, "{status}");
+        assert_eq!(status["configured"], code != 0, "{status}");
+        let problems = status["problems"].as_array().unwrap();
+        assert_eq!(problems.is_empty(), code == 0, "{status}");
+        for problem in problems {
+            let message = problem["message"].as_str().unwrap();
+            assert!(stderr.contains(message), "{message}: {stderr}");
+        }
     }
     let refreshed: Value = serde_json::from_str(&core.refresh_python().unwrap()).unwrap();
     assert_eq!(refreshed["ready"], true, "{refreshed}");

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::session::is_id;
-use super::summary::{Projection, project_value, select};
+use super::summary::{Projection, project_value, refuse_missing, select, select_all};
 
 /// 引用文件（`<id>.meta.json`）的格式版本。版本不符的引用不读，要重新生成。
 const SCHEMA_VERSION: u64 = 1;
@@ -80,7 +80,8 @@ impl ArtifactStore {
     }
 
     /// 引用加上一页内容：json 是按 `page` 裁过的值（`{value, arrays, truncated}`），
-    /// jsonl 是 `{rows, offset, total, truncated}`，每行再按 fields 投影。
+    /// jsonl 是 `{rows, offset, total, truncated}`，每行再按 fields 投影。各行的键可以不同：
+    /// 某一行没有的路径在那一行里省略，所有行都没有才报错。
     pub(crate) fn read(&self, id: &str, page: Page) -> Result<Value, String> {
         if !is_id(id) {
             return Err(format!("不是有效的 artifactId：{id}"));
@@ -108,11 +109,10 @@ impl ArtifactStore {
                 serde_json::from_slice(&bytes).map_err(|e| format!("{path} 不是合法 JSON：{e}"))?;
             let default = Projection::default();
             let projection = Projection {
-                fields: page.fields,
                 offset: page.offset.unwrap_or(default.offset),
                 limit: page.limit.unwrap_or(default.limit),
             };
-            project_value(&value, &projection)
+            project_value(&select_all(&value, page.fields.as_deref())?, &projection)
         };
         if let (Some(out), Value::Object(body)) = (reference.as_object_mut(), body) {
             out.extend(body);
@@ -125,6 +125,8 @@ fn read_rows(path: &str, page: Page) -> Result<Value, String> {
     let offset = page.offset.unwrap_or(0);
     let limit = page.limit.unwrap_or(DEFAULT_ROWS);
     let file = std::fs::File::open(path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
+    let fields = page.fields.as_deref();
+    let mut unseen: Vec<&str> = fields.into_iter().flatten().map(String::as_str).collect();
     let mut rows = Vec::new();
     let mut total = 0usize;
     for line in std::io::BufReader::new(file).lines() {
@@ -132,12 +134,20 @@ fn read_rows(path: &str, page: Page) -> Result<Value, String> {
         if line.trim().is_empty() {
             continue;
         }
-        if total >= offset && rows.len() < limit {
+        let on_page = total >= offset && rows.len() < limit;
+        if on_page || !unseen.is_empty() {
             let row: Value = serde_json::from_str(&line)
                 .map_err(|e| format!("{path} 第 {} 行不是合法 JSON：{e}", total + 1))?;
-            rows.push(select(&row, page.fields.as_deref()));
+            let chosen = select(&row, fields);
+            unseen.retain(|p| chosen.get(p).is_none());
+            if on_page {
+                rows.push(chosen);
+            }
         }
         total += 1;
+    }
+    if total > 0 {
+        refuse_missing(&unseen)?;
     }
     Ok(json!({
         "rows": rows, "offset": offset, "total": total,

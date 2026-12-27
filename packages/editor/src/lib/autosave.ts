@@ -12,11 +12,13 @@ import { useGraphStore } from '../store/graph';
 import { recipesDirty } from '../store/recipe';
 import { discardRecipeAutosave, writeRecipeAutosave } from '../store/recipeFiles';
 import { dialogs } from './dialogs';
+import { errorMessage } from './errors';
 import {
   backupStatus,
   baseName,
   confirmRestore,
   discardBackup,
+  loadDocFrom,
   readBackup,
   writeBackup,
 } from './files';
@@ -146,10 +148,36 @@ async function askThree(
   return choice === 'restore' || choice === 'discard' ? choice : 'cancel';
 }
 
-/** 打开 path 之前看一眼它的备份：比正文新就问一句。返回从哪开 —— "backup"、"file"；null = 取消了，不打开、备份都留着。
- *  选了丢弃、或者备份不比正文新时，图与配方的两份备份都删掉（与以前一样）。 */
-export async function openSourceFor(path: string): Promise<'backup' | 'file' | null> {
-  const status: BackupStatus = await backupStatus(path);
+interface OpenedGraph {
+  loaded: LoadedGraph;
+  /** 从自动备份来的：打开后算没保存，配方也要从备份恢复。 */
+  restored: boolean;
+}
+
+/** 正文读不出来、备份还在时问的那一句。返回 true 表示从备份打开；false 时什么都不动。 */
+async function askOpenBackup(path: string, status: BackupStatus, reason: string): Promise<boolean> {
+  const message =
+    `${baseName(path)} 读取失败：${reason}。它的自动备份还在（备份于 ${whenText(status.backupModified)}，` +
+    `文件上次保存于 ${whenText(status.fileModified)}），可以从备份打开。磁盘上的文件先不动，之后保存才会覆盖它。`;
+  if (!modalHostReady())
+    return dialogs().confirmRestore(path, `${message}要从备份打开吗？（选否则不打开，备份留着）`);
+  const choice = await askChoice({
+    title: '从自动备份打开？',
+    message,
+    choices: [
+      { id: 'restore', label: '从备份打开', tone: 'primary' },
+      { id: 'cancel', label: '取消（备份留着）' },
+    ],
+  });
+  return choice === 'restore';
+}
+
+/** 读出要打开的图。备份比正文新就先问从哪开；正文读不出来而备份还在，就问要不要从备份打开。null = 取消了，不打开。
+ *  图与配方的两份备份在正文读成功之后才删：选了「丢弃备份」、或者备份不比正文新时，正文仍可能是坏的
+ *  （存到一半断电、合并留下冲突标记），先删就一份好的都不剩了。 */
+export async function openGraphFile(path: string): Promise<OpenedGraph | null> {
+  const fromBackup = async () => ({ loaded: await readBackup(path), restored: true });
+  const status = await backupStatus(path);
   if (status.newer) {
     const answer = await askThree(
       '恢复自动备份？',
@@ -158,14 +186,21 @@ export async function openSourceFor(path: string): Promise<'backup' | 'file' | n
       '丢弃备份，打开上次保存的',
       () => confirmRestore(path),
     );
-    if (answer === 'restore') return 'backup';
+    if (answer === 'restore') return fromBackup();
     if (answer === 'cancel') return null;
+  }
+  let loaded: LoadedGraph;
+  try {
+    loaded = await loadDocFrom(path);
+  } catch (error) {
+    if (!status.exists) throw error;
+    return (await askOpenBackup(path, status, errorMessage(error))) ? fromBackup() : null;
   }
   if (status.exists) {
     await discardBackup(path);
     await discardRecipeAutosave(path);
   }
-  return 'file';
+  return { loaded, restored: false };
 }
 
 /** 开 app 时那张没存过盘的图：恢复 / 丢弃 / 取消。取消 = 这回先不管、备份留着；不过新开的这张图有了改动，
