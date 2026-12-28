@@ -4,7 +4,7 @@ param(
     [string]$LockFile,
     [Parameter(Mandatory)][string]$Destination,
     [string]$Archive,
-    [ValidateSet('win-x64', 'linux-x64', 'linux-arm64')][string]$Platform
+    [ValidateSet('win-x64', 'linux-x64', 'linux-arm64', 'linux-arm64-rknn')][string]$Platform
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -42,8 +42,7 @@ try {
     if ($metadata.localValidationOnly -isnot [bool] -or $metadata.localValidationOnly -or
         $metadata.engineVersion -cne $reviewed.Version -or
         $metadata.sourceRevision -cne $reviewed.Revision -or
-        ($Platform -ne 'win-x64' -and ($metadata.abiVersion -cne $reviewed.Version -or
-            "linux-$($metadata.architecture)" -cne $Platform))) {
+        ($Platform -ne 'win-x64' -and $metadata.abiVersion -cne $reviewed.Version)) {
         throw 'Native SDK runtime identity differs from the lock or is for local validation only.'
     }
     [IO.Directory]::Move($sdk, $destinationPath)

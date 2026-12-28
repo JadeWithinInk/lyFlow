@@ -5,14 +5,15 @@ param(
     [string]$LockFile,
     [string]$OutputDir,
     [string]$ExpectedTag,
-    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot)
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$Platform
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 $root = (Resolve-Path -LiteralPath $SourceRoot).Path
 $version = Get-ReleaseVersion -Root $root
-$platform = Get-HostSdkPlatform
+$Platform = Get-HostSdkPlatform -Platform $Platform
 $executable = $IsLinux ? 'lyflow' : 'lyflow.exe'
 $library = $IsLinux ? 'liblyflow_core.so' : 'lyflow_core.dll'
 if ($ExpectedTag) {
@@ -28,7 +29,7 @@ $LockFile = (Get-ReviewedEngineRelease -Root $root -LockFile $LockFile).Path
 if ($Archive) { $Archive = (Resolve-Path -LiteralPath $Archive).Path }
 if (-not $OutputDir) {
     $OutputDir = Join-Path $root "build/public-tools-v$version"
-    if ($IsLinux) { $OutputDir += "-$platform" }
+    if ($IsLinux) { $OutputDir += "-$Platform" }
 }
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 if (Test-Path -LiteralPath $output) { throw "Choose a new output directory: $output" }
@@ -41,7 +42,7 @@ $oldCore = $env:LYFLOW_PREBUILT_CORE_DIR
 $oldTarget = $env:CARGO_TARGET_DIR
 Push-Location -LiteralPath $root
 try {
-    $sdk = & (Join-Path $PSScriptRoot 'restore-native-sdk.ps1') -Platform $platform -LockFile $LockFile -Archive $Archive -Destination (Join-Path $stage 'sdk')
+    $sdk = & (Join-Path $PSScriptRoot 'restore-native-sdk.ps1') -Platform $Platform -LockFile $LockFile -Archive $Archive -Destination (Join-Path $stage 'sdk')
     $env:LYFLOW_NATIVE_SDK = $sdk
     $env:LYFLOW_PREBUILT_CORE_DIR = $null
     if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $root 'build/release-rust' }
@@ -64,10 +65,10 @@ try {
     if ($result.status -cne 'ok' -or $result.outputs.mean.state -cne 'value') { throw 'CLI did not return the example output.' }
 
     if ($IsLinux) {
-        $tarball = Join-Path $assets "lyflow-sdk-$platform-v$version.tar.gz"
+        $tarball = Join-Path $assets "lyflow-sdk-$Platform-v$version.tar.gz"
         & tar --sort=name --mtime=@315532800 --owner=0 --group=0 --numeric-owner --hard-dereference -czf $tarball -C $sdk .
         Assert-ReleaseExit 'Pack Linux SDK'
-        [IO.File]::Copy($runtimeFile, (Join-Path $assets "lyflow-runtime-$platform.json"))
+        [IO.File]::Copy($runtimeFile, (Join-Path $assets "lyflow-runtime-$Platform.json"))
     } else {
         & node (Join-Path $root 'packages/editor/scripts/pack.mjs') --pack-destination $assets
         Assert-ReleaseExit 'Pack editor from public sources'

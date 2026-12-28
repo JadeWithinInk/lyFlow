@@ -7,21 +7,36 @@ function Assert-ReleaseExit {
 }
 
 function Get-HostSdkPlatform {
+    param([string]$Platform)
     $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
-    if ($IsLinux -and $arch -in @('x64', 'arm64')) { return "linux-$arch" }
-    if ($IsWindows -and $arch -eq 'x64') { return 'win-x64' }
-    throw "Unsupported SDK host: $([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)"
+    if ($IsLinux -and $arch -in @('x64', 'arm64')) { $native = "linux-$arch" }
+    elseif ($IsWindows -and $arch -eq 'x64') { $native = 'win-x64' }
+    else { throw "Unsupported SDK host: $([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)" }
+    if (-not $Platform) { return $native }
+    if ($Platform -cne $native -and -not ($native -ceq 'linux-arm64' -and $Platform -ceq 'linux-arm64-rknn')) {
+        throw "Run $Platform SDK packaging and acceptance on a matching host, got $native."
+    }
+    return $Platform
 }
 
 function Expand-LinuxSdkArchive {
     param(
         [Parameter(Mandatory)][string]$ArchivePath,
         [Parameter(Mandatory)][string]$Destination,
-        [Parameter(Mandatory)][ValidateSet('linux-x64', 'linux-arm64')][string]$Platform
+        [Parameter(Mandatory)][ValidateSet('linux-x64', 'linux-arm64', 'linux-arm64-rknn')][string]$Platform
     )
     $python = if ($IsLinux) { 'python3' } else { 'python' }
-    & $python (Join-Path $PSScriptRoot 'expand-linux-sdk.py') $ArchivePath $Destination $Platform
+    $native = $Platform -creplace '-rknn$'
+    & $python (Join-Path $PSScriptRoot 'expand-linux-sdk.py') $ArchivePath $Destination $native
     Assert-ReleaseExit 'Extract Linux SDK'
+    $metadata = Get-Content -LiteralPath (Join-Path $Destination 'bin/lyflow-runtime.json') -Raw | ConvertFrom-Json -AsHashtable
+    $rknn = $Platform -ceq 'linux-arm64-rknn'
+    if ("linux-$($metadata.architecture)" -cne $native -or
+        (($rknn -or $metadata.Contains('platform')) -and $metadata['platform'] -cne $native) -or
+        ($rknn -and $metadata['variant'] -cne 'rknn') -or
+        (-not $rknn -and $metadata.Contains('variant'))) {
+        throw "Linux SDK platform or variant differs from $Platform."
+    }
 }
 
 function Assert-ReleaseChildPath {

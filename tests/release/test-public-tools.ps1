@@ -3,16 +3,14 @@
 param(
     [Parameter(Mandatory)][string]$AssetsDir,
     [string]$Workspace,
-    [ValidateSet('win-x64', 'linux-x64', 'linux-arm64')][string]$Platform,
+    [string]$Platform,
     [string]$LockFile
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'scripts/runtime-nuget-common.ps1')
-$hostPlatform = Get-HostSdkPlatform
-if (-not $Platform) { $Platform = $hostPlatform }
-if ($Platform -cne $hostPlatform) { throw "Run $Platform SDK acceptance on a matching host, got $hostPlatform." }
+$Platform = Get-HostSdkPlatform -Platform $Platform
 $version = Get-ReleaseVersion -Root $root
 $assets = (Resolve-Path -LiteralPath $AssetsDir).Path
 $reviewed = Get-ReviewedEngineRelease -Root $root -LockFile $LockFile
@@ -35,12 +33,21 @@ if ($Platform -eq 'win-x64') {
     $suffix = ''
     $core = Join-Path $sdk 'bin/liblyflow_core.so'
     $manifest = Join-Path $assets "lyflow-runtime-$Platform.json"
+    if ($Platform -ceq 'linux-arm64-rknn') {
+        foreach ($file in @('docs/rknn.md', 'scripts/convert-rknn.py')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $sdk $file) -PathType Leaf)) { throw "Missing RKNN SDK file: $file" }
+        }
+    }
 }
 if (-not [Collections.StructuralComparisons]::StructuralEqualityComparer.Equals(
     [IO.File]::ReadAllBytes($manifest), [IO.File]::ReadAllBytes((Join-Path $sdk 'bin/lyflow-runtime.json')))) {
     throw 'Published runtime manifest differs from the installed SDK.'
 }
 $cli = Join-Path $sdk "bin/lyflow$suffix"
+if ($IsLinux) {
+    & readelf --wide --version-info $cli | Select-String 'Name: (GLIBC_|GLIBCXX_|CXXABI_)'
+    Assert-ReleaseExit 'Inspect installed CLI system library requirements'
+}
 $examples = Join-Path $sdk 'examples'
 $info = & $cli info | ConvertFrom-Json
 Assert-ReleaseExit 'Inspect installed CLI'
@@ -61,7 +68,9 @@ def call(id, method, params):
     if reply.get("id") != id or "error" in reply:
         raise SystemExit(f"{method} failed: {reply}")
     return reply["result"]
-call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release-test", "version": "0"}})
+hello = call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release-test", "version": "0"}})
+if hello["serverInfo"]["version"] != sys.argv[4]:
+    raise SystemExit(f"Unexpected CLI version: {hello['serverInfo']}, expected {sys.argv[4]}")
 send({"method": "notifications/initialized"})
 names = {tool["name"] for tool in call(2, "tools/list", {})["tools"]}
 missing = {"run_graph", "eval", "view_outputs"} - names
@@ -70,7 +79,7 @@ server.wait(timeout=30)
 if missing:
     raise SystemExit(f"lyflow mcp is missing tools: {sorted(missing)}")
 '@
-& $python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp')
+& $python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp') $version
 Assert-ReleaseExit 'Installed CLI serves MCP over stdio'
 
 $modelDir = $env:LYFLOW_P4_ASSETS
