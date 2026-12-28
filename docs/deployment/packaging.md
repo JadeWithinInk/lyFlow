@@ -29,7 +29,7 @@
 | `lyflow-sdk-<平台>-vT.tar.gz` | 完整 SDK，解压后执行 `bin/lyflow info` 或 `bin/lyflow mcp` |
 | `lyflow-runtime-<平台>.json` | 对应 SDK 内 `bin/lyflow-runtime.json` 的独立副本 |
 
-在对应架构的 Linux 上安装 PowerShell 7、Rust 工具链、Python 3.12、GNU tar、CMake、Ninja、binutils 和 C++17 编译器。以下命令会校验锁定原包、构建无桌面依赖的 CLI，并在新目录中复验解压后的完整 SDK。
+在对应架构的 Ubuntu 24.04 上安装 PowerShell 7、Rust 工具链、Python 3.12、GNU tar、CMake、Ninja、binutils 和 C++17 编译器。以下命令会校验锁定原包、构建无桌面依赖的 CLI，并在新目录中复验解压后的完整 SDK。
 
 ```sh
 python -m pip install -r scripts/requirements.txt
@@ -44,7 +44,7 @@ pwsh -NoProfile -File scripts/package-tools.ps1 -Platform linux-arm64-rknn -Outp
 pwsh -NoProfile -File tests/release/test-public-tools.ps1 -Platform linux-arm64-rknn -AssetsDir build/rknn-tools
 ```
 
-目标机应保留解包后的相对符号链接，并提供兼容的 glibc、libstdc++ 和 libgcc。RKNN 包内的 `docs/rknn.md` 和 `scripts/convert-rknn.py` 说明如何准备模型。板端另需匹配的 Rockchip NPU 驱动、`librknnrt.so` 和对应芯片的模型。CI 在通用 ARM64 主机上验证 SDK 的加载、CLI、MCP 与宿主集成。实际推理、准确率和耗时需逐板验证。Linux 包不含桌面应用。
+目标机应保留解包后的相对符号链接，并提供兼容的 glibc、libstdc++ 和 libgcc。RKNN 包内的 `docs/rknn.md` 和 `scripts/convert-rknn.py` 说明如何准备模型。板端另需匹配的 Rockchip NPU 驱动、`librknnrt.so` 和对应芯片的模型。CI 在 Ubuntu 24.04 x64 上通过 QEMU 验证 ARM64 SDK 的加载、CLI、MCP 与宿主集成。实际推理、准确率和耗时需逐板验证。Linux 包不含桌面应用。
 
 从引擎 2.0.15 起，`engine-assets-vE` 应包含与 Windows 同一修订的三份 Linux 原生 SDK 和三份 runtime。正式锁顶层分别包含 `linux-x64`、`linux-arm64` 和 `linux-arm64-rknn`，每项的 `sdk`、`runtime` 各记录永久下载地址 `url` 和归档 `sha256`。RKNN 项还需设置 `"platform": "linux-arm64"` 和 `"variant": "rknn"`。早期仅含 Windows 或同时含两种 Linux CPU 架构的锁按原范围发布。
 
@@ -81,10 +81,12 @@ python -m pip install -r scripts/requirements.txt
 
 1. 在[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)构建并验证目标平台的全部原包。新引擎 E 获准分发后，先在工具仓创建独立的 `engine-assets-vE` Release，将各平台原始文件以审核通过的名称上传到草稿。该 tag 可指向工具仓当前的默认分支提交。检查草稿后以正式、非预发布、`--latest=false` 的方式发布。引擎资产 Release 不触发工具发包或 NuGet 推送。
 2. 为 E 添加 `packaging/engine-releases/vE.json`。各 URL 填写上一步已发布的永久资产地址。已有 2.0.3 保留原来的 `v2.0.3` 地址。新锁和 `lyflowEngineVersion` 可以在同一工具 PR 中提交。常态 CI 用提交内的锁认证下载 SDK，核验 Release 的正式状态、资产名称与 URL，再验证 SDK 摘要和引擎身份。已复核的锁合入默认分支后，即可发布工具。
-3. 更新工具版本 T（根 `package.json`、各前端包的 `package.json`、`bridge/tauri.conf.json` 与根 `Cargo.toml` 的 `[workspace.package]`）与 CHANGELOG，手动运行 [SDK release](../../.github/workflows/release-windows.yml) 检查资产。工作流读取受信任的默认分支锁，通过 GitHub Release API 下载锁定的原包、核对摘要，在各目标平台上组装完整 SDK，在 Windows 上打包编辑器，执行消费验收并保存 Actions 产物。推送指向默认分支历史的 `vT` tag 时，工作流创建工具 Release 草稿。若 T 等于 E，草稿同时附上所有锁定引擎原包的原始字节。若工具继续沿用另一引擎版本，正文链接到该引擎的实际 Release。维护者复核后正式发布。
-4. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验正式发布状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工作流通过 `GITHUB_TOKEN` 读取 Release，并通过仓库密钥 `LYFLOW_NUGET_TOKEN` 向个人包源发布。该密钥使用 `JadeWithinInk` 的 classic PAT，权限为 `write:packages`。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。手动运行时可启用 `verify_published_package`，从现有 NuGet 源下载包并核对 SHA-256。
+3. 同步工具版本 T（各 `package.json`、`bridge/tauri.conf.json` 和根 `Cargo.toml`）和 CHANGELOG。工具 PR 合入后，将工具主线完整提交 SHA 传给私有引擎仓主线的 **Linux full SDK** 工作流。该工作流核对工具主线，运行 `scripts/build-linux-sdks.ps1` 并保存 `linux-verified` 构件。公开仓 PR 不直接使用组织构建机。
+4. 从成功的私有任务下载并核对构件摘要。把验收记录 `linux-verification.json`、三份 Linux 完整 SDK 和三份平台清单上传到工具仓草稿，使用 `gh release create vT --draft --target <工具完整提交> <上述七个文件>`。此时保留草稿，先不推送标签。
+5. 手动运行工具主线的 [SDK release](../../.github/workflows/release-windows.yml)，核对引擎原包、Linux 草稿摘要和工具修订，验收 Windows SDK 和编辑器。通过后推送同一提交的 `vT` 标签。工作流再次验证草稿，在其中加入 Windows SDK 和编辑器。若工具和引擎同版，还会加入锁定的引擎原包。复核完整资产后正式发布。
+6. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验正式发布状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工作流通过 `GITHUB_TOKEN` 读取 Release，并通过仓库密钥 `LYFLOW_NUGET_TOKEN` 向个人包源发布。该密钥使用 `JadeWithinInk` 的 classic PAT，权限为 `write:packages`。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。手动运行时可启用 `verify_published_package`，从现有 NuGet 源下载包并核对 SHA-256。
 
-在 `main` 手动运行 SDK release 时，成功的构建任务会按平台保存 `build/release-rust` 下的 Rust 依赖缓存。tag 构建只恢复缓存，仍从本次源码构建 CLI 并执行全部消费验收。引擎原包通过摘要校验后，按锁中的目标分别保存原生 SDK，运行库与 NuGet 归入 `engine-runtime`。各任务只取本平台的 SDK，`engine-linux-arm64` 和 `engine-linux-arm64-rknn` 分开传递。所有平台验收通过后，工作流汇集全部产物，再按默认分支的锁复核所有原包并创建同一份草稿。
+Linux 正式构建机为 Ubuntu 24.04 x64。安装 `g++-aarch64-linux-gnu`、`qemu-user`，使用仓库锁定的 Rust 工具链及 `aarch64-unknown-linux-gnu` 目标。将 `LYFLOW_ARM64_PYTHON_ROOT` 指向解包的 Ubuntu 24.04 ARM64 Python 3.12 用户空间，包含解释器、标准库及其动态库。统一入口先原生构建 x64，再设 `LYFLOW_CROSS_ARM64=1` 依次构建和验收 ARM64 CPU 与 RKNN。目标 CLI、外部宿主和帧交付的 ctypes 验收使用 QEMU 与 ARM64 运行库。Python worker 通过宿主 Python 3.12 和 NumPy 执行。切换版本时应使用新的输出目录，不复用旧版验收记录。
 
 本地仅验证已发布的 NuGet 原包可执行下列命令，将 `v2.0.6` 换成需要验证的工具 Release tag。
 
