@@ -43,9 +43,22 @@ if (-not [Collections.StructuralComparisons]::StructuralEqualityComparer.Equals(
     [IO.File]::ReadAllBytes($manifest), [IO.File]::ReadAllBytes((Join-Path $sdk 'bin/lyflow-runtime.json')))) {
     throw 'Published runtime manifest differs from the installed SDK.'
 }
-$cli = Join-Path $sdk "bin/lyflow$suffix"
+$cliBinary = Join-Path $sdk "bin/lyflow$suffix"
+$cli = New-SdkLauncher -Directory $work -Executable $cliBinary
+$consumerOptions = @()
+$profileOptions = @()
+$p6Runner = $python
+$p6Options = @()
+if ($env:LYFLOW_CROSS_ARM64 -eq '1') {
+    $toolchain = Join-Path $PSScriptRoot 'arm64-linux.cmake'
+    $consumerOptions = @("-DCMAKE_TOOLCHAIN_FILE=$toolchain")
+    $p6Runner = New-SdkLauncher -Directory $work
+    $profileOptions = @('--runner', $p6Runner, '--toolchain', $toolchain)
+    $arm = (Resolve-Path -LiteralPath $env:LYFLOW_ARM64_PYTHON_ROOT).Path
+    $p6Options = @('-U', 'PYTHONPATH', '-E', "PYTHONHOME=$arm/usr", '-E', "LD_LIBRARY_PATH=$arm/usr/lib/aarch64-linux-gnu:$arm/lib/aarch64-linux-gnu", "$arm/usr/bin/python3.12", '-s')
+}
 if ($IsLinux) {
-    & readelf --wide --version-info $cli | Select-String 'Name: (GLIBC_|GLIBCXX_|CXXABI_)'
+    & readelf --wide --version-info $cliBinary | Select-String 'Name: (GLIBC_|GLIBCXX_|CXXABI_)'
     Assert-ReleaseExit 'Inspect installed CLI system library requirements'
 }
 $examples = Join-Path $sdk 'examples'
@@ -82,6 +95,22 @@ if missing:
 & $python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp') $version
 Assert-ReleaseExit 'Installed CLI serves MCP over stdio'
 
+if ($IsLinux) {
+    $oldConfig = $env:LYFLOW_PYTHON_CONFIG
+    try {
+        $env:LYFLOW_PYTHON_CONFIG = Join-Path $work 'python-nodes.json'
+        @{
+            executable = (Get-Command $python -CommandType Application | Select-Object -First 1).Source
+            packagePaths = @(Join-Path $sdk 'bin/python/examples/offset.py')
+        } | ConvertTo-Json | Set-Content -LiteralPath $env:LYFLOW_PYTHON_CONFIG -Encoding utf8NoBOM
+        $worker = & $cli python refresh | ConvertFrom-Json
+        Assert-ReleaseExit 'Start installed Python worker'
+        if (!$worker.status.ready -or 'py.example.offset' -cnotin $worker.manifest.operators.id) {
+            throw 'Installed Python worker did not load the SDK example.'
+        }
+    } finally { $env:LYFLOW_PYTHON_CONFIG = $oldConfig }
+}
+
 $modelDir = $env:LYFLOW_P4_ASSETS
 if (-not $modelDir) {
     $modelDir = Join-Path $work 'p4-assets'
@@ -93,17 +122,19 @@ Assert-ReleaseExit 'Installed P4 CLI contract'
 & $python -B (Join-Path $PSScriptRoot 'p5_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'p5')
 Assert-ReleaseExit 'Installed P5 CLI contract'
 $consumerBuild = Join-Path $work 'cpp-host'
-& cmake -S (Join-Path $PSScriptRoot 'p5_sdk_consumer') -B $consumerBuild -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dlyflow_DIR=$sdk" "-DLYFLOW_CONSUMER_VERSION=$($lock.engineVersion)"
+& cmake -S (Join-Path $PSScriptRoot 'p5_sdk_consumer') -B $consumerBuild -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dlyflow_DIR=$sdk" "-DLYFLOW_CONSUMER_VERSION=$($lock.engineVersion)" @consumerOptions
 Assert-ReleaseExit 'Configure external C++17 host for the exact SDK version'
 & cmake --build $consumerBuild
 Assert-ReleaseExit 'Build external C++17 host'
-& $python -B (Join-Path $PSScriptRoot 'p5_sdk_contract.py') --sdk $sdk --consumer (Join-Path $consumerBuild "p5_sdk_consumer$suffix") --output-dir (Join-Path $work 'p5-cpp')
+$consumer = New-SdkLauncher -Directory $work -Executable (Join-Path $consumerBuild "p5_sdk_consumer$suffix")
+$profileConsumer = New-SdkLauncher -Directory $work -Executable (Join-Path $consumerBuild "profile_sdk_consumer$suffix")
+& $python -B (Join-Path $PSScriptRoot 'p5_sdk_contract.py') --sdk $sdk --consumer $consumer --profile-consumer $profileConsumer --output-dir (Join-Path $work 'p5-cpp')
 Assert-ReleaseExit 'Installed C++17 graphs and runtime dependency closure'
 & $python -B (Join-Path $PSScriptRoot 'scene_contract.py') --cli $cli --examples $examples --output-dir (Join-Path $work 'scenes')
 Assert-ReleaseExit 'Installed scene contracts'
-& $python -B (Join-Path $root 'bridge/tests/p6_delivery_contract.py') --cli $cli --core $core --examples $examples --output-dir (Join-Path $work 'p6')
+& $p6Runner @p6Options -B (Join-Path $root 'bridge/tests/p6_delivery_contract.py') --cli $cli --core $core --examples $examples --output-dir (Join-Path $work 'p6')
 Assert-ReleaseExit 'Installed frame delivery contracts'
-& $python -B (Join-Path $PSScriptRoot 'profile_workflow_contract.py') --sdk $sdk --cli $cli --output-dir (Join-Path $work 'profile')
+& $python -B (Join-Path $PSScriptRoot 'profile_workflow_contract.py') --sdk $sdk --cli $cliBinary --output-dir (Join-Path $work 'profile') @profileOptions
 Assert-ReleaseExit 'External Profile workflow consumer'
 
 if ($Platform -ne 'win-x64') {

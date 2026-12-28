@@ -47,10 +47,18 @@ try {
     $env:LYFLOW_PREBUILT_CORE_DIR = $null
     if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $root 'build/release-rust' }
     $env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
-    & cargo build --release --locked -p lyflow-app --bin lyflow --no-default-features --features mcp
+    $cargoArgs = @()
+    $targetDir = $env:CARGO_TARGET_DIR
+    if ($env:LYFLOW_CROSS_ARM64 -eq '1') {
+        $target = 'aarch64-unknown-linux-gnu'
+        $cargoArgs = @('--target', $target, '--config', 'target.aarch64-unknown-linux-gnu.linker="/usr/bin/aarch64-linux-gnu-gcc"')
+        $targetDir = Join-Path $targetDir $target
+    }
+    & cargo build --release --locked -p lyflow-app --bin lyflow --no-default-features --features mcp @cargoArgs
     Assert-ReleaseExit 'Build Release CLI'
-    $cli = Join-Path $sdk "bin/$executable"
-    [IO.File]::Copy((Join-Path $env:CARGO_TARGET_DIR "release/$executable"), $cli, $false)
+    $binary = Join-Path $sdk "bin/$executable"
+    [IO.File]::Copy((Join-Path $targetDir "release/$executable"), $binary, $false)
+    $cli = New-SdkLauncher -Directory $stage -Executable $binary
     $runtimeFile = Join-Path $sdk 'bin/lyflow-runtime.json'
     $runtime = Get-Content -LiteralPath $runtimeFile -Raw | ConvertFrom-Json
     $info = & $cli info | ConvertFrom-Json
