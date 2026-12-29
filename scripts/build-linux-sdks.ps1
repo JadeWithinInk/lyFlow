@@ -33,7 +33,23 @@ $parent = Split-Path -Parent $output
 $stage = Assert-ReleaseChildPath -Parent $parent -Path (Join-Path $parent ('.lyflow-linux-' + [guid]::NewGuid().ToString('N')))
 $verified = Join-Path $stage 'verified'
 [void][IO.Directory]::CreateDirectory($verified)
-$oldCross = $env:LYFLOW_CROSS_ARM64
+
+function Invoke-LinuxJobs {
+    param([string[]]$Platforms, [scriptblock]$Task)
+    $jobs = @()
+    try {
+        foreach ($platform in $Platforms) {
+            $jobs += Start-Job -Name $platform -ScriptBlock $Task -ArgumentList $platform
+        }
+        $jobs | Receive-Job -Wait -ErrorAction Continue
+        foreach ($job in $jobs) {
+            if ($job.State -ne 'Completed') { throw "Linux SDK job failed: $($job.Name)" }
+        }
+    } finally {
+        $jobs | Remove-Job -Force
+    }
+}
+
 $token = $env:GH_TOKEN
 try {
     if ($AssetsDir) {
@@ -41,19 +57,48 @@ try {
     } else {
         $published = Get-PublishedEngineRelease -Release $release
         $assets = $stage
-        foreach ($name in $names) {
-            Save-PublishedEngineAsset -Published $published -Name $name -OutFile (Join-Path $assets $name)
+        Invoke-LinuxJobs $names {
+            param($name)
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $using:root 'scripts/reviewed-engine-release.ps1')
+            Save-PublishedEngineAsset -Published $using:published -Name $name -OutFile (Join-Path $using:assets $name)
         }
     }
     $env:GH_TOKEN = $null
     Assert-ReviewedEngineAssets -Release $release -Directory $assets -Names $names
+    $sdkNames = $release.SdkNames
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'build/release-rust' }
+    Invoke-LinuxJobs @('linux-x64', 'linux-arm64') {
+        param($platform)
+        $ErrorActionPreference = 'Stop'
+        $sdkNames = $using:sdkNames
+        $env:CARGO_TARGET_DIR = Join-Path $using:target $platform
+        $env:CARGO_BUILD_JOBS = if ($env:CARGO_BUILD_JOBS) { [Math]::Clamp([int]$env:CARGO_BUILD_JOBS -shr 1, 1, 6) } else { 3 }
+        $env:TMPDIR = [IO.Directory]::CreateDirectory((Join-Path $using:stage "$platform-tmp")).FullName
+        $env:LYFLOW_WORK_DIR = Join-Path $using:stage "$platform-work"
+        $env:LYFLOW_CROSS_ARM64 = if ($platform -ceq 'linux-arm64') { '1' }
+        $options = @{}
+        if ($platform -ceq 'linux-arm64') {
+            $options.RknnArchive = Join-Path $using:assets $sdkNames['linux-arm64-rknn']
+        }
+        $archive = Join-Path $using:assets $sdkNames[$platform]
+        & (Join-Path $using:root 'scripts/package-tools.ps1') -Platform $platform -Archive $archive -OutputDir (Join-Path $using:stage $platform) @options
+    }
+    Invoke-LinuxJobs $platforms {
+        param($platform)
+        $ErrorActionPreference = 'Stop'
+        $env:LYFLOW_CROSS_ARM64 = if ($platform -cne 'linux-x64') { '1' }
+        $env:TMPDIR = [IO.Directory]::CreateDirectory((Join-Path $using:stage "$platform-test-tmp")).FullName
+        $env:LYFLOW_WORK_DIR = Join-Path $using:stage "$platform-test-work"
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = '4'
+        $env:OMP_NUM_THREADS = '4'
+        $env:OPENBLAS_NUM_THREADS = '4'
+        $dir = Join-Path $using:stage ($platform -creplace '-rknn$')
+        & (Join-Path $using:root 'tests/release/test-public-tools.ps1') -Platform $platform -AssetsDir $dir -Workspace (Join-Path $using:stage "$platform-test")
+    }
     $digests = [ordered]@{}
     foreach ($platform in $platforms) {
-        $env:LYFLOW_CROSS_ARM64 = if ($platform -ceq 'linux-x64') { $null } else { '1' }
-        $archive = Join-Path $assets $release.SdkNames[$platform]
-        $dir = Join-Path $stage $platform
-        & (Join-Path $PSScriptRoot 'package-tools.ps1') -Platform $platform -Archive $archive -OutputDir $dir
-        & (Join-Path $root 'tests/release/test-public-tools.ps1') -Platform $platform -AssetsDir $dir -Workspace "$dir-test"
+        $dir = Join-Path $stage ($platform -creplace '-rknn$')
         foreach ($name in @("lyflow-sdk-$platform-v$version.tar.gz", "lyflow-runtime-$platform.json")) {
             $file = Join-Path $verified $name
             [IO.File]::Move((Join-Path $dir $name), $file)
@@ -70,7 +115,6 @@ try {
     [IO.Directory]::Move($verified, $output)
     Write-Host "Verified Linux SDKs: $output"
 } finally {
-    $env:LYFLOW_CROSS_ARM64 = $oldCross
     $env:GH_TOKEN = $token
     Remove-Item -LiteralPath $stage -Recurse -Force
 }

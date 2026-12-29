@@ -86,7 +86,7 @@ python -m pip install -r scripts/requirements.txt
 5. 手动运行工具主线的 [SDK release](../../.github/workflows/release-windows.yml)，核对引擎原包、Linux 草稿摘要和工具修订，验收 Windows SDK 和编辑器。通过后推送同一提交的 `vT` 标签。工作流再次验证草稿，在其中加入 Windows SDK 和编辑器。若工具和引擎同版，还会加入锁定的引擎原包。复核完整资产后正式发布。
 6. 正式工具 Release 的发布事件触发 [NuGet 工作流](../../.github/workflows/publish-runtime-nuget.yml)。它从工具 tag 的元数据读取引擎 E，从默认分支取得对应的受信任锁，核验正式发布状态、原包摘要、nuspec 包 ID、版本、引擎仓及修订，再向 [GitHub Packages](https://github.com/JadeWithinInk?tab=packages) 发布 E 的原包。工作流通过 `GITHUB_TOKEN` 读取 Release，并通过仓库密钥 `LYFLOW_NUGET_TOKEN` 向个人包源发布。该密钥使用 `JadeWithinInk` 的 classic PAT，权限为 `write:packages`。工具补丁沿用已发布的 E 时，工作流下载已注册的 nupkg，核对锁内摘要后结束；同步发行的同版重复推送会报错。手动运行时可启用 `verify_published_package`，从现有 NuGet 源下载包并核对 SHA-256。
 
-Linux 正式构建机为 Ubuntu 24.04 x64。安装 `g++-aarch64-linux-gnu`、`qemu-user`，使用仓库锁定的 Rust 工具链及 `aarch64-unknown-linux-gnu` 目标。将 `LYFLOW_ARM64_PYTHON_ROOT` 指向解包的 Ubuntu 24.04 ARM64 Python 3.12 用户空间，包含解释器、标准库及其动态库。统一入口先原生构建 x64，再设 `LYFLOW_CROSS_ARM64=1` 依次构建和验收 ARM64 CPU 与 RKNN。目标 CLI、外部宿主和帧交付的 ctypes 验收使用 QEMU 与 ARM64 运行库。Python worker 通过宿主 Python 3.12 和 NumPy 执行。切换版本时应使用新的输出目录，不复用旧版验收记录。
+Linux 正式构建机为 Ubuntu 24.04 x64。安装 `g++-aarch64-linux-gnu`、`qemu-user`，使用仓库锁定的 Rust 工具链及 `aarch64-unknown-linux-gnu` 目标。将 `LYFLOW_ARM64_PYTHON_ROOT` 指向解包的 Ubuntu 24.04 ARM64 Python 3.12 用户空间，包含解释器、标准库及其动态库。统一入口并行构建 x64 和 ARM64 两份 CLI，ARM64 CPU 和 RKNN 共用同一份 ARM64 CLI，各自装入对应的原生 SDK。三套完整 SDK 在独立进程和工作目录中并行验收，全部通过后才生成验收记录。目标 CLI、外部宿主和帧交付的 ctypes 验收使用 QEMU 与 ARM64 运行库。Python worker 通过宿主 Python 3.12 和 NumPy 执行。切换版本时应使用新的输出目录，不复用旧版验收记录。
 
 本地仅验证已发布的 NuGet 原包可执行下列命令，将 `v2.0.6` 换成需要验证的工具 Release tag。
 
