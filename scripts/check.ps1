@@ -30,14 +30,10 @@ function Remove-OwnAppData {
 }
 trap { Remove-OwnAppData; break }
 
-function Test-Schema([string]$Instance, [string]$Schema, [string]$Failure, [string[]]$Options = @()) {
-  python "$PSScriptRoot/validate_schema.py" ([IO.Path]::Combine($root, $Instance)) ([IO.Path]::Combine($root, $Schema)) @Options
-  if ($LASTEXITCODE -ne 0) { throw $Failure }
-}
-
 if (Want "manifest") {
   $sdk = if ($env:LYFLOW_NATIVE_SDK) { $env:LYFLOW_NATIVE_SDK } else { Join-Path $root "build/native-sdk" }
-  Test-Schema "$sdk/operator-manifest.json" "schema/operator-manifest.schema.json" "SDK manifest 不符合公共 schema"
+  python "$PSScriptRoot/validate_schema.py" ([IO.Path]::Combine($root, "$sdk/operator-manifest.json")) "$root/schema/operator-manifest.schema.json"
+  if ($LASTEXITCODE -ne 0) { throw "SDK manifest 不符合公共 schema" }
 }
 
 if (Want "schema") {
@@ -45,7 +41,12 @@ if (Want "schema") {
   # Step 行只是分组标题。事件流没有「真实产物文件」可校验，所以校验的是手写样例（理由见 schema/README.md）。
   $checks = [System.Collections.Generic.List[hashtable]]::new()
   function Add-Check([string]$File, [string]$Schema, [string]$Failure, [string[]]$Options = @()) {
-    $checks.Add(@{ File = $File; Schema = $Schema; Failure = $Failure; Options = $Options })
+    $checks.Add(@{
+      File = [IO.Path]::Combine($root, $File)
+      Schema = [IO.Path]::Combine($root, $Schema)
+      Failure = $Failure
+      Options = $Options
+    })
   }
   function Add-Group([string]$Title) { $checks.Add(@{ Step = $Title }) }
 
@@ -92,14 +93,11 @@ if (Want "schema") {
   Add-Check "schema/examples/eval-samples.example.json" "schema/eval-sample.schema.json" "标注样本不符合 schema" @("--each")
   Add-Check "schema/examples/eval-sample.invalid.json" "schema/eval-sample.schema.json" "标注样本负例没有被拒绝" @("--expect-fail")
 
-  foreach ($check in $checks) {
-    if ($check.Step) { Step $check.Step; continue }
-    Test-Schema $check.File $check.Schema $check.Failure $check.Options
-  }
-
-  Step "契约类型 vs schema"
-  Push-Location $root
+  Push-Location -LiteralPath $root
   try {
+    ConvertTo-Json -InputObject $checks -Depth 4 -Compress -EscapeHandling EscapeNonAscii | python "$PSScriptRoot/validate_schema.py" --batch
+    if ($LASTEXITCODE -ne 0) { throw "公共 schema 校验失败" }
+    Step "契约类型 vs schema"
     pnpm --filter "@lyflow/contract" check
     if ($LASTEXITCODE -ne 0) { throw "@lyflow/contract 的生成物与 schema 不一致" }
     pnpm --filter "@lyflow/contract" typecheck

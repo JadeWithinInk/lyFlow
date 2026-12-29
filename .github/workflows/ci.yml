@@ -46,7 +46,7 @@ jobs:
       - run: python -m pip install -r scripts/requirements.txt clang-format==20.1.8
       - name: 公共 C++ 宿主示例格式
         run: git ls-files -z -- '*.cpp' '*.h' '*.hpp' | xargs -0 -r clang-format --dry-run --Werror
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter lyflow --filter @lyflow/contract
       - run: pnpm format:check
       - run: python tests/quality/test_graph_contract_schema.py
       - run: python tests/release/p4_contract.py --schema-only
@@ -108,7 +108,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
       - name: 恢复并验证锁定的 SDK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,13 +120,26 @@ jobs:
           workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
-      - name: 构建桌面嵌入的前端资源
-        shell: pwsh
-        run: ./scripts/check.ps1 -Steps app-build
       # 每种 feature 组合编出来的代码不同，各跑一遍。check.ps1 的 bridge 步骤已经覆盖默认 feature 的
       # clippy 与 cargo test；下面几条补其余组合。workspace 带 --all-targets 时，bridge 的 dev-dependency
       # 会给 lyflow-client 打开 test-util；最后一条是宿主实际依赖的不带 test-util 的客户端。
-      - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - name: 并行构建桌面前端和检查无默认 feature 的 Rust 工作区
+        shell: pwsh
+        run: |
+          $clippy = Start-Job -WorkingDirectory $PWD -ScriptBlock {
+            $ErrorActionPreference = 'Stop'
+            cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings 2>&1
+            if ($LASTEXITCODE) { throw '无默认 feature 的 clippy 检查失败' }
+          }
+          try {
+            pnpm install --frozen-lockfile --filter lyflow-app...
+            if ($LASTEXITCODE) { throw '桌面前端依赖安装失败' }
+            ./scripts/check.ps1 -Steps app-build
+            Receive-Job -Job $clippy -Wait -ErrorAction Stop
+            if ($clippy.State -ne 'Completed') { throw "clippy 未完成：$($clippy.State)" }
+          } finally {
+            Remove-Job -Job $clippy -Force
+          }
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings
       - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
