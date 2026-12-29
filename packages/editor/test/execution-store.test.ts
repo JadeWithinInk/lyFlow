@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
 import { matchShortcut } from '../src/lib/keymap.ts';
 import { resultBindingsChanged } from '../src/lib/resultBindings.ts';
@@ -77,20 +78,21 @@ const ev = (runId: string, kind: ExecutionEvent['kind'], rest: Record<string, un
 const apply = (e: ExecutionEvent) => useExecutionStore.getState().apply(e);
 const stateOf = (id: string) => useExecutionStore.getState().nodes.get(id)?.state ?? null;
 
-/** 一次跑到一半的全图运行 A：n1 算完、n2 正在算 —— 接着发起的运行会抢占它，它后面的事件都认不到新 runId 上。
- *  preview = true：收场时不去刷缓存统计（那是一次 IPC）。node_state 按 16 ms 合并落库（BATCH_MS），
- *  等过这一窗才算「界面上已经是这样」—— beginRun 会扔掉还没落库的那批。 */
-async function halfwayRun() {
-  useExecutionStore.getState().reset();
-  seqs = new Map();
-  useExecutionStore.getState().beginRun('A', [], true);
-  apply(ev('A', 'run_started', { plan: ['n1', 'n2'], targets: [], nodes: [] }));
-  apply(ev('A', 'node_state', { nodeId: 'n1', state: 'done' }));
-  apply(ev('A', 'node_state', { nodeId: 'n2', state: 'running' }));
-  await new Promise((resolve) => setTimeout(resolve, 40));
-}
-
-test('运行结果生命周期：全图/targets/isolate归属、排队取消/失败与正式判定节点表，回复前到的事件不被别人的挤掉', async () => {
+test('运行结果生命周期：全图/targets/isolate归属、排队取消/失败与正式判定节点表，回复前到的事件不被别人的挤掉', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const flush = () => t.mock.timers.tick(16);
+  /** 一次跑到一半的全图运行 A：n1 算完、n2 正在算 —— 接着发起的运行会抢占它，它后面的事件都认不到新 runId 上。
+   *  preview = true：收场时不去刷缓存统计（那是一次 IPC）。node_state 按 16 ms 合并落库（BATCH_MS），
+   *  等过这一窗才算「界面上已经是这样」—— beginRun 会扔掉还没落库的那批。 */
+  function halfwayRun() {
+    useExecutionStore.getState().reset();
+    seqs = new Map();
+    useExecutionStore.getState().beginRun('A', [], true);
+    apply(ev('A', 'run_started', { plan: ['n1', 'n2'], targets: [], nodes: [] }));
+    apply(ev('A', 'node_state', { nodeId: 'n1', state: 'done' }));
+    apply(ev('A', 'node_state', { nodeId: 'n2', state: 'running' }));
+    flush();
+  }
   const cases: [string, BeginArgs, string][] = [
     // [说明, beginRun 的参数, 发起后、开跑前的 resultRunId]
     ['预览（targets）', ['B', ['n2'], true], 'A'],
@@ -98,7 +100,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     ['全图运行', ['B', [], true], 'B'],
   ];
   for (const [name, args, beforeStart] of cases) {
-    await halfwayRun();
+    halfwayRun();
     useExecutionStore.getState().beginRun(...args);
     assert.equal(useExecutionStore.getState().runId, 'B', name);
     assert.equal(useExecutionStore.getState().resultRunId, beforeStart, `${name}：开跑前`);
@@ -112,7 +114,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
   const off = onNodeTransition((t) => seen.push(`${t.nodeId}:${t.state}`));
   try {
     for (const status of ['cancelled', 'error'] as const) {
-      await halfwayRun();
+      halfwayRun();
       seen.length = 0;
       useExecutionStore.getState().beginRun('B', ['n2'], true);
       // 桥接层替从没开跑的请求补的那一条（ADR-0027）：seq 0、没有 attached
@@ -127,7 +129,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     }
 
     // 对照：开跑过的部分运行收场时不替 core 改状态（它自己的 node_state 说了算）
-    await halfwayRun();
+    halfwayRun();
     useExecutionStore.getState().beginRun('B', ['n2'], true);
     apply(ev('B', 'run_started', { plan: ['n2'], targets: ['n2'], nodes: [] }));
     apply(ev('B', 'node_state', { nodeId: 'n2', state: 'running' }));
@@ -187,7 +189,6 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     if (resultBindingsChanged('bindings-live', current, previous))
       refreshes.push(current.runStatus);
   });
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 40));
   try {
     useExecutionStore.getState().beginRun('bindings-live', [], true);
     apply(ev('bindings-live', 'run_started', { plan: ['source', 'late'], nodes: [] }));
@@ -197,20 +198,20 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
       apply(ev('bindings-live', 'node_progress', { nodeId: 'late', progress: index / 10 }));
       apply(ev('bindings-live', 'log', { level: 'info', message: 'no new outputs' }));
     }
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial, '进度和日志不触发结果轮询');
     const stats = { outputs: [{ port: 'groups', type: 'Record', elementCount: 1 }] };
     apply(ev('bindings-live', 'node_state', { nodeId: 'late', state: 'done', stats }));
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial + 1, '同run后完成节点刷新初次为空的结果绑定');
     apply(ev('bindings-live', 'node_progress', { nodeId: 'late', progress: 1 }));
     apply(ev('bindings-live', 'node_state', { nodeId: 'late', state: 'done', stats }));
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial + 1, '同一有效输出快照不重复查询');
     apply(
       ev('bindings-live', 'node_state', { nodeId: 'late', state: 'done', stats: { ...stats } }),
     );
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial + 2, '同run输出快照更新继续刷新');
     apply(
       ev('bindings-live', 'node_state', {
@@ -219,7 +220,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
         stats: { cached: true },
       }),
     );
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial + 3, '可用缓存输出同样刷新');
     apply(ev('bindings-live', 'run_finished', { status: 'ok' }));
     assert.equal(refreshes.length, initial + 4, '运行完成后刷新挂接的结果');
@@ -229,7 +230,7 @@ test('运行结果生命周期：全图/targets/isolate归属、排队取消/失
     apply(
       ev('bindings-live', 'node_state', { nodeId: 'late', state: 'done', stats: { ...stats } }),
     );
-    await flush();
+    flush();
     assert.equal(refreshes.length, initial + 4, '新run和迟到旧事件均不串入旧查询');
   } finally {
     stop();
@@ -297,41 +298,7 @@ const sgOps = new Map<string, OperatorDesc>([
   ['lib.denoise', named('库去噪')],
 ]);
 
-test('事件订阅跟着传输走：退订早于订阅就绪也不漏监听；同一个传输不重订，换了就退旧订新，停掉后不再跟', async () => {
-  const log: string[] = [];
-  const host = (name: string, ready = Promise.resolve()) =>
-    ({
-      kind: 'http',
-      onExecutionEvent() {
-        log.push(`sub ${name}`);
-        return ready.then(() => () => log.push(`unsub ${name}`));
-      },
-    }) satisfies Partial<Transport>;
-  const listen = () => followTransport((h) => h.onExecutionEvent(() => {}));
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-  let open!: () => void;
-  installTransport(host('slow', new Promise<void>((resolve) => (open = resolve))));
-  listen()();
-  open();
-  await tick();
-  assert.deepEqual(log, ['sub slow', 'unsub slow'], '卸载早于订阅就绪：就绪时当场退掉');
-
-  log.length = 0;
-  const a = host('a');
-  installTransport(a);
-  const stop = listen();
-  await tick();
-  installTransport(a);
-  installTransport(host('b'));
-  await tick();
-  stop();
-  installTransport(a);
-  await tick();
-  assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
-});
-
-test('错误定位与导航：子图事件路径与名称、错误来源聚合、重复定位推进请求；F8 往返、先提交正在打的字、最近上游根因与跨子图追溯', async () => {
+test('子图节点定位：Ctrl+F 按名称、状态与算子查找，F8 先提交编辑再追溯错误，两者使用相同路径', async () => {
   const cases: [string, string[], string, string[], boolean][] = [
     // [事件 id, 路径（子图节点 id）, 选中, 名字, 落到的就是它本身]
     ['top', [], 'top', ['体素降采样'], true],
@@ -349,11 +316,6 @@ test('错误定位与导航：子图事件路径与名称、错误来源聚合�
     );
   }
   assert.equal(locateEventNode(sgDoc, 'gone/x'), null, '节点被删了');
-  assert.deepEqual(locateEventNode(sgDoc, 'a/n/x')!.path, [
-    { nodeId: 'a', subgraphId: 's1' },
-    { nodeId: 'n', subgraphId: 's2' },
-  ]);
-
   const err: Diagnostic = {
     phase: 'execute',
     code: 'bad_param',
@@ -374,6 +336,7 @@ test('错误定位与导航：子图事件路径与名称、错误来源聚合�
       { state: 'skipped', errors: [], stats: { reason: 'not_demanded', outputsAvailable: false } },
     ],
   ]);
+  checkNodeSearch(nodes);
   const top = aggregatedNodes([], nodes);
   // 子图里全是 skipped：聚合出读数，而不是缺 stats（缺了节点上会误标成「未被需要」）
   assert.deepEqual(top.get('d')!.stats, { outputsAvailable: true });
@@ -614,7 +577,7 @@ test('错误定位与导航：子图事件路径与名称、错误来源聚合�
   }
 });
 
-test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名字模糊找；库算子里面进不去，不列；is:muted / is:error / op: 筛选', () => {
+function checkNodeSearch(nodes: ReadonlyMap<string, NodeExecution>) {
   const all = listGraphNodes(sgDoc, sgOps);
   assert.deepEqual(
     all.map((e) => [e.id, e.title, e.parents.join(' › ')]),
@@ -627,10 +590,12 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
       ['lib1', '库去噪', ''],
     ],
   );
-  assert.deepEqual(all[4]!.path, [
+  const target = locateEventNode(sgDoc, 'a/n/x')!.path;
+  assert.deepEqual(target, [
     { nodeId: 'a', subgraphId: 's1' },
     { nodeId: 'n', subgraphId: 's2' },
   ]);
+  assert.deepEqual(all[4]!.path, target);
   const ids = (q: string) => searchGraphNodes(all, q).map((h) => h.entry.id);
   assert.deepEqual(ids('离群'), ['a/n/x'], '起过标题的按标题找');
   assert.equal(
@@ -653,7 +618,7 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
     },
   };
   const muted = listGraphNodes(mutedDoc, sgOps);
-  const failed = (id: string) => id === 'a/n/x';
+  const failed = (id: string) => nodes.get(id)?.state === 'error';
   const tones: Record<string, 'ng' | 'margin' | 'ok'> = {
     'a/v': 'ng',
     top: 'margin',
@@ -717,7 +682,7 @@ test('查找节点（Ctrl+F）：整张图连子图里面的一起列，按名�
     altKey: false,
   });
   assert.equal(matchShortcut(key('f'))?.id, 'findNode');
-});
+}
 
 test('运行控制生命周期：手动/预览/自动状态，取消去重与失败撤回、重跑沿用或回退范围；再次发起失败不丢在跑的那次', async () => {
   const base: RunControlsInput = {
@@ -832,7 +797,8 @@ test('运行控制生命周期：手动/预览/自动状态，取消去重与失
   assert.deepEqual([s.runId, s.runStatus, s.error], [null, 'error', '服务拒绝'], '没有在跑的');
 });
 
-test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；没跑过不补、跑着时排着的照补；拖动松手并进那一次；换图、关掉撤掉；整图运行撤掉、带 targets 的并进来', async () => {
+test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；没跑过不补、跑着时排着的照补；拖动松手并进那一次；换图、关掉撤掉；整图运行撤掉、带 targets 的并进来', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { autoRunOnCommit, endPreview, skipAutoRunFor } = await import('../src/lib/preview.ts');
   const { onCommitted } = await import('../src/store/graph.ts');
   useManifestStore.getState().replaceBundle(readManifest(), 1);
@@ -862,7 +828,10 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
         Object.entries(states).map(([id, state]) => [id, { state, errors: [] }]),
       ),
     });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 330));
+  const settle = (ms = 250) => {
+    t.mock.timers.tick(ms);
+    return tick();
+  };
   const leaf = (v: number) => [v, v, v];
   useUiStore.setState({
     autoRun: true,
@@ -881,8 +850,12 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
 
     ran({ n1: 'done', n2: 'done' });
     g().setParam('n1', 'leafSize', leaf(0.03));
+    await settle(249);
+    assert.deepEqual(calls, [], '还在等下一次编辑');
     g().setParam('n1', 'leafSize', leaf(0.031));
-    await settle();
+    await settle(249);
+    assert.deepEqual(calls, [], '再次编辑后重新计时');
+    await settle(1);
     assert.deepEqual(calls.splice(0), [['n1']], '跑过了：连着两下只补一次，算改的那个');
 
     ran({ n1: 'done', n2: 'idle' }, 'running');
@@ -979,28 +952,51 @@ test('自动运行的调度（lib/preview）：提交了一步攒 250 ms 补；�
 });
 
 // 从这里往后：执行事件订阅是进程级单例，订上之后每次 setTransport 都会清空运行状态。
-test('运行中换传输：旧后端的运行作废、回到空闲，取消不把旧 runId 发给新后端，迟到的发起回复不落地', async () => {
+test('运行中切换传输：退旧订新，不重复监听，也不沿用旧请求、迟到回复或取消目标', async () => {
+  const log: string[] = [];
   const cancels: string[] = [];
-  let answer!: (id: string) => void;
-  const host = (name: string) =>
+  const reply = deferred<string>();
+  const host = (name: string, ready = Promise.resolve()) =>
     ({
       kind: 'http',
-      async onExecutionEvent() {
-        return () => {};
-      },
       async runGraph() {
-        return name === 'late'
-          ? new Promise<string>((resolve) => (answer = resolve))
-          : `${name}-R1`;
+        return name === 'late' ? reply.promise : `${name}-R1`;
       },
       async cancelRun(id) {
         cancels.push(`${name}:${id}`);
       },
+      onExecutionEvent() {
+        log.push(`sub ${name}`);
+        return ready.then(() => () => log.push(`unsub ${name}`));
+      },
     }) satisfies Partial<Transport>;
+  const listen = () => followTransport((h) => h.onExecutionEvent(() => {}));
+
+  const ready = deferred();
+  installTransport(host('slow', ready.promise));
+  listen()();
+  ready.resolve();
+  await tick();
+  assert.deepEqual(log, ['sub slow', 'unsub slow'], '卸载早于订阅就绪：就绪时当场退掉');
+
+  log.length = 0;
+  const a = host('a');
+  installTransport(a);
+  const stop = listen();
+  try {
+    await tick();
+    installTransport(a);
+    installTransport(host('b'));
+    await tick();
+  } finally {
+    stop();
+  }
+  installTransport(a);
+  await tick();
+  assert.deepEqual(log, ['sub a', 'unsub a', 'sub b', 'unsub b']);
   useExecutionStore.getState().reset();
   useGraphStore.setState({ doc: sgDoc });
   useManifestStore.setState({ operatorsById: sgOps });
-  installTransport(host('a'));
   await subscribeExecutionEvents();
 
   await startRun(sgDoc, null, {});
@@ -1014,7 +1010,7 @@ test('运行中换传输：旧后端的运行作废、回到空闲，取消不�
   installTransport(host('late'));
   const pending = startRun(sgDoc, null, {});
   installTransport(host('c'));
-  answer('late-R1');
+  reply.resolve('late-R1');
   await pending;
   s = useExecutionStore.getState();
   assert.deepEqual(
@@ -1024,7 +1020,8 @@ test('运行中换传输：旧后端的运行作废、回到空闲，取消不�
   );
 });
 
-test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住界面、仍能取消，再次发起失败也不丢；切走标签再回来后它的事件再到就接着显示，收场照常落库', async () => {
+test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住界面、仍能取消，再次发起失败也不丢；切走标签再回来后它的事件再到就接着显示，收场照常落库', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const originalFetch = globalThis.fetch;
   const originalSocket = globalThis.WebSocket;
   const sockets: EventTarget[] = [];
@@ -1052,9 +1049,10 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
   const signal = (type: 'open' | 'close') => sockets.at(-1)!.dispatchEvent(new Event(type));
   const receive = (e: ExecutionEvent) =>
     sockets.at(-1)!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(e) }));
-  const reconnect = async () => {
+  const reconnect = () => {
     const before = sockets.length;
-    while (sockets.length === before) await new Promise((resolve) => setTimeout(resolve, 20));
+    t.mock.timers.tick(200);
+    assert.equal(sockets.length, before + 1, '断开后重新建立一条连接');
     signal('open');
   };
   /** [runId, 状态, 状态未知, 调参记录的状态, 占住界面, 取消按钮] */
@@ -1089,7 +1087,7 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
     down = false;
     assert.deepEqual(look(), lost('H1'), '断线时再次发起失败、取消没发出去：那次还留着');
     assert.equal(useExecutionStore.getState().error, 'Failed to fetch');
-    await reconnect();
+    reconnect();
     assert.deepEqual(look(), lost('H1'), '连上了，还没有它的事件');
     prepareNewTab()!.commit();
     assert.deepEqual(useRunHistoryStore.getState().records, []);
@@ -1111,7 +1109,7 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
     assert.equal(useExecutionStore.getState().runStatus, 'ok', '已经收场的不受影响');
     await startRun(sgDoc, null, {});
     assert.deepEqual(look(), running('H2'));
-    await reconnect();
+    reconnect();
     assert.deepEqual(look(), lost('H2'), '断线期间发起的');
     await cancelCurrentRun();
     assert.equal(cancels.at(-1), JSON.stringify({ runId: 'H2' }), '状态未知时照样发取消');
@@ -1125,7 +1123,7 @@ test('HTTP 事件连接中断：在跑的运行标成状态未知、不再占住
     const starting = startRun(sgDoc, null, {});
     receive(ev('H3', 'run_started', { plan: ['top'], nodes: [] }));
     signal('close');
-    await reconnect();
+    reconnect();
     reply.resolve();
     await starting;
     assert.deepEqual(look(), lost('H3'), '等回复时断过：结束事件可能就丢在那一段');

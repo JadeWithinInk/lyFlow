@@ -337,67 +337,67 @@ mod tests {
         }
     }
 
-    /// ascii 保留 NaN 占位、认浮点打包的 rgb；binary 按点的顺序读出每个字段。
     #[test]
-    fn ascii_and_binary_read_every_field_in_point_order() {
-        let rgb = f32::from_bits(0x00_10_20_30);
-        let text = format!(
-            "# .PCD v0.7\nVERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n\
-             WIDTH 2\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS 2\nDATA ascii\n1 2 3 {rgb:e}\nnan 0 nan {rgb:e}\n"
-        );
-        let c = parse_pcd(text.as_bytes()).unwrap();
-        assert_eq!(&c.xyz[..3], &[1.0, 2.0, 3.0]);
-        assert!(c.xyz[3].is_nan() && c.xyz[5].is_nan());
-        assert_eq!(c.rgb, vec![0x10, 0x20, 0x30, 0x10, 0x20, 0x30]);
-
-        let mut body = Vec::new();
-        for (x, v) in [(0.5f32, 0x00_01_02_03u32), (-1.25, 0x00_ff_00_7f)] {
-            body.extend(x.to_le_bytes());
-            body.extend(0f32.to_le_bytes());
-            body.extend((x * 2.0).to_le_bytes());
-            body.extend(v.to_le_bytes());
-        }
-        let mut file =
-            b"VERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F U\nCOUNT 1 1 1 1\n\
-WIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA binary\n"
-                .to_vec();
-        file.extend(body);
-        let c = parse_pcd(&file).unwrap();
-        assert_eq!(c.xyz, vec![0.5, 0.0, 1.0, -1.25, 0.0, -2.5]);
-        assert_eq!(c.rgb, vec![1, 2, 3, 0xff, 0, 0x7f]);
-        assert!(c.intensity.is_empty());
-    }
-
-    /// 头写坏时三种 DATA 格式都报错，带文件名和写错的地方；头里的数再大也不按它分配内存。
-    #[test]
-    fn a_broken_header_is_an_error_naming_the_file() {
+    fn pcd_formats_preserve_fields_and_reject_malformed_headers_with_file_name() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("bad.pcd");
         let max = usize::MAX;
-        let size = "WIDTH 1\nHEIGHT 1\nPOINTS 1";
-        for (good, bad, expected) in [
+        let size = "WIDTH 2\nHEIGHT 1\nPOINTS 2";
+        let cases = [
             (size, "POINTS 99999999999".into(), "头里写的是 99999999999"),
             (size, format!("POINTS {max}"), "头里写的是"),
             (size, format!("WIDTH {max}\nHEIGHT 2"), "WIDTH"),
             ("SIZE 4 4 4", format!("SIZE 4 4 {max}"), "字段 z 的 SIZE"),
             ("COUNT 1 1 1", format!("COUNT 1 1 {max}"), "字段 z 的 SIZE"),
             ("COUNT 1 1 1", "COUNT 1 1 0".into(), "没有 x / y / z 字段"),
+        ];
+
+        let rgb = f32::from_bits(0x00_10_20_30);
+        let ascii = format!("1 2 3 {rgb:e}\nnan 0 nan {rgb:e}\n");
+        let mut binary = Vec::new();
+        for (x, v) in [(0.5f32, 0x00_01_02_03u32), (-1.25, 0x00_ff_00_7f)] {
+            binary.extend(x.to_le_bytes());
+            binary.extend(0f32.to_le_bytes());
+            binary.extend((x * 2.0).to_le_bytes());
+            binary.extend(v.to_le_bytes());
+        }
+        let raw = binary.len() as u32;
+        let mut compressed = (raw + 1).to_le_bytes().to_vec();
+        compressed.extend(raw.to_le_bytes());
+        compressed.push((raw - 1) as u8);
+        for offset in [0, 4, 8, 12] {
+            for point in binary.chunks_exact(16) {
+                compressed.extend_from_slice(&point[offset..offset + 4]);
+            }
+        }
+
+        for (format, kind, body) in [
+            ("ascii", "F", ascii.as_bytes()),
+            ("binary", "U", binary.as_slice()),
+            ("binary_compressed", "U", compressed.as_slice()),
         ] {
-            for body in [
-                "ascii\n1 2 3\n",
-                "binary\n0123456789ab",
-                "binary_compressed\n\x0d\0\0\0\x0c\0\0\0\x0b0123456789ab",
-            ] {
-                let text = format!(
-                    "VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n{size}\nDATA {body}"
-                );
-                std::fs::write(&file, &text).unwrap();
-                assert_eq!(read_pcd(&file).unwrap().xyz.len(), 3, "{body}");
-                std::fs::write(&file, text.replace(good, &bad)).unwrap();
+            let header = format!(
+                "VERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F {kind}\nCOUNT 1 1 1 1\n{size}\nDATA {format}\n"
+            );
+            std::fs::write(&file, [header.as_bytes(), body].concat()).unwrap();
+            let c = read_pcd(&file).unwrap();
+            if format == "ascii" {
+                assert_eq!(&c.xyz[..3], &[1.0, 2.0, 3.0]);
+                assert!(c.xyz[3].is_nan() && c.xyz[5].is_nan());
+                assert_eq!(c.rgb, vec![0x10, 0x20, 0x30, 0x10, 0x20, 0x30]);
+            } else {
+                assert_eq!(c.xyz, vec![0.5, 0.0, 1.0, -1.25, 0.0, -2.5], "{format}");
+                assert_eq!(c.rgb, vec![1, 2, 3, 0xff, 0, 0x7f], "{format}");
+            }
+            assert!(c.intensity.is_empty(), "{format}");
+
+            for (good, bad, expected) in &cases {
+                let malformed = header.replace(good, bad);
+                std::fs::write(&file, [malformed.as_bytes(), body].concat()).unwrap();
                 let error = read_pcd(&file).unwrap_err();
                 assert!(
                     error.contains("bad.pcd") && error.contains(expected),
-                    "{bad} {body}: {error}"
+                    "{bad} {format}: {error}"
                 );
             }
         }

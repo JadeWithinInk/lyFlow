@@ -98,12 +98,14 @@ pub fn copy(source: &Path, target: &Path, id: &str, reset: bool) -> Result<Strin
 mod tests {
     use super::*;
 
-    fn fixture() -> tempfile::TempDir {
+    #[test]
+    fn gallery_controls_copy_and_reset_without_overwriting_edits_on_open() {
         let root = tempfile::Builder::new()
             .prefix("lyflow-examples")
             .tempdir()
             .unwrap();
-        let source = root.path().join("source");
+        let (source, target) = (root.path().join("source"), root.path().join("copies"));
+        assert!(list(&source, &target).unwrap().is_empty());
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(
             source.join("gallery.json"),
@@ -112,13 +114,6 @@ mod tests {
         .unwrap();
         std::fs::write(source.join("plate.lyflow.json"), "原图").unwrap();
         std::fs::write(source.join("plate.pcd"), "点云").unwrap();
-        root
-    }
-
-    #[test]
-    fn copies_once_keeps_edits_and_resets_on_request() {
-        let root = fixture();
-        let (source, target) = (root.path().join("source"), root.path().join("copies"));
         let graph = target.join("plate").join("plate.lyflow.json");
         assert!(!list(&source, &target).unwrap()[0].copied);
 
@@ -146,23 +141,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&graph).unwrap(), "原图");
 
         assert!(copy(&source, &target, "missing", false).is_err());
-    }
-
-    #[test]
-    fn missing_gallery_is_empty_and_paths_must_be_plain_names() {
-        let root = fixture();
-        assert!(
-            list(&root.path().join("none"), root.path())
-                .unwrap()
-                .is_empty()
-        );
-        let source = root.path().join("source");
         std::fs::write(
             source.join("gallery.json"),
             r#"{"examples":[{"id":"x","title":"","description":"","graph":"../x.lyflow.json","files":[]}]}"#,
         )
         .unwrap();
-        let error = list(&source, root.path()).unwrap_err();
+        let error = list(&source, &target).unwrap_err();
         assert!(error.contains("../x.lyflow.json"), "{error}");
     }
 }

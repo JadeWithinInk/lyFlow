@@ -16,6 +16,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   quality:
@@ -88,95 +89,93 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  public-tools:
-    name: Windows x64 正式 SDK / CLI / MCP / 桌面
+  windows-rust:
+    name: Windows x64 Rust 工作区、宿主与独立客户端
     runs-on: windows-2022
-    timeout-minutes: 60
-    env:
-      # CI 的 debug 产物只用来跑测试，保留行号够定位失败，链接和缓存都更小
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - &setup-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: python -m pip install -r scripts/requirements.txt
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - name: 恢复并验证锁定的 SDK
+      - &restore-sdk
+        name: 恢复并验证锁定的 SDK
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $sdk = ./scripts/restore-native-sdk.ps1 -Destination "$env:RUNNER_TEMP/native-sdk"
           "LYFLOW_NATIVE_SDK=$sdk" >> $env:GITHUB_ENV
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
-      # 每种 feature 组合编出来的代码不同，各跑一遍。check.ps1 的 bridge 步骤已经覆盖默认 feature 的
-      # clippy 与 cargo test；下面几条补其余组合。workspace 带 --all-targets 时，bridge 的 dev-dependency
-      # 会给 lyflow-client 打开 test-util；最后一条是宿主实际依赖的不带 test-util 的客户端。
-      - name: 并行构建桌面前端和检查无默认 feature 的 Rust 工作区
+      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
+      - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
+      - name: 校验 SDK、默认 feature 和独立客户端
+        shell: pwsh
+        run: ./scripts/check.ps1 -Steps manifest,bridge,client -SharedTestsOnLinux:($env:GITHUB_EVENT_NAME -eq 'pull_request')
+      - shell: pwsh
+        run: ./tests/release/test-runtime-nuget-publish.ps1
+
+  public-tools:
+    name: Windows x64 正式 SDK / CLI / MCP / 桌面
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - *checkout-tools
+      - *setup-python
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - *restore-sdk
+      - *rust-cache
+      - name: 并行构建桌面前端与校验无桌面依赖的 CLI
         shell: pwsh
         run: |
-          $clippy = Start-Job -WorkingDirectory $PWD -ScriptBlock {
+          $cli = Start-Job -WorkingDirectory $PWD -ScriptBlock {
             $ErrorActionPreference = 'Stop'
             cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings 2>&1
             if ($LASTEXITCODE) { throw '无默认 feature 的 clippy 检查失败' }
+            cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings 2>&1
+            if ($LASTEXITCODE) { throw 'MCP clippy 检查失败' }
+            ./scripts/check.ps1 -Steps cli 2>&1
           }
           try {
             pnpm install --frozen-lockfile --filter lyflow-app...
             if ($LASTEXITCODE) { throw '桌面前端依赖安装失败' }
             ./scripts/check.ps1 -Steps app-build
-            Receive-Job -Job $clippy -Wait -ErrorAction Stop
-            if ($clippy.State -ne 'Completed') { throw "clippy 未完成：$($clippy.State)" }
+            Receive-Job -Job $cli -Wait -ErrorAction Stop
+            if ($cli.State -ne 'Completed') { throw "CLI 检查未完成：$($cli.State)" }
           } finally {
-            Remove-Job -Job $clippy -Force
+            Remove-Job -Job $cli -Force
           }
-      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
-      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings
-      - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
-      - name: 校验 SDK、Rust（含 MCP）与 CLI（scripts/check.ps1）
-        shell: pwsh
-        run: ./scripts/check.ps1 -Steps manifest,bridge,client,cli
       - run: cargo build --locked -p lyflow-app --features custom-protocol --bin lyflow-app
       - name: 实际 WebView2 运行
         shell: pwsh
         run: |
           $env:LYFLOW_E2E_BIN_DIR = (Resolve-Path target/debug).Path
           pnpm e2e:packaged --only noderun:suiteSmart
-      - shell: pwsh
-        run: ./tests/release/test-runtime-nuget-publish.ps1
 
   linux-tools:
     name: Linux x64 正式 SDK / CLI / MCP
     # 与发版构建同一个系统版本，glibc 不会比用户机器新
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
+      - *checkout-tools
+      - *setup-python
       - run: python -m pip install -r scripts/requirements.txt
-      - name: 恢复并验证锁定的 SDK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $sdk = ./scripts/restore-native-sdk.ps1 -Destination "$env:RUNNER_TEMP/native-sdk"
-          "LYFLOW_NATIVE_SDK=$sdk" >> $env:GITHUB_ENV
+      - *restore-sdk
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target

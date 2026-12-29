@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const UNIT_LIMIT = 280;
+const UNIT_LIMIT = 170;
 const E2E_LIMIT = 300;
 
 const layers = [

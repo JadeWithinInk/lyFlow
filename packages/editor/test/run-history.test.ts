@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { autoRunTargetsReady, paramEditTargets } from '../src/lib/autoRun.ts';
 import {
   changeCount,
   diffRuns,
@@ -82,15 +83,28 @@ const withNodes = (nodes: GraphNode[], extra: Partial<GraphDoc> = {}): GraphDoc 
   ...extra,
 });
 
-test('调参差异与比较基线：有效参数/静音/结构、共享定义去重及预览/取消回退', () => {
+test('调参比较与自动运行：同一改动的差异文本、补跑目标、共享定义和基线回退', () => {
   const rec = (doc: GraphDoc, params: Record<string, unknown> = { thr: 1 }) => ({ doc, params });
-  const cases: [string, ReturnType<typeof rec>, string][] = [
-    // [说明, 后一次, 期望的一行]
-    ['没改', rec(base), '参数没变'],
+  const prev = rec(base);
+  const cases: [string, ReturnType<typeof rec>, string, string[], string[]?][] = [
+    // [说明, 后一次, 差异文本, 补跑节点, 变更的图参数]
+    ['没改', prev, '参数没变', []],
     [
       '稀疏存储里写上缺省值不算改',
       rec(withNodes([{ ...base.nodes[0]!, params: { pointCount: 30000 } }, base.nodes[1]!])),
       '参数没变',
+      [],
+    ],
+    [
+      '移动和改名',
+      rec(
+        withNodes([
+          { ...base.nodes[0]!, ui: { position: { x: 9, y: 9 }, title: 'x' } },
+          base.nodes[1]!,
+        ]),
+      ),
+      '参数没变',
+      [],
     ],
     [
       '改一个参数',
@@ -101,6 +115,7 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
         ]),
       ),
       '粗降采样 · Leaf Size [0.02, 0.02, 0.02] → [0.03, 0.03, 0.03]',
+      ['v'],
     ],
     [
       '参数没有 label 用名字',
@@ -111,18 +126,27 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
         ]),
       ),
       '粗降采样 · minPoints 1 → 3',
+      ['v'],
     ],
     [
       '静音',
       rec(withNodes([{ ...base.nodes[0]!, bypass: true }, base.nodes[1]!])),
       '静音 合成点云',
+      ['g'],
     ],
     [
       '删一个、加一个',
       rec(withNodes([base.nodes[1]!, { id: 'g2', op: 'gen.synthetic', params: {} }])),
       '加了 合成点云；删了 合成点云',
+      [],
     ],
-    ['图参数（配方叠上去之后的取值）', rec(base, { thr: 2.5 }), '图参数 · 阈值 1 → 2.5'],
+    [
+      '图参数（配方叠上去之后的取值）',
+      rec(base, { thr: 2.5 }),
+      '图参数 · 阈值 1 → 2.5',
+      [],
+      ['thr'],
+    ],
     [
       '多了写「等 N 处」',
       rec(
@@ -133,10 +157,40 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
         { thr: 3 },
       ),
       '合成点云 · Point Count 30000 → 9；粗降采样 · Leaf Size [0.02, 0.02, 0.02] → [1, 1, 1]；粗降采样 · minPoints 1 → 2 等 5 处',
+      ['g', 'v'],
+      ['thr'],
     ],
   ];
-  for (const [name, next, want] of cases)
-    assert.equal(diffText(diffRuns(rec(base), next, ops)), want, name);
+  for (const [name, next, want, nodes, graphParams = []] of cases) {
+    assert.equal(diffText(diffRuns(prev, next, ops)), want, name);
+    assert.deepEqual(
+      paramEditTargets(base, next.doc, prev.params, next.params, ops),
+      { nodes, graphParams },
+      name,
+    );
+  }
+  const promoted = withNodes([base.nodes[0]!, { ...base.nodes[1]!, params: {} }], {
+    params: {
+      ...base.params,
+      size: { type: 'vec3f', default: [0.02, 0.02, 0.02], binds: ['v.leafSize'] },
+    },
+  });
+  const values = { ...prev.params, size: [0.02, 0.02, 0.02] };
+  for (const [count, nodes] of [
+    [30000, []],
+    [7, ['g']],
+  ] as const) {
+    const next = {
+      ...promoted,
+      nodes: [{ ...promoted.nodes[0]!, params: { pointCount: count } }, promoted.nodes[1]!],
+    };
+    assert.deepEqual(
+      paramEditTargets(base, next, prev.params, values, ops),
+      { nodes, graphParams: [] },
+      '纳入配方不算改动，同一步的其他参数照常补跑',
+    );
+  }
+
   const shared = (leaf: number): GraphDoc => ({
     ...base,
     nodes: [
@@ -155,10 +209,59 @@ test('调参差异与比较基线：有效参数/静音/结构、共享定义去
     },
   });
   const subOps = new Map([...ops, ['sub:s', desc('sub:s', 'S', [])]]);
+  const from = shared(0.02);
+  const to = shared(0.03);
   assert.equal(
-    diffRuns(rec(shared(0.02)), rec(shared(0.03)), subOps).changes.length,
+    diffRuns(rec(from), rec(to), subOps).changes.length,
     1,
     '两个实例里是同一个节点：改一处只算一处',
+  );
+  const changes = paramEditTargets(from, to, prev.params, prev.params, subOps);
+  assert.deepEqual(
+    changes,
+    { nodes: ['L/v', 'R/v'], graphParams: [] },
+    '共享定义只改一次，两个实例都补跑',
+  );
+  const lifted = structuredClone(from);
+  lifted.subgraphs!.s!.params = [
+    {
+      name: 'size',
+      type: 'vec3f',
+      default: [0.02, 0.02, 0.02],
+      binds: [{ node: 'v', param: 'leafSize' }],
+    },
+  ];
+  lifted.subgraphs!.s!.nodes[0]!.params = {};
+  assert.deepEqual(
+    paramEditTargets(from, lifted, prev.params, prev.params, subOps),
+    { nodes: [], graphParams: [] },
+    '提升为子图参数不补跑',
+  );
+  const bound: GraphDoc = {
+    ...base,
+    nodes: [...base.nodes, ...to.nodes],
+    subgraphs: to.subgraphs!,
+    params: { thr: { type: 'int', default: 1, binds: ['v.minPoints'] } },
+  };
+  const edits = { nodes: ['v', 'g', 'L/v', 'R'], graphParams: ['thr'] };
+  assert.deepEqual(
+    autoRunTargetsReady(
+      bound,
+      edits,
+      new Map([
+        ['v', { state: 'done' }],
+        ['g', { state: 'idle' }],
+        ['L/v', { state: 'error' }],
+        ['R/v', { state: 'skipped' }],
+      ]),
+    ),
+    { nodes: ['v', 'L/v', 'R'], graphParams: ['thr'] },
+    'idle 不补跑，子图按内部节点状态判断',
+  );
+  assert.deepEqual(
+    autoRunTargetsReady(bound, edits, new Map([['g', { state: 'done' }]])),
+    { nodes: ['g'], graphParams: [] },
+    '图参数绑定的节点没跑过，不补跑',
   );
   assert.equal(shortValue('x'.repeat(40)).length, 24, '长字符串截短');
   assert.equal(shortValue(true), '开');

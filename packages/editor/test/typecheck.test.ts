@@ -46,6 +46,38 @@ const ctx: GraphContext = {
     ['voxel', op('voxel', [port('cloud', 'PointCloud')], [port('cloud', 'PointCloud')])],
     ['intensity', op('intensity', [port('cloud', 'PointCloudXYZI')], [])],
     ['box', op('box', [port('box', 'Box2D')], [])],
+    [
+      'merge',
+      op(
+        'merge',
+        [port('a', 'PointCloud'), port('b', 'PointCloud')],
+        [port('cloud', 'PointCloud')],
+      ),
+    ],
+    [
+      'pass',
+      op(
+        'pass',
+        [port('cloud', 'PointCloud')],
+        [port('cloud', 'PointCloud'), port('idx', 'Indices')],
+      ),
+    ],
+    [
+      'extract',
+      op(
+        'extract',
+        [port('cloud', 'PointCloud'), port('indices', 'Indices')],
+        [port('selected', 'PointCloud')],
+      ),
+    ],
+    [
+      'ransac',
+      op(
+        'ransac',
+        [port('cloud', 'PointCloud')],
+        [port('inliers', 'Indices'), port('plane', 'Plane')],
+      ),
+    ],
     ['reroute', op('reroute', [port('in', 'Any')], [port('out', 'Any')])],
   ]),
   typesByName: new Map([
@@ -53,6 +85,8 @@ const ctx: GraphContext = {
     ['PointCloudXYZI', { name: 'PointCloudXYZI', color: '#2', castableTo: ['PointCloud'] }],
     ['Box2D', { name: 'Box2D', color: '#3' }],
     ['Any', { name: 'Any', color: '#4' }],
+    ['Indices', { name: 'Indices', color: '#5' }],
+    ['Plane', { name: 'Plane', color: '#6' }],
   ]),
 };
 const node = (id: string, opId: string): GraphNode => ({ id, op: opId, params: {} });
@@ -86,7 +120,7 @@ const doc: GraphDoc = {
   ],
 };
 
-test('连接判定：类型方向、Any 双向推导、兼容端口、替换输入与成环保护；拖到节点或端口上的唯一端口、替换与歧义/类型/方向/成环拒绝', () => {
+test('拖线与插入：类型方向、Any 推导、成环与替换保护，节点、端口和新算子的吸附选择', () => {
   const P = (n: string, p: string): PortRef => ({ node: n, port: p });
   const cases: [PortRef, PortRef, string | null][] = [
     [P('g', 'cloud'), P('g', 'cloud'), '不能连到自己'],
@@ -168,22 +202,17 @@ test('连接判定：类型方向、Any 双向推导、兼容端口、替换输�
     'v2:cloud',
   ]);
 
-  // 加一个两路输入的 m（合并点云那种）
-  const mctx: GraphContext = {
-    ...ctx,
-    operatorsById: new Map([
-      ...ctx.operatorsById,
-      [
-        'merge',
-        op(
-          'merge',
-          [port('a', 'PointCloud'), port('b', 'PointCloud')],
-          [port('cloud', 'PointCloud')],
-        ),
-      ],
-    ]),
+  const dropDoc: GraphDoc = {
+    ...doc,
+    nodes: [
+      ...doc.nodes,
+      node('m', 'merge'),
+      node('p', 'pass'),
+      node('r3', 'reroute'),
+      node('ra', 'ransac'),
+      node('x', 'extract'),
+    ],
   };
-  const mdoc: GraphDoc = { ...doc, nodes: [...doc.nodes, node('m', 'merge')] };
   const dropCases: [PortRef, 'output' | 'input', string, DropOnNode][] = [
     // [拖的那一头, 方向, 松在谁身上, 期望]
     [
@@ -223,7 +252,7 @@ test('连接判定：类型方向、Any 双向推导、兼容端口、替换输�
   ];
   for (const [ref, side, target, want] of dropCases) {
     assert.deepEqual(
-      dropOnNode(mctx, mdoc, ref, side, target),
+      dropOnNode(ctx, dropDoc, ref, side, target),
       want,
       `${ref.node}.${ref.port}（${side}）→ ${target}`,
     );
@@ -281,38 +310,8 @@ test('连接判定：类型方向、Any 双向推导、兼容端口、替换输�
       `${ref.node}.${ref.port} → ${target.node}.${target.port}（${targetSide}）`,
     );
   }
-});
-
-test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/Any与声明顺序', () => {
-  const ictx: GraphContext = {
-    ...ctx,
-    operatorsById: new Map([
-      ...ctx.operatorsById,
-      [
-        'merge',
-        op(
-          'merge',
-          [port('a', 'PointCloud'), port('b', 'PointCloud')],
-          [port('cloud', 'PointCloud')],
-        ),
-      ],
-      [
-        'pass',
-        op(
-          'pass',
-          [port('cloud', 'PointCloud')],
-          [port('cloud', 'PointCloud'), port('idx', 'Indices')],
-        ),
-      ],
-    ]),
-    typesByName: new Map([...ctx.typesByName, ['Indices', { name: 'Indices', color: '#5' }]]),
-  };
-  const idoc: GraphDoc = {
-    ...doc,
-    nodes: [...doc.nodes, node('m', 'merge'), node('p', 'pass'), node('r3', 'reroute')],
-  };
   const line = doc.edges[0]!; // g.cloud → v1.cloud
-  const cases: [string, string, { inPort: string; outPort: string } | null][] = [
+  const insertCases: [string, string, { inPort: string; outPort: string } | null][] = [
     ['一进一出的体素', 'v3', { inPort: 'cloud', outPort: 'cloud' }],
     ['两个输出只有一个接得上下游（直通滤波那种）', 'p', { inPort: 'cloud', outPort: 'cloud' }],
     ['reroute（Any）', 'r3', { inPort: 'in', outPort: 'out' }],
@@ -320,51 +319,11 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
     ['类型接不上', 'b', null],
     ['没注册的算子', 'ghost', null],
   ];
-  for (const [name, nodeId, want] of cases) {
-    assert.deepEqual(insertPortsFor(ictx, idoc, line, nodeId), want, name);
+  for (const [name, nodeId, want] of insertCases) {
+    assert.deepEqual(insertPortsFor(ctx, dropDoc, line, nodeId), want, name);
   }
 
-  const pctx: GraphContext = {
-    ...ctx,
-    operatorsById: new Map([
-      ...ctx.operatorsById,
-      [
-        'merge',
-        op(
-          'merge',
-          [port('a', 'PointCloud'), port('b', 'PointCloud')],
-          [port('cloud', 'PointCloud')],
-        ),
-      ],
-      [
-        'extract',
-        op(
-          'extract',
-          [port('cloud', 'PointCloud'), port('indices', 'Indices')],
-          [port('selected', 'PointCloud')],
-        ),
-      ],
-      [
-        'ransac',
-        op(
-          'ransac',
-          [port('cloud', 'PointCloud')],
-          [port('inliers', 'Indices'), port('plane', 'Plane')],
-        ),
-      ],
-    ]),
-    typesByName: new Map([
-      ...ctx.typesByName,
-      ['Indices', { name: 'Indices', color: '#5' }],
-      ['Plane', { name: 'Plane', color: '#6' }],
-    ]),
-  };
-  const pdoc: GraphDoc = {
-    ...doc,
-    nodes: [...doc.nodes, node('ra', 'ransac'), node('x', 'extract'), node('r9', 'reroute')],
-  };
-  const P = (n: string, p: string): PortRef => ({ node: n, port: p });
-  const O = (id: string) => pctx.operatorsById.get(id)!;
+  const O = (id: string) => ctx.operatorsById.get(id)!;
   const pendingCases: [string, PortRef, 'output' | 'input', string, string | null][] = [
     // [拖出的那一头, 哪一侧, 新算子, 期望]
     ['点云 → 提取索引：cloud', P('g', 'cloud'), 'output', 'extract', 'cloud'],
@@ -387,10 +346,10 @@ test('插入与新节点吸附：唯一输入输出对，类型精确/可转换/
     ],
     ['反着拖 提取索引.cloud：RANSAC 没有点云输出', P('x', 'cloud'), 'input', 'ransac', null],
     ['推出了类型的 reroute（点云）→ 提取索引：cloud', P('r2', 'out'), 'output', 'extract', 'cloud'],
-    ['没推出类型的 reroute：取第一个', P('r9', 'out'), 'output', 'extract', 'cloud'],
+    ['没推出类型的 reroute：取第一个', P('r3', 'out'), 'output', 'extract', 'cloud'],
   ];
   for (const [name, from, side, opId, want] of pendingCases) {
-    assert.equal(pendingPort(pctx, pdoc, from, side, O(opId)), want, name);
+    assert.equal(pendingPort(ctx, dropDoc, from, side, O(opId)), want, name);
   }
 });
 

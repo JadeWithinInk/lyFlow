@@ -92,6 +92,10 @@ const doc = () => useGraphStore.getState().doc;
 const decode = (text: string) =>
   decodeNodeClipboard(text, useManifestStore.getState().operatorsById);
 const edgesInto = (node: string) => doc().edges.filter((e) => e.to.node === node);
+const edgePairs = () =>
+  doc()
+    .edges.map((e) => `${e.from.node}>${e.to.node}`)
+    .sort();
 
 async function verifyCases(cases: [string, () => void | Promise<void>, boolean?][]) {
   for (const [name, verify, fresh = true] of cases) {
@@ -105,9 +109,8 @@ async function verifyCases(cases: [string, () => void | Promise<void>, boolean?]
   }
 }
 
-test('自动连线候选契约：唯一/歧义、下游支配、Any类型和可选端口', () => {
+test('插入节点和片段：按类型选择外部连线，歧义与可选端口不猜，保留片段内部连线并可一步撤销', async () => {
   const cases = [
-    { name: '唯一候选', sources: ['t.read'], target: 't.locate', wired: 1, ambiguous: 0 },
     { name: '两个候选', sources: ['t.read', 't.read'], target: 't.locate', wired: 0, ambiguous: 1 },
     {
       name: '下游同类型输出取代上游',
@@ -147,17 +150,18 @@ test('自动连线候选契约：唯一/歧义、下游支配、Any类型和可�
     g().undo();
     assert.equal(doc(), before, `${name}：插入及自动连线一条撤销`);
   }
-});
 
-test('片段插入生命周期：外部自动连接、内部连线、撤销与最近算子记录', async () => {
   await verifyCases([
     [
       '插入片段：内部边照搬，对外输入按提示接到片段外唯一的候选上，片段自己的节点不当候选',
       () => {
-        const g = useGraphStore.getState();
-        g.addNode('t.read', { x: 0, y: 0 });
-        const locate = useGraphStore.getState().addNodeAuto('t.locate', { x: 200, y: 0 })
-          .nodeIds[0]!;
+        const g = () => useGraphStore.getState();
+        const read = g().addNodeAuto('t.read', { x: 0, y: 0 }).nodeIds[0]!;
+        const beforeLocate = doc();
+        const located = g().addNodeAuto('t.locate', { x: 200, y: 0 });
+        const locate = located.nodeIds[0]!;
+        assert.deepEqual([located.wired, located.ambiguous.length], [1, 0], '唯一候选');
+        assert.equal(edgesInto(locate)[0]!.from.node, read);
         const snippet: SnippetDesc = {
           id: 't.skeleton',
           label: '骨架',
@@ -190,12 +194,12 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
             ],
           },
         };
-        const before = doc().edges.length;
-        const r = useGraphStore.getState().insertSnippet(snippet, { x: 500, y: 300 });
+        const before = doc();
+        const r = g().insertSnippet(snippet, { x: 500, y: 300 });
         assert.equal(r.nodeIds.length, 3);
         assert.deepEqual(r.missing, ['t.nope']);
         assert.equal(r.wired, 2);
-        assert.equal(doc().edges.length, before + 2 + 2);
+        assert.equal(doc().edges.length, before.edges.length + 2 + 2);
         const line = doc().nodes.find((n) => n.op === 't.line')!;
         assert.equal(line.opVersion, '0.9.0');
         assert.deepEqual(line.params, { historicalDistanceMm: 1 });
@@ -219,9 +223,10 @@ test('片段插入生命周期：外部自动连接、内部连线、撤销与�
         );
         for (const e of edgesInto(line.id)) assert.equal(e.from.node, locate);
         // 一次插入一条撤销
-        useGraphStore.getState().undo();
-        assert.equal(doc().edges.length, before);
-        assert.equal(doc().nodes.length, 2);
+        g().undo();
+        assert.equal(doc(), before, '撤销片段插入以及内外连线');
+        g().undo();
+        assert.equal(doc(), beforeLocate, '撤销单节点插入及自动连线');
       },
     ],
     [
@@ -572,19 +577,14 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
         const a = addNodeWithAutoConnect('t.read', { x: 0, y: 0 }).nodeIds[0]!;
         const b = addNodeWithAutoConnect('t.locate', { x: 200, y: 0 }).nodeIds[0]!;
         const c = addNodeWithAutoConnect('t.line', { x: 400, y: 0 }).nodeIds[0]!;
-        const edgesOf = () =>
-          useGraphStore
-            .getState()
-            .doc.edges.map((e) => `${e.from.node}>${e.to.node}`)
-            .sort();
-        const before = edgesOf();
+        const before = edgePairs();
         assert.ok(
           before.includes(`${a}>${b}`) && before.includes(`${b}>${c}`),
           JSON.stringify(before),
         );
         useGraphStore.getState().deleteNodes([b]);
         assert.deepEqual(
-          edgesOf().filter((e) => e.includes(b)),
+          edgePairs().filter((e) => e.includes(b)),
           [],
           '连着 b 的边都没了',
         );
@@ -593,7 +593,7 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
           false,
         );
         useGraphStore.getState().undo();
-        assert.deepEqual(edgesOf(), before);
+        assert.deepEqual(edgePairs(), before);
       },
     ],
     [
@@ -689,20 +689,15 @@ test('删除与接通契约：边清理、修复规划、Any转接和单步撤�
         useGraphStore.getState().connect({ node: j1, port: 'value' }, { node: j2, port: 'value' });
         useGraphStore.getState().connect({ node: j2, port: 'value' }, { node: j3, port: 'value' });
         const past = useGraphStore.getState().past.length;
-        const edgesOf = () =>
-          useGraphStore
-            .getState()
-            .doc.edges.map((e) => `${e.from.node}>${e.to.node}`)
-            .sort();
         assert.deepEqual(useGraphStore.getState().deleteNodesHealing([j2]), {
           wired: 1,
           unresolved: 0,
           dropped: [],
         });
-        assert.deepEqual(edgesOf(), [`${j1}>${j3}`]);
+        assert.deepEqual(edgePairs(), [`${j1}>${j3}`]);
         assert.equal(useGraphStore.getState().past.length - past, 1, '一条撤销');
         useGraphStore.getState().undo();
-        assert.deepEqual(edgesOf(), [`${j1}>${j2}`, `${j2}>${j3}`].sort());
+        assert.deepEqual(edgePairs(), [`${j1}>${j2}`, `${j2}>${j3}`].sort());
       },
     ],
   ]);

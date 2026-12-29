@@ -2,6 +2,7 @@
 // 传输层是内存里的假实现 —— 真的 app data 目录、真的写盘在 e2e editor-core 的 suitePanels 里走一遍。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
 import {
   askRestoreUntitled,
@@ -96,7 +97,7 @@ function fresh(transportOpts?: FakeOptions) {
   return t;
 }
 
-test('未命名备份：未保存/已保存写入条件、恢复后的未保存保护、撤销与清理；无接口、损坏内容与空图都不能恢复', async () => {
+test('未命名图备份与恢复：恢复后撤销也保持未保存，另存或放弃前确认；无接口、损坏内容与空图都不能恢复', async () => {
   const t = fresh();
   await autosaveTick();
   assert.equal(t.files.size, 0, '空白新图不备份');
@@ -124,12 +125,46 @@ test('未命名备份：未保存/已保存写入条件、恢复后的未保存�
   g().addNode('filter.voxel_grid', { x: 300, y: 0 });
   g().undo();
   assert.equal(g().dirty, true, '恢复后改动再撤销也不能变成已保存');
+  try {
+    const cases: [string, string | null, boolean, boolean, boolean][] = [
+      // [说明, 点了哪个（null = Esc）, 保存的结果, 期望能接着做, 期望调了保存]
+      ['保存、存成了', 'save', true, true, true],
+      ['保存、另存为对话框取消了（或写盘出错）', 'save', false, false, true],
+      ['不保存', 'discard', true, true, false],
+      ['取消', 'cancel', true, false, false],
+      ['Esc', null, true, false, false],
+    ];
+    for (const [name, choice, saved, want, wantSave] of cases) {
+      let calls = 0;
+      const pending = resolveUnsaved('新建', async () => {
+        calls += 1;
+        return saved;
+      });
+      const modal = choiceModal();
+      assert.deepEqual(
+        modal?.choices.map((c) => c.id),
+        ['save', 'discard', 'cancel'],
+        `${name}：保存排第一（默认拿焦点）`,
+      );
+      assert.match(modal?.message ?? '', /这张图有改动还没保存。新建之前/, name);
+      settleModal(choice);
+      assert.deepEqual([await pending, calls === 1], [want, wantSave], name);
+    }
+  } finally {
+    settleModal(null);
+  }
   await discardUntitledBackup();
   assert.deepEqual([t.files.size, await findUntitledBackup()], [0, null], '丢弃后不会再次发现备份');
 
   g().markSaved('g.lyflow.json');
   await autosaveTick();
   assert.deepEqual([g().dirty, t.files.size], [false, 0], '已保存且未改动不写备份');
+  assert.equal(
+    await resolveUnsaved('新建', async () => assert.fail('没有改动不该存')),
+    true,
+    '没有改动：不问、直接接着做',
+  );
+  assert.equal(useModalStore.getState().current, null);
   g().addNode('filter.voxel_grid', { x: 300, y: 0 });
   await autosaveTick();
   assert.deepEqual([...t.files.keys()], ['g.lyflow.json~'], '已保存文档的备份不写进未命名路径');
@@ -162,7 +197,6 @@ test('未命名备份：未保存/已保存写入条件、恢复后的未保存�
 test('打开有备份的图：正文读成功才删图与配方的备份；读不出来就留着，并问要不要从备份打开', async () => {
   const P = 'C:/w/点2.lyflow.json';
   const RECIPES = 'C:/w/点2.recipes/autosave~.json';
-  const tick = () => new Promise((r) => setTimeout(r, 0));
   const NEWER = ['restore', 'discard', 'cancel'];
   const UNREADABLE = ['restore', 'cancel'];
   const damaged = `${P} 不是合法的 GraphDoc`;
@@ -266,46 +300,5 @@ test('打开有备份的图：正文读成功才删图与配方的备份；读�
     }
   } finally {
     setDialogs(undefined);
-  }
-});
-
-test('有没存的改动时问「保存 / 不保存 / 取消」：存成了或不保存才接着做；另存为取消了等于取消', async () => {
-  fresh();
-  try {
-    const cases: [string, string | null, boolean, boolean, boolean][] = [
-      // [说明, 点了哪个（null = Esc）, 保存的结果, 期望能接着做, 期望调了保存]
-      ['保存、存成了', 'save', true, true, true],
-      ['保存、另存为对话框取消了（或写盘出错）', 'save', false, false, true],
-      ['不保存', 'discard', true, true, false],
-      ['取消', 'cancel', true, false, false],
-      ['Esc', null, true, false, false],
-    ];
-    for (const [name, choice, saved, want, wantSave] of cases) {
-      useGraphStore.setState({ dirty: true });
-      let calls = 0;
-      const pending = resolveUnsaved('新建', async () => {
-        calls += 1;
-        return saved;
-      });
-      const modal = choiceModal();
-      assert.deepEqual(
-        modal?.choices.map((c) => c.id),
-        ['save', 'discard', 'cancel'],
-        `${name}：保存排第一（默认拿焦点）`,
-      );
-      assert.match(modal?.message ?? '', /这张图有改动还没保存。新建之前/, name);
-      settleModal(choice);
-      assert.deepEqual([await pending, calls === 1], [want, wantSave], name);
-    }
-    useGraphStore.setState({ dirty: false });
-    assert.equal(
-      await resolveUnsaved('新建', async () => assert.fail('没有改动不该存')),
-      true,
-      '没有改动：不问、直接接着做',
-    );
-    assert.equal(useModalStore.getState().current, null);
-  } finally {
-    settleModal(null);
-    useGraphStore.setState({ dirty: false });
   }
 });

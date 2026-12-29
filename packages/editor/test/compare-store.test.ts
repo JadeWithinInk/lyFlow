@@ -126,12 +126,13 @@ test('预览的快捷键不与画布的撞：Ctrl+Shift+D 对比 / Ctrl+D 原地
   assert.deepEqual(collided, []);
 });
 
-test('预览最大化：画布定位和面板动作还原视图，其他动作保留最大化', () => {
+test('预览和对比状态：定位、测量和面板操作对最大化的影响，选择或钉住进入、冻结换 B 与退出', () => {
   const beforeUi = useUiStore.getState();
   const beforeCompare = useCompareStore.getState();
   try {
     const ui = () => useUiStore.getState();
-    const cases: [string, () => void, boolean][] = [
+    const cmp = () => useCompareStore.getState();
+    const panelActions: [string, () => void, boolean][] = [
       // [说明, 动作, 之后还最大化着吗]
       ['定位到节点（F8、查找节点、出错的链接）', () => ui().revealNode([], 'n1'), false],
       ['打开参数面板', () => ui().toggleParamPanel(true), false],
@@ -156,7 +157,7 @@ test('预览最大化：画布定位和面板动作还原视图，其他动作�
       ['开测量', () => ui().setViewerMeasuring(true), true],
       ['换层（连线查看器「在主 3D 视图打开」）', () => ui().setPath([]), true],
     ];
-    for (const [name, act, still] of cases) {
+    for (const [name, act, still] of panelActions) {
       useUiStore.setState({
         viewerMaximized: true,
         viewerMeasuring: false,
@@ -165,28 +166,22 @@ test('预览最大化：画布定位和面板动作还原视图，其他动作�
       act();
       assert.equal(ui().viewerMaximized, still, name);
     }
-    // 面板开着（最大化时看不见）再点「参数」：是想看面板 —— 还原，面板照旧开着（以前把看不见的面板关掉了）
+    const restorePanel = () => {
+      ui().setViewerMaximized(true);
+      ui().toggleParamPanel();
+      assert.deepEqual(
+        [ui().viewerMaximized, ui().paramPanel.open],
+        [false, true],
+        '最大化时重新打开参数面板',
+      );
+    };
     useUiStore.setState({
       viewerMaximized: false,
       paramPanel: { ...ui().paramPanel, open: true, maximized: false },
     });
-    ui().setViewerMaximized(true);
-    ui().toggleParamPanel();
-    assert.deepEqual(
-      [ui().viewerMaximized, ui().paramPanel.open],
-      [false, true],
-      '最大化着点「参数」',
-    );
-  } finally {
+    restorePanel();
     useUiStore.setState(beforeUi, true);
     useCompareStore.setState(beforeCompare, true);
-  }
-});
-
-test('对比生命周期：选择或钉住进入、展开预览、冻结换B及节点删除后退出', () => {
-  const beforeUi = useUiStore.getState();
-  const beforeCompare = useCompareStore.getState();
-  try {
     const cases: [string, ResetOptions, ReturnType<typeof state>][] = [
       // [说明, reset 参数, 期望]
       [
@@ -227,12 +222,15 @@ test('对比生命周期：选择或钉住进入、展开预览、冻结换B及�
     ];
     for (const [name, setup, want] of cases) {
       reset(setup);
-      useCompareStore.getState().toggle();
+      cmp().toggle();
       assert.deepEqual(state(), want, name);
-      if (setup.panel?.open) assert.equal(useUiStore.getState().paramPanel.viewerOpen, true, name);
+      if (setup.panel?.open) {
+        assert.equal(ui().paramPanel.viewerOpen, true, name);
+        restorePanel();
+        assert.equal(cmp().on, true, '还原参数面板不退出对比');
+      }
     }
 
-    const cmp = () => useCompareStore.getState();
     reset();
     cmp().freeze(snap('r0'));
     assert.equal(state().frozen, null, '没在对比时冻结无效');
@@ -301,8 +299,8 @@ test('对比生命周期：选择或钉住进入、展开预览、冻结换B及�
     ];
     for (const [name, slot, doc, alive] of pruneCases) {
       reset();
-      useCompareStore.getState().enter(slot, snap('r'));
-      useCompareStore.getState().prune(doc);
+      cmp().enter(slot, snap('r'));
+      cmp().prune(doc);
       assert.deepEqual(
         [state().on, state().toast],
         alive ? [true, null] : [false, COMPARE_B_GONE],

@@ -369,23 +369,11 @@ pub(super) fn publish(
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    };
-    fn archive() -> std::path::PathBuf {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "lyflow-p6-wire-{}-{}.bin",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut f = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        f.write_all(&[0, 255, 128, 4, 0, 9, 1]).unwrap();
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn archive() -> tempfile::TempPath {
+        let path = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+        std::fs::write(&path, [0, 255, 128, 4, 0, 9, 1]).unwrap();
         path
     }
     fn receive(stream: &mut TcpStream) -> Value {
@@ -413,92 +401,84 @@ mod tests {
         format!("{}\n",json!({"type":"lyflow.PublishAck.v1","schemaVersion":1,"frameId":value["frameId"],"session":value["metadata"]["session"],"accepted":true})).into_bytes()
     }
     #[test]
-    fn real_tcp_publication_preserves_binary_and_requires_matching_session_epoch_and_frame_ack() {
-        for (mismatch, session) in [(false, true), (true, true), (false, false)] {
+    fn publication_sends_one_binary_frame_and_requires_a_matching_ack() {
+        let path = archive();
+        for (mode, expected) in [
+            ("session", None),
+            ("plain", None),
+            ("epoch", Some("mismatched_ack")),
+            ("frame", Some("mismatched_ack")),
+            ("disconnect", Some("disconnected")),
+            ("timeout", Some("timeout")),
+            ("cancel", Some("cancelled")),
+        ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = format!("tcp://{}", listener.local_addr().unwrap());
-            let server = std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut value = receive(&mut stream);
-                if mismatch {
-                    value["metadata"]["session"]["epoch"] = json!("wrong");
-                }
-                stream.write_all(&ack(&value)).unwrap();
-            });
-            let path = archive();
-            let meta = if session {
+            let cancelled = AtomicBool::new(false);
+            let meta = if matches!(mode, "session" | "epoch") {
                 json!({"frameId":"f","session":{"id":"s","epoch":"2","sequence":"3"}})
             } else {
                 json!({"frameId":"f"})
             };
-            let result = publish(
-                &path,
-                &meta,
-                &address,
-                "work/results",
-                Duration::from_secs(2),
-                100,
-                || false,
-            );
-            if mismatch {
-                assert_eq!(result.unwrap_err().kind, "mismatched_ack");
-            } else {
-                assert_eq!(result.unwrap()["acknowledged"], true);
-            }
-            server.join().unwrap();
-            std::fs::remove_file(path).unwrap();
-        }
-    }
-    #[test]
-    fn disconnect_timeout_and_cancel_are_unconfirmed_without_automatic_frame_retry() {
-        for mode in ["disconnect", "timeout", "cancel"] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let address = format!("tcp://{}", listener.local_addr().unwrap());
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let signal = Arc::clone(&cancelled);
-            let server = std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                receive(&mut stream);
-                signal.store(mode == "cancel", Ordering::SeqCst);
-                if mode != "disconnect" {
-                    // 等发布端自己收场、关掉连接
-                    let _ = stream.read(&mut [0]);
-                }
-                listener.set_nonblocking(true).unwrap();
-                assert!(
-                    matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
-                );
+            let timeout = Duration::from_secs(if mode == "timeout" { 1 } else { 30 });
+            listener.set_nonblocking(true).unwrap();
+            let result = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let started = Instant::now();
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    && started.elapsed() < timeout =>
+                            {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            Err(e) => panic!("{mode}: {e}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    let mut value = receive(&mut stream);
+                    assert_eq!(value["metadata"], meta, "{mode}");
+                    match mode {
+                        "disconnect" => return,
+                        "timeout" | "cancel" => {
+                            cancelled.store(mode == "cancel", Ordering::SeqCst);
+                            let _ = stream.read(&mut [0]);
+                            return;
+                        }
+                        "epoch" => value["metadata"]["session"]["epoch"] = json!("wrong"),
+                        "frame" => value["frameId"] = json!("wrong"),
+                        _ => {}
+                    }
+                    stream.write_all(&ack(&value)).unwrap();
+                });
+                publish(&path, &meta, &address, "work/results", timeout, 100, || {
+                    cancelled.load(Ordering::SeqCst)
+                })
             });
-            let path = archive();
-            let meta = json!({"frameId":"f"});
-            let result = publish(
-                &path,
-                &meta,
-                &address,
-                "results",
-                Duration::from_millis(if mode == "timeout" { 1000 } else { 30_000 }),
-                100,
-                || cancelled.load(Ordering::SeqCst),
-            )
-            .unwrap_err();
-            assert!(result.unconfirmed);
-            assert_eq!(
-                result.kind,
-                match mode {
-                    "disconnect" => "disconnected",
-                    "cancel" => "cancelled",
-                    _ => "timeout",
-                }
+            if let Some(kind) = expected {
+                let err = result.unwrap_err();
+                assert!(err.unconfirmed, "{mode}: {err}");
+                assert_eq!(err.kind, kind, "{mode}: {err}");
+            } else {
+                assert_eq!(result.unwrap()["acknowledged"], true, "{mode}");
+            }
+            assert!(
+                matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+                "{mode}: unexpected retry"
             );
-            server.join().unwrap();
-            std::fs::remove_file(path).unwrap();
         }
-        assert!(endpoint("tcp://hostname.example:123").is_err());
-        assert!(endpoint("http://127.0.0.1:123").is_err());
-        assert!(endpoint("tcp://127.0.0.1:0").is_err());
     }
     #[test]
     fn connecting_reports_refusal_and_stays_responsive_to_deadline_and_cancel() {
+        for invalid in [
+            "tcp://hostname.example:123",
+            "http://127.0.0.1:123",
+            "tcp://127.0.0.1:0",
+        ] {
+            assert!(endpoint(invalid).is_err(), "{invalid}");
+        }
         let closed = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -527,6 +507,5 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_millis(1500), "{kind}");
             }
         }
-        std::fs::remove_file(path).unwrap();
     }
 }

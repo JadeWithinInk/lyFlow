@@ -1,15 +1,13 @@
 #Requires -Version 7.0
 param(
-  [string[]]$Steps
+  [string[]]$Steps,
+  [switch]$SharedTestsOnLinux
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
 $allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend", "frontend-checks", "app-build")
 $picked = @($Steps | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($s in $picked) {
-  if ($allSteps -notcontains $s) { throw "不认识的步骤: $s（可选：$($allSteps -join '、')）" }
-}
 function Want($name) { return $picked.Count -eq 0 -or $picked -contains $name }
 
 function Step($name) { Write-Host "`n=== $name ===" -ForegroundColor Cyan }
@@ -29,6 +27,10 @@ function Remove-OwnAppData {
   }
 }
 trap { Remove-OwnAppData; break }
+
+foreach ($s in $picked) {
+  if ($allSteps -notcontains $s) { throw "不认识的步骤: $s（可选：$($allSteps -join '、')）" }
+}
 
 if (Want "manifest") {
   $sdk = if ($env:LYFLOW_NATIVE_SDK) { $env:LYFLOW_NATIVE_SDK } else { Join-Path $root "build/native-sdk" }
@@ -116,7 +118,16 @@ if (Want "bridge") {
   try {
     cargo clippy --quiet --locked @scope --all-targets -- -D warnings
     if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
-    cargo test --quiet --locked @scope --no-fail-fast
+    $testArgs = @()
+    if ($IsWindows -and $SharedTestsOnLinux) {
+      $shared = @(
+        "agent", "cli", "cli::delivery::text", "disk_cache", "eval", "graph",
+        "hex", "pcd", "perturb", "recipe", "scene", "ulid"
+      )
+      Write-Host "以下模块的通用单测由 Linux 执行：$($shared -join '、')"
+      $testArgs = @("--") + @($shared | ForEach-Object { "--skip"; "${_}::tests::" })
+    }
+    cargo test --quiet --locked @scope --no-fail-fast @testArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
   } finally { Pop-Location }
 }
@@ -150,6 +161,9 @@ if (Want "cli") {
     if ($LASTEXITCODE -ne 0) { throw "CLI 构建失败" }
     & $env:LYFLOW_CLI manifest --check | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "lyflow manifest --check 失败" }
+    $version = ($metadata.packages | Where-Object name -eq 'lyflow-app').version
+    python -I "$root/tests/release/mcp_stdio.py" $env:LYFLOW_CLI "$root/examples" $version
+    if ($LASTEXITCODE -ne 0) { throw "lyflow mcp 握手或工具清单检查失败" }
     # 各 solution 的场景测试经刚构建的 CLI 跑（solutions/*/tests/test_*.py，只用标准库）
     foreach ($test in Get-ChildItem (Join-Path $root "solutions/*/tests/test_*.py")) {
       python -I $test.FullName

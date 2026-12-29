@@ -329,47 +329,7 @@ test('curve：合法性、插值与受限编辑保持曲线及结构相等契约
   for (const [name, value, equal] of equalities) assert.equal(valueEquals(a, value), equal, name);
 });
 
-// 数字框拖一格、按一下 ↑↓ 走多少。修前没范围的一律 0.01、整数一律 1：1e-3 量级的值拖 1 px 就被量化成 0
-test('数值编辑：步长量级、全角算式、相对改法、夹住取整与路径规范化', async () => {
-  const P = (extra: Partial<Param>): Param => ({
-    name: 'p',
-    type: 'float',
-    label: 'P',
-    default: 0,
-    ...extra,
-  });
-  const stepCases: [string, Param, boolean, number | undefined, number][] = [
-    ['声明了 step', P({ step: 0.25 }), false, 3, 0.25],
-    ['浮点有范围 0–1：0.005', P({ min: 0, max: 1 }), false, 0.3, 0.005],
-    [
-      'soft 范围优先，0–3 的 1/200 修整成 0.01',
-      P({ min: 0, max: 100, softMin: 0, softMax: 3 }),
-      false,
-      1,
-      0.01,
-    ],
-    [
-      '整数有范围（点数 1–500000）：2000，不再是 1',
-      P({ min: 1, softMax: 500000 }),
-      true,
-      40000,
-      2000,
-    ],
-    ['整数没范围，值 1000：10', P({}), true, 1000, 10],
-    ['浮点没范围，值 10：0.1', P({}), false, 10, 0.1],
-    ['浮点没范围，值 1e-3：1e-5', P({}), false, 1e-3, 1e-5],
-    ['值是 0：看默认值 0.5', P({ default: 0.5 }), false, 0, 0.001],
-    ['什么都没有：浮点 0.01', P({}), false, undefined, 0.01],
-    ['什么都没有：整数 1', P({}), true, 0, 1],
-  ];
-  for (const [name, param, integer, ref, want] of stepCases) {
-    assert.ok(
-      Math.abs(stepFor(param, integer, ref) - want) < want * 1e-9,
-      `${name}：得到 ${stepFor(param, integer, ref)}`,
-    );
-  }
-  assert.deepEqual([2499.995, 0.015, 0.005, 7, 1].map(niceStep), [2000, 0.01, 0.005, 5, 1]);
-
+test('数值与路径编辑：全角算式、相对改法、夹住取整与路径规范化', async () => {
   // 数字框里打的字（lib/numExpr）：数、算式、相对改法、输入法的全角符号；夹住与取整要说一声
   const { applyNumEdit, numEditNote, parseNumEdit } = await import('../src/lib/numExpr.ts');
   type Lim = Parameters<typeof applyNumEdit>[2];
@@ -516,18 +476,20 @@ test('carryParams：换成别的算子时哪些参数带过去', async () => {
   );
 });
 
-test('参数说明那一行（检查器「参数说明」开着时）：默认值、范围、常用范围、单位、枚举的可选项', () => {
+test('检查器参数规格：默认值、单位、枚举、常用范围与编辑步长', () => {
   const P = (over: Partial<Param>): Param => ({ name: 'p', type: 'float', default: 0, ...over });
-  const cases: [string, Param, string][] = [
+  const cases: [string, Param, string, number?][] = [
     [
       '数、上下限、单位',
       P({ default: 0.02, min: 0, max: 1, unit: 'm' }),
       '默认 0.02 m · 范围 0 – 1 m',
+      0.005,
     ],
     [
       '常用范围与范围不同才写',
       P({ default: 5, min: 0, max: 100, softMin: 0, softMax: 10 }),
       '默认 5 · 范围 0 – 100 · 常用 0 – 10',
+      0.05,
     ],
     [
       '常用范围与范围一样不重复写',
@@ -598,7 +560,39 @@ test('参数说明那一行（检查器「参数说明」开着时）：默认�
       '默认 T[0, 0, 0] R[0, 0, 0]° · 平移单位 mm',
     ],
   ];
-  for (const [name, param, want] of cases) assert.equal(paramFacts(param), want, name);
+  for (const [name, param, want, step] of cases) {
+    assert.equal(paramFacts(param), want, name);
+    if (step !== undefined) assert.equal(stepFor(param, false, 0.3), step, name);
+  }
+  const stepCases: [string, Param, boolean, number | undefined, number][] = [
+    ['声明了 step', P({ step: 0.25 }), false, 3, 0.25],
+    [
+      'soft 范围优先，0–3 的 1/200 修整成 0.01',
+      P({ min: 0, max: 100, softMin: 0, softMax: 3 }),
+      false,
+      1,
+      0.01,
+    ],
+    [
+      '整数有范围（点数 1–500000）：2000，不再是 1',
+      P({ min: 1, softMax: 500000 }),
+      true,
+      40000,
+      2000,
+    ],
+    ['整数没范围，值 1000：10', P({}), true, 1000, 10],
+    ['浮点没范围，值 10：0.1', P({}), false, 10, 0.1],
+    ['浮点没范围，值 1e-3：1e-5', P({}), false, 1e-3, 1e-5],
+    ['值是 0：看默认值 0.5', P({ default: 0.5 }), false, 0, 0.001],
+    ['什么都没有：浮点 0.01', P({}), false, undefined, 0.01],
+    ['什么都没有：整数 1', P({}), true, 0, 1],
+  ];
+  for (const [name, param, integer, ref, want] of stepCases) {
+    const step = stepFor(param, integer, ref);
+    assert.ok(Math.abs(step - want) < want * 1e-9, name + '：得到 ' + step);
+  }
+  assert.deepEqual([2499.995, 0.015, 0.005, 7, 1].map(niceStep), [2000, 0.01, 0.005, 5, 1]);
+
   // curve：摘要里的 · 换成逗号（不与这一行分隔各项的撞），上下限管的是 y
   assert.equal(
     paramFacts(

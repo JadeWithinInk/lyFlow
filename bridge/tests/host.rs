@@ -100,26 +100,12 @@ struct Fixture {
     events: Events,
 }
 
-fn fixture() -> Fixture {
-    let scenes = Arc::new(Scenes {
-        sessions: Mutex::new(BTreeMap::new()),
-    });
-    scenes
-        .sessions
-        .lock()
-        .unwrap()
-        .insert("s1".into(), synthetic_profile(1.5));
-    scenes
-        .sessions
-        .lock()
-        .unwrap()
-        .insert("s2".into(), synthetic_profile(2.5));
-
+fn fixture(scenes: Option<Arc<dyn SceneProvider>>) -> Fixture {
     let cfg = HostConfig {
         workspace_root: None,
         // 空清单 = 这个宿主不要库算子。测试进程不该去碰 app data。
         library_dirs: Some(Vec::new()),
-        scenes: Some(scenes.clone() as Arc<dyn SceneProvider>),
+        scenes,
         hot_reload: false,
         python: Some(Default::default()),
     };
@@ -210,24 +196,20 @@ fn events_of<'a>(all: &'a [serde_json::Value], run_id: &str) -> Vec<&'a serde_js
 // ------------------------------------------------------------------ 冒烟
 
 /// `lyflow_handler!` 跨 crate 挂得上，两条只读命令走得通。
-#[test]
-fn manifest_and_core_info_over_ipc() {
-    let f = fixture();
-    let view = webview(&f.app);
-
-    let manifest = invoke(&view, "get_manifest", serde_json::json!({})).expect("get_manifest 失败");
+fn check_host_info(view: &tauri::WebviewWindow<MockRuntime>) {
+    let manifest = invoke(view, "get_manifest", serde_json::json!({})).expect("get_manifest 失败");
     assert_eq!(manifest["schemaVersion"], 1);
     let ops = manifest["operators"].as_array().expect("没有 operators");
 
-    let info = invoke(&view, "get_core_info", serde_json::json!({})).expect("get_core_info 失败");
+    let info = invoke(view, "get_core_info", serde_json::json!({})).expect("get_core_info 失败");
     assert_eq!(info["operatorCount"].as_u64().unwrap() as usize, ops.len());
     assert!(!info["version"].as_str().unwrap().is_empty());
-    let python = invoke(&view, "get_python_settings", serde_json::json!({})).unwrap();
+    let python = invoke(view, "get_python_settings", serde_json::json!({})).unwrap();
     assert_eq!(python["supported"], true);
     assert_eq!(python["editable"], false);
     assert_eq!(python["config"]["executable"], "");
     let error = invoke(
-        &view,
+        view,
         "set_python_settings",
         serde_json::json!({"config":{"executable":"python", "packagePaths":[], "timeoutMs":60000}}),
     )
@@ -238,7 +220,7 @@ fn manifest_and_core_info_over_ipc() {
 /// 读点云文件也是一次运行，握着算子描述：维护窗口（重扫库目录、热重载）里不开跑，窗口结束才读。
 #[test]
 fn load_cloud_file_waits_for_the_maintenance_window() {
-    let f = fixture();
+    let f = fixture(None);
     let view = webview(&f.app);
     let args = serde_json::json!({
         "path": repo_root().join("examples/p5-plane.pcd"), "graphPath": null, "maxPoints": 1000,
@@ -275,9 +257,16 @@ fn run_scene(view: &tauri::WebviewWindow<MockRuntime>, scene: &str) -> Result<St
 /// 换一片云，`n_in` 的 cacheKey 必须变 —— 不变的表现是「产线上两台车量出一模一样的值」。
 /// 会话不存在时宿主的报错原样交给人看。
 #[test]
-fn run_graph_injects_the_host_profile() {
-    let f = fixture();
+fn host_ipc_reports_capabilities_and_requires_a_valid_scene_for_injection() {
+    let scenes = Scenes {
+        sessions: Mutex::new(BTreeMap::from([
+            ("s1".into(), synthetic_profile(1.5)),
+            ("s2".into(), synthetic_profile(2.5)),
+        ])),
+    };
+    let f = fixture(Some(Arc::new(scenes)));
     let view = webview(&f.app);
+    check_host_info(&view);
 
     let mut keys = Vec::new();
     for scene in ["s1", "s2"] {
@@ -333,23 +322,9 @@ fn run_graph_injects_the_host_profile() {
 
     let err = run_scene(&view, "不存在的会话").unwrap_err();
     assert!(err.contains("点云会话已失效"), "{err}");
-}
 
-/// 没配 SceneProvider 的宿主带着 sceneId 来，要直接报错而不是跑一张没注入的图。
-#[test]
-fn scene_id_without_a_provider_is_an_error() {
-    let app = host::attach(
-        mock_builder(),
-        HostConfig {
-            library_dirs: Some(Vec::new()),
-            hot_reload: false,
-            ..HostConfig::default()
-        },
-    )
-    .invoke_handler(lyflow_lib::lyflow_handler![])
-    .build(mock_context(noop_assets()))
-    .expect("建 mock app 失败");
-    let err = run_scene(&webview(&app), "s1").unwrap_err();
+    let without_scenes = fixture(None);
+    let err = run_scene(&webview(&without_scenes.app), "s1").unwrap_err();
     assert!(err.contains("没有配置 SceneProvider"), "{err}");
 }
 

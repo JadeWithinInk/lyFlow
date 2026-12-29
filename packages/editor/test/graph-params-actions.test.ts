@@ -28,7 +28,7 @@ import { useManifestStore } from '../src/store/manifest.ts';
 import { resetRecipes, runParamsOf, selectRecipe, useRecipeStore } from '../src/store/recipe.ts';
 import { useUiStore } from '../src/store/ui.ts';
 import type { GraphDoc, GraphLevel, GraphParam, SubgraphDef } from '../src/types/graph.ts';
-import { installTransport, readExampleGraph, readManifest } from './helpers.ts';
+import { installTransport, readExampleGraph, readManifest, verifyCases } from './helpers.ts';
 
 const manifest = readManifest();
 const example = readExampleGraph();
@@ -61,19 +61,7 @@ const node = (id: string, lvl: GraphLevel = doc()) => lvl.nodes.find((n) => n.id
 const inClean = () =>
   useUiStore.getState().setPath([{ nodeId: 'n_clean', subgraphId: 'sg_clean' }]);
 
-function verifyCases(cases: [string, () => void, boolean?][], arrange?: () => void) {
-  for (const [name, verify, fresh = true] of cases) {
-    if (fresh) arrange?.();
-    try {
-      verify();
-    } catch (error) {
-      if (error instanceof Error) error.message = `${name}：${error.message}`;
-      throw error;
-    }
-  }
-}
-
-test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及单步撤销', () => {
+test('节点参数编辑与复制：多选、剪贴板、恢复默认、复制时的有效值与可选输入连线、单步撤销', () => {
   verifyCases(
     [
       [
@@ -233,6 +221,7 @@ test('节点参数编辑：多选、剪贴板与恢复默认的稀疏存储及�
           );
         },
       ],
+      ['复制节点时保留图参数或子图实例的有效值，按需保留输入连线', checkNodeCopies, false],
       [
         '右键全部恢复默认：节点上写着的都删掉，一条撤销；被图参数提供的不动',
         () => {
@@ -328,7 +317,7 @@ test('换成别的算子：id、标题照旧；同名同类型的线留下、别
   assert.deepEqual([doc(), g().past.length], [untouched, pastBefore]);
 });
 
-test('节点复制：图参数/子图实例有效值与可选输入连线继承', () => {
+function checkNodeCopies() {
   const valueCases = [
     { name: '图参数当前值', path: null, value: [0.03, 0.03, 0.03] },
     { name: '子图实例显式值', path: 'n_clean', value: [0.02, 0.02, 0.02] },
@@ -343,6 +332,7 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
       g().promoteToGraphParam('n_voxel', 'leafSize');
       g().setGraphParamDefault('leafSize', value);
     }
+    const original = doc();
     const id = g().duplicateNodes([path ? 's_voxel' : 'n_voxel']).nodeIds[0]!;
     const lvl = path ? doc().subgraphs!.sg_clean! : doc();
     assert.deepEqual(node(id, lvl).params!.leafSize, value, `${name}：副本物化有效值`);
@@ -350,6 +340,8 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
       assert.deepEqual(doc().params!.leafSize!.binds, ['n_voxel.leafSize'], '副本不加入绑定');
       assert.equal(node('n_voxel').params!.leafSize, undefined, '原件仍由图参数提供');
     }
+    g().undo();
+    assert.equal(doc(), original, `${name}：一次撤销回到复制之前`);
   }
 
   interface DuplicateWant {
@@ -456,9 +448,9 @@ test('节点复制：图参数/子图实例有效值与可选输入连线继承'
     g().undo();
     assert.deepEqual(doc(), before, `${name}：一次撤销完全还原`);
   }
-});
+}
 
-test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与单步撤销', () => {
+test('图参数绑定、编辑与撤销：逐级提升，拒绝重复或类型不符，解绑及删除保留有效值，改名和规格过滤', () => {
   const cases = [
     {
       name: '顶层显式值',
@@ -534,9 +526,7 @@ test('图参数纳入与编辑：顶层、子图逐级提升、已有提升与�
     g().undo();
     assert.deepEqual(doc(), before, `${scenario}：一次撤销提升完全还原`);
   }
-});
 
-test('图参数绑定与规格：拒绝重复/类型不符、解绑及删除保持有效值、改名与规格字段、运行参数过滤', () => {
   verifyCases(
     [
       [
@@ -716,7 +706,8 @@ test('图参数绑定与规格：拒绝重复/类型不符、解绑及删除保�
   );
 });
 
-test('撤销历史契约：保存点dirty、操作名称、跳步与时间线定位', () => {
+test('撤销历史：保存点、操作名称、跳步与时间线定位，锁定拓扑后清空历史且只允许撤销非结构编辑', (t) => {
+  t.after(() => g().setTopologyLocked(false));
   verifyCases(
     [
       [
@@ -816,6 +807,7 @@ test('撤销历史契约：保存点dirty、操作名称、跳步与时间线定
           }
         },
       ],
+      ['拓扑锁清空历史，禁止结构操作，允许调参和撤销', checkLockedHistory],
       [
         'travel(n) 与连按 n 次撤销 / 重做走到同一个地方；撤销历史列表标出存盘的那一步',
         () => {
@@ -1420,9 +1412,7 @@ test('调参恢复：逐项回退与整次运行参数恢复的边界和原子�
   );
 });
 
-test('拓扑锁（流程调试页）：改结构的动作写「拓扑已锁定」、doc 不动、返回各自的「没做」；调参与图参数取值照常；锁上时清空撤销栈', () => {
-  reset();
-  resetRecipes(null, 'none');
+function checkLockedHistory() {
   g().setParam('n_voxel', 'minPointsPerVoxel', 2);
   g().addNode('filter.voxel_grid', { x: 0, y: 400 });
   assert.ok(g().past.length > 0);
@@ -1494,4 +1484,4 @@ test('拓扑锁（流程调试页）：改结构的动作写「拓扑已锁定�
 
   g().setTopologyLocked(false);
   assert.ok(g().addNode('filter.voxel_grid', { x: 0, y: 0 }), '解锁之后照常加节点');
-});
+}

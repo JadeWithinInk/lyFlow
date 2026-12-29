@@ -67,32 +67,7 @@ Assert-ReleaseExit 'Inspect installed CLI'
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 if (-not [string]::Equals($info.corePath, $core, $comparison) -or $info.version -cne $lock.engineVersion -or
     -not $info.buildIdentity.EndsWith("-source-$($lock.sourceRevision)")) { throw 'Installed SDK loaded a different engine.' }
-$mcpHandshake = @'
-import json, os, subprocess, sys
-cli, root, work = sys.argv[1:4]
-server = subprocess.Popen([cli, "mcp", "--root", root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env={**os.environ, "LYFLOW_WORK_DIR": work}, text=True, encoding="utf-8")
-def send(message):
-    server.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
-    server.stdin.flush()
-def call(id, method, params):
-    send({"id": id, "method": method, "params": params})
-    reply = json.loads(server.stdout.readline())
-    if reply.get("id") != id or "error" in reply:
-        raise SystemExit(f"{method} failed: {reply}")
-    return reply["result"]
-hello = call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release-test", "version": "0"}})
-if hello["serverInfo"]["version"] != sys.argv[4]:
-    raise SystemExit(f"Unexpected CLI version: {hello['serverInfo']}, expected {sys.argv[4]}")
-send({"method": "notifications/initialized"})
-names = {tool["name"] for tool in call(2, "tools/list", {})["tools"]}
-missing = {"run_graph", "eval", "view_outputs"} - names
-server.stdin.close()
-server.wait(timeout=30)
-if missing:
-    raise SystemExit(f"lyflow mcp is missing tools: {sorted(missing)}")
-'@
-& $python -I -c $mcpHandshake $cli $examples (Join-Path $work 'mcp') $version
+& $python -I (Join-Path $PSScriptRoot 'mcp_stdio.py') $cli $examples $version (Join-Path $work 'mcp')
 Assert-ReleaseExit 'Installed CLI serves MCP over stdio'
 
 if ($IsLinux) {

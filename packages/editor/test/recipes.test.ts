@@ -4,6 +4,7 @@
 // 界面上的下拉框、管理页、Ctrl+S 落盘与外部修改检测在 scripts/e2e/params-recipes.mjs 里走真实 app。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
 import { withValue, type Mismatch, type RecipeGraphRef } from '../src/lib/recipes.ts';
 import { useGraphStore } from '../src/store/graph.ts';
@@ -47,6 +48,7 @@ import {
   installTransport,
   readExampleGraph,
   readManifest,
+  verifyCases,
   type RulesAnswer,
 } from './helpers.ts';
 
@@ -58,18 +60,6 @@ type RecipeIndex = NonNullable<RecipeRulesResponse['parse']['index']>;
 interface WrittenRecipe {
   graphId: string;
   values: Record<string, unknown>;
-}
-
-function verifyCases(cases: [string, () => void, boolean?][], arrange?: () => void) {
-  for (const [name, verify, fresh = true] of cases) {
-    if (fresh) arrange?.();
-    try {
-      verify();
-    } catch (error) {
-      if (error instanceof Error) error.message = `${name}：${error.message}`;
-      throw error;
-    }
-  }
 }
 
 /** 后端配方规则的替身：parse 读回 JSON，serialize 记下是对着哪张图写的，report 交给 reportOf。 */
@@ -298,8 +288,6 @@ test('配方编辑：创建/切换/覆盖/管理、基础与配方路由、拖�
   );
 });
 
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-
 test('失配报告：后端的报告阻止运行、按建议修复一步撤销；后发的请求赢，过期回包不落地', async () => {
   setup();
   const range: Mismatch = {
@@ -385,6 +373,17 @@ test('失配报告：后端的报告阻止运行、按建议修复一步撤销�
 test('配方文件所有权：延迟读取、选择路径和确认不污染其他标签，取消或失败后可继续', async () => {
   const text = JSON.stringify({ schemaVersion: 1, name: 'Imported', values: {} });
   const rules = fakeRules();
+  const addShared = (origin: string) =>
+    assert.equal(
+      g().addImportedRecipe({
+        id: `shared-${origin}`,
+        name: 'Shared',
+        values: { origin },
+        graph: null,
+        updatedAt: null,
+      }),
+      true,
+    );
   function arrange(readRecipeFile: Transport['readRecipeFile']) {
     settleModal(null);
     setDialogs(undefined);
@@ -415,68 +414,31 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     resetRecipes('A.recipes', 'ready');
     return startFlowTabs();
   }
-  {
+  for (const action of ['切换标签', '切回原标签', '更换宿主']) {
     const gate = deferred<string>();
     const stop = arrange(() => gate.promise);
     try {
       const pending = importRecipeFrom('external.lyflow-recipe.json');
       await tick();
-      assert.equal(await switchTab('b'), true);
+      if (action === '更换宿主') {
+        installTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
+      } else {
+        assert.equal(await switchTab('b'), true);
+        if (action === '切回原标签') assert.equal(await switchTab('a'), true);
+      }
       const untouched = r().set;
       gate.resolve(text);
-      assert.equal(await pending, null);
-      assert.equal(r().set, untouched);
-      assert.equal(g().dirty, false);
-      assert.equal(await switchTab('a'), true);
-      assert.deepEqual(r().set.recipes, []);
-      const returning = deferred<string>();
-      installTransport({
-        kind: 'static',
-        readRecipeFile: () => returning.promise,
-        recipeRules: rules,
-      });
-      const second = importRecipeFrom('external.lyflow-recipe.json');
-      await tick();
-      assert.equal(await switchTab('b'), true);
-      assert.equal(await switchTab('a'), true);
-      returning.resolve(text);
-      assert.equal(await second, null, '切走再回原标签也使旧导入失效');
-      assert.deepEqual(r().set.recipes, []);
-      const changedHost = deferred<string>();
-      installTransport({
-        kind: 'static',
-        readRecipeFile: () => changedHost.promise,
-        recipeRules: rules,
-      });
-      const third = importRecipeFrom('external.lyflow-recipe.json');
-      await tick();
-      installTransport({ kind: 'static', readRecipeFile: async () => text, recipeRules: rules });
-      changedHost.resolve(text);
-      assert.equal(await third, null, '宿主改变时丢弃旧后端返回的配方');
-      assert.deepEqual(r().set.recipes, []);
+      assert.equal(await pending, null, action);
+      assert.equal(r().set, untouched, action);
+      assert.equal(g().dirty, false, action);
+      if (action === '切换标签') assert.equal(await switchTab('a'), true);
+      assert.deepEqual(r().set.recipes, [], action);
     } finally {
       stop();
+      installTransport({ kind: 'static' });
     }
   }
-  {
-    const picker = deferred<string | null>();
-    const stop = arrange(async () => text);
-    setDialogs({ ...browserDialogs, pickRecipePath: () => picker.promise });
-    try {
-      const pending = importRecipeInteractive();
-      assert.equal(await switchTab('b'), true);
-      picker.reject(new Error('native picker failed'));
-      await tick();
-      assert.equal(useModalStore.getState().current, null, '切换后不在新标签弹出旧操作的输入框');
-      assert.equal(await pending, null);
-      assert.deepEqual(r().set.recipes, []);
-    } finally {
-      settleModal(null);
-      stop();
-      setDialogs(undefined);
-    }
-  }
-  {
+  for (const result of ['resolve', 'reject']) {
     let reads = 0;
     const picker = deferred<string | null>();
     const stop = arrange(async () => {
@@ -487,12 +449,16 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     try {
       const pending = importRecipeInteractive();
       assert.equal(await switchTab('b'), true);
-      picker.resolve('external.lyflow-recipe.json');
-      assert.equal(await pending, null);
+      if (result === 'resolve') picker.resolve('external.lyflow-recipe.json');
+      else picker.reject(new Error('native picker failed'));
+      await tick();
+      assert.equal(useModalStore.getState().current, null, '切换后不在新标签弹出旧操作的输入框');
+      assert.equal(await pending, null, result);
       assert.equal(reads, 0, '文件选择等待期间已切标签，不再发起导入');
-      assert.deepEqual(r().set.recipes, []);
-      assert.equal(r().current, null);
+      assert.deepEqual(r().set.recipes, [], result);
+      assert.equal(r().current, null, result);
     } finally {
+      settleModal(null);
       stop();
       setDialogs(undefined);
     }
@@ -551,17 +517,6 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
   {
     const writes: [string, string][] = [];
     const stop = arrange(async () => text);
-    const addShared = (origin: string) =>
-      assert.equal(
-        g().addImportedRecipe({
-          id: `shared-${origin}`,
-          name: 'Shared',
-          values: { origin },
-          graph: null,
-          updatedAt: null,
-        }),
-        true,
-      );
     try {
       addShared('A');
       assert.equal(await switchTab('b'), true);
@@ -619,16 +574,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
     let gate = deferred();
     const stop = arrange(async () => text);
     try {
-      assert.equal(
-        g().addImportedRecipe({
-          id: 'shared-a',
-          name: 'Shared',
-          values: { origin: 'A' },
-          graph: null,
-          updatedAt: null,
-        }),
-        true,
-      );
+      addShared('A');
       installTransport({
         kind: 'static',
         recipeRules: rules,
@@ -642,16 +588,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
       assert.equal(writes.length, 1);
       assert.equal(await switchTab('b'), true);
       resetRecipes('B.recipes', 'ready');
-      assert.equal(
-        g().addImportedRecipe({
-          id: 'shared-b',
-          name: 'Shared',
-          values: { origin: 'B' },
-          graph: null,
-          updatedAt: null,
-        }),
-        true,
-      );
+      addShared('B');
       gate.resolve();
       await direct;
       assert.deepEqual(writes[0]![1].values, { origin: 'A' });
@@ -699,32 +636,7 @@ test('配方文件所有权：延迟读取、选择路径和确认不污染其�
   }
 });
 
-test('新图第一次存盘时问不到配方目录：不停在 loading（否则一直挡住切换工作流），配方照样能建', async () => {
-  setup();
-  const path = 'C:/flows/new.lyflow.json';
-  installTransport({
-    kind: 'tauri',
-    recipeRules: asRules(async (req) => {
-      if (req.op === 'dir') throw new Error('后端断开');
-      return fakeRules()(req);
-    }),
-  });
-  try {
-    resetRecipes(null, 'none');
-    useGraphStore.setState({ filePath: path });
-    followGraphPath(path);
-    assert.equal(r().status, 'loading');
-    await tick();
-    assert.equal(r().status, 'error');
-    assert.deepEqual(r().problems, [{ file: 'new.lyflow.json', message: '后端断开' }]);
-    g().createRecipe('A');
-    assert.equal(r().set.recipes.length, 1, '配方照样能建，目录等存盘时再算');
-  } finally {
-    installTransport({ kind: 'static' });
-  }
-});
-
-test('配方存盘：盖掉没读进来的同名文件前先问；撞上外部改动时，覆盖只留编辑器里的，重新载入把列出的都读进来、默认配方不丢；改名中途失败改回原名', async () => {
+test('配方存盘：首次目录读取失败可重试，同名文件冲突先确认，重载保留默认配方，改名失败可回滚', async () => {
   const path = 'C:/flows/g.lyflow.json';
   const ext = '.lyflow-recipe.json';
   const broken = '<<<<<<< HEAD';
@@ -1118,9 +1030,14 @@ test('配方存盘：盖掉没读进来的同名文件前先问；撞上外部�
       caseSensitive: true,
     },
   ];
+  let disconnected = true;
+  const rules = fakeRules();
   installTransport({
     kind: 'tauri',
-    recipeRules: fakeRules(),
+    recipeRules: asRules(async (req) => {
+      if (req.op === 'dir' && disconnected) throw new Error('后端断开');
+      return rules(req);
+    }),
     listRecipeDir: async () => ({
       exists: true,
       files: Object.keys(disk)
@@ -1146,6 +1063,20 @@ test('配方存盘：盖掉没读进来的同名文件前先问；撞上外部�
     },
   });
   try {
+    setup();
+    resetRecipes(null, 'none');
+    useGraphStore.setState({ filePath: path });
+    followGraphPath(path);
+    assert.equal(r().status, 'loading');
+    await tick();
+    assert.equal(r().status, 'error');
+    assert.deepEqual(r().problems, [{ file: 'g.lyflow.json', message: '后端断开' }]);
+    createA();
+    assert.equal(r().set.recipes.length, 1, '配方照样能建，目录等存盘时再算');
+    disconnected = false;
+    assert.deepEqual(await save(), []);
+    assert.deepEqual(onDisk(), { A: 1 }, '重连后按当前路径保存');
+
     for (ignoreCase of [false, true]) {
       for (const c of cases) {
         if (ignoreCase && c.caseSensitive) continue;

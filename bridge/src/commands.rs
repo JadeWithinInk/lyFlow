@@ -1850,47 +1850,7 @@ mod tests {
 
     /// ADR-0007：stale 标记的权威在 C++。前端只对 cacheKey，不自己推；校验不过时给诊断。
     #[test]
-    fn plan_graph_reports_cache_keys_and_levels() {
-        // seed 77 是本测试专属：靠它拿到 cached=false，不能清进程级缓存 ——
-        // 那会把并行跑着的别的测试刚放进结果仓的结果一并清掉。
-        let doc = graph_with(
-            serde_json::json!([
-                {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 3000, "seed": 77}},
-                {"id": "v", "op": "filter.voxel_grid"}
-            ]),
-            serde_json::json!([
-                {"id": "e", "from": {"node": "g", "port": "cloud"},
-                            "to": {"node": "v", "port": "cloud"}}
-            ]),
-        );
-
-        let plan = plan_graph_at(&doc, None, &[], None).expect("plan_graph 失败");
-        let nodes = plan.as_array().expect("计划不是数组");
-        assert_eq!(nodes.len(), 2);
-        assert_eq!(nodes[0]["nodeId"], "g");
-        assert_eq!(nodes[0]["level"], 0);
-        assert_eq!(nodes[1]["level"], 1);
-        assert_eq!(nodes[0]["cached"], false);
-        assert_eq!(nodes[0]["cacheKey"].as_str().unwrap().len(), 32);
-        // 同一张图两次编译必须给出同一批 cacheKey，否则 stale 标记会自己闪
-        let again = plan_graph_at(&doc, None, &[], None).unwrap();
-        assert_eq!(again, plan);
-
-        // 校验不过时返回的是诊断，不是计划
-        let doc = graph_with(
-            serde_json::json!([{"id": "a", "op": "no.such.op"}]),
-            serde_json::json!([]),
-        );
-        let out = plan_graph_at(&doc, None, &[], None).unwrap();
-        let items = out.as_array().unwrap();
-        assert_eq!(items[0]["kind"], "diagnostic");
-        assert_eq!(items[0]["code"], "unknown_op");
-    }
-
-    /// validate 与 plan 带上编辑器合成的图参数取值，经 C ABI 的
-    /// params_json 交给 core —— 诊断与 cacheKey 反映的是这组值，不是 doc 里的 default。
-    #[test]
-    fn validate_and_plan_carry_graph_param_values() {
+    fn validation_and_plan_report_levels_and_cache_keys_for_effective_graph_params() {
         let mut doc = graph_with(
             serde_json::json!([
                 {"id": "g", "op": "gen.synthetic", "params": {"seed": 7711}},
@@ -1944,6 +1904,14 @@ mod tests {
                 .to_string()
         };
         let base = plan_graph_at(&doc, None, &[], None).unwrap();
+        let nodes = base.as_array().expect("计划不是数组");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0]["nodeId"], "g");
+        assert_eq!(nodes[0]["level"], 0);
+        assert_eq!(nodes[1]["level"], 1);
+        assert_eq!(nodes[0]["cached"], false);
+        assert_eq!(key_of(&base, "g").len(), 32);
+        assert_eq!(plan_graph_at(&doc, None, &[], None).unwrap(), base);
         let same = plan_graph_at(
             &doc,
             None,
@@ -1978,6 +1946,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(blocked[0]["code"], "bad_param");
+
+        let unknown = graph_with(
+            serde_json::json!([{"id": "a", "op": "no.such.op"}]),
+            serde_json::json!([]),
+        );
+        let out = plan_graph_at(&unknown, None, &[], None).unwrap();
+        assert_eq!(out[0]["kind"], "diagnostic");
+        assert_eq!(out[0]["code"], "unknown_op");
     }
 
     #[test]

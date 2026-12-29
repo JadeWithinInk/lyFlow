@@ -39,3 +39,15 @@ export function deferred<T = void>() {
   });
   return { promise, resolve, reject };
 }
+
+export function verifyCases(cases: [string, () => void, boolean?][], arrange?: () => void) {
+  for (const [name, verify, fresh = true] of cases) {
+    if (fresh) arrange?.();
+    try {
+      verify();
+    } catch (error) {
+      if (error instanceof Error) error.message = `${name}：${error.message}`;
+      throw error;
+    }
+  }
+}

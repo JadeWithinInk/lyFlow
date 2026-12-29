@@ -1,3 +1,6 @@
+use std::path::Path;
+use std::process::{Command, Output};
+
 use lyflow_lib::core_ffi::{self, RunHandle, RunProfileInput, RunSpec};
 use lyflow_lib::profile_wire::encode_profile;
 use serde_json::{Value, json};
@@ -132,20 +135,31 @@ fn retained_profiles_cross_rust_abi_cache_frames_and_binary_transport_without_lo
     assert!(core.retain_profile_input(&boundary).is_err());
 }
 
-#[test]
-fn cli_dump_profile_preserves_source_slots_and_descriptor() {
-    let tmp = tempfile::Builder::new()
-        .prefix("lyflow-profile-cli-")
-        .tempdir()
-        .unwrap();
-    let dir = tmp.path();
+fn run(args: Vec<String>) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lyflow"))
+        .args(args)
+        .env_remove("LYFLOW_CACHE_DIR")
+        .output()
+        .unwrap()
+}
+
+fn require_success(result: &Output) {
+    assert!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn dump_pcd_profile(dir: &Path) -> Vec<u8> {
     let graph = json!({"schemaVersion":1,"id":"cli-profile","name":"CLI Profile","nodes":[{"id":"source","op":"util.reroute","params":{}},{"id":"profile","op":"profile.from_cloud","params":{"frame":"sensor","unit":"mm","plane":"XZ","handedness":"right","sampleOrder":"acquisition","sourceId":"cli-source"}}],"edges":[{"id":"e","from":{"node":"source","port":"out"},"to":{"node":"profile","port":"cloud"}}]}).to_string();
-    let graph_path = dir.join("graph.lyflow.json");
+    let graph_path = dir.join("from-cloud.lyflow.json");
     let cloud_path = dir.join("input.pcd");
     let output_path = dir.join("profile.lypr");
     std::fs::write(&graph_path, graph).unwrap();
     std::fs::write(&cloud_path, "VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 3\nHEIGHT 1\nPOINTS 3\nDATA ascii\n0 0 1\nnan nan nan\n3 0 4\n").unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
+    let output = Command::new(env!("CARGO_BIN_EXE_lyflow"))
         .arg("dump")
         .arg(&graph_path)
         .arg("profile:profile")
@@ -157,12 +171,7 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         .env_remove("LYFLOW_CACHE_DIR")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    require_success(&output);
     let bytes = std::fs::read(&output_path).unwrap();
     assert_eq!(&bytes[..4], b"LYPR");
     let metadata_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
@@ -182,7 +191,7 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
     std::fs::rename(&cloud_path, work.join("input.pcd")).unwrap();
     std::fs::write(&cloud_path, "decoy").unwrap();
     let snapshot_dir = dir.join("snapshot");
-    let captured = std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
+    let captured = Command::new(env!("CARGO_BIN_EXE_lyflow"))
         .arg("run")
         .arg(&graph_path)
         .arg("--snapshot-dir")
@@ -195,12 +204,7 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         .env_remove("LYFLOW_CACHE_DIR")
         .output()
         .unwrap();
-    assert!(
-        captured.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&captured.stdout),
-        String::from_utf8_lossy(&captured.stderr)
-    );
+    require_success(&captured);
     let snapshot: Value =
         serde_json::from_slice(&std::fs::read(snapshot_dir.join("snapshot.json")).unwrap())
             .unwrap();
@@ -225,6 +229,7 @@ fn cli_dump_profile_preserves_source_slots_and_descriptor() {
         &captured_bytes[captured_bytes.len() - 12..],
         &[0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]
     );
+    bytes
 }
 
 fn lypr_fixture() -> Vec<u8> {
@@ -270,12 +275,10 @@ fn lypr_fixture() -> Vec<u8> {
     out
 }
 
-#[test]
-fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
+fn decode_profile(bytes: &[u8]) -> RunProfileInput {
     let core = core_ffi::core().unwrap();
-    let bytes = lypr_fixture();
     let input = core
-        .profile_input_from_lypr(&bytes, "p", "out", bytes.len())
+        .profile_input_from_lypr(bytes, "p", "out", bytes.len())
         .unwrap();
     assert_eq!(input.xyz[3].to_bits(), 0x7fc01234);
     assert_eq!(input.xyz[4].to_bits(), (-0.0f32).to_bits());
@@ -305,6 +308,12 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
         serde_json::from_str::<Value>(view.descriptor_json()).unwrap(),
         serde_json::from_str::<Value>(&inputs[0].descriptor_json).unwrap()
     );
+    let [input] = inputs;
+    input
+}
+
+fn check_invalid_profiles(bytes: &[u8]) {
+    let core = core_ffi::core().unwrap();
     let metadata_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
     let start = (32 + metadata_size + 3) & !3;
     let mut cases = Vec::new();
@@ -318,31 +327,31 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
         (7, 1),
         (2, u32::MAX),
     ] {
-        let mut bad = bytes.clone();
+        let mut bad = bytes.to_vec();
         bad[word * 4..word * 4 + 4].copy_from_slice(&u32::to_le_bytes(value));
         cases.push(bad);
     }
     cases.push(bytes[..31].to_vec());
     cases.push(bytes[..bytes.len() - 1].to_vec());
-    let mut trailing = bytes.clone();
+    let mut trailing = bytes.to_vec();
     trailing.push(0);
     cases.push(trailing);
     for position in [start + 84 + 9, start + 96 + 3] {
-        let mut bad = bytes.clone();
+        let mut bad = bytes.to_vec();
         bad[position] = 1;
         cases.push(bad);
     }
-    let mut invalid_nan = bytes.clone();
+    let mut invalid_nan = bytes.to_vec();
     invalid_nan[start + 96 + 1] = 1;
     cases.push(invalid_nan);
-    let mut invalid_mask = bytes.clone();
+    let mut invalid_mask = bytes.to_vec();
     invalid_mask[start + 96 + 2] = 2;
     cases.push(invalid_mask);
-    let mut invalid_inf = bytes.clone();
+    let mut invalid_inf = bytes.to_vec();
     invalid_inf[start + 12..start + 16].copy_from_slice(&f32::INFINITY.to_le_bytes());
     cases.push(invalid_inf);
     for index in [1u32, 9] {
-        let mut bad = bytes.clone();
+        let mut bad = bytes.to_vec();
         let end = bad.len();
         bad[end - 4..].copy_from_slice(&index.to_le_bytes());
         cases.push(bad);
@@ -404,7 +413,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
         .unwrap()
         .remove("frame");
     cases.push(replace_metadata(&missing.to_string()));
-    let mut invalid_utf8 = bytes.clone();
+    let mut invalid_utf8 = bytes.to_vec();
     invalid_utf8[32] = 0xff;
     cases.push(invalid_utf8);
     let mut zero_padding = replace_metadata(&(text.clone() + " "));
@@ -439,7 +448,7 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
         serde_json::from_str::<Value>(&empty_input.descriptor_json).unwrap()["sourceCount"],
         9
     );
-    let mut unit = bytes.clone();
+    let mut unit = bytes.to_vec();
     let position = unit.windows(4).position(|w| w == b"\"mm\"").unwrap();
     unit[position + 1..position + 3].copy_from_slice(b"cm");
     cases.push(unit);
@@ -451,13 +460,13 @@ fn lypr_client_reuses_native_validation_and_preserves_all_slot_bits() {
         );
     }
     assert!(
-        core.profile_input_from_lypr(&bytes, "p", "out", bytes.len() - 1)
+        core.profile_input_from_lypr(bytes, "p", "out", bytes.len() - 1)
             .is_err()
     );
 }
 
 #[test]
-fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run() {
+fn lypr_client_and_cli_preserve_all_slot_bits_and_reject_invalid_profiles_before_run() {
     let tmp = tempfile::Builder::new()
         .prefix("lyflow-native-profile-cli-")
         .tempdir()
@@ -467,17 +476,13 @@ fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run
     let graph = json!({"schemaVersion":1,"id":"native-profile-cli","nodes":[{"id":"p","op":"util.reroute","params":{}},{"id":"q","op":"util.reroute","params":{}}],"edges":[{"id":"e","from":{"node":"p","port":"out"},"to":{"node":"q","port":"in"}}]});
     std::fs::write(&graph_path, graph.to_string()).unwrap();
     let input_path = dir.join("input.LYPR");
-    let magic_path = dir.join("input.pcd");
+    let magic_path = dir.join("native.pcd");
     let output_path = dir.join("output.lypr");
-    std::fs::write(&input_path, lypr_fixture()).unwrap();
-    std::fs::write(&magic_path, lypr_fixture()).unwrap();
-    let run = |args: Vec<String>| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
-            .args(args)
-            .env_remove("LYFLOW_CACHE_DIR")
-            .output()
-            .unwrap()
-    };
+    let bytes = lypr_fixture();
+    let expected = decode_profile(&bytes);
+    check_invalid_profiles(&bytes);
+    std::fs::write(&input_path, &bytes).unwrap();
+    std::fs::write(&magic_path, &bytes).unwrap();
     let path = graph_path.to_string_lossy().into_owned();
     for command in ["validate", "plan", "params", "run"] {
         let result = run(vec![
@@ -503,20 +508,20 @@ fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run
         "--input".into(),
         format!("p.out={}", magic_path.display()),
     ]);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    require_success(&result);
     let core = core_ffi::core().unwrap();
     let decoded = core
         .load_profile_input(&output_path, "p", "out", 1024 * 1024)
         .unwrap();
-    assert_eq!(decoded.xyz[3].to_bits(), 0x7fc01234);
-    assert_eq!(decoded.validity, [1, 0, 0]);
-    assert_eq!(decoded.source_indices, [1, 4, 8]);
-    assert_eq!(decoded.normals.len(), 9);
-    assert_eq!(decoded.rgb, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(decoded.xyz.len(), expected.xyz.len());
+    for (actual, want) in decoded.xyz.iter().zip(&expected.xyz) {
+        assert_eq!(actual.to_bits(), want.to_bits());
+    }
+    assert_eq!(decoded.validity, expected.validity);
+    assert_eq!(decoded.source_indices, expected.source_indices);
+    assert_eq!(decoded.intensity, expected.intensity);
+    assert_eq!(decoded.normals, expected.normals);
+    assert_eq!(decoded.rgb, expected.rgb);
     let recording = dir.join("recording");
     let recorded = run(vec![
         "record".into(),
@@ -526,21 +531,13 @@ fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run
         "--input".into(),
         format!("p.out={}", input_path.display()),
     ]);
-    assert!(
-        recorded.status.success(),
-        "{}",
-        String::from_utf8_lossy(&recorded.stderr)
-    );
+    require_success(&recorded);
     let replayed = run(vec![
         "replay".into(),
         recording.to_string_lossy().into_owned(),
         "--recompute".into(),
     ]);
-    assert!(
-        replayed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&replayed.stderr)
-    );
+    require_success(&replayed);
     let alternate = dir.join("alternate.lyflow.json");
     let mut alternate_graph = graph.clone();
     alternate_graph["nodes"]
@@ -558,13 +555,11 @@ fn cli_accepts_native_profiles_across_commands_and_rejects_bad_inputs_before_run
         "--input".into(),
         format!("extra.out={}", input_path.display()),
     ]);
-    assert!(
-        additional.status.success(),
-        "{}",
-        String::from_utf8_lossy(&additional.stderr)
-    );
+    require_success(&additional);
     let bad_path = dir.join("bad.lypr");
-    let mut bad = lypr_fixture();
+    let mut bad = dump_pcd_profile(dir);
+    core.profile_input_from_lypr(&bad, "p", "out", bad.len())
+        .expect("PCD 导出的完整轮廓应能注入");
     bad[16..20].copy_from_slice(&1u32.to_le_bytes());
     std::fs::write(&bad_path, bad).unwrap();
     for command in [
@@ -658,22 +653,7 @@ fn native_profile_source_clean_fit_and_typed_metrology_roundtrip_through_lypr() 
     )
     .unwrap();
     std::fs::write(&source, &wire).unwrap();
-    let run = |args: Vec<String>| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_lyflow"))
-            .args(args)
-            .env_remove("LYFLOW_CACHE_DIR")
-            .output()
-            .unwrap()
-    };
-    let require_success = |result: &std::process::Output| {
-        assert!(
-            result.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        )
-    };
-    let check_measurements = |result: &std::process::Output| {
+    let check_measurements = |result: &Output| {
         require_success(result);
         let values: Vec<Value> = String::from_utf8_lossy(&result.stdout)
             .lines()
@@ -750,20 +730,6 @@ fn native_profile_source_clean_fit_and_typed_metrology_roundtrip_through_lypr() 
         metric.display().to_string(),
         "--outputs".into(),
     ]));
-    let bad = dir.join("bad.lypr");
-    let mut invalid = wire;
-    invalid[16..20].copy_from_slice(&1u32.to_le_bytes());
-    std::fs::write(&bad, invalid).unwrap();
-    let rejected = run(vec![
-        "run".into(),
-        graph.display().to_string(),
-        "--input".into(),
-        format!("source.profile={}", source.display()),
-        "--input".into(),
-        format!("clean.clean={}", bad.display()),
-    ]);
-    assert!(!rejected.status.success());
-    assert!(!String::from_utf8_lossy(&rejected.stdout).contains("run_started"));
     let bad_output = dir.join("bad-source.lypr");
     std::fs::write(dir.join("m3-native-profile.csv"), "x,z\n0,0\n1,0\n2,Inf\n").unwrap();
     let rejected = run(vec![

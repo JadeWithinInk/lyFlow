@@ -1,6 +1,7 @@
 // 旧图原样打开：编辑器不改写旧节点，迁移诊断与其他校验诊断一样挂到节点上，由用户手动修改。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
 import { useGraphStore } from '../src/store/graph.ts';
 import { useManifestStore } from '../src/store/manifest.ts';
@@ -31,7 +32,8 @@ import { deferred, installTransport } from './helpers.ts';
 
 const plainDoc = () => JSON.parse(JSON.stringify(useGraphStore.getState().doc)) as GraphDoc;
 
-test('旧图原样打开：不改写、不标脏；迁移诊断是 error，挂到节点上标红，notes 原样保留', () => {
+test('旧图启动：补齐库算子和 Python 节点后重新校验，迁移诊断原样保留且不改图，库问题变了才提示', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const before: GraphDoc = {
     schemaVersion: 1,
     id: '01J8XQZ4K7N3M2R5V8W1YB6TCF',
@@ -50,6 +52,7 @@ test('旧图原样打开：不改写、不标脏；迁移诊断是 error，挂�
     contractUpgrade: { schemaVersion: 1, rules: [{ kind: 'planeCalib.v1' }] },
   };
   useGraphStore.getState().loadDoc(structuredClone(before), 'g.lyflow.json');
+  assert.deepEqual(plainDoc(), before, '打开时保留旧图原文');
   const migration: GraphDiagnostic = {
     kind: 'migration',
     nodeId: 's',
@@ -60,17 +63,6 @@ test('旧图原样打开：不改写、不标脏；迁移诊断是 error，挂�
       '节点存于 filter.random_sample v1.0.0，当前是 v2.0.0：按迁移说明手动修改本节点后才能运行',
     notes: ['参数 count：已改名为 keepCount，取值与含义不变'],
   };
-  try {
-    useValidationStore.getState().set([migration]);
-    assert.deepEqual(errorsOf(useValidationStore.getState().byNode.get('s') ?? []), [migration]);
-    const g = useGraphStore.getState();
-    assert.deepEqual([plainDoc(), g.dirty, g.past.length], [before, false, 0]);
-  } finally {
-    useValidationStore.getState().reset();
-  }
-});
-
-test('库状态：启动后补齐库算子和 Python 节点；问题变了才提示，只有不支持的宿主静默', async () => {
   const op = (id: string): OperatorDesc => ({
     id,
     label: id,
@@ -104,12 +96,11 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
     planGraph: async () => [],
     validateGraph: async () => {
       validated++;
-      return [];
+      return [migration];
     },
   });
   const answer = (count: number, ...problems: string[]) =>
     answers.push(async () => ({ dirs: ['D:/libs'], count, problems }));
-  const settle = () => new Promise((done) => setTimeout(done, 0));
   const toast = () => useUiStore.getState().toast?.text ?? null;
   const manifests = useManifestStore.getState();
   useUiStore.getState().hideToast();
@@ -118,17 +109,21 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
     const scan = deferred<LibraryStatus>();
     answers.push(() => scan.promise);
     manifests.replaceBundle(bundle('native.keep'), 3);
-    await settle();
+    await tick();
     assert.deepEqual([useLibraryStore.getState().status, toast()], [null, null], '还没扫完');
 
     answer(1, broken, copied);
     scan.resolve({ dirs: ['D:/libs'], count: 1, problems: [broken, copied] });
-    await settle();
+    await tick();
     assert.ok(useManifestStore.getState().operatorsById.has('lib.clean'), '补上扫出来的库算子');
     assert.deepEqual(useLibraryStore.getState().status?.problems, [broken, copied]);
     assert.ok(toast()?.includes(broken), '提示带文件名和原因');
-    await new Promise((done) => setTimeout(done, 250));
+    t.mock.timers.tick(200);
+    await tick();
     assert.equal(validated, 1, '标成「算子缺失」的节点重新校验');
+    assert.deepEqual(errorsOf(useValidationStore.getState().byNode.get('s') ?? []), [migration]);
+    const g = useGraphStore.getState();
+    assert.deepEqual([plainDoc(), g.dirty, g.past.length], [before, false, 0]);
 
     const cases: [string, () => void, boolean][] = [
       ['问题没变', () => answer(1, broken, copied), false],
@@ -141,7 +136,7 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
       useUiStore.getState().hideToast();
       prepare();
       manifests.replaceBundle(bundle('native.keep', 'lib.clean'), 3);
-      await settle();
+      await tick();
       assert.equal(toast() !== null, warned, name);
       assert.equal(answers.length, 0, name);
     }
@@ -155,7 +150,7 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
     answer(0);
     answer(0);
     await loading;
-    await settle();
+    await tick();
     assert.ok(
       useManifestStore.getState().operatorsById.has('py.test.ready'),
       '库为空也补齐 Python 节点',
@@ -168,7 +163,7 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
     answer(0);
     manifests.replaceBundle(bundle('native.keep'), 3);
     late.reject(new Error(denied));
-    await settle();
+    await tick();
     assert.deepEqual(useLibraryStore.getState().status?.problems, [], '迟到的失败不覆盖新结果');
 
     installTransport(new HttpTransport('http://localhost:9000'));
@@ -176,13 +171,14 @@ test('库状态：启动后补齐库算子和 Python 节点；问题变了才提
       useUiStore.getState().hideToast();
       globalThis.fetch = async () => new Response(JSON.stringify({ error: denied }), { status });
       manifests.replaceBundle(bundle('native.keep'), 3);
-      await settle();
+      await tick();
       assert.equal(toast()?.includes(denied) ?? false, status === 500, `HTTP ${status}`);
     }
     assert.deepEqual(useLibraryStore.getState().status, { dirs: [], count: 0, problems: [] });
   } finally {
     globalThis.fetch = originalFetch;
     stop();
+    useValidationStore.getState().reset();
     useUiStore.getState().hideToast();
   }
 });

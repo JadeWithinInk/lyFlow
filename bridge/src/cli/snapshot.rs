@@ -685,3 +685,35 @@ impl Capture {
         Ok((manifest, lock))
     }
 }
+
+/// 杀毒软件扫描刚写完的快照时，Windows 不让删除、改名里面的文件，也不让给目录改名：等它放手后照常做完。
+#[cfg(all(test, windows))]
+#[test]
+fn a_snapshot_is_moved_or_removed_once_a_scanner_lets_go_of_its_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("pending-1"), dir.path().join("1"));
+    let file = from.join("snapshot.json");
+    let ops: [&dyn Fn() -> std::io::Result<()>; 3] = [
+        &|| std::fs::rename(&file, from.join("renamed")),
+        &|| std::fs::rename(&from, &to),
+        &|| std::fs::remove_dir_all(&from),
+    ];
+    for op in ops {
+        let _ = std::fs::create_dir(&from);
+        std::fs::write(&file, "{}").unwrap();
+        let scanning = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
+        assert!(op().is_err());
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(scanning);
+        });
+        once_released(op).unwrap();
+        scanner.join().unwrap();
+    }
+    assert!(to.join("snapshot.json").is_file() && !from.exists());
+}

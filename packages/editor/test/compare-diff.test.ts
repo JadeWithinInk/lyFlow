@@ -42,7 +42,7 @@ const cloud = (totalPoints: number, bounds: number[], pointCount = totalPoints):
 const table = (result: DiffResult) =>
   Object.fromEntries(result.rows.map((r) => [r.key, [r.a, r.b, r.delta, r.changed]]));
 
-test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行与 Δ 文本，点云用全量载荷并处理未取到的端口', () => {
+test('输出差异表：同名和同类型端口配对、容差与 Δ 文本、点云载荷、单侧缺失及预览标记', () => {
   const tolCases: [string, number, number, boolean][] = [
     // [说明, a, b, 期望相同]
     ['完全相等', 1, 1, true],
@@ -59,6 +59,9 @@ test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行�
 
   const cloudOut = [stat('cloud', 'PointCloud', undefined, 100)];
   const fullCloud = { cloud: cloud(1000, [0, 0, 0, 1, 1, 1], 50), cloudPort: 'cloud' };
+  const box: OutputValue = { kind: 'Box2D', min: [0, 0], max: [1, 1] };
+  const measure = stat('gap', 'Measurement', { kind: 'Measurement', value: 4, unit: 'mm' });
+  const scan = stat('scan', 'Bundle<gap.ScanPair>', undefined, 3);
   const cases: [
     string,
     OutputStat[],
@@ -66,6 +69,7 @@ test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行�
     Record<string, Row | undefined>,
     Partial<CompareSide>?,
     Partial<CompareSide>?,
+    { changed: number; only: [string, 'A' | 'B'][] }?,
   ][] = [
     [
       '点云：全量点数和包围盒独立于显示抽稀',
@@ -290,6 +294,40 @@ test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行�
       { 'err.message': ['boom', 'boom', null, false] },
     ],
     [
+      '同名优先、再按类型配对，Bundle 只比字段，单侧缺失不算变更',
+      [
+        measure,
+        stat('left', 'Box2D', box),
+        stat('note', 'Record', { kind: 'Record', data: {} }),
+        scan,
+        stat('scan.merged', 'PointCloud', undefined, 10),
+      ],
+      [
+        stat('roi', 'Box2D', box),
+        measure,
+        stat('err', 'Error', { kind: 'Error', message: 'x' }),
+        scan,
+        stat('scan.merged', 'PointCloud', undefined, 12),
+      ],
+      {
+        'gap.value': ['4 mm', '4 mm', '0', false],
+        'left/roi.max': ['(1, 1)', '(1, 1)', '(0, 0)', false],
+        'scan.merged.points': ['10', '12', '-2 (-17%)', true],
+        'scan.elementCount': undefined,
+        note: ['1', '—', null, false],
+        err: ['—', '1', null, false],
+      },
+      { preview: true },
+      {},
+      {
+        changed: 1,
+        only: [
+          ['note', 'A'],
+          ['err', 'B'],
+        ],
+      },
+    ],
+    [
       '不认识的类型只比 elementCount',
       [stat('z', 'Whatever', undefined, 3)],
       [stat('z', 'Whatever', undefined, 3)],
@@ -297,8 +335,19 @@ test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行�
     ],
   ];
   const wrong: unknown[][] = [];
-  for (const [name, outA, outB, want, extraA, extraB] of cases) {
-    const got = table(diffSides(side(outA, extraA), side(outB, extraB)));
+  for (const [name, outA, outB, want, extraA, extraB, summary] of cases) {
+    const result = diffSides(side(outA, extraA), side(outB, extraB));
+    assert.equal(result.changed + result.same + result.only, result.rows.length, name);
+    assert.equal(result.modeMismatch, Boolean(extraA?.preview) !== Boolean(extraB?.preview), name);
+    if (summary) {
+      assert.deepEqual(
+        result.rows.filter((r) => r.kind === 'only').map((r) => [r.key, r.side]),
+        summary.only,
+        name,
+      );
+      assert.deepEqual([result.changed, result.only], [summary.changed, summary.only.length], name);
+    }
+    const got = table(result);
     for (const [key, expected] of Object.entries(want)) {
       if (expected === undefined) {
         if (got[key] !== undefined) wrong.push([name, key, got[key], '不应出现此行']);
@@ -317,41 +366,6 @@ test('输出差异表：容差 max(absTol, relTol·max(|a|,|b|))、各类型行�
     }
   }
   assert.deepEqual(wrong, [], '说明 / 行 / 实际 / 期望');
-});
-
-test('端口配对与模式：同名优先、类型顺序、Bundle字段、单侧缺失及预览标记', () => {
-  const m = (value: number): OutputValue => ({ kind: 'Measurement', value, unit: 'mm' });
-  const a = side([
-    stat('gap', 'Measurement', m(4)),
-    stat('left', 'Box2D', { kind: 'Box2D', min: [0, 0], max: [1, 1] }),
-    stat('note', 'Record', { kind: 'Record', data: {} }),
-    stat('scan', 'Bundle<gap.ScanPair>', undefined, 3),
-    stat('scan.merged', 'PointCloud', undefined, 10),
-  ]);
-  const b = side([
-    stat('roi', 'Box2D', { kind: 'Box2D', min: [0, 0], max: [1, 1] }),
-    stat('gap', 'Measurement', m(4)),
-    stat('err', 'Error', { kind: 'Error', message: 'x' }),
-    stat('scan', 'Bundle<gap.ScanPair>', undefined, 3),
-    stat('scan.merged', 'PointCloud', undefined, 12),
-  ]);
-  const r = diffSides(a, b);
-  const keys = r.rows.map((row) => row.key);
-  assert.ok(keys.includes('gap.value'), '同名配对');
-  assert.ok(keys.includes('left/roi.max'), '按类型配上，键写两边的端口名');
-  assert.deepEqual(
-    r.rows.filter((row) => row.kind === 'only').map((row) => [row.key, row.side]),
-    [
-      ['note', 'A'],
-      ['err', 'B'],
-    ],
-  );
-  assert.ok(keys.includes('scan.merged.points'), 'Bundle 的点云字段');
-  assert.ok(!keys.some((k) => k.startsWith('scan.elementCount')), '整端口那条跳过');
-  assert.equal(r.only, 2);
-  assert.equal(r.changed, 1, '只有 scan.merged 的点数不同；only 行不算不同');
-  assert.equal(r.changed + r.same + r.only, r.rows.length);
-
   assert.equal(diffSides(side([]), side([])).modeMismatch, false);
   assert.equal(diffSides(side([], { preview: true }), side([])).modeMismatch, true);
   assert.deepEqual(diffSides(side(undefined), side(undefined)).rows, [], '还没有输出：空表');
