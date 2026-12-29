@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-$allSteps = @("manifest", "schema", "bridge", "client", "cli", "frontend", "frontend-checks", "app-build")
+$allSteps = @("manifest", "schema", "bridge", "bridge-clippy", "bridge-tests", "client", "cli", "frontend", "frontend-checks", "app-build")
 $picked = @($Steps | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 function Want($name) { return $picked.Count -eq 0 -or $picked -contains $name }
 
@@ -107,8 +107,9 @@ if (Want "schema") {
   } finally { Pop-Location }
 }
 
-if (Want "bridge") {
-  Step "Rust bridge"
+$checkBridge = (Want "bridge") -or (Want "bridge-clippy")
+$testBridge = (Want "bridge") -or (Want "bridge-tests")
+if ($checkBridge -or $testBridge) {
   # clippy 的结果随 toolchain 变，升级 rust-toolchain.toml 时这里先报出来；各 feature 组合在 CI 里逐一检查。
   # 桌面与 Rust 宿主只在 Windows 上发布；Linux 上编译和测试实际发布的 CLI、MCP 与客户端。
   $scope = @(if ($IsWindows) { "--workspace" } else {
@@ -116,19 +117,25 @@ if (Want "bridge") {
   })
   Push-Location $root
   try {
-    cargo clippy --quiet --locked @scope --all-targets -- -D warnings
-    if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
-    $testArgs = @()
-    if ($IsWindows -and $SharedTestsOnLinux) {
-      $shared = @(
-        "agent", "cli", "cli::delivery::text", "disk_cache", "eval", "graph",
-        "hex", "pcd", "perturb", "recipe", "scene", "ulid"
-      )
-      Write-Host "以下模块的通用单测由 Linux 执行：$($shared -join '、')"
-      $testArgs = @("--") + @($shared | ForEach-Object { "--skip"; "${_}::tests::" })
+    if ($checkBridge) {
+      Step "Rust clippy"
+      cargo clippy --quiet --locked @scope --all-targets -- -D warnings
+      if ($LASTEXITCODE -ne 0) { throw "cargo clippy 失败" }
     }
-    cargo test --quiet --locked @scope --no-fail-fast @testArgs
-    if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
+    if ($testBridge) {
+      Step "Rust tests"
+      $testArgs = @()
+      if ($IsWindows -and $SharedTestsOnLinux) {
+        $shared = @(
+          "agent", "cli", "cli::delivery::text", "disk_cache", "eval", "graph",
+          "hex", "pcd", "perturb", "recipe", "scene", "ulid"
+        )
+        Write-Host "以下模块的通用单测由 Linux 执行：$($shared -join '、')"
+        $testArgs = @("--") + @($shared | ForEach-Object { "--skip"; "${_}::tests::" })
+      }
+      cargo test --quiet --locked @scope --no-fail-fast @testArgs
+      if ($LASTEXITCODE -ne 0) { throw "cargo test 失败" }
+    }
   } finally { Pop-Location }
 }
 
