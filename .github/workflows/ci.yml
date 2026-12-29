@@ -115,7 +115,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: public-tools
+          save-if: ${{ github.ref == 'refs/heads/main' && github.job == 'public-tools' }}
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
       - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings

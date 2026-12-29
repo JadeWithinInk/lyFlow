@@ -38,6 +38,8 @@ PR、main 和手动 CI 并行运行五个任务，均调用本地的 `scripts/ch
 - Windows x64 桌面任务单独恢复锁定的 SDK。桌面依赖安装和 app-build 与无默认 feature 的工作区检查、MCP clippy、cli 并行。两边通过后，桌面嵌入同一任务生成的 `app/dist`，与 CLI 一起暂存并做真实 WebView2 验收。
 - Linux x64 公共工具任务恢复同一版本的 Linux SDK，运行 manifest、bridge、client、cli。bridge 在 Linux 上只编译和测试实际发布的 CLI、MCP 与 Rust 客户端，不含桌面。
 
+Windows Rust 和桌面任务各自恢复 `public-tools` 缓存，在各自的工作目录编译。仅 main 的桌面任务写入缓存。Linux 使用独立的缓存。
+
 仅 PR 的 Windows Rust 任务传入 `-SharedTestsOnLinux`。Linux 跑全部无桌面的 Rust 测试，承担 CLI、MCP、评估、配方、图和渲染等通用模块的单测。模块清单在 `scripts/check.ps1`。Windows 仍运行宿主、桌面、文件替换、快照占用、TCP、客户端 ABI 和独立进程测试。两个平台都构建实际 CLI 并验证 MCP 握手和场景。main、手动 CI 和本地默认检查在各自平台跑全量。
 
 平台专属测试放在通用模块的筛选范围之外。改变分工时，用两端 `cargo test` 的 `-- --list` 输出逐名核对 Windows 分出的测试都出现在 Linux 清单中。
