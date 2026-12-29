@@ -59,7 +59,7 @@ impl LiveRun for FakeRun {
 #[derive(Default)]
 struct Script {
     launched: Mutex<Vec<String>>,
-    notified: Mutex<Vec<(String, &'static str, Option<String>)>>,
+    notified: Mutex<Vec<serde_json::Value>>,
     runs: Mutex<std::collections::HashMap<String, Arc<FakeRun>>>,
 }
 
@@ -89,7 +89,8 @@ impl Script {
             let script = Arc::clone(self);
             let id = id.to_string();
             move |status: &'static str, error: Option<String>| {
-                script.notified.lock().unwrap().push((id, status, error));
+                let event = never_started_event(&id, status, error.as_deref());
+                script.notified.lock().unwrap().push(event);
             }
         };
         manager
@@ -102,7 +103,7 @@ impl Script {
     fn launched(&self) -> Vec<String> {
         self.launched.lock().unwrap().clone()
     }
-    fn notified(&self) -> Vec<(String, &'static str, Option<String>)> {
+    fn notified(&self) -> Vec<serde_json::Value> {
         self.notified.lock().unwrap().clone()
     }
 }
@@ -171,42 +172,62 @@ fn preempting_a_stuck_run_returns_at_once_and_only_the_latest_request_runs_after
     });
     assert!(s.run("e").was_cancelled());
     assert!(s.notified().is_empty());
+    s.run("f").finish();
 }
 
 #[test]
-fn cancelling_a_queued_request_drops_it_and_reports_it_cancelled() {
-    let manager = RunManager::new();
-    let s = Arc::new(Script::default());
-    s.submit(&manager, "a", Behaves::Stuck);
-    s.submit(&manager, "b", Behaves::Cooperative);
-    manager.cancel("b");
-    assert_eq!(s.notified(), [("b".to_string(), "cancelled", None)]);
+fn queued_requests_that_never_start_emit_one_finished_event_each() {
+    for (behavior, status) in [
+        (Behaves::Cooperative, "cancelled"),
+        (Behaves::FailsToStart, "error"),
+    ] {
+        let manager = RunManager::new();
+        let s = Arc::new(Script::default());
+        let queue = |id: &str| {
+            s.submit(&manager, id, behavior);
+            if behavior == Behaves::Cooperative {
+                manager.cancel(id);
+                assert_eq!(s.notified().last().unwrap()["runId"], id);
+            }
+        };
 
-    s.run("a").finish();
-    // a 被抢占后在 draining 里，不在 active 里：要等的是全部收场（review 修正：修前等的条件一开始就成立）
-    eventually("a 排干", || manager.is_idle());
-    assert_eq!(s.launched(), ["a"], "取消掉的排队请求不该再开跑");
-    // 没有人顶替它：界面上留着的就是 a 的结果，a 进 finished 而不是被放掉
-    assert_eq!(finished_id(&manager).as_deref(), Some("a"));
+        s.submit(&manager, "a", Behaves::Stuck);
+        queue("draining");
+        s.run("a").finish();
+        eventually(status, || manager.is_idle() && !s.notified().is_empty());
+        assert_eq!(s.launched(), ["a"], "{status}");
+        if behavior == Behaves::Cooperative {
+            assert_eq!(finished_id(&manager).as_deref(), Some("a"));
+        }
 
-    // 维护窗口里排着队的那个同样能取消：补发 cancelled，窗口结束时什么都不开跑
-    let paused = manager.pause(PauseMode::KeepResults);
-    s.submit(&manager, "c", Behaves::Cooperative);
-    manager.cancel("c");
-    drop(paused);
-    assert_eq!(
-        s.notified().last(),
-        Some(&("c".to_string(), "cancelled", None))
-    );
-    assert_eq!(s.launched(), ["a"]);
-    assert!(manager.is_idle());
+        let paused = manager.pause(PauseMode::KeepResults);
+        queue("paused");
+        drop(paused);
+        assert_eq!(s.launched(), ["a"], "{status}");
+        assert!(manager.is_idle());
+        let events = s.notified();
+        assert_eq!(events.len(), 2, "{events:?}");
+        for (id, event) in ["draining", "paused"].iter().zip(events) {
+            assert_eq!(event["schemaVersion"], 1, "{event}");
+            assert_eq!(event["runId"], *id, "{event}");
+            assert_eq!(event["kind"], "run_finished", "{event}");
+            assert_eq!(event["seq"], 0, "{event}");
+            assert_eq!(event["status"], status, "{event}");
+            if behavior == Behaves::FailsToStart {
+                assert_eq!(event["error"]["phase"], "execute", "{event}");
+                assert_eq!(event["error"]["message"], "线程都没起来", "{event}");
+            } else {
+                assert!(event.get("error").is_none(), "{event}");
+            }
+        }
+    }
 }
 
 /// 重扫库目录的维护窗口（ADR-0027）：在算的停下、等它退出；窗口里来的请求只排队、不开跑。
 /// 修前重扫之前 stop_active 一下，两步之间主线程上来的 run_graph 当场开跑，手里的算子描述随即被重建注册表释放。
 /// 窗口结束时只开跑最新的那一个；被停掉的那一次留作上一次完成的（界面上留着的是它的结果）。
 #[test]
-fn a_pause_queues_requests_until_it_ends_and_then_runs_only_the_latest() {
+fn maintenance_keeps_only_the_latest_request_and_hot_reload_releases_old_results() {
     let manager = RunManager::new();
     let s = Arc::new(Script::default());
     s.submit(&manager, "a", Behaves::Stuck);
@@ -241,6 +262,26 @@ fn a_pause_queues_requests_until_it_ends_and_then_runs_only_the_latest() {
         Some("a"),
         "被停掉的那一次留作上一次完成的"
     );
+
+    s.run("c").finish();
+    eventually("c 进 finished", || {
+        finished_id(&manager).as_deref() == Some("c")
+    });
+    s.submit(&manager, "d", Behaves::Stuck);
+    s.submit(&manager, "e", Behaves::Cooperative);
+    let mut paused = manager.pause(PauseMode::ReleaseAll);
+    s.run("d").finish();
+    paused.drain();
+    for id in ["c", "d"] {
+        eventually(&format!("{id} 被放掉"), || {
+            Arc::strong_count(&s.run(id)) == 2
+        });
+    }
+    assert_eq!(s.launched(), ["a", "c", "d"], "排队的 e 不作废，也还没开跑");
+    drop(paused);
+    assert_eq!(s.launched(), ["a", "c", "d", "e"]);
+    assert!(s.notified().is_empty());
+    assert!(finished_id(&manager).is_none(), "热重载不留被停掉的那个");
 
     // 读点云文件的运行（左右模板各一个）不在上面的状态机里，手里同样握着算子描述：窗口要等它们全部退出，
     // 持锁的线程 panic 过、锁中毒之后也一样
@@ -278,78 +319,6 @@ fn a_pause_queues_requests_until_it_ends_and_then_runs_only_the_latest() {
     assert!(!lock(&manager.inner).paused);
 }
 
-/// 热重载的窗口：上一次完成的也放掉（只要还有一个 RunHandle 活着，旧 DLL 就卸载不掉），
-/// 排队的请求不作废，换完代才开跑（开跑时取的是新的一代，见 `start` 里的 Pending）。
-#[test]
-fn a_hot_reload_pause_releases_every_run_and_starts_the_queued_one_afterwards() {
-    let manager = RunManager::new();
-    let s = Arc::new(Script::default());
-    s.submit(&manager, "done", Behaves::Cooperative);
-    s.run("done").finish();
-    eventually("done 进 finished", || {
-        finished_id(&manager).as_deref() == Some("done")
-    });
-    s.submit(&manager, "a", Behaves::Stuck);
-    s.submit(&manager, "b", Behaves::Cooperative);
-
-    let mut paused = manager.pause(PauseMode::ReleaseAll);
-    s.run("a").finish();
-    paused.drain();
-    // 除了测试自己记的那一份（和这里临时借的一份），没有人再握着它们。收尾线程 join 返回之后
-    // 才放掉它那一份，所以等一下：真 DLL 的最后一个引用同样是在那里落下的
-    for id in ["done", "a"] {
-        eventually(&format!("{id} 被放掉"), || {
-            Arc::strong_count(&s.run(id)) == 2
-        });
-    }
-    assert_eq!(s.launched(), ["done", "a"], "排队的 b 不作废，也还没开跑");
-    drop(paused);
-    assert_eq!(s.launched(), ["done", "a", "b"]);
-    assert!(s.notified().is_empty());
-    assert!(finished_id(&manager).is_none(), "热重载不留被停掉的那个");
-}
-
-#[test]
-fn a_queued_request_that_fails_to_start_is_reported_as_an_error() {
-    let manager = RunManager::new();
-    let s = Arc::new(Script::default());
-    s.submit(&manager, "a", Behaves::Stuck);
-    s.submit(&manager, "b", Behaves::FailsToStart);
-    s.run("a").finish();
-    eventually("补发 error", || !s.notified().is_empty());
-    assert_eq!(
-        s.notified(),
-        [("b".to_string(), "error", Some("线程都没起来".to_string()))]
-    );
-    assert!(manager.active_run_id().is_none());
-
-    // 维护窗口结束时才开跑的那个起不来：同样补发 error
-    let paused = manager.pause(PauseMode::KeepResults);
-    s.submit(&manager, "c", Behaves::FailsToStart);
-    drop(paused);
-    assert_eq!(
-        s.notified().last(),
-        Some(&("c".to_string(), "error", Some("线程都没起来".to_string())))
-    );
-    assert!(manager.is_idle());
-}
-
-/// 补发的那条要能被前端当成一条普通的 run_finished：schema 要的字段齐、status 是三种之一。
-#[test]
-fn the_run_finished_for_a_run_that_never_started_has_the_fields_the_schema_requires() {
-    let cancelled = never_started_event("r1", "cancelled", None);
-    for key in ["schemaVersion", "runId", "seq", "kind", "status"] {
-        assert!(!cancelled[key].is_null(), "缺 {key}: {cancelled}");
-    }
-    assert_eq!(cancelled["kind"], "run_finished");
-    assert_eq!(cancelled["seq"], 0);
-    assert!(cancelled.get("error").is_none());
-
-    let failed = never_started_event("r2", "error", Some("线程都没起来"));
-    assert_eq!(failed["error"]["phase"], "execute");
-    assert_eq!(failed["error"]["message"], "线程都没起来");
-}
-
 /// 测试侧的事件收集器。不经 Tauri —— 值得测的是 libloading 加载 DLL →
 /// C ABI 启动 run → 工作线程回调 → 事件 JSON → cancel/join/free 这一整条。
 /// 返回的事件表在 join 之后才是全的。
@@ -370,7 +339,7 @@ struct Fixture {
     events: Vec<serde_json::Value>,
     run_id: String,
     // 保持 handle 活着，结果仓才不会在断言之前被 freeRun 清掉
-    _handle: RunHandle,
+    handle: RunHandle,
     core: Arc<crate::core_ffi::Core>,
 }
 
@@ -432,7 +401,7 @@ fn run_spec(
     Fixture {
         events,
         run_id,
-        _handle: handle,
+        handle,
         core,
     }
 }
@@ -457,8 +426,9 @@ fn two_node_graph(seed: i64) -> serde_json::Value {
 /// ADR-0022：同一份 summary 有两个出口 —— run_finished 事件里那一份，
 /// 和按 runId 从 C ABI 取回来的那一份。它们必须逐字段相等。
 #[test]
-fn run_summary_comes_back_over_the_abi_and_in_the_event() {
-    let f = run(two_node_graph(104), "");
+fn finished_run_exposes_the_same_summary_and_keeps_outputs_across_a_rescan() {
+    let graph = two_node_graph(104);
+    let f = run(graph.clone(), "");
     assert_eq!(f.run_status(), "ok");
     for (i, e) in f.events.iter().enumerate() {
         assert_eq!(e["seq"], i as i64, "seq 不连续：第 {i} 条是 {}", e["seq"]);
@@ -515,6 +485,30 @@ fn run_summary_comes_back_over_the_abi_and_in_the_event() {
 
     // 不存在的 run 返回 None 而不是 "{}"：「没有」与「跑完了、什么都没有」是两件事
     assert!(f.core.run_summary("no-such-run").unwrap().is_none());
+
+    let manager = RunManager::new();
+    manager.adopt_finished(f.handle);
+    assert!(f.core.output_cloud(&f.run_id, "v", "cloud", 0).is_ok());
+    let mut paused = manager.pause(PauseMode::KeepResults);
+    paused.drain();
+    drop(paused);
+    let view = f
+        .core
+        .output_cloud(&f.run_id, "v", "cloud", 0)
+        .expect("维护窗口结束后，上一次跑完的 run 按它的 runId 仍应取得到点云");
+    assert!(view.total_points() > 0);
+
+    let cached = run(graph, "");
+    assert_eq!(cached.run_status(), "ok", "{:#?}", cached.events);
+    for id in ["g", "v"] {
+        assert_eq!(cached.final_state(id), "skipped", "{id} 应命中缓存");
+    }
+    assert!(
+        cached
+            .core
+            .output_cloud(&cached.run_id, "v", "cloud", 0)
+            .is_ok()
+    );
 }
 
 /// 点云载荷：头 40 字节（magic、点数、总点数、标志、bounds）之后依次是 xyz、强度、法线，rgb 放在最后、
@@ -640,31 +634,47 @@ fn f32_at(bytes: &[u8], off: usize) -> f32 {
     f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
 }
 
-fn passthrough_graph(seed: i64, count: i64) -> serde_json::Value {
-    serde_json::json!({
+#[test]
+fn chinese_path_roundtrip_keeps_cloud_channels_and_paged_indices() {
+    let dir = tempfile::Builder::new()
+        .prefix("lyflow 桥接 中文测试-")
+        .tempdir()
+        .unwrap();
+    let base = dir.path().to_string_lossy();
+    let save = serde_json::json!({
         "schemaVersion": 1, "id": "t",
         "nodes": [
-            {"id": "g", "op": "gen.synthetic",
-             "params": {"pointCount": count, "seed": seed}},
+            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 5000, "seed": 4101}},
+            {"id": "w", "op": "io.save_pcd", "params": {"path": "输出 点云.pcd"}}
+        ],
+        "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"},
+                              "to": {"node": "w", "port": "cloud"}}]
+    });
+    let saved = run(save, &base);
+    assert_eq!(saved.run_status(), "ok", "存盘失败: {:#?}", saved.events);
+    assert!(dir.path().join("输出 点云.pcd").exists());
+
+    let load = serde_json::json!({
+        "schemaVersion": 1, "id": "t",
+        "nodes": [
+            {"id": "r", "op": "io.load_pcd", "params": {"path": "输出 点云.pcd"}},
             {"id": "p", "op": "filter.passthrough",
              "params": {"field": "z", "min": -100.0, "max": 100.0}}
         ],
-        "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"},
+        "edges": [{"id": "e", "from": {"node": "r", "port": "cloud"},
                               "to": {"node": "p", "port": "cloud"}}]
-    })
-}
-
-/// 下标载荷：帧头带上游那片云的 id；分页保留 total、在尾部截断；端口或 run 不对是错误而不是空切片。
-#[test]
-fn indices_payload_pages_and_carries_source_cloud_id() {
-    let f = run(passthrough_graph(4101, 5000), "");
-    assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
+    });
+    let f = run(load, &base);
+    assert_eq!(f.run_status(), "ok", "读盘失败: {:#?}", f.events);
+    let source = f.core.output_cloud(&f.run_id, "r", "cloud", 0).unwrap();
+    assert_eq!(source.total_points(), 5_000);
+    assert!(source.has_intensity(), "强度通道在 PCD 往返中丢了");
 
     let all = f
         .core
         .output_indices(&f.run_id, "p", "indices", 0, 0)
         .expect("取不到下标");
-    assert_eq!(all.total(), 5_000);
+    assert_eq!(all.total(), source.total_points());
     assert_eq!(all.count(), 5_000, "min/max 放到 ±100，所有点都该留下");
     assert_ne!(all.source_cloud_id(), 0, "sourceCloudId 应当指向上游那片云");
     assert_eq!(all.values().first().copied(), Some(0));
@@ -872,47 +882,11 @@ fn cancel_stops_a_heavy_run_and_joins_within_a_second() {
 }
 
 #[test]
-fn chinese_path_save_then_load_roundtrip() {
-    let dir = tempfile::Builder::new()
-        .prefix("lyflow 桥接 中文测试-")
-        .tempdir()
-        .unwrap();
-    let base = dir.path().to_string_lossy().into_owned();
-
-    let save = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
-        "nodes": [
-            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 3000, "seed": 5}},
-            {"id": "w", "op": "io.save_pcd", "params": {"path": "输出 点云.pcd"}}
-        ],
-        "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"},
-                              "to": {"node": "w", "port": "cloud"}}]
-    });
-    let f = run(save, &base);
-    assert_eq!(f.run_status(), "ok", "存盘失败: {:#?}", f.events);
-    assert!(dir.path().join("输出 点云.pcd").exists());
-
-    let load = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
-        "nodes": [{"id": "r", "op": "io.load_pcd", "params": {"path": "输出 点云.pcd"}}],
-        "edges": []
-    });
-    let f = run(load, &base);
-    assert_eq!(f.run_status(), "ok", "读盘失败: {:#?}", f.events);
-    let view = f.core.output_cloud(&f.run_id, "r", "cloud", 0).unwrap();
-    assert_eq!(view.total_points(), 3000);
-    assert!(view.has_intensity(), "强度通道在 PCD 往返中丢了");
-}
-
-/// 单节点运行（docs/node-run-plan.md）走的是 C ABI 的 isolate 字段：
-/// 下游不进计划，强制重算上游后只能挂旧结果。
-#[test]
-fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
-    // 三节点：g → v → p。先全图跑一遍，把 g 的结果放进结果仓
+fn isolate_requires_cached_inputs_and_tracks_unplanned_downstream_after_reruns() {
     let doc = serde_json::json!({
         "schemaVersion": 1, "id": "partial-cloud",
         "nodes": [
-            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 5000, "seed": 7301}},
+            {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 5000, "seed": 7401}},
             {"id": "v", "op": "filter.voxel_grid", "params": {"leafSize": [0.02, 0.02, 0.02]}},
             {"id": "p", "op": "filter.passthrough"}
         ],
@@ -921,6 +895,27 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
             {"id": "e2", "from": {"node": "v", "port": "cloud"}, "to": {"node": "p", "port": "cloud"}}
         ]
     });
+    let isolate = vec!["v".to_string()];
+    for (mode, code) in [(0, "upstream_not_ready"), (1, "bad_input")] {
+        let rejected = run_spec(doc.clone(), "", &isolate, &[], mode, |_| {});
+        assert_eq!(rejected.run_status(), "error", "mode={mode}");
+        let finished = rejected.kind("run_finished")[0];
+        assert_eq!(finished["error"]["code"], code, "{finished}");
+        assert!(
+            rejected.kind("node_state").is_empty(),
+            "{:#?}",
+            rejected.events
+        );
+        if mode == 0 {
+            let diags = finished["diagnostics"]
+                .as_array()
+                .expect("run_finished 应带 diagnostics");
+            assert_eq!(diags.len(), 1, "{finished}");
+            assert_eq!(diags[0]["nodeId"], "g");
+            assert_eq!(diags[0]["code"], code);
+        }
+    }
+
     let full = run(doc.clone(), "");
     assert_eq!(full.run_status(), "ok", "{:#?}", full.events);
     assert!(
@@ -929,7 +924,6 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
     );
 
     // isolate 不隐含强制重算，要 v 真跑一遍得另给 force
-    let isolate = vec!["v".to_string()];
     let cached = run_spec(doc.clone(), "", &isolate, &[], 0, |_| {});
     assert_eq!(cached.run_status(), "ok", "{:#?}", cached.events);
     let current = cached.kind("run_finished")[0].clone();
@@ -994,95 +988,4 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
         .output_cloud(&run_id, "p", "cloud", 0)
         .expect("挂上的 p 按新 runId 取得到");
     assert!(view.total_points() > 0);
-}
-
-/// isolate 在开跑前就被拒的两种情形，都是一个节点都不动。纯平台构建里 ABI 的 isolate
-/// 字段只有这一条在走，所以这个用例应当在公共 SDK 上执行。
-/// 上游没有当前 cacheKey 的结果 —— 整次失败，诊断指向缺结果的上游。
-/// 预览与 isolate 不组合，core 报参数错误。
-#[test]
-fn isolate_is_refused_before_running_anything() {
-    if !run_with_cloud_fixture("isolate_is_refused_before_running_anything") {
-        return;
-    }
-    let graph = |seed| {
-        serde_json::json!({
-            "schemaVersion": 1, "id": "isolate",
-            "nodes": [
-                {"id": "g", "op": "test.make_cloud", "params": {"seed": seed}},
-                {"id": "v", "op": "util.reroute"}
-            ],
-            "edges": [{"id": "e", "from": {"node": "g", "port": "cloud"},
-                       "to": {"node": "v", "port": "in"}}]
-        })
-    };
-    let isolate = vec!["v".to_string()];
-    let f = run_spec(graph(7302), "", &isolate, &[], 0, |_| {});
-    assert_eq!(f.run_status(), "error");
-    let finished = f.kind("run_finished")[0].clone();
-    assert_eq!(
-        finished["error"]["code"], "upstream_not_ready",
-        "{finished}"
-    );
-    let diags = finished["diagnostics"]
-        .as_array()
-        .expect("run_finished 应带 diagnostics");
-    assert_eq!(diags.len(), 1, "{finished}");
-    assert_eq!(diags[0]["nodeId"], "g");
-    assert_eq!(diags[0]["code"], "upstream_not_ready");
-    assert!(
-        f.kind("node_state").is_empty(),
-        "一个节点都不该动: {:#?}",
-        f.events
-    );
-
-    let preview = run_spec(graph(7303), "", &isolate, &[], 1, |_| {});
-    assert_eq!(preview.run_status(), "error");
-    assert_eq!(
-        preview.kind("run_finished")[0]["error"]["code"],
-        "bad_input"
-    );
-    assert!(
-        preview.kind("node_state").is_empty(),
-        "{:#?}",
-        preview.events
-    );
-}
-
-#[test]
-fn keep_results_preserves_the_finished_cloud_and_the_next_cache_hit() {
-    let core = crate::core_ffi::core().expect("加载 core 失败");
-    let manager = RunManager::new();
-    let run_once = || {
-        let run_id = ulid::new();
-        let graph = two_node_graph(7401).to_string();
-        let spec = RunSpec::new(&graph, &run_id, "", &[]);
-        let (handle, events) = start_collecting(&core, spec);
-        handle.join();
-        let events = events.lock().unwrap().clone();
-        (run_id, handle, events)
-    };
-
-    let (first, handle, _) = run_once();
-    manager.adopt_finished(handle);
-    assert!(core.output_cloud(&first, "v", "cloud", 0).is_ok());
-
-    let mut paused = manager.pause(PauseMode::KeepResults);
-    paused.drain();
-    drop(paused);
-
-    let view = core
-        .output_cloud(&first, "v", "cloud", 0)
-        .expect("维护窗口结束后，上一次跑完的 run 按它的 runId 仍应取得到点云");
-    assert!(view.total_points() > 0);
-
-    // 下一次运行命中缓存，按新 runId 同样取得到
-    let (second, handle, events) = run_once();
-    let skipped = events
-        .iter()
-        .filter(|e| e["kind"] == "node_state" && e["state"] == "skipped")
-        .count();
-    assert_eq!(skipped, 2, "两个节点都应命中缓存: {events:#?}");
-    assert!(core.output_cloud(&second, "v", "cloud", 0).is_ok());
-    drop(handle);
 }

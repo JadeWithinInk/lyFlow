@@ -60,7 +60,7 @@ const op: OperatorDesc = {
 };
 const node = (params: Record<string, unknown>): GraphNode => ({ id: 'n', op: 't.locate', params });
 
-test('ROI分组与选择生命周期：只列启用槽、保留选择或回退、检查器识别底图键', () => {
+test('ROI 底图与模板槽：只列启用槽，选择与复制按槽的启用状态变化', () => {
   const bundles: BundleDesc[] = [
     {
       kind: 'test.Template',
@@ -142,17 +142,11 @@ test('ROI分组与选择生命周期：只列启用槽、保留选择或回退�
       },
     },
   };
-  assert.equal(
-    resolveBackdropInputs(subgraph, [], target, declared, ['templates.left'], bundles).sources[0]!
-      .port,
-    'samples.left',
-  );
-  assert.equal(
-    resolveBackdropInputs(subgraph, [], target, declared, ['templates.left'], bundles).sources[0]!
-      .nodeId,
-    'instance/inner',
-  );
-  const one = roiFramesOf(op, node({ templateDir: 'D:/tpl' }));
+  const inner = resolveBackdropInputs(subgraph, [], target, declared, ['templates.left'], bundles);
+  assert.equal(inner.sources[0]!.port, 'samples.left');
+  assert.equal(inner.sources[0]!.nodeId, 'instance/inner');
+  const initial = node({ templateDir: 'D:/tpl', t1Datum: [-15, 163, -5, 167] });
+  const one = roiFramesOf(op, initial);
   assert.equal(one.length, 1, '槽 2 没启用：只有槽 1 一组');
   assert.equal(one[0]!.label, '模板 1 · f1');
   assert.deepEqual(
@@ -161,7 +155,8 @@ test('ROI分组与选择生命周期：只列启用槽、保留选择或回退�
   );
   assert.deepEqual(one[0]!.files, ['D:/tpl/l1.pcd', 'D:/tpl/r1.pcd']);
 
-  const two = roiFramesOf(op, node({ templateDir: 'D:/tpl', t2Enabled: true, t2Id: 'big' }));
+  const enabled = node({ ...initial.params, t2Enabled: true, t2Id: 'big' });
+  const two = roiFramesOf(op, enabled);
   assert.deepEqual(
     two.map((f) => f.label),
     ['模板 1 · f1', '模板 2 · big'],
@@ -204,20 +199,11 @@ test('ROI分组与选择生命周期：只列启用槽、保留选择或回退�
   const key = frameKeyOfGroup(slot2);
   assert.equal(key, two[1]!.key, '检查器识别槽的底图键');
   assert.equal(frameKeyOfGroup([op.params[0]!]), null);
-});
-
-test('复制到其它槽：按组内顺序一一对应、值取当前组的有效值，只写启用的槽', () => {
-  const n = node({ t2Enabled: true, t1Datum: [-15, 163, -5, 167] });
-  const frames = roiFramesOf(op, n);
-  const writes = copyFrameWrites(op, n, frames[0]!, frames);
-  assert.deepEqual(writes, [
+  assert.deepEqual(copyFrameWrites(op, enabled, two[0]!, two), [
     { param: 't2Datum', value: [-15, 163, -5, 167] },
     { param: 't2Target', value: [0, 0, 0, 0] },
   ]);
-  assert.deepEqual(
-    copyFrameWrites(op, node({}), roiFramesOf(op, node({}))[0]!, roiFramesOf(op, node({}))),
-    [],
-  );
+  assert.deepEqual(copyFrameWrites(op, initial, one[0]!, one), [], '关闭槽 2 时没有复制目标');
 });
 
 type LabelSpot = ReturnType<typeof placeLabels>[number];

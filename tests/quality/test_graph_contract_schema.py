@@ -1,6 +1,4 @@
-import copy
 import importlib.util
-import json
 from pathlib import Path
 import unittest
 
@@ -12,44 +10,25 @@ SPEC.loader.exec_module(VALIDATE)
 
 
 class LegacyContractUpgradeSchemaTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        path = ROOT / 'schema/graph-doc.schema.json'
-        cls.schema = json.loads(path.read_text(encoding='utf-8'))
-        cls.validator = VALIDATE.make_validator(cls.schema, path)
-
-    def base(self):
-        return dict(schemaVersion=1, id='legacy', nodes=[dict(id='n', op='t.src')], edges=[])
-
-    def assert_valid(self, graph):
-        errors = list(self.validator.iter_errors(graph))
-        self.assertFalse(errors, '\n'.join(f'{list(e.absolute_path)}: {e.message}' for e in errors))
-
-    def test_schema_is_valid_and_has_no_upgrade_definitions(self):
-        type(self.validator).check_schema(self.schema)
+    def test_legacy_upgrade_fields_are_opaque(self):
+        validator = VALIDATE.load_validator(ROOT / 'schema/graph-doc.schema.json')
+        schema = validator.schema
         self.assertFalse({'contractUpgrade', 'contractUpgradeSource', 'gapUpgradeText', 'gapUpgradeProfile'}
-                         & set(self.schema['$defs']))
-        self.assertNotIn('contractUpgradeHistory', self.schema['properties']['meta']['properties'])
+                         & set(schema['$defs']))
+        self.assertNotIn('contractUpgradeHistory', schema['properties']['meta']['properties'])
 
-    def test_legacy_request_of_any_shape_still_validates_and_reaches_core(self):
-        requests = [
-            dict(schemaVersion=1, rules=[dict(kind='gapProfile.v1', unexpected=True)]),
-            dict(schemaVersion=2, rules=[]),
-            [],
-            'legacy',
-        ]
-        for request in requests:
-            with self.subTest(request=request):
-                graph = self.base()
-                graph['contractUpgrade'] = copy.deepcopy(request)
-                self.assert_valid(graph)
-
-    def test_history_is_plain_meta(self):
-        graph = self.base()
-        graph['meta'] = dict(contractUpgradeHistory=[dict(schemaVersion=1, future=True)], owner='keep')
-        self.assert_valid(graph)
-        graph['unknownTopLevel'] = True
-        self.assertFalse(self.validator.is_valid(graph))
+        graph = dict(schemaVersion=1, id='legacy', nodes=[dict(id='n', op='t.src')], edges=[])
+        meta = dict(contractUpgradeHistory=[dict(schemaVersion=1, future=True)], owner='keep')
+        for fields in (
+            dict(contractUpgrade=dict(schemaVersion=1, rules=[dict(kind='gapProfile.v1', unexpected=True)])),
+            dict(contractUpgrade=dict(schemaVersion=2, rules=[])),
+            dict(contractUpgrade=[]),
+            dict(contractUpgrade='legacy'),
+            dict(meta=meta),
+        ):
+            with self.subTest(fields=fields):
+                validator.validate(graph | fields)
+        self.assertFalse(validator.is_valid(dict(graph, meta=meta, unknownTopLevel=True)))
 
 
 if __name__ == '__main__':

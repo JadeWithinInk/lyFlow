@@ -335,7 +335,7 @@ mod tests {
             name: &str,
             def: &serde_json::Value,
             full: &serde_json::Value,
-        ) {
+        ) -> T {
             let keys = |v: &serde_json::Value| -> BTreeSet<String> {
                 v.as_object().unwrap().keys().cloned().collect()
             };
@@ -344,9 +344,12 @@ mod tests {
                 keys(&def["properties"]),
                 "{name}：样例要覆盖 schema 的全部字段"
             );
-            let back =
-                serde_json::to_value(serde_json::from_value::<T>(full.clone()).unwrap()).unwrap();
-            assert_eq!(&back, full, "{name}：读写一遍后字段变了");
+            let parsed: T = serde_json::from_value(full.clone()).unwrap();
+            assert_eq!(
+                &serde_json::to_value(&parsed).unwrap(),
+                full,
+                "{name}：读写一遍后字段变了"
+            );
             let required: BTreeSet<&str> = def["required"]
                 .as_array()
                 .unwrap()
@@ -362,6 +365,7 @@ mod tests {
                     "{name}.{field}：是否必填与 schema 不一致"
                 );
             }
+            parsed
         }
 
         let schema: serde_json::Value =
@@ -372,17 +376,19 @@ mod tests {
             serde_json::json!({"id": "e", "from": port_ref, "to": {"node": "m", "port": "in"}});
         let node = serde_json::json!({
             "id": "n", "op": "t.op", "opVersion": "1.0.0", "bypass": true,
-            "params": {"k": 1}, "ui": {"position": {"x": 1.0, "y": 2.0}}
+            "params": {"k": 1}, "ui": {"position": {"x": 12, "y": 34}, "title": "自定义标题"}
         });
         let output = serde_json::json!({"node": "n", "port": "out", "label": "结果"});
         let doc = serde_json::json!({
             "schemaVersion": 1, "id": "g", "name": "图", "meta": {"app": "test"},
-            "contractUpgrade": {"rules": []}, "nodes": [node], "edges": [edge],
+            "contractUpgrade": {"schemaVersion":1,"rules":[]},
+            "nodes": [node, {"id": "m", "op": "t.op", "params": {}}], "edges": [edge],
             "groups": [{"id": "grp", "nodes": ["n"]}],
             "subgraphs": {"s": {"nodes": [], "edges": []}}, "outputs": {"o": output},
-            "params": {"p": {"default": 1, "binds": ["n.k"]}}, "x": {"k": 1}
+            "params": {"p": {"default": 1, "binds": ["n.k"]}}, "x": {"futureField": [1, 2, 3]}
         });
-        check::<GraphDoc>("GraphDoc", &schema, &doc);
+        let mut sparse = check::<GraphDoc>("GraphDoc", &schema, &doc);
+        sparse.validate_structure().unwrap();
         check::<Node>("node", &defs["node"], &node);
         check::<Edge>("edge", &defs["edge"], &edge);
         check::<PortRef>("portRef", &defs["portRef"], &port_ref);
@@ -391,42 +397,13 @@ mod tests {
             &schema["properties"]["outputs"]["additionalProperties"],
             &output,
         );
-    }
 
-    /// ui 是纯 UI 状态，桥接层原样透传，round-trip 不能丢（ADR-0002）。
-    #[test]
-    fn preserves_ui_and_unknown_fields_through_roundtrip() {
-        let raw = r#"{
-            "schemaVersion": 1,
-            "id": "g1",
-            "nodes": [{
-                "id": "n1", "op": "io.load_pcd",
-                "params": {"path": "a.pcd"},
-                "ui": {"position": {"x": 12, "y": 34}, "title": "自定义标题"}
-            }],
-            "edges": [],
-            "x": {"futureField": [1, 2, 3]},
-            "contractUpgrade": {"schemaVersion":1,"rules":[]}
-        }"#;
-        let doc: GraphDoc = serde_json::from_str(raw).unwrap();
-        doc.validate_structure().unwrap();
-
-        let out = serde_json::to_value(&doc).unwrap();
-        assert_eq!(out["nodes"][0]["ui"]["position"]["x"], 12);
-        assert_eq!(out["nodes"][0]["ui"]["title"], "自定义标题");
-        assert_eq!(out["x"]["futureField"][2], 3);
-        assert_eq!(
-            out["contractUpgrade"],
-            serde_json::json!({"schemaVersion":1,"rules":[]})
-        );
-        let roundtrip: GraphDoc = serde_json::from_value(out.clone()).unwrap();
-        assert_eq!(roundtrip.contract_upgrade, doc.contract_upgrade);
         for payload in [
             serde_json::Value::Null,
             serde_json::json!([]),
             serde_json::json!({"schemaVersion":999,"rules":[]}),
         ] {
-            let mut present = out.clone();
+            let mut present = doc.clone();
             present["contractUpgrade"] = payload.clone();
             let parsed: GraphDoc = serde_json::from_value(present).unwrap();
             assert_eq!(parsed.contract_upgrade, Some(payload.clone()));
@@ -435,14 +412,11 @@ mod tests {
                 payload
             );
         }
-        let mut absent = roundtrip;
-        absent.contract_upgrade = None;
-        assert!(
-            serde_json::to_value(absent)
-                .unwrap()
-                .get("contractUpgrade")
-                .is_none()
-        );
+        sparse.nodes[0].bypass = false;
+        sparse.contract_upgrade = None;
+        sparse.outputs.clear();
+        let out = serde_json::to_value(sparse).unwrap();
+        assert!(out.get("contractUpgrade").is_none());
         // bypass 默认 false 时不写进文件：稀疏存储，老图的 diff 不该被它污染
         assert!(out["nodes"][0].get("bypass").is_none());
         // 没有声明图输出时 outputs 也不写进文件

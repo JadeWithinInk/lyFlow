@@ -891,9 +891,6 @@ mod tests {
             flags: HashSet::new(),
         }
     }
-    fn index() -> Value {
-        json!({"type":"lyflow.Recording.v1","schemaVersion":1,"complete":false,"frames":[{"sequence":"0","file":"first.lyframe","bytes":"3","metadata":{"frameId":"a","timestampNs":"100"}},{"sequence":"1","file":"second.lyframe","bytes":"3","metadata":{"frameId":"b","timestampNs":"200"}}]})
-    }
     #[test]
     fn explicit_binding_resolves_dotted_ports_and_node_ids_without_guessing_ambiguous_addresses() {
         let entries = json!([
@@ -927,7 +924,7 @@ mod tests {
     }
     /// 录制途中系统时间被往回调：帧时刻仍从开始那一刻往后走，录制能打开。
     #[test]
-    fn a_wall_clock_set_back_while_recording_keeps_the_frames_in_order() {
+    fn recording_preserves_order_on_clock_rollback_and_rejects_invalid_checkpoints() {
         let dir = directory();
         let graph = dir.path().join("g.lyflow.json");
         let doc = json!({"schemaVersion":1,"id":"clock","nodes":[{"id":"g","op":"gen.synthetic","params":{"pointCount":100}}],"edges":[]});
@@ -945,53 +942,51 @@ mod tests {
             Ok(wall.replace(wall.get() - 1_000_000_000_000))
         })
         .unwrap();
-        let recording = Recording::open(&parsed(&recording)).unwrap();
-        assert_eq!(recording.rows.len(), 3);
-        let first = decimal(&recording.rows[0]["metadata"]["timestampNs"], "timestampNs").unwrap();
+        let mut options = parsed(&recording);
+        let opened = Recording::open(&options).unwrap();
+        assert_eq!(opened.rows.len(), 3);
+        let first = decimal(&opened.rows[0]["metadata"]["timestampNs"], "timestampNs").unwrap();
         assert!((5_000_000_000_000..6_000_000_000_000).contains(&first));
-    }
-    #[test]
-    fn recording_index_contract_preserves_last_checkpoint_selection_integrity_and_containment() {
-        let dir = directory();
-        let mut value = index();
-        checkpoint(dir.path(), &value).unwrap();
-        write_new(&dir.path().join("first.lyframe"), b"raw").unwrap();
-        let mut options = parsed(dir.path());
-        let recording = Recording::open(&options).unwrap();
-        assert_eq!(recording.rows.len(), 2);
-        assert!(recording.path("../escape").is_err());
-        assert!(recording.path("/absolute").is_err());
-        assert!(write_new(&dir.path().join("first.lyframe"), b"new").is_err());
+        assert!(opened.path("../escape").is_err());
+        assert!(opened.path("/absolute").is_err());
+
+        let mut value = opened.index;
+        value["complete"] = json!(false);
+        value["frames"].as_array_mut().unwrap().truncate(2);
+        checkpoint(&recording, &value).unwrap();
+        assert_eq!(Recording::open(&options).unwrap().rows.len(), 2);
         options
             .values
             .insert("from-sequence".into(), vec!["1".into()]);
-        assert_eq!(
-            Recording::open(&options).unwrap().rows[0]["metadata"]["frameId"],
-            "b"
-        );
-        value["frames"][1]["metadata"]["timestampNs"] = json!("99");
-        checkpoint(dir.path(), &value).unwrap();
-        assert!(Recording::open(&options).unwrap_err().contains("ordered"));
-        value["frames"][1]["metadata"]["timestampNs"] = json!("200");
-        value["frames"][1]["metadata"]["frameId"] = json!("a");
-        checkpoint(dir.path(), &value).unwrap();
-        assert!(Recording::open(&options).is_err());
+        assert_eq!(Recording::open(&options).unwrap().rows, opened.rows[1..2]);
+        for (key, bad) in [
+            ("timestampNs", json!((first - 1).to_string())),
+            ("frameId", opened.rows[0]["metadata"]["frameId"].clone()),
+        ] {
+            let mut broken = value.clone();
+            broken["frames"][1]["metadata"][key] = bad;
+            checkpoint(&recording, &broken).unwrap();
+            assert!(
+                Recording::open(&options).unwrap_err().contains("ordered"),
+                "{key}"
+            );
+        }
         assert!(decimal(&json!(9007199254740993u64), "timestampNs").is_err());
         assert_eq!(
             decimal(&json!("18446744073709551615"), "timestampNs").unwrap(),
             u64::MAX
         );
+        let file = dir.path().join("raw.lyframe");
+        write_new(&file, b"raw").unwrap();
+        assert!(write_new(&file, b"new").is_err());
         let cancel = Cancellation::new();
-        let (size, sha) = hash_file(&dir.path().join("first.lyframe"), 3, &cancel).unwrap();
+        let (size, sha) = hash_file(&file, 3, &cancel).unwrap();
         assert_eq!(size, 3);
         assert_eq!(sha, crate::hex::lower(Sha256::digest(b"raw")));
-        assert!(hash_file(&dir.path().join("first.lyframe"), 2, &cancel).is_err());
+        assert!(hash_file(&file, 2, &cancel).is_err());
         cancel.flag.store(true, Ordering::SeqCst);
         assert!(cancel.wait(Duration::from_secs(1)).is_err());
-        assert_eq!(
-            std::fs::read(dir.path().join("first.lyframe")).unwrap(),
-            b"raw"
-        );
+        assert_eq!(std::fs::read(file).unwrap(), b"raw");
         let conflict = directory();
         std::fs::create_dir(conflict.path().join("index.json")).unwrap();
         write_new(
@@ -999,7 +994,7 @@ mod tests {
             b"keep",
         )
         .unwrap();
-        assert!(checkpoint(conflict.path(), &index()).is_err());
+        assert!(checkpoint(conflict.path(), &value).is_err());
         assert_eq!(std::fs::read_dir(conflict.path()).unwrap().count(), 1);
         assert_eq!(
             std::fs::read(conflict.path().join("index.json").join("existing")).unwrap(),

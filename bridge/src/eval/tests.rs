@@ -81,35 +81,26 @@ impl std::io::Write for Buf {
 /// 进度行：同一行原地刷新（短的那次补空格盖掉长的），清掉之后是一行空白、光标在行首；
 /// 关着的时候（管道、MCP、测试）一个字节都不写。
 #[test]
-fn the_progress_line_rewrites_itself_and_stays_silent_when_off() {
+fn progress_and_failure_reports_distinguish_success_and_group_row_errors() {
     let buf = Buf::default();
     let sink = crate::cli::sink_of(buf.clone());
-    let row = |status: &str, ms: f64| Row {
-        snapshot_id: None,
-        param_set: 0,
-        sample: 0,
-        status: status.to_string(),
-        metrics: Vec::new(),
-        values: Vec::new(),
-        errors: Vec::new(),
-        duration_ms: ms,
-        skipped: Vec::new(),
-        summary: None,
-        quality: None,
+    let ok = Row {
+        duration_ms: 3.0,
+        ..row(0, None, "ok", &[])
+    };
+    let failure = Row {
+        duration_ms: 12.0,
+        ..row(1, None, "validation_failed", &["unknown_op"])
     };
     let text = || String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
 
     let mut off = Progress::with(&sink, 2, false, Some(80));
-    off.row(&progress_text(&row("ok", 1.0), Some("a"), false));
+    off.row(&progress_text(&ok, Some("a"), false));
     off.clear();
     assert_eq!(text(), "");
 
     let mut p = Progress::with(&sink, 2, true, None);
-    p.row(&progress_text(
-        &row("validation_failed", 12.0),
-        Some("一个很长的样本名"),
-        true,
-    ));
+    p.row(&progress_text(&failure, Some("一个很长的样本名"), true));
     let first = text();
     assert!(
         first.starts_with(
@@ -117,7 +108,7 @@ fn the_progress_line_rewrites_itself_and_stays_silent_when_off() {
         ),
         "{first}"
     );
-    p.row(&progress_text(&row("ok", 3.0), Some("b"), false));
+    p.row(&progress_text(&ok, Some("b"), false));
     let second = text()[first.len()..].to_string();
     assert!(second.starts_with("\r[2/2] b · ok · 3 ms"), "{second}");
     assert!(!second.contains("还要约"), "最后一行不报剩余时间");
@@ -133,11 +124,7 @@ fn the_progress_line_rewrites_itself_and_stays_silent_when_off() {
     // 比终端窄一列以内：写满一整行会折行，\r 就回不到这一行了
     let mut narrow = Progress::with(&sink, 9, true, Some(20));
     let before = text().len();
-    narrow.row(&progress_text(
-        &row("ok", 3.0),
-        Some("一个很长的样本名"),
-        true,
-    ));
+    narrow.row(&progress_text(&ok, Some("一个很长的样本名"), true));
     let shown = text()[before..].to_string();
     let w = display_width(shown.trim_start_matches('\r'));
     assert!(w <= 19 && shown.ends_with('…'), "{shown:?} {w}");
@@ -145,34 +132,18 @@ fn the_progress_line_rewrites_itself_and_stays_silent_when_off() {
     assert_eq!(human_seconds(42.4), "42 秒");
     assert_eq!(human_seconds(125.0), "2 分 5 秒");
     assert_eq!(human_seconds(7300.0), "2 小时 1 分");
-}
 
-#[test]
-fn the_failure_digest_groups_by_status_then_code() {
-    let row = |status: &str, errors: &[&str]| Row {
-        snapshot_id: None,
-        param_set: 0,
-        sample: 0,
-        status: status.to_string(),
-        metrics: Vec::new(),
-        values: Vec::new(),
-        errors: errors.iter().map(|e| error(e)).collect(),
-        duration_ms: 0.0,
-        skipped: Vec::new(),
-        summary: None,
-        quality: None,
-    };
-    assert_eq!(failure_digest(&[row("ok", &[])]), None);
+    assert_eq!(failure_digest(std::slice::from_ref(&ok)), None);
     let rows = [
-        row("ok", &[]),
-        row("failed", &["io"]),
-        row("failed", &["bad_param", "io"]),
-        row("failed", &["io", "snapshot_unavailable"]),
-        row("validation_failed", &["unknown_op"]),
-        row("cancelled", &[]),
+        ok,
+        row(1, None, "failed", &["io"]),
+        row(2, None, "failed", &["bad_param", "io"]),
+        row(3, None, "failed", &["io", "snapshot_unavailable"]),
+        failure,
+        row(5, None, "cancelled", &[]),
     ];
     // 上游失败时下游节点各带一条 upstream_failed：按行计数，不让它盖过根因
-    let mut cascade = row("failed", &["io"]);
+    let mut cascade = row(0, None, "failed", &["io"]);
     for node in ["v1", "v2", "v3"] {
         cascade.errors.push(RowError {
             node: Some(node.to_string()),
@@ -267,51 +238,49 @@ fn ordered_parallel_hands_over_in_order_and_stops_where_told() {
 }
 
 #[test]
-fn metric_paths_cover_outputs_nodes_and_run_and_list_every_scalar() {
+fn metric_and_emit_paths_parse_resolve_and_list_only_available_values() {
     let ev = events();
     let out = named();
     let view = RunView {
         events: &ev,
         outputs: Some(&out),
     };
-    assert_eq!(view.resolve(&metric("run.durationMs")), Some(9.75));
-    assert_eq!(view.resolve(&metric("nodes.n_fit.durationMs")), Some(4.5));
-    assert_eq!(
-        view.resolve(&metric("nodes.n_fit.elementCount")),
-        Some(12.0)
-    );
-    assert_eq!(view.resolve(&metric("nodes.n_fit.byteSize")), Some(480.0));
-    assert_eq!(
-        view.resolve(&metric("nodes.n_fit.quality.rmsResidualMm")),
-        Some(0.03)
-    );
-    assert_eq!(
-        view.resolve(&metric("nodes.n_fit.line.elementCount")),
-        Some(1.0)
-    );
-    assert_eq!(
-        view.resolve(&metric("nodes.n_fit.line.hasSegment")),
-        Some(1.0)
-    );
-    assert_eq!(view.resolve(&metric("nodes.n_off.dx")), Some(1.25));
-    assert_eq!(view.resolve(&metric("nodes.n_off.rois.datum.w")), Some(3.0));
-    assert_eq!(
-        view.resolve(&metric("nodes.n_off.rois.datum.elementCount")),
-        Some(7.0)
-    );
-    assert_eq!(view.resolve(&metric("outputs.gap")), Some(1.25));
-    assert_eq!(view.resolve(&metric("outputs.gap.ok")), Some(1.0));
-    assert_eq!(
-        view.resolve(&metric("outputs.bundle.point_counts.left")),
-        Some(640.0)
-    );
-    assert_eq!(view.resolve(&metric("outputs.cloud")), None);
-    assert_eq!(view.resolve(&metric("outputs.nope")), None);
-    assert_eq!(view.resolve(&metric("nodes.n_fit.nope.x")), None);
-    // 数组按数字段取下标（pointFrom 拿 Point2D 的分量当锚点）
-    assert_eq!(view.resolve(&metric("nodes.n_off.at.p.1")), Some(-2.0));
-    assert_eq!(view.resolve(&metric("nodes.n_off.at.p.2")), None);
-    assert_eq!(view.resolve(&metric("nodes.n_off.at.p.x")), None);
+    for (path, expected) in [
+        ("run.durationMs", 9.75),
+        ("nodes.n_fit.durationMs", 4.5),
+        ("nodes.n_fit.elementCount", 12.0),
+        ("nodes.n_fit.byteSize", 480.0),
+        ("nodes.n_fit.quality.rmsResidualMm", 0.03),
+        ("nodes.n_fit.line.elementCount", 1.0),
+        ("nodes.n_fit.line.hasSegment", 1.0),
+        ("nodes.n_off.dx", 1.25),
+        ("nodes.n_off.rois.datum.w", 3.0),
+        ("nodes.n_off.rois.datum.elementCount", 7.0),
+        ("outputs.gap", 1.25),
+        ("outputs.gap.ok", 1.0),
+        ("outputs.bundle.point_counts.left", 640.0),
+        ("nodes.n_off.at.p.1", -2.0),
+    ] {
+        assert_eq!(view.resolve(&metric(path)), Some(expected), "{path}");
+    }
+    for path in [
+        "outputs.cloud",
+        "outputs.nope",
+        "nodes.n_fit.nope.x",
+        "nodes.n_off.at.p.2",
+        "nodes.n_off.at.p.x",
+    ] {
+        assert_eq!(view.resolve(&metric(path)), None, "{path}");
+    }
+    for (legacy, standard) in [
+        ("n_fit:line.elementCount", "nodes.n_fit.line.elementCount"),
+        ("n_fit:line.durationMs", "nodes.n_fit.durationMs"),
+        ("n_fit:line.byteSize", "nodes.n_fit.byteSize"),
+    ] {
+        let parsed = metric(legacy);
+        assert_eq!(parsed.raw, legacy);
+        assert_eq!(parsed.kind, metric(standard).kind, "{legacy}");
+    }
 
     // --emit 取的是同一处的 JSON 原样：对象、数组、标量都不归约，取不到是 None
     let emit = |spec: &str| view.value(&parse_emit(spec).unwrap());
@@ -382,17 +351,14 @@ fn metric_paths_cover_outputs_nodes_and_run_and_list_every_scalar() {
     }
     assert!(!paths.iter().any(|p| p == "outputs.cloud"));
     assert!(!paths.iter().any(|p| p.contains(".data.")));
-}
 
-/// 写法不对的指标在开跑前就拒；sweep 的老写法 `v:cloud.elementCount` 翻成同一套路径。
-#[test]
-fn metric_specs_parse_up_front_including_the_old_sweep_spelling() {
     for bad in [
         "gap",
         "stuff.gap",
         "run.elementCount",
         "nodes.n_fit",
         "outputs.",
+        "v:cloud.nope",
     ] {
         assert!(parse_metric(bad).is_err(), "{bad} 应当被拒");
     }
@@ -406,61 +372,28 @@ fn metric_specs_parse_up_front_including_the_old_sweep_spelling() {
     ] {
         assert!(parse_emit(bad).is_err(), "--emit {bad} 应当被拒");
     }
-    assert_eq!(
-        parse_metric("v:cloud.elementCount").unwrap().kind,
-        MetricKind::NodePort {
-            node: "v".to_string(),
-            port: "cloud".to_string(),
-            rest: vec!["elementCount".to_string()],
-        }
-    );
-    assert_eq!(
-        parse_metric("v:cloud.durationMs").unwrap().kind,
-        MetricKind::NodeDuration("v".to_string())
-    );
-    assert_eq!(
-        parse_metric("v:cloud.byteSize").unwrap().kind,
-        MetricKind::NodeStat("v".to_string(), "byteSize".to_string())
-    );
-    assert!(parse_metric("v:cloud.nope").is_err());
-    assert_eq!(
-        parse_metric("v:cloud.elementCount").unwrap().raw,
-        "v:cloud.elementCount"
-    );
 }
 
-#[test]
-fn samples_reject_scene_and_carry_tags() {
-    let text = concat!(
-        r#"{"id":"f1","set":{"n.path":"a.pcd"},"tags":{"half":"a"}}"#,
-        "\n",
-        r#"{"id":"f2","set":{"n.path":"b.pcd"}}"#,
-        "\n"
-    );
-    let s = parse_samples(text, "t.jsonl").unwrap();
-    assert_eq!(s.len(), 2);
-    assert_eq!(s[0].id, "f1");
-    assert_eq!(s[0].set, vec![("n.path".to_string(), json!("a.pcd"))]);
-    assert_eq!(s[0].tags.get("half").map(String::as_str), Some("a"));
-    assert!(s[1].tags.is_empty());
-
+fn annotation_from_samples(truth: &Value) -> Value {
     let e = parse_samples(concat!(r#"{"id":"f1","scene":"s1"}"#, "\n"), "t.jsonl").unwrap_err();
     assert!(e.contains("scene"), "{e}");
-    assert!(parse_samples(concat!(r#"{"set":{}}"#, "\n"), "t.jsonl").is_err());
-    assert!(parse_samples(concat!(r#"{"id":"f","set":{"nodot":1}}"#, "\n"), "t.jsonl").is_err());
-    let annotated = parse_samples(r#"{"id":"x","graphParams":{"template":"t.png"},"truth":{"verdict":{"output":"v","ok":false}},"tags":{"workpiece":"a"}}"#, "t").unwrap();
+    let sample = json!({"id":"x","graphParams":{"template":"t.png"},"truth":truth});
+    let annotated = parse_samples(&sample.to_string(), "t").unwrap();
+    assert!(annotated[0].tags.is_empty());
     assert_eq!(annotated[0].graph_params["template"], json!("t.png"));
-    assert_eq!(
-        parse_samples(&samples_jsonl(&annotated), "roundtrip").unwrap()[0].truth,
-        annotated[0].truth
-    );
+    assert_eq!(annotated[0].truth.as_ref(), Some(truth));
     for bad in [
+        r#"{"set":{}}"#,
+        r#"{"id":"f","set":{"nodot":1}}"#,
         r#"{"id":"x","truth":{"unknown":1}}"#,
         r#"{"id":"x","truth":{"measurements":[{"path":"outputs.width","value":1}]}}"#,
         "{\"id\":\"x\"}\n{\"id\":\"x\"}",
     ] {
-        assert!(parse_samples(bad, "bad").is_err());
+        assert!(parse_samples(bad, "bad").is_err(), "{bad}");
     }
+    let mut decoded = parse_samples(&samples_jsonl(&annotated), "roundtrip").unwrap();
+    assert_eq!(decoded[0].truth, annotated[0].truth);
+    decoded[0].truth.take().unwrap()
 }
 
 #[test]
@@ -478,7 +411,7 @@ fn annotations_separate_failures_units_and_one_to_one_defects() {
             {"path":"outputs.stations.width.1","value":3,"unit":"mm","unitPath":"outputs.stations.unit"},
             {"path":"outputs.stations.width.2","value":4,"unit":"px","unitPath":"outputs.stations.unit"}],
         "breaks":{"output":"breaks","intervals":[{"sStart":10,"sEnd":30},{"sStart":50,"sEnd":70}],"minIou":0.5,"endpointTolerance":2}});
-    quality::validate(&truth).unwrap();
+    let truth = annotation_from_samples(&truth);
     let q = quality::score(&view, Some(&truth), "ok");
     for (key, value) in [
         ("executionOk", 1.0),
@@ -611,17 +544,15 @@ fn annotations_separate_failures_units_and_one_to_one_defects() {
 /// 通配出的文件变成样本：文件名不分大小写，节点 id 的通配分；同名的文件用目录区分。
 #[test]
 fn glob_turns_matching_files_into_samples() {
-    let tmp = tempfile::Builder::new()
-        .prefix("lyflow-eval-glob-")
-        .tempdir()
-        .unwrap();
+    let tmp = tree(
+        "glob",
+        &[
+            ("f1", &["f1_master.pcd", "f1_slave.pcd"]),
+            ("f2", &["f2_master.pcd", "f2_slave.pcd"]),
+        ],
+        Some("p4"),
+    );
     let dir = tmp.path();
-    for frame in ["f1", "f2"] {
-        let sub = dir.join(frame).join("p4");
-        std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(sub.join(format!("{frame}_master.pcd")), "x").unwrap();
-        std::fs::write(sub.join(format!("{frame}_slave.pcd")), "x").unwrap();
-    }
     let root = dir.to_string_lossy().replace('\\', "/");
     let files = glob_files(&format!("{root}/*/p4/*master.pcd")).unwrap();
     assert_eq!(files.len(), 2, "{files:?}");
@@ -657,8 +588,31 @@ fn glob_turns_matching_files_into_samples() {
     for frame in ["f1", "f2"] {
         std::fs::write(dir.join(frame).join("scan.pcd"), "x").unwrap();
     }
+    let paired = pair_spec(dir, Some("p4"), None, SortBy::Name);
+    let (frames, note) = samples_from_dir(&paired).unwrap();
+    assert_eq!(frames[0].id, "f1");
+    assert_eq!(frames[1].id, "f2");
+    assert!(frames[0].tags.is_empty());
+    assert_eq!(frames[0].set[0], samples[0].set[0]);
+    assert_eq!(frames[1].set[0], samples[1].set[0]);
+    let note = note.expect("要在 stderr 说一句");
+    assert!(note.contains("dd-MM-yyyy-HH-mm-ss"), "{note}");
+    let spec = DirSpec {
+        root: dir.to_path_buf(),
+        subdir: None,
+        binds: vec!["r.path".to_string()],
+        patterns: vec!["*.pcd".to_string()],
+        sort_by: SortBy::Name,
+        split_half: None,
+    };
+    let (single, _) = samples_from_dir(&spec).unwrap();
+    assert_eq!(single.len(), 2);
+    assert_eq!(single[0].set.len(), 1);
+    assert_eq!(single[0].set[0].0, "r.path");
     let files = glob_files(&format!("{root}/*/scan.pcd")).unwrap();
-    let samples = samples_from_files(&files, "n.path");
+    let samples = samples_from_files(&files, "r.path");
+    assert_eq!(samples[0].set, single[0].set);
+    assert_eq!(samples[1].set, single[1].set);
     assert_eq!(samples[0].id, "f1/scan");
     assert_eq!(samples[1].id, "f2/scan");
 }
@@ -702,15 +656,21 @@ fn sample(id: &str, tags: &[(&str, &str)]) -> Sample {
 
 #[test]
 fn holdout_and_group_statistics_are_the_hand_computed_numbers() {
-    let samples: Vec<Sample> = vec![
-        sample("s1", &[("half", "a")]),
-        sample("s2", &[("half", "a")]),
-        sample("s3", &[("half", "a")]),
-        sample("s4", &[("half", "a")]),
-        sample("s5", &[("half", "a")]),
-        sample("s6", &[("half", "b")]),
-        sample("s7", &[("half", "b")]),
-    ];
+    let samples = parse_samples(
+        r#"{"id":"f1","set":{"n.path":"a.pcd"},"tags":{"half":"a"}}
+           {"id":"f2","set":{"n.path":"b.pcd"},"tags":{"half":"a"}}
+           {"id":"f3","tags":{"half":"a"}}
+           {"id":"f4","tags":{"half":"a"}}
+           {"id":"f5","tags":{"half":"a"}}
+           {"id":"f6","tags":{"half":"b"}}
+           {"id":"f7","tags":{"half":"b"}}"#,
+        "t.jsonl",
+    )
+    .unwrap();
+    assert_eq!(samples.len(), 7);
+    assert_eq!(samples[0].id, "f1");
+    assert_eq!(samples[0].set, vec![("n.path".to_string(), json!("a.pcd"))]);
+    assert_eq!(samples[0].tags.get("half").map(String::as_str), Some("a"));
     let rows = vec![
         row(0, Some(2.0), "ok", &[]),
         row(1, Some(4.0), "ok", &[]),
@@ -722,7 +682,7 @@ fn holdout_and_group_statistics_are_the_hand_computed_numbers() {
         row(6, None, "failed", &["io", "snapshot_unavailable"]),
     ];
     let grouping = Grouping {
-        holdout: Some(("half".to_string(), "b".to_string())),
+        holdout: Some(parse_holdout("half=b").unwrap()),
         group_by: None,
     };
     let g = summarize(&samples, &grouping, 0, &metric("run.durationMs"), &rows);
@@ -844,24 +804,27 @@ fn pair_spec(root: &Path, subdir: Option<&str>, split: Option<&str>, sort: SortB
 const MASTER: &str = "LaserProfile_L0_Master_4_x_0.pcd";
 const SLAVE: &str = "LaserProfile_R1_Slave_4_x_0.pcd";
 
-/// 每帧一个目录、两份通配各配上一个文件；按目录名里的时间排（解析不了就按字典序并说一句），
+/// 每帧一个目录、两份通配各配上一个文件，按目录名里的时间排，
 /// 配不上或配上两个时报出是哪一帧。
 #[test]
-fn a_samples_dir_pairs_two_globs_per_frame_in_time_order() {
+fn a_samples_dir_pairs_globs_and_splits_by_frame_time_before_jsonl_roundtrip() {
     let files: &[&str] = &[MASTER, SLAVE, "notes.txt"];
     let t = tree(
         "pair",
         &[
             ("vin_15-09-2026-08-00-00", files),
             ("vin_15-09-2026-08-01-00", files),
+            ("alpha_09-10-2026-08-00-00", files),
+            ("beta_10-10-2026-08-00-00", files),
             ("vin_14-09-2026-03-44-38", files),
         ],
         Some("4"),
     );
     let (samples, note) =
-        samples_from_dir(&pair_spec(t.path(), Some("4"), None, SortBy::Name)).expect("配对");
+        samples_from_dir(&pair_spec(t.path(), Some("4"), Some("half"), SortBy::Name))
+            .expect("配对");
     assert!(note.is_none());
-    assert_eq!(samples.len(), 3);
+    assert_eq!(samples.len(), 5);
     assert_eq!(samples[0].id, "vin_14-09-2026-03-44-38");
     assert_eq!(samples[2].id, "vin_15-09-2026-08-01-00");
     assert_eq!(samples[0].set.len(), 2);
@@ -875,7 +838,19 @@ fn a_samples_dir_pairs_two_globs_per_frame_in_time_order() {
     );
     assert_eq!(samples[0].set[1].0, "n_load.secondaryFile");
     assert!(samples[0].set[1].1.as_str().unwrap().ends_with(SLAVE));
-    assert!(samples[0].tags.is_empty());
+    assert_eq!(samples[3].id, "alpha_09-10-2026-08-00-00");
+    assert_eq!(samples[4].id, "beta_10-10-2026-08-00-00");
+    let tags: Vec<&str> = samples
+        .iter()
+        .map(|s| s.tags.get("half").map(String::as_str).unwrap_or(""))
+        .collect();
+    assert_eq!(tags, vec!["a", "a", "a", "b", "b"]);
+    let back = parse_samples(&samples_jsonl(&samples), "<mem>").expect("回读");
+    assert_eq!(back.len(), 5);
+    assert_eq!(back[0].id, samples[0].id);
+    assert_eq!(back[0].set, samples[0].set);
+    assert_eq!(back[0].tags.get("half").map(String::as_str), Some("a"));
+    assert_eq!(back[4].tags.get("half").map(String::as_str), Some("b"));
 
     assert_eq!(
         parse_dir_timestamp("12345678998765432_14-09-2026-03-44-38"),
@@ -883,33 +858,6 @@ fn a_samples_dir_pairs_two_globs_per_frame_in_time_order() {
     );
     assert_eq!(parse_dir_timestamp("frame-001"), None);
     assert_eq!(parse_dir_timestamp("1-09-2026-03-44-38"), None);
-
-    let files: &[&str] = &[MASTER, SLAVE];
-    let t = tree(
-        "order",
-        &[
-            ("a_09-10-2026-08-00-00", files),
-            ("b_10-09-2026-08-00-00", files),
-        ],
-        None,
-    );
-    let (by_time, note) =
-        samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).expect("配对");
-    assert!(note.is_none());
-    assert_eq!(by_time[0].id, "b_10-09-2026-08-00-00");
-    assert_eq!(by_time[1].id, "a_09-10-2026-08-00-00");
-
-    let t = tree(
-        "fallback",
-        &[("frame-002", files), ("frame-001", files)],
-        None,
-    );
-    let (samples, note) =
-        samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).expect("配对");
-    assert_eq!(samples[0].id, "frame-001");
-    assert_eq!(samples[1].id, "frame-002");
-    let note = note.expect("要在 stderr 说一句");
-    assert!(note.contains("dd-MM-yyyy-HH-mm-ss"), "{note}");
 
     let t = tree("zero", &[("f_15-09-2026-08-00-00", &[SLAVE])], None);
     let e = samples_from_dir(&pair_spec(t.path(), None, None, SortBy::Name)).unwrap_err();
@@ -927,47 +875,4 @@ fn a_samples_dir_pairs_two_globs_per_frame_in_time_order() {
     assert!(e2.contains("f_15-09-2026-08-00-00"), "{e2}");
     assert!(e2.contains("a_Master_1.pcd"), "{e2}");
     assert!(e2.contains("b_Master_2.pcd"), "{e2}");
-}
-
-/// split-half 给前一半打 a（奇数时多的那个归 a），生成的样本集经 jsonl 原样读回；只绑一个时每帧配一份通配。
-#[test]
-fn split_half_tags_round_trip_and_a_single_bind_binds_one_glob() {
-    let files: &[&str] = &[MASTER, SLAVE];
-    let frames: Vec<String> = (0..5).map(|i| format!("f_15-09-2026-08-0{i}-00")).collect();
-    let spec: Vec<(&str, &[&str])> = frames.iter().map(|f| (f.as_str(), files)).collect();
-    let t = tree("half", &spec, None);
-    let (samples, _) =
-        samples_from_dir(&pair_spec(t.path(), None, Some("half"), SortBy::Name)).expect("配对");
-    let tags: Vec<&str> = samples
-        .iter()
-        .map(|s| s.tags.get("half").map(String::as_str).unwrap_or(""))
-        .collect();
-    assert_eq!(tags, vec!["a", "a", "a", "b", "b"]);
-    let back = parse_samples(&samples_jsonl(&samples), "<mem>").expect("回读");
-    assert_eq!(back.len(), 5);
-    assert_eq!(back[0].id, samples[0].id);
-    assert_eq!(back[0].set, samples[0].set);
-    assert_eq!(back[0].tags.get("half").map(String::as_str), Some("a"));
-    assert_eq!(back[4].tags.get("half").map(String::as_str), Some("b"));
-
-    let t = tree(
-        "single",
-        &[
-            ("f_15-09-2026-08-00-00", &[MASTER]),
-            ("f_15-09-2026-08-01-00", &[MASTER]),
-        ],
-        None,
-    );
-    let spec = DirSpec {
-        root: t.path().to_path_buf(),
-        subdir: None,
-        binds: vec!["r.path".to_string()],
-        patterns: vec!["*.pcd".to_string()],
-        sort_by: SortBy::Name,
-        split_half: None,
-    };
-    let (samples, _) = samples_from_dir(&spec).expect("配对");
-    assert_eq!(samples.len(), 2);
-    assert_eq!(samples[0].set.len(), 1);
-    assert_eq!(samples[0].set[0].0, "r.path");
 }

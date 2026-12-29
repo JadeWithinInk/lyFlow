@@ -29,7 +29,14 @@ import { decodeIndices } from '../src/types/execution.ts';
 import type { OperatorDesc, Port } from '../src/types/manifest.ts';
 
 const bundles = [
-  { kind: 'gap.ScanPair', fields: [{ name: 'primary', type: 'PointCloud' }] },
+  {
+    kind: 't.ScanPair',
+    fields: [
+      { name: 'primary', type: 'PointCloud' },
+      { name: 'meta', type: 'Record' },
+      { name: 'merged', type: 'PointCloud' },
+    ],
+  },
   {
     kind: 't.Info',
     fields: [
@@ -46,7 +53,7 @@ const bundles = [
   },
 ];
 
-test('预览内容选择：主视图按可画端口优先，对比两侧只有值才用表格', () => {
+test('预览内容与底图选择：可画端口、Bundle 字段、上游连线和报错端口优先级', async () => {
   const cases: [string, string[], ViewerContent, string[]?][] = [
     // [说明, 输出类型, 期望, 输入类型（可选）]
     ['点云', ['PointCloud'], 'cloud'],
@@ -65,7 +72,7 @@ test('预览内容选择：主视图按可画端口优先，对比两侧只有�
     ],
     ['输入是图像、输出是点云（深度图转点云）：点云优先', ['PointCloud'], 'cloud', ['Image']],
     ['没有图像的 2D 几何照旧叠在点云底图上', ['Box2D'], 'cloud', ['PointCloud']],
-    ['Bundle 里有点云字段', ['Bundle<gap.ScanPair>'], 'cloud'],
+    ['Bundle 里有点云字段', ['Bundle<t.ScanPair>'], 'cloud'],
     ['Bundle 里有 2D 几何字段', ['Bundle<t.Rois>'], 'cloud'],
     ['Bundle 里全是值', ['Bundle<t.Info>'], 'value'],
     ['不认识的 Bundle 按老行为走点云场景', ['Bundle<t.Unknown>'], 'cloud'],
@@ -127,6 +134,7 @@ test('预览内容选择：主视图按可画端口优先，对比两侧只有�
   header.setUint32(0, 0x5849594c, true);
   header.setBigUint64(16, 18446744073709551614n, true);
   assert.equal(decodeIndices(buffer).sourceCloudIdString, '18446744073709551614');
+  await checkCloudPorts();
 });
 
 // 换了一片云要不要重新取景（lib/viewFit）。修前每片新云都取景：重跑、在链上逐个点节点都把视角拉回斜 45°
@@ -226,7 +234,7 @@ test('取景几何：坐标系变化、网格档位与标准视角保持转心�
 });
 
 // 预览的显示设置（lib/viewPrefs）：读回存着的那一份时逐项校验；手动着色范围按着色模式分开记
-test('显示设置生命周期：损坏项回退、着色范围隔离及存储读写', async () => {
+test('显示偏好：损坏项和读写失败回退、着色范围隔离、色带处理 NaN', async () => {
   const {
     DEFAULT_VIEWER_PREFS: d,
     parseViewerPrefs,
@@ -251,6 +259,15 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   ];
   for (const [name, stored, want] of cases) assert.deepEqual(parseViewerPrefs(stored), want, name);
 
+  for (const name of Object.keys(RAMPS) as RampName[]) {
+    const prefs = parseViewerPrefs({ ...good, ramp: name });
+    assert.equal(prefs.ramp, name);
+    const low = new Color();
+    const nan = new Color();
+    RAMPS[prefs.ramp](0, low);
+    RAMPS[prefs.ramp](Number.NaN, nan);
+    assert.deepEqual(nan.toArray(), low.toArray(), name + '：空像素或缺测槽用色带低端颜色');
+  }
   const autoI: [number, number] = [0, 255];
   const autoH: [number, number] = [-1, 3];
   let m: ManualRanges = {};
@@ -289,6 +306,7 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   const digits = rangeDigits(0.0101, 0.0104);
   assert.ok(roundTo(0.0101, digits) < roundTo(0.0104, digits), '两端显示得出差别');
 
+  const { readStoredBool, writeStoredBool } = await import('../src/lib/prefs.ts');
   const stored = { shading: 'height', ramp: 'gray', pointSize: 3, maxPoints: 500_000 };
   const mem = new Map([[VIEWER_PREFS_KEY, JSON.stringify(stored)]]);
   const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -312,6 +330,27 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
     assert.deepEqual(JSON.parse(mem.get(VIEWER_PREFS_KEY)!), { ...stored, pointSize: 2 });
     mem.set(VIEWER_PREFS_KEY, '{oops');
     assert.deepEqual(loadViewerPrefs(), d, '存着的不是 JSON：整份当没有');
+
+    assert.equal(readStoredBool('k'), null, '没存过');
+    writeStoredBool('k', false);
+    assert.deepEqual([mem.get('k'), readStoredBool('k')], ['0', false]);
+    writeStoredBool('k', true);
+    assert.equal(readStoredBool('k'), true);
+    for (const bad of ['true', '', '2']) {
+      mem.set('k', bad);
+      assert.equal(readStoredBool('k'), null, `存的是 ${JSON.stringify(bad)}`);
+    }
+    Object.assign(globalThis.localStorage, {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    });
+    assert.equal(readStoredBool('k'), null, '读不到');
+    writeStoredBool('k', true); // 写不进：不抛
+    assert.deepEqual(loadViewerPrefs(), d, '无法访问存储时使用默认显示设置');
   } finally {
     restoreUi();
     if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore);
@@ -319,8 +358,7 @@ test('显示设置生命周期：损坏项回退、着色范围隔离及存储�
   }
 });
 
-// 预览选看哪个点云输出（lib/basecloud）：列出全部点云口；几何节点的底图跟着它接的那个口走
-test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段；底图沿边取它接的那个口；出错节点的输入先取报错指着的那个口', async () => {
+async function checkCloudPorts() {
   const { cloudPortsOf, findBaseCloud } = await import('../src/lib/basecloud.ts');
   const port = (name: string, type: string): Port => ({ name, type });
   const op = (id: string, inputs: Port[], outputs: Port[]): OperatorDesc => ({
@@ -348,16 +386,6 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
       ),
     ].map((o) => [o.id, o] as const),
   );
-  const bundles = [
-    {
-      kind: 't.ScanPair',
-      fields: [
-        { name: 'primary', type: 'PointCloud' },
-        { name: 'meta', type: 'Record' },
-        { name: 'merged', type: 'PointCloud' },
-      ],
-    },
-  ];
   for (const [opId, want] of [
     ['seg.extract', ['selected', 'rest']],
     ['io.pair', ['pair.primary', 'pair.merged']],
@@ -367,21 +395,25 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     assert.deepEqual(cloudPortsOf(ops, opId, bundles), want, opId);
   }
 
-  const doc = (fromPort: string): GraphDoc => ({
+  const doc = (fromPort: string, source = 'seg.extract'): GraphDoc => ({
     schemaVersion: 1,
     id: 'g',
     nodes: [
-      { id: 'x', op: 'seg.extract', params: {} },
+      { id: 'x', op: source, params: {} },
       { id: 'f', op: 'fit.line', params: {} },
     ],
     edges: [{ id: 'e', from: { node: 'x', port: fromPort }, to: { node: 'f', port: 'cloud' } }],
   });
-  assert.equal(
-    findBaseCloud(doc('rest'), [], 'f', ops, bundles)?.resolved.port,
-    'rest',
-    '接在 rest 上：底图是 rest（以前是 selected）',
-  );
-  assert.equal(findBaseCloud(doc('selected'), [], 'f', ops, bundles)?.resolved.port, 'selected');
+  for (const [source, port, expected] of [
+    ['seg.extract', 'rest', 'rest'],
+    ['seg.extract', 'selected', 'selected'],
+    ['io.pair', 'pair', 'pair.merged'],
+  ] as const) {
+    const outputTypes = ops.get(source)!.outputs.map((p) => p.type);
+    assert.equal(viewerContentFor(outputTypes, bundles), 'cloud', source);
+    const hit = findBaseCloud(doc(port, source), [], 'f', ops, bundles);
+    assert.deepEqual([hit?.resolved.port, hit?.direct], [expected, true], source + '.' + port);
+  }
 
   // 两个点云输入的量测节点出错：报错指着哪个口就画那个口接的云；没指、指的口没接东西都照旧按声明顺序取第一个
   const two: GraphDoc = {
@@ -413,11 +445,6 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
     true,
     'm 的 base 口直接接着 a.selected',
   );
-  assert.equal(
-    findBaseCloud(doc('rest'), [], 'f', ops, bundles)?.direct,
-    true,
-    'f 的 cloud 口直接接着 x.rest',
-  );
   const hop: GraphDoc = {
     schemaVersion: 1,
     id: 'g',
@@ -431,32 +458,13 @@ test('cloudPortsOf：点云口按声明顺序，再是 Bundle 里的点云字段
       { id: 'e2', from: { node: 'f', port: 'line' }, to: { node: 'g', port: 'cloud' } },
     ],
   };
+  const upstream = findBaseCloud(hop, [], 'g', ops, bundles);
   assert.deepEqual(
-    [
-      findBaseCloud(hop, [], 'g', ops, bundles)?.localId,
-      findBaseCloud(hop, [], 'g', ops, bundles)?.direct,
-    ],
+    [upstream?.localId, upstream?.direct],
     ['x', false],
     'g 的输入是 f 的直线：找到的 x 的云隔了一跳',
   );
-  const pair: GraphDoc = {
-    schemaVersion: 1,
-    id: 'g',
-    nodes: [
-      { id: 'p', op: 'io.pair', params: {} },
-      { id: 'f', op: 'fit.line', params: {} },
-    ],
-    edges: [{ id: 'e', from: { node: 'p', port: 'pair' }, to: { node: 'f', port: 'cloud' } }],
-  };
-  assert.deepEqual(
-    [
-      findBaseCloud(pair, [], 'f', ops, bundles)?.resolved.port,
-      findBaseCloud(pair, [], 'f', ops, bundles)?.direct,
-    ],
-    ['pair.merged', true],
-    '直接接着的 Bundle 里的点云字段也算',
-  );
-});
+}
 
 test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬停有全文；运行收尾里有问题的在上', () => {
   const m = (port: string, value: number | null, extra: Partial<OutputValue> = {}): OutputStat => ({
@@ -538,16 +546,6 @@ test('量测读数：节点底栏写四位有效数字 + 单位与判定，悬�
     ],
     ['ng', 'margin', null],
   );
-});
-
-test('色带：NaN（缺测的轮廓槽、空像素）画成低端颜色，不抛错', () => {
-  for (const name of Object.keys(RAMPS) as RampName[]) {
-    const low = new Color();
-    const nan = new Color();
-    RAMPS[name](0, low);
-    RAMPS[name](Number.NaN, nan);
-    assert.deepEqual(nan.toArray(), low.toArray(), name);
-  }
 });
 
 test('点云场景：拿不到 WebGL 上下文时返回原因，不抛错', async (t) => {

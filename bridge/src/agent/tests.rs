@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rmcp::model::{CallToolRequestParams, ProgressNotificationParam, ReadResourceRequestParams};
 use rmcp::service::{NotificationContext, RunningService};
@@ -66,25 +66,23 @@ fn session_in(dir: &Path) -> Session {
     )
 }
 
+static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(tools);
+
+fn tool_named(name: &str) -> &'static Tool {
+    TOOLS
+        .iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("未注册工具 {name}"))
+}
+
 /// 返回 (isError, 正文 JSON)。
-fn call(all: &[Tool], session: &Session, name: &str, args: Value) -> (bool, Value) {
-    let tool = all.iter().find(|t| t.name == name).unwrap();
-    let r = tool.call(session, args, &Call::default());
+fn call(session: &Session, name: &str, args: Value) -> (bool, Value) {
+    let r = tool_named(name).call(session, args, &Call::default());
     (r.is_error, r.body)
 }
 
-#[test]
-fn tools_are_unique_and_reject_unknown_or_misspelled_input() {
-    let dir = workspace("strict");
-    let session = session_in(dir.path());
-    let all = tools();
-    let mut names: Vec<&str> = all.iter().map(|t| t.name).collect();
-    names.sort_unstable();
-    let mut expected = TOOL_NAMES.to_vec();
-    expected.sort_unstable();
-    assert_eq!(names, expected);
-
-    for tool in &all {
+fn check_tool_inputs(session: &Session) {
+    for tool in &*TOOLS {
         assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
         assert_eq!(
             tool.input_schema["additionalProperties"], false,
@@ -92,7 +90,7 @@ fn tools_are_unique_and_reject_unknown_or_misspelled_input() {
             tool.name
         );
         assert_eq!(tool.output_schema["type"], "object", "{}", tool.name);
-        let (is_error, body) = call(&all, &session, tool.name, json!({ "bogus": 1 }));
+        let (is_error, body) = call(session, tool.name, json!({ "bogus": 1 }));
         assert!(is_error, "{}: {body}", tool.name);
         assert!(
             body["error"].as_str().unwrap().starts_with("输入不合法"),
@@ -101,8 +99,7 @@ fn tools_are_unique_and_reject_unknown_or_misspelled_input() {
     }
     // 字段名是 camelCase：snake_case 写法当成未知字段拒收，不悄悄忽略
     let (is_error, body) = call(
-        &all,
-        &session,
+        session,
         "run_graph",
         json!({ "graphPath": "g.lyflow.json", "timeout_ms": 5 }),
     );
@@ -111,8 +108,7 @@ fn tools_are_unique_and_reject_unknown_or_misspelled_input() {
         "{body}"
     );
     let (is_error, body) = call(
-        &all,
-        &session,
+        session,
         "validate_graph",
         json!({ "graphPath": "../outside.lyflow.json" }),
     );
@@ -122,8 +118,8 @@ fn tools_are_unique_and_reject_unknown_or_misspelled_input() {
     );
 }
 
-fn graph_file(dir: &Path, seed: i64) {
-    let doc = json!({
+fn graph_file(dir: &Path, seed: i64, op_version: Option<&str>) {
+    let mut doc = json!({
         "schemaVersion": 1,
         "id": "01J8XQZ4K7N3M2R5V8W1YB6MCP",
         "name": "mcp",
@@ -136,6 +132,9 @@ fn graph_file(dir: &Path, seed: i64) {
         ],
         "outputs": {"cloud": {"node": "v", "port": "cloud"}}
     });
+    if let Some(version) = op_version {
+        doc["nodes"][0]["opVersion"] = json!(version);
+    }
     std::fs::write(dir.join("g.lyflow.json"), doc.to_string()).unwrap();
 }
 
@@ -213,10 +212,11 @@ async fn call_remote(
 /// 经 rmcp 客户端走一遍：握手、列工具、查算子、校验、运行、按 runId 回读输出与 artifact、读资源；
 /// eval / perturb 逐行报进度、结果落盘；patch_graph 默认只给差异，dryRun:false 才写文件。
 #[tokio::test]
-async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
+async fn mcp_lists_strict_tools_and_runs_and_patches_a_graph_with_warnings() {
     let dir = workspace("client");
-    graph_file(dir.path(), 7301);
+    graph_file(dir.path(), 7301, Some("1.9.0"));
     let session = session_in(dir.path());
+    check_tool_inputs(&session);
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
     let server = tokio::spawn(async move {
         let running = Server::new(session).serve(server_io).await.unwrap();
@@ -236,7 +236,12 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     );
 
     let listed = client.list_all_tools().await.unwrap();
-    assert_eq!(listed.len(), TOOL_NAMES.len());
+    let mut names: Vec<&str> = listed.iter().map(|t| t.name.as_ref()).collect();
+    names.sort_unstable();
+    let mut expected = TOOL_NAMES;
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert_eq!(TOOLS.len(), listed.len());
     let read_only = |name: &str| {
         let tool = listed.iter().find(|t| t.name == name).unwrap();
         assert!(tool.output_schema.is_some(), "{name}");
@@ -276,14 +281,17 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     );
 
     let graph = json!({ "graphPath": "g.lyflow.json" });
-    let (_, valid) = call_remote(&client, "validate_graph", graph.clone()).await;
-    assert_eq!(valid["ok"], true, "{valid}");
+    let (is_error, valid) = call_remote(&client, "validate_graph", graph.clone()).await;
+    assert!(!is_error && valid["ok"] == true, "{valid}");
+    check_version_warning("validate_graph", &valid);
 
     let mut args = graph.clone();
     args["detail"] = json!("compact");
     let (is_error, ran) = call_remote(&client, "run_graph", args).await;
     assert!(!is_error, "{ran}");
     assert_eq!(ran["runStatus"], "ok", "{ran}");
+    assert_eq!(ran["status"], "ok", "{ran}");
+    check_version_warning("run_graph", &ran);
     assert_eq!(ran["snapshotStatus"], "ready", "{ran}");
     let run_id = ran["runId"].as_str().unwrap().to_string();
     assert_eq!(ran["snapshotId"], run_id.as_str());
@@ -504,6 +512,8 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
     let (is_error, dry) = call_remote(&client, "patch_graph", edit.clone()).await;
     assert!(!is_error && dry["wrote"].is_null(), "{dry}");
     assert_eq!(dry["diff"]["empty"], false, "{dry}");
+    assert_eq!(dry["exitCode"], 0, "{dry}");
+    check_version_warning("patch_graph", &dry);
     let mut to_copy = edit.clone();
     to_copy["out"] = json!("g2.lyflow.json");
     let (is_error, refused) = call_remote(&client, "patch_graph", to_copy.clone()).await;
@@ -536,50 +546,25 @@ async fn a_client_runs_a_graph_and_reads_it_back_over_mcp() {
 }
 
 /// 只有警告的图（节点存的次版本号与当前算子不同）：校验、运行、改图都放行，都把警告列出来。
-#[test]
-fn warnings_are_listed_without_failing_the_graph() {
-    let dir = workspace("warnings");
-    graph_file(dir.path(), 7330);
-    let file = dir.path().join("g.lyflow.json");
-    let text = std::fs::read_to_string(&file).unwrap();
-    let mut doc: Value = serde_json::from_str(&text).unwrap();
-    doc["nodes"][0]["opVersion"] = json!("1.9.0");
-    std::fs::write(&file, doc.to_string()).unwrap();
-    let session = session_in(dir.path());
-    let all = tools();
-    let cases = [
-        ("validate_graph", json!({}), "ok", json!(true)),
-        ("run_graph", json!({}), "status", json!("ok")),
-        (
-            "patch_graph",
-            json!({ "set": ["g.pointCount=4000"] }),
-            "exitCode",
-            json!(0),
-        ),
-    ];
-    for (tool, mut args, key, want) in cases {
-        args["graphPath"] = json!("g.lyflow.json");
-        let (is_error, body) = call(&all, &session, tool, args);
-        assert!(!is_error && body[key] == want, "{tool}: {body}");
-        let listed: Vec<(&Value, &Value)> = body["diagnostics"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|d| (&d["code"], &d["severity"]))
-            .collect();
-        assert_eq!(
-            listed,
-            [(&json!("version_mismatch"), &json!("warning"))],
-            "{tool}: {body}"
-        );
-    }
+fn check_version_warning(tool: &str, body: &Value) {
+    let listed: Vec<(&Value, &Value)> = body["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| (&d["code"], &d["severity"]))
+        .collect();
+    assert_eq!(
+        listed,
+        [(&json!("version_mismatch"), &json!("warning"))],
+        "{tool}: {body}"
+    );
 }
 
 /// 调用方取消时 eval 停下：--jobs 的几个线程里在跑的一起取消、不再起新的，返回 cancelled。
 #[test]
 fn eval_stops_all_jobs_when_the_caller_cancels() {
     let dir = workspace("cancel");
-    graph_file(dir.path(), 7320);
+    graph_file(dir.path(), 7320, None);
     samples_file(dir.path(), 8);
     let session = session_in(dir.path());
     let group = Arc::new(RunGroup::default());
@@ -592,8 +577,7 @@ fn eval_stops_all_jobs_when_the_caller_cancels() {
             }
         })),
     };
-    let all = tools();
-    let tool = all.iter().find(|t| t.name == "eval").unwrap();
+    let tool = tool_named("eval");
     let args = json!({
         "graphPath": "g.lyflow.json", "samplesPath": "s.jsonl",
         "metric": ["nodes.v.elementCount"], "jobs": 2,
@@ -619,10 +603,8 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     let graph = recipe_chain(dir.path(), 7302);
     let recipe = write_recipe(&graph, "A", json!({ "count": 3000 }), None);
     let session = session_in(dir.path());
-    let all = tools();
     let count_of = |ran: &Value| {
         let (_, out) = call(
-            &all,
             &session,
             "get_node_outputs",
             json!({ "runId": ran["runId"], "nodeId": "g" }),
@@ -631,7 +613,6 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     };
 
     let (is_error, ran) = call(
-        &all,
         &session,
         "run_graph",
         json!({ "graphPath": graph, "recipe": recipe }),
@@ -639,7 +620,6 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     assert!(!is_error && ran["recipe"]["name"] == "A", "{ran}");
     assert_eq!(count_of(&ran), 3000);
     let (_, ran) = call(
-        &all,
         &session,
         "run_graph",
         json!({ "graphPath": graph, "recipe": recipe, "graphParams": { "count": 4000 } }),
@@ -647,7 +627,6 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
     assert_eq!(count_of(&ran), 4000, "{ran}");
 
     let (is_error, conflict) = call(
-        &all,
         &session,
         "run_graph",
         json!({ "graphPath": graph, "set": { "g.pointCount": 10 } }),
@@ -663,7 +642,6 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
 
     let broken = write_recipe(&graph, "坏", json!({ "count": 0, "nope": 1 }), None);
     let (is_error, refused) = call(
-        &all,
         &session,
         "run_graph",
         json!({ "graphPath": graph, "recipe": broken }),
@@ -676,12 +654,7 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
         "{refused}"
     );
 
-    let (is_error, listed) = call(
-        &all,
-        &session,
-        "list_recipes",
-        json!({ "graphPath": graph }),
-    );
+    let (is_error, listed) = call(&session, "list_recipes", json!({ "graphPath": graph }));
     assert!(!is_error && listed["count"] == 2, "{listed}");
     let runnable: Vec<(&Value, &Value)> = listed["recipes"]
         .as_array()
@@ -695,7 +668,6 @@ fn run_graph_layers_recipe_under_graph_params_and_refuses_mismatches() {
         "{listed}"
     );
     let (is_error, params) = call(
-        &all,
         &session,
         "get_params",
         json!({ "graphPath": graph, "recipe": recipe, "only": "graph", "node": ["g"] }),
@@ -733,9 +705,9 @@ fn board_graph(dir: &Path) {
 }
 
 /// 轮询到任务不在跑。
-fn settled(all: &[Tool], session: &Session, job: &str) -> Value {
+fn settled(session: &Session, job: &str) -> Value {
     for _ in 0..3000 {
-        let (is_error, body) = call(all, session, "get_job", json!({ "jobId": job }));
+        let (is_error, body) = call(session, "get_job", json!({ "jobId": job }));
         assert!(!is_error, "{body}");
         if body["status"] != "running" && body["status"] != "prepared" {
             return body;
@@ -752,7 +724,6 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let dir = workspace("tuning");
     board_graph(dir.path());
     let session = session_in(dir.path());
-    let all = tools();
     let samples: Vec<Value> = (0..5)
         .map(|i| json!({ "id": format!("s{i}"), "tags": { "workpiece": format!("w{i}") } }))
         .collect();
@@ -762,7 +733,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "objectives": [{ "metric": "run.durationMs", "direction": "minimize" }],
         "maxRuns": 1,
     });
-    let (is_error, locked) = call(&all, &session, "start_tuning", args.clone());
+    let (is_error, locked) = call(&session, "start_tuning", args.clone());
     assert!(
         is_error
             && locked["error"]
@@ -773,7 +744,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     );
 
     args["allowedRoles"] = json!(["geometry"]);
-    let (is_error, started) = call(&all, &session, "start_tuning", args);
+    let (is_error, started) = call(&session, "start_tuning", args);
     assert!(!is_error, "{started}");
     assert_eq!(
         (
@@ -785,7 +756,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "{started}"
     );
     let job = started["jobId"].as_str().unwrap().to_string();
-    let first = settled(&all, &session, &job);
+    let first = settled(&session, &job);
     assert_eq!(
         (
             &first["status"],
@@ -795,9 +766,9 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         (&json!("budget_exhausted"), &json!(1), &json!(0)),
         "{first}"
     );
-    let (_, cancel) = call(&all, &session, "cancel_job", json!({ "jobId": job }));
+    let (_, cancel) = call(&session, "cancel_job", json!({ "jobId": job }));
     assert_eq!(cancel["cancellationRequested"], false, "{cancel}");
-    let (is_error, refused) = call(&all, &session, "resume_job", json!({ "jobId": job }));
+    let (is_error, refused) = call(&session, "resume_job", json!({ "jobId": job }));
     assert!(
         is_error && refused["error"].as_str().unwrap().contains("预算"),
         "{refused}"
@@ -807,7 +778,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     let original = std::fs::read(&image).unwrap();
     std::fs::write(&image, b"P5\n1 1\n255\n\x01").unwrap();
     let resume = json!({ "jobId": job, "additionalRuns": 5 });
-    let (is_error, drifted) = call(&all, &session, "resume_job", resume.clone());
+    let (is_error, drifted) = call(&session, "resume_job", resume.clone());
     assert!(
         is_error && drifted["error"].as_str().unwrap().contains("f.pgm"),
         "{drifted}"
@@ -826,9 +797,9 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         .unwrap();
     std::io::Write::write_all(&mut partial, br#"{"kind":"eval_row","paramSet":"#).unwrap();
     drop(partial);
-    let (is_error, resumed) = call(&all, &session, "resume_job", resume);
+    let (is_error, resumed) = call(&session, "resume_job", resume);
     assert!(!is_error && resumed["resumed"] == true, "{resumed}");
-    let done = settled(&all, &session, &job);
+    let done = settled(&session, &job);
     assert_eq!(
         (&done["status"], &done["rowCount"]),
         (&json!("complete"), &json!(6)),
@@ -844,7 +815,6 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     assert_eq!(done["validationArgs"], Value::Null, "{done}");
 
     let (is_error, inputs) = call(
-        &all,
         &session,
         "eval",
         json!({
@@ -854,7 +824,6 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     );
     assert!(!is_error && inputs["status"] == "complete", "{inputs}");
     let (is_error, mixed) = call(
-        &all,
         &session,
         "compare_evaluations",
         json!({
@@ -873,14 +842,12 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
     );
     // 另一边只有参数组 0：同样的输入，别的参数组才读的 g.pgm 不妨碍比较
     let (is_error, plain) = call(
-        &all,
         &session,
         "eval",
         json!({ "graphPath": "t.lyflow.json", "metric": ["run.durationMs"] }),
     );
     assert!(!is_error && plain["status"] == "complete", "{plain}");
     let (is_error, same_inputs) = call(
-        &all,
         &session,
         "compare_evaluations",
         json!({
@@ -893,7 +860,6 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "{same_inputs}"
     );
     let (is_error, absent) = call(
-        &all,
         &session,
         "compare_evaluations",
         json!({
@@ -915,13 +881,13 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "evaluationId": inputs["evaluationId"], "paramSet": 0, "baselineEvaluationId": plain["evaluationId"],
         "frame": frame, "layers": [{ "nodeId": "l", "port": "image", "frame": frame }],
     });
-    let (is_error, verified) = call(&all, &session, "view_evaluation", gallery.clone());
+    let (is_error, verified) = call(&session, "view_evaluation", gallery.clone());
     assert!(
         !is_error && verified["entries"][0]["comparisonVerified"].is_null(),
         "{verified}"
     );
     std::fs::remove_dir_all(dir.path().join("work").join("snapshots").join(lost)).unwrap();
-    let (is_error, unverified) = call(&all, &session, "view_evaluation", gallery);
+    let (is_error, unverified) = call(&session, "view_evaluation", gallery);
     assert!(!is_error, "{unverified}");
     let entry = &unverified["entries"][0];
     assert_eq!(
@@ -936,7 +902,6 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
 
     // 图里的路径不存在，但每个样本都覆盖了它：不要求被覆盖的文件存在
     let (is_error, covered) = call(
-        &all,
         &session,
         "eval",
         json!({
@@ -1006,10 +971,9 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         .open(record.join("run.lock"))
         .unwrap();
     other.lock().unwrap();
-    let (_, owned) = call(&all, &session, "get_job", json!({ "jobId": job }));
+    let (_, owned) = call(&session, "get_job", json!({ "jobId": job }));
     assert_eq!(owned["status"], "running", "{owned}");
     let (is_error, refused) = call(
-        &all,
         &session,
         "resume_job",
         json!({ "jobId": job, "additionalRuns": 1 }),
@@ -1019,7 +983,7 @@ fn tuning_runs_in_the_background_within_budget_and_refuses_drifted_inputs() {
         "{refused}"
     );
     drop(other);
-    let (_, released) = call(&all, &session, "get_job", json!({ "jobId": job }));
+    let (_, released) = call(&session, "get_job", json!({ "jobId": job }));
     assert_eq!(released["status"], "interrupted", "{released}");
     session.evaluations.shutdown();
 }
@@ -1031,9 +995,7 @@ fn eval_ignores_files_the_graph_writes_and_names_the_input_that_changed() {
     let dir = workspace("writes");
     board_graph(dir.path());
     let session = session_in(dir.path());
-    let all = tools();
     let (is_error, inspected) = call(
-        &all,
         &session,
         "inspect_graph",
         json!({ "graphPath": "t.lyflow.json" }),
@@ -1065,7 +1027,7 @@ fn eval_ignores_files_the_graph_writes_and_names_the_input_that_changed() {
         .collect();
     assert_eq!(read, ["f.pgm", "m.onnx"], "{inspected}");
 
-    let tool = all.iter().find(|t| t.name == "eval").unwrap();
+    let tool = tool_named("eval");
     for (touched, status) in [
         ("out.png", "complete"),
         ("cache/engine.bin", "complete"),
@@ -1108,18 +1070,16 @@ fn eval_ignores_files_the_graph_writes_and_names_the_input_that_changed() {
 
 /// 快照存不下时评估与续跑照常跑完：行里保留指标并写明没有快照的原因，汇总给出这样的行数。
 #[test]
-fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
+fn eval_reads_metrics_without_snapshots_and_rejects_obsolete_records() {
     let dir = workspace("quota");
-    graph_file(dir.path(), 7340);
+    graph_file(dir.path(), 7340, None);
     samples_file(dir.path(), 3);
     let limits = StoreLimits {
         max_total_bytes: 1,
         retention_days: 0.0,
     };
     let session = Session::new(dir.path().to_path_buf(), dir.path().join("work"), limits);
-    let all = tools();
     let (is_error, first) = call(
-        &all,
         &session,
         "eval",
         json!({
@@ -1142,13 +1102,12 @@ fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
 
     let id = &first["evaluationId"];
     let (is_error, resumed) = call(
-        &all,
         &session,
         "resume_job",
         json!({ "jobId": id, "additionalRuns": 2 }),
     );
     assert!(!is_error, "{resumed}");
-    let done = settled(&all, &session, id.as_str().unwrap());
+    let done = settled(&session, id.as_str().unwrap());
     assert_eq!(
         (
             &done["status"],
@@ -1165,12 +1124,7 @@ fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
             .contains("3 次运行没有存下快照"),
         "{done}"
     );
-    let (_, page) = call(
-        &all,
-        &session,
-        "get_evaluation",
-        json!({ "evaluationId": id }),
-    );
+    let (_, page) = call(&session, "get_evaluation", json!({ "evaluationId": id }));
     let summary = &page["summaries"][0]["groups"]["all"];
     assert_eq!((&summary["n"], &summary["ok"]), (&json!(3), &json!(3)));
     assert_eq!(summary["failCodes"], json!({}), "{page}");
@@ -1193,7 +1147,6 @@ fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
     }
     let frame = json!({ "id": "sensor", "unit": "m", "axes": ["X", "Y"], "yDirection": "up" });
     let (is_error, gallery) = call(
-        &all,
         &session,
         "view_evaluation",
         json!({
@@ -1211,7 +1164,6 @@ fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
     // 运行本身失败时先列出错节点，按第一条错误找得到根因
     board_graph(dir.path());
     let (_, failed) = call(
-        &all,
         &session,
         "eval",
         json!({
@@ -1221,39 +1173,18 @@ fn eval_keeps_the_metrics_of_rows_whose_snapshot_does_not_fit() {
     let errors = failed["failures"][0]["errors"].as_array().unwrap();
     assert!(errors[0]["nodeId"].is_string(), "{failed}");
     assert_eq!(errors.last().unwrap()["code"], "snapshot_unavailable");
-}
 
-/// 旧版写下的评估记录、旧 id、没有格式版本的 artifact 引用都不读，提示重新评估或重新生成。
-#[test]
-fn records_in_an_older_format_are_refused() {
-    let dir = workspace("legacy");
-    let session = session_in(dir.path());
-    let all = tools();
-    let id = crate::ulid::new();
-    let record = dir.path().join("work").join("evaluations").join(&id);
-    std::fs::create_dir_all(&record).unwrap();
-    std::fs::write(
-        record.join("snapshot.json"),
-        json!({ "id": id, "graphHash": "x" }).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        record.join("state.json"),
-        json!({ "status": "complete" }).to_string(),
-    )
-    .unwrap();
-    let (is_error, old) = call(
-        &all,
-        &session,
-        "get_evaluation",
-        json!({ "evaluationId": id }),
-    );
+    let record = session.evaluations.dir(id.as_str().unwrap()).unwrap();
+    let snapshot = record.join("snapshot.json");
+    let mut old_format: Value = serde_json::from_slice(&std::fs::read(&snapshot).unwrap()).unwrap();
+    old_format.as_object_mut().unwrap().remove("schemaVersion");
+    std::fs::write(snapshot, old_format.to_string()).unwrap();
+    let (is_error, old) = call(&session, "get_evaluation", json!({ "evaluationId": id }));
     assert!(
         is_error && old["error"].as_str().unwrap().contains("重新评估"),
         "{old}"
     );
     let (is_error, uuid) = call(
-        &all,
         &session,
         "get_job",
         json!({ "jobId": "4f9a3c1e-8b2d-4e5f-9a7b-1c2d3e4f5a6b" }),
@@ -1262,35 +1193,13 @@ fn records_in_an_older_format_are_refused() {
         is_error && uuid["error"].as_str().unwrap().contains("重新评估"),
         "{uuid}"
     );
-
-    let artifacts = dir.path().join("work").join("artifacts");
-    std::fs::create_dir_all(&artifacts).unwrap();
-    let artifact = crate::ulid::new();
-    let data = artifacts.join(format!("{artifact}.json"));
-    std::fs::write(&data, "{}").unwrap();
-    std::fs::write(
-        artifacts.join(format!("{artifact}.meta.json")),
-        json!({ "artifactId": artifact, "path": data, "kind": "json" }).to_string(),
-    )
-    .unwrap();
-    let (is_error, stale) = call(
-        &all,
-        &session,
-        "read_artifact",
-        json!({ "artifactId": artifact }),
-    );
-    assert!(
-        is_error && stale["error"].as_str().unwrap().contains("重新生成"),
-        "{stale}"
-    );
 }
 
 /// fields 取值：键名本身带点也取得到，值为 null 与路径不存在分得开。jsonl 按行分页，行内的数组整份给出。
 #[test]
-fn artifact_fields_reach_dotted_keys_and_refuse_unknown_paths() {
+fn artifact_fields_reach_dotted_keys_and_refuse_unknown_paths_and_old_references() {
     let dir = workspace("fields");
     let session = session_in(dir.path());
-    let all = tools();
     let errors: Vec<u32> = (0..10).collect();
     let row = json!({
         "sample": "a", "errors": errors, "params": { "g.seed": 1 },
@@ -1304,11 +1213,11 @@ fn artifact_fields_reach_dotted_keys_and_refuse_unknown_paths() {
     let failed = json!({ "sample": "b", "errors": [], "metrics": {} });
     let rows = dir.path().join("rows.jsonl");
     std::fs::write(&rows, format!("{row}\n{failed}\n")).unwrap();
-    let json_id = session.artifacts.put(&row).unwrap()["artifactId"].clone();
+    let reference = session.artifacts.put(&row).unwrap();
+    let json_id = reference["artifactId"].clone();
     let rows_id = session.artifacts.put_jsonl(&rows).unwrap()["artifactId"].clone();
     let read = |id: &Value, fields: Value, offset: u32| {
         call(
-            &all,
             &session,
             "read_artifact",
             json!({ "artifactId": id, "fields": fields, "offset": offset }),
@@ -1348,6 +1257,21 @@ fn artifact_fields_reach_dotted_keys_and_refuse_unknown_paths() {
             "{refused}"
         );
     }
+
+    let id = json_id.as_str().unwrap();
+    std::fs::write(
+        session
+            .work_dir()
+            .join("artifacts")
+            .join(format!("{id}.meta.json")),
+        reference.to_string(),
+    )
+    .unwrap();
+    let (is_error, stale) = call(&session, "read_artifact", json!({ "artifactId": id }));
+    assert!(
+        is_error && stale["error"].as_str().unwrap().contains("重新生成"),
+        "{stale}"
+    );
 }
 
 /// 预览运行把大图在源头缩小；出图时图像仍铺满原图坐标，与正式运行的范围一致，并注明预览倍数。
@@ -1367,9 +1291,8 @@ fn preview_snapshots_are_drawn_in_source_pixels() {
     });
     std::fs::write(dir.path().join("p.lyflow.json"), doc.to_string()).unwrap();
     let session = session_in(dir.path());
-    let all = tools();
     let ok = |name: &str, args: Value| {
-        let (is_error, body) = call(&all, &session, name, args);
+        let (is_error, body) = call(&session, name, args);
         assert!(!is_error, "{name}: {body}");
         body
     };

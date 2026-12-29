@@ -1454,7 +1454,8 @@ mod tests {
 
     /// 数字按 ECMAScript Number#toString 写，对象里数组下标样的键排在前面。
     #[test]
-    fn canonical_forms_follow_ecmascript() {
+    fn spec_digest_uses_canonical_ecmascript_values_and_ignores_cosmetics() {
+        let params = |v: Value| v.as_object().unwrap().clone();
         for (x, want) in [
             (0.0, "0"),
             (-0.0, "0"),
@@ -1477,7 +1478,12 @@ mod tests {
             (f64::MAX, "1.7976931348623157e+308"),
             (5e-324, "5e-324"),
         ] {
-            assert_eq!(crate::js_number::js_num(x), want, "{x:e}");
+            let bounds = params(json!({"x": {"type": "float", "min": x}}));
+            assert_eq!(
+                spec_canonical(&bounds),
+                format!(r#"[["x","float",{want},null,null]]"#),
+                "{x:e}"
+            );
         }
         let v: Value =
             serde_json::from_str(r#"{"b":1,"10":2,"a":[1.0,"é\u0001"],"2":null,"01":3}"#).unwrap();
@@ -1485,12 +1491,7 @@ mod tests {
             canonical_json(&v),
             r#"{"2":null,"10":2,"b":1,"a":[1,"é\u0001"],"01":3}"#
         );
-    }
 
-    /// 已有配方文件里记着的摘要不能变：规范形与摘要逐字节对着夹具；
-    /// 只有规格（名字、类型、限位、枚举取值）进摘要，按码点排序。
-    #[test]
-    fn spec_digest_matches_the_fixture_and_ignores_cosmetics() {
         let expected = read_json(&fixtures().join("expected.json"));
         let doc = fixture_doc();
         assert_eq!(
@@ -1505,7 +1506,6 @@ mod tests {
         assert_eq!(spec_canonical(&Map::new()), "[]");
 
         // 只看规格：显示用的字段、default、binds、枚举选项的顺序与标签都不算
-        let params = |v: Value| v.as_object().unwrap().clone();
         let a = params(
             json!({ "x": {"type": "float", "min": 0, "max": 1, "default": 0.5, "binds": ["n.a"]},
                               "y": {"type": "int", "default": 1, "binds": ["n.b"]} }),
@@ -1602,6 +1602,13 @@ mod tests {
             .collect();
         want_files.sort();
         assert_eq!(files, want_files, "夹具目录与 expected.json 列的文件对不上");
+        assert_eq!(listed.default.as_deref(), Some("ok"));
+        let names: Vec<&str> = listed.recipes.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["ok", "extra", "type", "range", "spec", "nograph"]);
+        let graph = GraphRef {
+            id: doc.id.clone(),
+            spec_digest: spec_digest(&doc.params),
+        };
         for r in &listed.recipes {
             let file = r.path.file_name().unwrap().to_string_lossy().into_owned();
             let want = &expected["recipes"][file.as_str()];
@@ -1630,17 +1637,9 @@ mod tests {
                     w["param"]
                 );
             }
-        }
-        // index.json：默认是 ok，顺序照 order
-        assert_eq!(listed.default.as_deref(), Some("ok"));
-        let names: Vec<&str> = listed.recipes.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["ok", "extra", "type", "range", "spec", "nograph"]);
 
-        // 按建议修完，①–③ 清零（② 的转换已经夹进限位，所以修一次就干净），报告里没有的值一个不动
-        for r in listed.recipes {
-            let before = report_of(&doc, &r);
             let mut values = r.values.clone();
-            for m in &before.items {
+            for m in &report.items {
                 let Some(p) = &m.param else { continue };
                 match &m.fix {
                     Fix::Delete => {
@@ -1652,13 +1651,9 @@ mod tests {
                     Fix::Rebase => {}
                 }
             }
-            let graph = GraphRef {
-                id: doc.id.clone(),
-                spec_digest: spec_digest(&doc.params),
-            };
             let after = recipe_report(&doc.id, &doc.params, &values, Some(&graph));
             assert!(after.items.is_empty(), "{}：{:?}", r.name, after.items);
-            let touched: Vec<&str> = before
+            let touched: Vec<&str> = report
                 .items
                 .iter()
                 .filter_map(|m| m.param.as_deref())
@@ -1733,16 +1728,12 @@ mod tests {
         rules(serde_json::from_value(request).expect("请求的形状"))
     }
 
-    fn fixture_graph() -> Value {
-        let doc = read_json(&fixtures().join("graph.lyflow.json"));
-        json!({ "id": doc["id"], "params": doc["params"] })
-    }
-
     /// 写出来的文件：字段顺序、values 按图参数顺序、符合 schema 的必填项；读回来值不变，没写 name 的用文件名，
     /// 不是对象、坏 JSON、更新的 schemaVersion 报错。
     #[test]
-    fn rules_serialize_and_parse_round_trip() {
-        let graph = fixture_graph();
+    fn rules_roundtrip_and_report_on_saved_and_edited_specs() {
+        let doc = fixture_doc();
+        let graph = json!({ "id": doc.id, "params": doc.params });
         let entry = json!({
             "name": "车型A·左前门",
             "values": { "cutMax": 2.5, "gone": 1, "leafSize": [0.03, 0.03, 0.03] },
@@ -1783,7 +1774,7 @@ mod tests {
             json!({ "default": "车型B", "order": ["车型A·左前门", "车型B"] })
         );
         let lonely = rules_of(json!({
-            "op": "serialize", "graph": fixture_graph(), "recipes": [],
+            "op": "serialize", "graph": graph, "recipes": [],
             "index": { "defaultName": "没有", "order": [] }, "now": "t",
         }));
         assert_eq!(
@@ -1822,13 +1813,8 @@ mod tests {
         let lenient =
             parse_recipe_text(r#"{"values": {"a": 1}, "extraField": true}"#, "x").unwrap();
         assert_eq!(lenient.notes.len(), 3, "{:?}", lenient.notes);
-    }
 
-    /// 编辑器里改过的配方记的是那一刻的图参数：规格没变就没有 ④，变了才有。
-    #[test]
-    fn rules_report_resolves_spec_stamps() {
-        let graph = fixture_graph();
-        let id = graph["id"].clone();
+        let id = &parsed[0]["graph"]["id"];
         let mut changed = graph["params"].clone();
         changed["cutMax"]["max"] = json!(6);
         let out = rules_of(json!({
@@ -1837,7 +1823,8 @@ mod tests {
             "recipes": [
                 { "values": { "cutMax": 9 }, "graph": { "id": id, "spec": graph["params"] } },
                 { "values": {}, "graph": { "id": id, "spec": changed } },
-                { "values": {}, "graph": null },
+                { "values": {}, "graph": parsed[1]["graph"] },
+                parsed[0],
             ],
         }));
         let kinds = |i: usize| -> Vec<String> {
@@ -1853,5 +1840,6 @@ mod tests {
         assert_eq!(kinds(1), ["spec"]);
         assert_eq!(out[1]["blocking"], 0);
         assert_eq!(kinds(2), ["spec"]);
+        assert_eq!(kinds(3), ["extra"]);
     }
 }

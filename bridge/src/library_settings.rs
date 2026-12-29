@@ -140,12 +140,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_round_trip_and_merge_in_a_fixed_order_without_duplicates() {
+    fn library_directories_follow_app_data_and_merge_in_a_fixed_order_without_duplicates() {
         let tmp = tempfile::Builder::new()
             .prefix("lyflow-libset-")
             .tempdir()
             .unwrap();
-        let dir = tmp.path().join("settings");
+        assert_eq!(resolve_app_data_dir(Some("".into())), None, "空值当没设");
+        assert_eq!(resolve_app_data_dir(None), None);
+        let configured = tmp.path().join("settings");
+        let dir = resolve_app_data_dir(Some(configured.clone().into_os_string())).unwrap();
+        assert_eq!(dir, configured);
         assert!(read_extra(&dir).is_empty(), "文件不在当空");
 
         let written = write_extra(
@@ -181,15 +185,5 @@ mod tests {
 
         std::fs::write(settings_file(&dir), "not json").unwrap();
         assert!(read_extra(&dir).is_empty(), "读不懂当空");
-    }
-
-    #[test]
-    fn app_data_override_is_used_only_when_non_empty() {
-        assert_eq!(
-            resolve_app_data_dir(Some("D:/e2e-data".into())),
-            Some(PathBuf::from("D:/e2e-data"))
-        );
-        assert_eq!(resolve_app_data_dir(Some("".into())), None, "空值当没设");
-        assert_eq!(resolve_app_data_dir(None), None);
     }
 }

@@ -64,7 +64,7 @@ fn ids(v: &Value) -> Vec<String> {
 }
 
 #[test]
-fn add_gives_a_new_node_a_corner_of_its_own() {
+fn added_nodes_get_a_free_corner_and_can_be_wired_idempotently() {
     let dir = workspace("add");
     let path = graph(dir.path(), false);
     let r = cli(&[
@@ -95,38 +95,41 @@ fn add_gives_a_new_node_a_corner_of_its_own() {
     )
     .unwrap();
     assert_eq!(free_corner(&bare), json!({"x": 0.0, "y": 0.0}));
-}
-
-/// 真实用途是「短接一段」：让 a 的下游改从 a 的上游取值，a 自己留在图里。
-#[test]
-fn rewire_moves_every_edge_off_the_left_port() {
-    let dir = workspace("rewire");
-    let path = graph(dir.path(), false);
-    let r = cli(&["patch", &path, "--rewire", "a:cloud=g:cloud", "--json"]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    let connected = cli(&[
+        "patch",
+        &path,
+        "--add-node",
+        r#"{"id":"v2","op":"filter.voxel_grid","params":{"leafSize":[0.05,0.05,0.05]}}"#,
+        "--connect",
+        "g2:cloud=v2:cloud",
+        "--json",
+    ]);
+    assert_eq!(connected.code, EXIT_OK, "{}", connected.err);
     assert_eq!(
-        ids(&r.result()["applied"]["rewired"]),
-        vec!["a:cloud=g:cloud"]
+        ids(&connected.result()["applied"]["connected"]),
+        vec!["g2:cloud=v2:cloud"]
     );
     let doc = read(&path);
-    let e2 = doc["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["id"] == "e2")
-        .unwrap()
-        .clone();
-    assert_eq!(e2["from"]["node"], "g");
-    assert_eq!(e2["from"]["port"], "cloud");
-    assert_eq!(r.result()["diff"]["edgesAdded"][0], "g.cloud -> sink.cloud");
+    let wired = doc["edges"].as_array().unwrap().iter().any(|e| {
+        e["from"] == json!({"node": "g2", "port": "cloud"})
+            && e["to"] == json!({"node": "v2", "port": "cloud"})
+    });
+    assert!(wired, "{}", doc["edges"]);
+    let after = std::fs::read(&path).unwrap();
+    let again = cli(&["patch", &path, "--connect", "g2:cloud=v2:cloud", "--json"]);
+    assert_eq!(again.code, EXIT_OK, "{}", again.err);
+    let res = again.result();
+    assert_eq!(res["noops"][0]["reason"], "same_edge", "{}", again.out);
+    assert_eq!(res["wrote"], Value::Null, "全 no-op 的原地覆写不该落盘");
+    assert_eq!(std::fs::read(&path).unwrap(), after);
 }
 
 /// 一条命令里删、改接、改参数：删节点带走它的边；同一条命令跑第二遍三个动作全是 no-op，diff 为空。
 #[test]
-fn running_the_same_patch_twice_changes_nothing_the_second_time() {
+fn preview_matches_a_committed_patch_and_reapplying_changes_nothing() {
     let dir = workspace("idempotent");
     let path = graph(dir.path(), false);
-    let args = [
+    let actions = [
         "patch",
         &path,
         "--remove-node",
@@ -135,12 +138,39 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
         "a:cloud=g:cloud",
         "--set",
         "a.leafSize=[0.05,0.05,0.05]",
-        "--json",
     ];
-    let first = cli(&args);
+    let patch = |options: &[&str]| cli(&[actions.as_slice(), options].concat());
+    let before = std::fs::read_to_string(&path).unwrap();
+    let preview = patch(&["--dry-run", "--json"]);
+    assert_eq!(preview.code, EXIT_OK, "{}", preview.err);
+    assert_eq!(preview.result()["wrote"], Value::Null);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
+    let human = patch(&["--dry-run"]);
+    assert_eq!(human.code, EXIT_OK, "{}", human.err);
+    assert!(human.out.contains("- 节点 \"b_alt\""), "{}", human.out);
+    assert!(human.out.contains("leafSize"), "{}", human.out);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
+
+    let out_path = dir.path().join("patched.lyflow.json");
+    let out = out_path.to_str().unwrap();
+    let wrote = patch(&["-o", out]);
+    assert_eq!(wrote.code, EXIT_OK, "{}", wrote.err);
+    let d = cli(&["diff", &path, out]);
+    assert_eq!(d.code, EXIT_OK, "{}", d.err);
+    assert_eq!(d.out, human.out);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before,
+        "-o 时不动原图"
+    );
+
+    let first = patch(&["--json"]);
     assert_eq!(first.code, EXIT_OK, "{}", first.err);
     let res = first.result();
+    assert_eq!(res["diff"], preview.result()["diff"]);
     assert_eq!(res["diff"]["empty"], false);
+    assert_eq!(ids(&res["applied"]["rewired"]), vec!["a:cloud=g:cloud"]);
+    assert_eq!(res["diff"]["edgesAdded"][0], "g.cloud -> sink.cloud");
     assert_eq!(res["wrote"].as_str().unwrap(), path);
     assert_eq!(ids(&res["applied"]["removed"]), vec!["b_alt"]);
     assert_eq!(ids(&res["applied"]["set"]), vec!["a.leafSize"]);
@@ -166,12 +196,16 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
         .collect();
     assert_eq!(edge_ids, ["e1", "e2"]);
     assert_eq!(
+        doc["edges"][1]["from"],
+        json!({"node": "g", "port": "cloud"})
+    );
+    assert_eq!(
         doc["nodes"][1]["params"]["leafSize"],
         json!([0.05, 0.05, 0.05])
     );
     let after_first = std::fs::read_to_string(&path).unwrap();
 
-    let second = cli(&args);
+    let second = patch(&["--json"]);
     assert_eq!(second.code, EXIT_OK, "{}", second.err);
     let res = second.result();
     assert_eq!(res["diff"]["empty"], true, "{}", second.out);
@@ -192,67 +226,9 @@ fn running_the_same_patch_twice_changes_nothing_the_second_time() {
     assert_eq!(reasons, vec!["no_match", "no_outgoing_edge", "same_value"]);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
 
-    // 同一件事用 diff 再问一遍：两次之后的文件与第一次之后的文件没有差别
-    let copy = dir.path().join("after-first.lyflow.json");
-    std::fs::write(&copy, &after_first).unwrap();
-    let d = cli(&["diff", copy.to_str().unwrap(), &path, "--json"]);
+    let d = cli(&["diff", out, &path, "--json"]);
     assert_eq!(d.code, EXIT_OK, "{}", d.err);
     assert_eq!(d.lines()[0]["empty"], true, "{}", d.out);
-}
-
-#[test]
-fn dry_run_prints_the_same_diff_and_touches_nothing() {
-    let dir = workspace("dryrun");
-    let path = graph(dir.path(), false);
-    let before = std::fs::read_to_string(&path).unwrap();
-    let r = cli(&[
-        "patch",
-        &path,
-        "--remove-node",
-        "b_*",
-        "--set",
-        "a.leafSize=[0.05,0.05,0.05]",
-        "--dry-run",
-        "--json",
-    ]);
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    assert_eq!(r.result()["wrote"], Value::Null);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "不该写盘");
-
-    // 不带 --json 时 stdout 与 lyflow diff 是同一套人读的行
-    let human = cli(&[
-        "patch",
-        &path,
-        "--remove-node",
-        "b_*",
-        "--set",
-        "a.leafSize=[0.05,0.05,0.05]",
-        "--dry-run",
-    ]);
-    assert_eq!(human.code, EXIT_OK, "{}", human.err);
-    assert!(human.out.contains("- 节点 \"b_alt\""), "{}", human.out);
-    assert!(human.out.contains("leafSize"), "{}", human.out);
-
-    // 真写一次，再对原图与写出来的图跑 diff，输出应当一模一样
-    let out_path = dir.path().join("patched.lyflow.json");
-    let wrote = cli(&[
-        "patch",
-        &path,
-        "--remove-node",
-        "b_*",
-        "--set",
-        "a.leafSize=[0.05,0.05,0.05]",
-        "-o",
-        out_path.to_str().unwrap(),
-    ]);
-    assert_eq!(wrote.code, EXIT_OK, "{}", wrote.err);
-    let d = cli(&["diff", &path, out_path.to_str().unwrap()]);
-    assert_eq!(d.out, human.out);
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        before,
-        "-o 时不动原图"
-    );
 }
 
 #[test]
@@ -399,42 +375,6 @@ fn a_rejected_patch_says_why_and_writes_nothing() {
             "{actions:?} 不该写盘"
         );
     }
-}
-
-/// `--add-node` 单独用只对源算子成立（ADR-0023）；配上 `--connect`，一条命令就能挂上一个要输入的节点。
-/// 同一条 `--connect` 再跑一遍是 no-op（same_edge），文件一个字节不动。
-#[test]
-fn connect_wires_a_node_added_in_the_same_patch_and_is_idempotent() {
-    let dir = workspace("connect");
-    let path = graph(dir.path(), false);
-    let first = cli(&[
-        "patch",
-        &path,
-        "--add-node",
-        r#"{"id":"v2","op":"filter.voxel_grid","params":{"leafSize":[0.05,0.05,0.05]}}"#,
-        "--connect",
-        "g:cloud=v2:cloud",
-        "--json",
-    ]);
-    assert_eq!(first.code, EXIT_OK, "{}", first.err);
-    assert_eq!(
-        ids(&first.result()["applied"]["connected"]),
-        vec!["g:cloud=v2:cloud"]
-    );
-    let doc = read(&path);
-    let wired = doc["edges"].as_array().unwrap().iter().any(|e| {
-        e["from"] == json!({"node": "g", "port": "cloud"})
-            && e["to"] == json!({"node": "v2", "port": "cloud"})
-    });
-    assert!(wired, "{}", doc["edges"]);
-    let after_first = std::fs::read_to_string(&path).unwrap();
-
-    let again = cli(&["patch", &path, "--connect", "g:cloud=v2:cloud", "--json"]);
-    assert_eq!(again.code, EXIT_OK, "{}", again.err);
-    let res = again.result();
-    assert_eq!(res["noops"][0]["reason"], "same_edge", "{}", again.out);
-    assert_eq!(res["wrote"], Value::Null, "全 no-op 的原地覆写不该落盘");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first);
 }
 
 /// 同时改同一张图：排队依次读图、改、写回，每一处改动都留在文件里。

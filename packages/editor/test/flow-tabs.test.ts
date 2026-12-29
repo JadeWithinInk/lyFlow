@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
+import { subscribeDocChanges } from '../src/lib/flowSession.ts';
 import { settleModal, useModalStore } from '../src/lib/modal.ts';
 import { registerViewportHandle } from '../src/lib/viewportHandle.ts';
 import { listGraphNodes, searchGraphNodes } from '../src/lib/findNodes.ts';
@@ -55,7 +57,6 @@ const doc = (id: string, name = id): GraphDoc => ({
   nodes: [{ id: 'n', op: 'gen.synthetic', params: {} }],
   edges: [],
 });
-const tick = () => new Promise((resolve) => setImmediate(resolve));
 const planNode = (nodeId: string) => ({ nodeId }) as PlanNode;
 
 function fresh(
@@ -401,7 +402,7 @@ test('工作流会话快照：引用身份、正式判定、撤销/配方/视口
   }
 });
 
-test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与失效后迟到回复隔离', async () => {
+test('工作流事务：复用与取消通知，运行和保存期间的切换限制，迟到回复隔离，关闭时逐一确认未保存改动', async () => {
   {
     const stop = fresh();
     try {
@@ -412,12 +413,33 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       assert.equal(g().doc, before);
       assert.equal(useFlowTabsStore.getState().tabs.length, 1);
       const b = addBlank();
-      const reuse = prepareNewTab({ reuseEmpty: true })!;
-      g().loadDoc(doc('opened'), 'C:/flows/Opened.lyflow.json');
-      resetRecipes(null, 'none');
-      reuse.commit();
-      assert.equal(useFlowTabsStore.getState().activeId, b);
-      assert.equal(useFlowTabsStore.getState().tabs.length, 2);
+      const events: { doc: GraphDoc; dirty: boolean }[] = [];
+      const unsubscribe = subscribeDocChanges((doc, dirty) => events.push({ doc, dirty }));
+      try {
+        const reuse = prepareNewTab({ reuseEmpty: true })!;
+        const opened = doc('opened');
+        g().loadDoc(opened, 'C:/flows/Opened.lyflow.json');
+        resetRecipes(null, 'none');
+        assert.equal(events.length, 0);
+        reuse.commit();
+        assert.equal(useFlowTabsStore.getState().activeId, b);
+        assert.equal(useFlowTabsStore.getState().tabs.length, 2);
+        assert.equal(events.length, 1);
+        assert.equal(events[0]!.doc, opened);
+        assert.equal(events[0]!.dirty, false);
+        const next = prepareNewTab()!;
+        g().newDoc();
+        assert.equal(events.length, 1);
+        next.cancel();
+        assert.equal(events.length, 1);
+        useRecipeStore.setState({ set: { ...useRecipeStore.getState().set } });
+        assert.equal(events.at(-1)!.dirty, true);
+        useRecipeStore.setState({ saved: useRecipeStore.getState().set });
+        assert.equal(events.at(-1)!.dirty, false);
+      } finally {
+        unsubscribe();
+      }
+      const count = events.length;
       useExecutionStore.setState({ runStatus: 'running' });
       assert.equal(await switchTab('a'), false);
       useExecutionStore.getState().reset();
@@ -434,6 +456,7 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       assert.equal(useFlowTabsStore.getState().switching, false);
       assert.equal(await switchTab('a'), true);
 
+      assert.equal(events.length, count, '退订后切换标签不通知宿主');
       const started = deferred<string>();
       installTransport({
         kind: 'http',
@@ -459,8 +482,10 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
       assert.equal(await switchTab('a'), true);
       const { runId, eventsLost } = useExecutionStore.getState();
       assert.deepEqual([runId, eventsLost, cancels], ['lost', true, []], '切走再回来还能取消');
-      assert.equal(await closeTab('a'), true);
-      assert.deepEqual(cancels, ['lost'], '关掉标签之后就没法取消了：先取消');
+      g().setName('工作流A');
+      assert.equal(await switchTab(b), true);
+      g().setName('工作流B');
+      await closeEditedTabs(b, cancels);
     } finally {
       installTransport({ kind: 'static' } satisfies Partial<Transport>);
       stop();
@@ -503,53 +528,48 @@ test('工作流事务：新建回滚/空tab复用、运行/保存/配方锁与�
   }
 });
 
-test('关闭非活动未保存tab取消或保存失败后回原tab，关闭窗口逐一检查所有dirty tab', async () => {
-  const stop = fresh(
-    [
-      { id: 'a', doc: doc('a', '工作流A'), filePath: 'C:/flows/A.lyflow.json', dirty: true },
-      { id: 'b', doc: doc('b', '工作流B'), filePath: 'C:/flows/B.lyflow.json', dirty: true },
-    ],
-    'b',
-  );
-  try {
+async function closeEditedTabs(b: string, cancels: string[]) {
+  let saves = 0;
+  installTransport({
+    kind: 'static',
+    async saveGraph() {
+      saves++;
+      throw new Error('保存失败');
+    },
+    async cancelRun(id) {
+      cancels.push(id);
+    },
+  } satisfies Partial<Transport>);
+  for (const answer of ['cancel', 'save']) {
     const closing = closeTab('a');
     assert.equal(useFlowTabsStore.getState().activeId, 'a');
-    settleModal('cancel');
-    assert.equal(await closing, false);
-    assert.equal(useFlowTabsStore.getState().activeId, 'b');
-    assert.equal(useFlowTabsStore.getState().tabs.length, 2);
-    installTransport({
-      kind: 'static',
-      async saveGraph() {
-        throw new Error('保存失败');
-      },
-    } satisfies Partial<Transport>);
-    const failure = closeTab('a');
-    settleModal('save');
-    assert.equal(await failure, false);
-    assert.equal(useFlowTabsStore.getState().activeId, 'b');
-    assert.equal(flowsDirty(), true);
-    const shutdown = resolveAllUnsaved();
-    assert.match(useModalStore.getState().current!.message!, /工作流A/);
-    settleModal('discard');
-    await tick();
-    assert.match(useModalStore.getState().current!.message!, /工作流B/);
-    settleModal('cancel');
-    assert.equal(await shutdown, false);
-    assert.equal(useFlowTabsStore.getState().activeId, 'b');
-    assert.equal(useFlowTabsStore.getState().tabs.length, 2);
-    const discard = closeTab('a');
-    settleModal('discard');
-    assert.equal(await discard, true);
-    assert.equal(useFlowTabsStore.getState().activeId, 'b');
-    assert.equal(useFlowTabsStore.getState().tabs.length, 1);
-    const last = closeTab('b');
-    settleModal('discard');
-    assert.equal(await last, true);
-    assert.equal(useFlowTabsStore.getState().tabs.length, 1);
-    assert.equal(g().doc.nodes.length, 0);
-    assert.equal(flowsDirty(), false);
-  } finally {
-    stop();
+    settleModal(answer);
+    assert.equal(await closing, false, answer);
+    assert.equal(saves, answer === 'save' ? 1 : 0, answer);
+    assert.equal(useFlowTabsStore.getState().activeId, b, answer);
+    assert.equal(useFlowTabsStore.getState().tabs.length, 2, answer);
+    assert.equal(flowsDirty(), true, answer);
+    assert.deepEqual(cancels, [], '取消关闭或保存失败不取消后台运行');
   }
-});
+  const shutdown = resolveAllUnsaved();
+  assert.match(useModalStore.getState().current!.message!, /工作流A/);
+  settleModal('discard');
+  await tick();
+  assert.match(useModalStore.getState().current!.message!, /工作流B/);
+  settleModal('cancel');
+  assert.equal(await shutdown, false);
+  assert.equal(useFlowTabsStore.getState().activeId, b);
+  assert.equal(useFlowTabsStore.getState().tabs.length, 2);
+  const discard = closeTab('a');
+  settleModal('discard');
+  assert.equal(await discard, true);
+  assert.deepEqual(cancels, ['lost'], '关闭标签时先取消未结束的运行');
+  assert.equal(useFlowTabsStore.getState().activeId, b);
+  assert.equal(useFlowTabsStore.getState().tabs.length, 1);
+  const last = closeTab(b);
+  settleModal('discard');
+  assert.equal(await last, true);
+  assert.equal(useFlowTabsStore.getState().tabs.length, 1);
+  assert.equal(g().doc.nodes.length, 0);
+  assert.equal(flowsDirty(), false);
+}

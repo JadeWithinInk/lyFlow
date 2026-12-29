@@ -80,7 +80,7 @@ const camera = {
   },
 };
 
-test('typed pose records and camera projection: identity, frames, immutability, positive depth, OpenCV distortion and rigid extrinsics', () => {
+test('typed poses preserve instance identity in masks and scenes, and project with explicit frames and calibration', () => {
   const value = pose(2),
     before = JSON.stringify(value);
   const scene = poseScene2D(value);
@@ -99,6 +99,9 @@ test('typed pose records and camera projection: identity, frames, immutability, 
   );
   assert.equal(JSON.stringify(value), before);
   assert.equal(scene.layers[0].color, resultColor(value.data.id));
+  assert.equal(structuredScene({ type: 'std.Value.v1', data: { value: '<svg/>' } }), null);
+  assert.equal(structuredScene({ type: 'visualization.SceneSpec.v1', data: scene }), scene);
+  checkInstanceMasks(value);
   const collection = {
     type: 'vision.Poses2D.v1',
     data: { frame: 'camera', unit: 'px', items: [value.data, value.data] },
@@ -205,8 +208,7 @@ test('cloud group preview requires lossless actual cloud identity and exact orde
   );
 });
 
-test('instance masks bind NHW binary payload to ordered IDs; structured scenes accept only SceneSpec records', () => {
-  const poses = pose(2);
+function checkInstanceMasks(poses) {
   const value = {
     type: 'vision.Masks2D.v1',
     data: {
@@ -255,7 +257,4 @@ test('instance masks bind NHW binary payload to ordered IDs; structured scenes a
       ),
     /identities/,
   );
-  const scene = poseScene2D(pose(2));
-  assert.equal(structuredScene({ type: 'std.Value.v1', data: { value: '<svg/>' } }), null);
-  assert.equal(structuredScene({ type: 'visualization.SceneSpec.v1', data: scene }), scene);
-});
+}

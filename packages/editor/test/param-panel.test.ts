@@ -100,8 +100,12 @@ const view = (
   filter: Partial<Parameters<typeof flattenPanel>[1]> = {},
 ) => flattenPanel(m, { query: '', chip: 'all', type: null, toggled: {}, ...filter });
 
-test('参数面板模型：可见参数与实例展开生成全集，改动和配方chip共享该模型', () => {
-  const m = model();
+test('参数面板：可见性、条件启用和展开，按绑定、改动、诊断或搜索筛选同一组参数', () => {
+  const diagnostics: PanelDiagnostics = {
+    byNode: new Map([['a', new Map([['gain', [{ severity: 'error', message: '太大' }]]])]]),
+    byGraphParam: new Map([['gain', [{ severity: 'error', message: '越界' }]]]),
+  };
+  const m = model(doc(), diagnostics);
   assert.equal(m.graphRows.length, 1);
   const [a, b, s1, s2] = m.sections as [NodeSection, NodeSection, NodeSection, NodeSection];
   // a：mode、gain、tol、note，advanced 的 seed 排到最后（extra 的 visibleWhen 不满足，不算）
@@ -120,12 +124,11 @@ test('参数面板模型：可见参数与实例展开生成全集，改动和�
   assert.equal(s1.children[0]!.fullNodeId, 's1/in1');
   assert.equal(s2.children[0]!.fullNodeId, 's2/in1');
   // 1 + 5 + 6 + 5 + 5
-  assert.equal(view(m).counts.all, 22);
-
-  const v = view(m);
+  const { counts, items } = view(m);
+  assert.equal(counts.all, 22);
   // a.gain=2、b.mode=b、b.gain=3（由图参数提供）、b.note、图参数 gain（3 ≠ 算子默认 1）
-  assert.equal(v.counts.modified, 5);
-  assert.equal(v.counts.recipe, 2);
+  assert.equal(counts.modified, 5);
+  assert.equal(counts.recipe, 2);
   const rows = view(m, { chip: 'recipe' }).items.filter(
     (i): i is ItemOf<'row'> => i.kind === 'row',
   );
@@ -135,6 +138,62 @@ test('参数面板模型：可见参数与实例展开生成全集，改动和�
   );
   assert.equal(rows[0]!.row.binding!.graphParam, 'gain');
   assert.equal(rows[0]!.row.value, 3);
+
+  const at = (sec: NodeSection, name: string) => sec.rows.find((r) => r.param.name === name)!;
+  assert.equal(at(a, 'tol').enabled, false);
+  assert.equal(at(b, 'tol').enabled, true);
+  // 改过但禁用的行不给恢复默认
+  const off = paramRowState(OP.params[3]!, { mode: 'a', tol: 0.5 }, null, null);
+  assert.deepEqual([off.disabled, off.modified, off.resettable], [true, true, false]);
+  const adv = items.find(
+    (i) => i.kind === 'group-head' && i.advanced && i.key.startsWith('n:a|'),
+  ) as ItemOf<'group-head'>;
+  assert.equal(adv.open, false);
+  assert.ok(!items.some((i) => i.kind === 'row' && i.key === 'a.seed'), '收起的组里的行不挂');
+  // 点开：toggled 里记一笔
+  const opened = view(m, { toggled: { [adv.key]: true } }).items;
+  assert.ok(opened.some((i) => i.kind === 'row' && i.key === 'a.seed'));
+  const def = items.find(
+    (i) => i.kind === 'def-head' && i.key === 'n:s1|def',
+  ) as ItemOf<'def-head'>;
+  assert.equal(def.open, false);
+  assert.equal(def.shared, 2);
+  const open = view(m, { toggled: { 'n:s1|def': true } }).items;
+  const head = open.find(
+    (i) => i.kind === 'node-head' && i.key === 'n:s1/in1',
+  ) as ItemOf<'node-head'>;
+  assert.equal(head.section.shared, 2);
+  assert.ok(open.some((i) => i.kind === 'row' && i.key === 's1/in1.mode' && i.row.shared === 2));
+  const v = view(m, { chip: 'diag' });
+  assert.equal(v.counts.diag, 2);
+  assert.deepEqual(
+    v.items.filter((i) => i.kind === 'row' || i.kind === 'gp-row').map((i) => i.key),
+    ['gp:gain', 'a.gain'],
+  );
+  assert.equal(counts.byType.int, 5);
+  for (const [filter, expected] of [
+    [{ type: 'int' }, ['a.seed', 'b.extra', 'b.seed', 's1/in1.seed', 's2/in1.seed']],
+    [{ query: 'seed' }, ['a.seed', 'b.seed', 's1/in1.seed', 's2/in1.seed']],
+    [{ query: 'hello' }, ['b.note']],
+    [{ query: '甲 gain' }, ['a.gain']],
+    [{ query: 's2 mode' }, ['s2/in1.mode']],
+  ] as const) {
+    const filtered = view(m, filter).items.filter((i) => i.kind === 'row');
+    assert.deepEqual(
+      filtered.map((i) => i.key),
+      expected,
+      JSON.stringify(filter),
+    );
+  }
+  assert.equal(
+    view(m, { query: 'Gain' }).counts.all,
+    5,
+    '大小写不敏感：4 个节点的 gain + 图参数 gain',
+  );
+  assert.deepEqual(
+    view(m, { query: 'zzz' }).items.map((i) => i.kind),
+    ['empty'],
+  );
 
   // 「已修改」按显示的值判，params 里写着等于默认的值不算改过（取消提升、解散子图、迁移与老文件都会写出这种键）。
   // 提升的内参：s1 的外参绑着图参数，改这一行就是改图参数；s2 的没绑，在内部只读
@@ -158,82 +217,7 @@ test('参数面板模型：可见参数与实例展开生成全集，改动和�
     r.resettable,
     r.readOnly !== null,
   ];
-  const at = (sec: NodeSection, name: string) => sec.rows.find((r) => r.param.name === name)!;
   assert.deepEqual(state(at(a2, 'mode')), ['a', false, false, false, false]);
   assert.deepEqual(state(at(s1b.children[0]!, 'gain')), [5, true, false, true, false]);
   assert.deepEqual(state(at(s2b.children[0]!, 'gain')), [1, false, true, false, true]);
-});
-
-test('面板展开契约：条件禁用、高级组与共享子图默认折叠，搜索时展开', () => {
-  const m = model();
-  const tolA = m.sections[0]!.rows.find((r) => r.param.name === 'tol')!;
-  const tolB = m.sections[1]!.rows.find((r) => r.param.name === 'tol')!;
-  assert.equal(tolA.enabled, false);
-  assert.equal(tolB.enabled, true);
-  // 改过但禁用的行不给恢复默认
-  const off = paramRowState(OP.params[3]!, { mode: 'a', tol: 0.5 }, null, null);
-  assert.deepEqual([off.disabled, off.modified, off.resettable], [true, true, false]);
-  const items = view(m).items;
-  const adv = items.find(
-    (i) => i.kind === 'group-head' && i.advanced && i.key.startsWith('n:a|'),
-  ) as ItemOf<'group-head'>;
-  assert.equal(adv.open, false);
-  assert.ok(!items.some((i) => i.kind === 'row' && i.key === 'a.seed'), '收起的组里的行不挂');
-  // 点开：toggled 里记一笔
-  const opened = view(m, { toggled: { [adv.key]: true } }).items;
-  assert.ok(opened.some((i) => i.kind === 'row' && i.key === 'a.seed'));
-  // 搜索时一律展开
-  const searched = view(m, { query: 'seed' }).items.filter((i) => i.kind === 'row');
-  assert.deepEqual(
-    searched.map((i) => i.key),
-    ['a.seed', 'b.seed', 's1/in1.seed', 's2/in1.seed'],
-  );
-
-  const def = view(m).items.find(
-    (i) => i.kind === 'def-head' && i.key === 'n:s1|def',
-  ) as ItemOf<'def-head'>;
-  assert.equal(def.open, false);
-  assert.equal(def.shared, 2);
-  const open = view(m, { toggled: { 'n:s1|def': true } }).items;
-  const head = open.find(
-    (i) => i.kind === 'node-head' && i.key === 'n:s1/in1',
-  ) as ItemOf<'node-head'>;
-  assert.equal(head.section.shared, 2);
-  assert.ok(open.some((i) => i.kind === 'row' && i.key === 's1/in1.mode' && i.row.shared === 2));
-});
-
-test('面板筛选：参数与节点和值搜索、类型过滤及图参数/节点诊断定位', () => {
-  const diagnostics: PanelDiagnostics = {
-    byNode: new Map([['a', new Map([['gain', [{ severity: 'error', message: '太大' }]]])]]),
-    byGraphParam: new Map([['gain', [{ severity: 'error', message: '越界' }]]]),
-  };
-  const m = model(doc(), diagnostics);
-  const v = view(m, { chip: 'diag' });
-  assert.equal(v.counts.diag, 2);
-  assert.deepEqual(
-    v.items.filter((i) => i.kind === 'row' || i.kind === 'gp-row').map((i) => i.key),
-    ['gp:gain', 'a.gain'],
-  );
-  const ints = view(m, { type: 'int' })
-    .items.filter((i) => i.kind === 'row')
-    .map((i) => i.key);
-  assert.deepEqual(ints, ['a.seed', 'b.extra', 'b.seed', 's1/in1.seed', 's2/in1.seed']);
-  assert.equal(view(m).counts.byType.int, 5);
-
-  const keys = (q: string) =>
-    view(m, { query: q })
-      .items.filter((i) => i.kind === 'row')
-      .map((i) => i.key);
-  assert.deepEqual(keys('hello'), ['b.note']);
-  assert.deepEqual(keys('甲 gain'), ['a.gain']);
-  assert.deepEqual(keys('s2 mode'), ['s2/in1.mode']);
-  assert.equal(
-    view(m, { query: 'Gain' }).counts.all,
-    5,
-    '大小写不敏感：4 个节点的 gain + 图参数 gain',
-  );
-  assert.deepEqual(
-    view(m, { query: 'zzz' }).items.map((i) => i.kind),
-    ['empty'],
-  );
 });

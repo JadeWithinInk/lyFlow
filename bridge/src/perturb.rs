@@ -848,17 +848,10 @@ mod tests {
         }
     }
 
-    fn halfspace() -> Region {
-        Region::Halfspace {
-            point: [0.0, 0.0, 0.0],
-            normal: [1.0, 0.0, 0.0],
-        }
-    }
-
     /// insert_after：端口的每个消费者都改接到插入的节点上，同节点别的端口不动，id 撞了就加后缀，
     /// 指向这个端口的图级输出跟着走；子图内部端口、不存在的节点拒绝。
     #[test]
-    fn surgery_rewires_the_port_and_refuses_what_it_cannot_reach() {
+    fn parsed_regions_and_axis_target_only_the_inserted_node_and_selected_port() {
         let mut g = doc(
             &[
                 ("g", "gen.synthetic"),
@@ -878,14 +871,19 @@ mod tests {
                 label: None,
             },
         );
-        let id = insert_after(&mut g, "g", "cloud", &halfspace()).unwrap();
+        let h = parse_region(r#"{"kind":"halfspace","point":[1,2,3],"normal":[0,-1,0]}"#).unwrap();
+        let (node, port) = parse_after("g:cloud").unwrap();
+        let id = insert_after(&mut g, &node, &port, &h).unwrap();
         assert_eq!(id, "__perturb");
         g.validate_structure().unwrap();
         assert_eq!(g.nodes.len(), 4);
         let inserted = g.nodes.iter().find(|n| n.id == id).unwrap();
         assert_eq!(inserted.op, "edit.translate_region");
         assert_eq!(inserted.params["regionKind"], json!("halfspace"));
-        assert_eq!(inserted.params["normal"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(inserted.params["normal"], json!([0.0, -1.0, 0.0]));
+        assert_eq!(inserted.params["point"], json!([1.0, 2.0, 3.0]));
+        assert_eq!(inserted.params["translation"], json!([0.0, 0.0, 0.0]));
+        assert!(!inserted.params.contains_key("boxMin"));
         let into: Vec<&Edge> = g.edges.iter().filter(|e| e.to.node == id).collect();
         assert_eq!(into.len(), 1);
         assert_eq!(into[0].from.node, "g");
@@ -909,9 +907,15 @@ mod tests {
                 ("e2", "e", "rest", "__perturb", "cloud"),
             ],
         );
-        let id = insert_after(&mut g, "e", "selected", &halfspace()).unwrap();
+        let b = parse_region(r#"{"kind":"box","min":[-1,-1,-1],"max":[1,1,1]}"#).unwrap();
+        let id = insert_after(&mut g, "e", "selected", &b).unwrap();
         assert_eq!(id, "__perturb_2");
         g.validate_structure().unwrap();
+        let bp = &g.nodes.iter().find(|n| n.id == id).unwrap().params;
+        assert_eq!(bp["regionKind"], json!("box"));
+        assert_eq!(bp["boxMin"], json!([-1.0, -1.0, -1.0]));
+        assert_eq!(bp["boxMax"], json!([1.0, 1.0, 1.0]));
+        assert!(!bp.contains_key("normal"));
         let rest = g.edges.iter().find(|e| e.id == "e2").unwrap();
         assert_eq!(
             (rest.from.node.as_str(), rest.from.port.as_str()),
@@ -920,7 +924,8 @@ mod tests {
         let moved = g.edges.iter().find(|e| e.id == "e1").unwrap();
         assert_eq!(moved.from.node, id);
 
-        assert!(insert_after(&mut g, "ghost", "cloud", &halfspace()).is_err());
+        check_axis(&id);
+        assert!(insert_after(&mut g, "ghost", "cloud", &h).is_err());
         for bad in ["sub1/inner:cloud", "n:out/inner", "n"] {
             assert!(parse_after(bad).is_err(), "{bad}");
         }
@@ -928,36 +933,15 @@ mod tests {
             parse_after("n_load:primary").unwrap(),
             ("n_load".to_string(), "primary".to_string())
         );
-    }
-
-    #[test]
-    fn region_json_maps_onto_the_flat_operator_parameters() {
-        let h = parse_region(r#"{"kind":"halfspace","point":[1,2,3],"normal":[0,-1,0]}"#).unwrap();
-        assert_eq!(
-            h,
-            Region::Halfspace {
-                point: [1.0, 2.0, 3.0],
-                normal: [0.0, -1.0, 0.0]
-            }
-        );
-        let p = h.params();
-        assert_eq!(p["regionKind"], json!("halfspace"));
-        assert_eq!(p["point"], json!([1.0, 2.0, 3.0]));
-        assert_eq!(p["translation"], json!([0.0, 0.0, 0.0]));
-        assert!(!p.contains_key("boxMin"));
-
-        let b = parse_region(r#"{"kind":"box","min":[-1,-1,-1],"max":[1,1,1]}"#).unwrap();
-        let bp = b.params();
-        assert_eq!(bp["regionKind"], json!("box"));
-        assert_eq!(bp["boxMin"], json!([-1.0, -1.0, -1.0]));
-        assert_eq!(bp["boxMax"], json!([1.0, 1.0, 1.0]));
-        assert!(!bp.contains_key("normal"));
-
-        assert!(parse_region(r#"{"kind":"sphere","c":[0,0,0]}"#).is_err());
-        assert!(parse_region(r#"{"kind":"halfspace","point":[0,0,0],"normal":[0,0,0]}"#).is_err());
-        assert!(parse_region(r#"{"kind":"halfspace","point":[0,0],"normal":[1,0,0]}"#).is_err());
-        assert!(parse_region(r#"{"kind":"box","min":[1,1,1],"max":[0,0,0]}"#).is_err());
-        assert!(parse_region("not json").is_err());
+        for bad in [
+            r#"{"kind":"sphere","c":[0,0,0]}"#,
+            r#"{"kind":"halfspace","point":[0,0,0],"normal":[0,0,0]}"#,
+            r#"{"kind":"halfspace","point":[0,0],"normal":[1,0,0]}"#,
+            r#"{"kind":"box","min":[1,1,1],"max":[0,0,0]}"#,
+            "not json",
+        ] {
+            assert!(parse_region(bad).is_err(), "{bad}");
+        }
 
         // pointFrom：按分量给锚点，换算显式；没写就是固定刀口
         assert!(
@@ -996,8 +980,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn axis_spec_picks_one_component_and_leaves_the_others_at_zero() {
+    fn check_axis(node: &str) {
         let (i, values) = parse_axis_spec("y=-0.2:0.2:5").unwrap();
         assert_eq!(i, 1);
         let want = [-0.2, -0.1, 0.0, 0.1, 0.2];
@@ -1005,14 +988,15 @@ mod tests {
         for (a, b) in values.iter().zip(want.iter()) {
             assert!((a - b).abs() < 1e-12, "{values:?}");
         }
-        let sets = displacement_param_sets("__perturb", i, &values);
+        let sets = displacement_param_sets(node, i, &values);
         assert_eq!(sets.len(), 5);
-        assert_eq!(sets[0].writes[0].0, "__perturb");
-        assert_eq!(sets[0].writes[0].1, "translation");
-        assert_eq!(sets[0].writes[0].2, json!([0.0, -0.2, 0.0]));
-        assert!((sets[4].writes[0].2[1].as_f64().unwrap() - 0.2).abs() < 1e-12);
-        assert_eq!(sets[4].writes[0].2[0], json!(0.0));
-        assert!((sets[4].display["__perturb.translation"].as_f64().unwrap() - 0.2).abs() < 1e-12);
+        for (set, value) in sets.iter().zip(values) {
+            let (id, param, translation) = &set.writes[0];
+            assert_eq!(id, node);
+            assert_eq!(param, "translation");
+            assert_eq!(*translation, json!([0.0, value, 0.0]));
+            assert_eq!(set.display[&format!("{node}.translation")], json!(value));
+        }
 
         assert!(parse_axis_spec("w=0:1:2").is_err());
         assert!(parse_axis_spec("x=0:1").is_err());

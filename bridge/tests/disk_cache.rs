@@ -96,8 +96,11 @@ fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
     let cache_s = cache.to_string_lossy().into_owned();
 
     // 默认关：不给目录就什么都不写
-    let plain = lyflow(&["run", &g], &[]);
+    let plain = lyflow(&["run", &g, "--set", "g.pointCount=1234"], &[]);
     assert_eq!(plain.code, 0, "{} / {}", plain.out, plain.err);
+    let missing = lyflow(&["cache", "info"], &[]);
+    assert_eq!(missing.code, 4, "{}", missing.err);
+    assert!(missing.err.contains("--cache-dir"), "{}", missing.err);
     assert!(!cache.exists());
 
     let info = lyflow(&["info"], &[]);
@@ -235,11 +238,4 @@ fn disk_cache_reuses_declared_builds_and_rejects_unidentified_builds() {
         assert!(r.err.contains(&old), "{}", r.err);
         assert!(held.exists());
     }
-}
-
-#[test]
-fn cache_subcommand_needs_a_directory() {
-    let r = lyflow(&["cache", "info"], &[]);
-    assert_eq!(r.code, 4, "{}", r.err);
-    assert!(r.err.contains("--cache-dir"), "{}", r.err);
 }
