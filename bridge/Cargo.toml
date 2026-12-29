@@ -65,7 +65,7 @@ base64 = { version = "0.23", optional = true }
 
 # CLI 的 Ctrl+C、控制台宽度与原子替换文件。lock 里已有的同一个版本。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ctrlc = "3.5"
