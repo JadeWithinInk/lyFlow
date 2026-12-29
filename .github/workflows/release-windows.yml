@@ -31,6 +31,9 @@ jobs:
         run: |
           . ./scripts/release-common.ps1
           $version = Get-ReleaseVersion -Root $PWD
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -cne 'refs/heads/${{ github.event.repository.default_branch }}') {
+            throw 'Run the release preflight from the default branch.'
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'Tag and tool version differ.' }
             git merge-base --is-ancestor HEAD "origin/${{ github.event.repository.default_branch }}"
@@ -158,11 +161,14 @@ jobs:
     name: 核对 Linux 完整 SDK 验收记录与草稿摘要
     needs: inputs
     if: needs.inputs.outputs.linux != '[]'
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - shell: pwsh
         env:
@@ -211,9 +217,7 @@ jobs:
             $notes += "`n`nARM64 CPU 请选择 linux-arm64，Rockchip NPU 请选择 linux-arm64-rknn。请按 SDK 内 docs/rknn.md 配置板端驱动、librknnrt.so 和目标芯片对应的模型。"
           }
           if ($lock.LinuxPlatforms.Count) {
-            ./scripts/verify-linux-draft.ps1 -Revision $env:GITHUB_SHA
-            gh release upload $tag @files
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./scripts/verify-linux-draft.ps1 -Revision $env:GITHUB_SHA -UploadFiles $files
             gh release edit $tag --draft --title "lyFlow $tag" --notes $notes
           } else {
             gh release create $tag @files --verify-tag --draft --title "lyFlow $tag" --notes $notes

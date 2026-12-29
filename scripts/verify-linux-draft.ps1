@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Revision)
+param([Parameter(Mandatory)][string]$Revision, [string[]]$UploadFiles)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'release-common.ps1')
@@ -10,8 +10,8 @@ $engine = Get-ReviewedEngineRelease -Root $root
 $tag = "v$version"
 $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
 $releases = Invoke-RestMethod -Uri "$script:LyFlowRepositoryApi/releases?per_page=100" -Headers $headers
-$draft = @($releases | Where-Object { $_.tag_name -ceq $tag -and $_.draft })
-if ($draft.Count -ne 1 -or $draft[0].target_commitish -cne $Revision -or $Revision -cnotmatch '^[0-9a-f]{40}$') {
+$draft = @($releases | Where-Object { $_.tag_name -ceq $tag })
+if ($draft.Count -ne 1 -or -not $draft[0].draft -or $draft[0].target_commitish -cne $Revision -or $Revision -cnotmatch '^[0-9a-f]{40}$') {
     throw "Expected a single $tag draft for tool revision $Revision."
 }
 $assets = $draft[0].assets
@@ -36,3 +36,22 @@ foreach ($platform in $engine.LinuxPlatforms) {
     }
 }
 Write-Host "Verified Linux SDKs for $tag at $Revision."
+if ($UploadFiles) {
+    $pending = @(foreach ($path in $UploadFiles) {
+        $file = Get-Item -LiteralPath $path
+        $existing = @($assets | Where-Object { $_.name -ceq $file.Name })
+        if (!$existing.Count) {
+            $file.FullName
+        } elseif ($existing.Count -ne 1 -or $existing[0].state -cne 'uploaded' -or $existing[0].size -ne $file.Length -or
+            $existing[0].digest -ine "sha256:$((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)") {
+            throw "Conflicting draft asset: $($file.Name)"
+        }
+    })
+    if ($assets.Count + $pending.Count -ne $report.assets.Count + 1 + $UploadFiles.Count) {
+        throw 'Unexpected draft assets.'
+    }
+    if ($pending.Count) {
+        gh release upload $tag @pending
+        if ($LASTEXITCODE) { throw "Upload failed for $tag." }
+    }
+}
