@@ -905,12 +905,12 @@ fn chinese_path_save_then_load_roundtrip() {
 }
 
 /// 单节点运行（docs/node-run-plan.md）走的是 C ABI 的 isolate 字段：
-/// 上游命中缓存、自己强制重算、下游不进计划；isolate 与「运行到此」都把计划外、仍有当前结果的下游挂进来。
+/// 下游不进计划，强制重算上游后只能挂旧结果。
 #[test]
 fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
     // 三节点：g → v → p。先全图跑一遍，把 g 的结果放进结果仓
     let doc = serde_json::json!({
-        "schemaVersion": 1, "id": "t",
+        "schemaVersion": 1, "id": "partial-cloud",
         "nodes": [
             {"id": "g", "op": "gen.synthetic", "params": {"pointCount": 5000, "seed": 7301}},
             {"id": "v", "op": "filter.voxel_grid", "params": {"leafSize": [0.02, 0.02, 0.02]}},
@@ -930,6 +930,11 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
 
     // isolate 不隐含强制重算，要 v 真跑一遍得另给 force
     let isolate = vec!["v".to_string()];
+    let cached = run_spec(doc.clone(), "", &isolate, &[], 0, |_| {});
+    assert_eq!(cached.run_status(), "ok", "{:#?}", cached.events);
+    let current = cached.kind("run_finished")[0].clone();
+    assert_eq!(current["attached"], serde_json::json!(["p"]));
+    assert_eq!(current["attachedStale"], serde_json::json!([]));
     let f = run_spec(doc.clone(), "", &isolate, &isolate, 0, |_| {});
     assert_eq!(f.run_status(), "ok", "{:#?}", f.events);
     let started = f.kind("run_started")[0].clone();
@@ -966,14 +971,14 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
 
     // 下游 p 不执行，但它上一次的结果挂进了这次运行，按新 runId 取得到
     let finished = f.kind("run_finished")[0].clone();
-    assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
+    assert_eq!(finished["attached"], serde_json::json!([]), "{finished}");
+    assert_eq!(finished["attachedStale"], serde_json::json!(["p"]));
     let view = f
         .core
         .output_cloud(&f.run_id, "p", "cloud", 0)
         .expect("挂上的下游按新 runId 应当取得到点云");
     assert!(view.total_points() > 0);
 
-    // 「运行到此」（只给 targets）也把计划外、仍有当前结果的下游挂进来
     let run_id = ulid::new();
     let graph = doc.to_string();
     let targets = vec!["v".to_string()];
@@ -982,7 +987,8 @@ fn isolate_and_run_to_node_attach_unplanned_downstream_over_the_abi() {
     let events = events.lock().unwrap().clone();
     let finished = events.iter().find(|e| e["kind"] == "run_finished").unwrap();
     assert_eq!(finished["status"], "ok");
-    assert_eq!(finished["attached"], serde_json::json!(["p"]), "{finished}");
+    assert_eq!(finished["attached"], serde_json::json!([]), "{finished}");
+    assert_eq!(finished["attachedStale"], serde_json::json!(["p"]));
     let view = f
         .core
         .output_cloud(&run_id, "p", "cloud", 0)

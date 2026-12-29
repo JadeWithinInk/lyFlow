@@ -206,7 +206,7 @@ client.run(graphJson, lyflow::RunOptions().setParamsJson(current));
   所以不会有它们的 `node_state`。被 demand 的惰性上游开跑前判不了，执行期撞上时那个节点以
   `upstream_not_ready` 报 error。isolate 里的静音节点照静音语义透传。
 - **计划外的节点挂结果、不执行**（R7，修订一 V2 推广到所有带 `targets` 的运行，包括「运行到此」）。下游、兄弟支路这些不在本次计划里的节点，结果仓里要是有它们
-  **当前** cacheKey 的全部输出，就挂进这次运行：按这次的 runId 照样取得到（`lyflow_output_info` /
+  **当前** cacheKey 的全部输出，且计算时使用的上游结果仍是当前这一份，就挂进这次运行。按这次的 runId 照样取得到（`lyflow_output_info` /
   `lyflow_output_cloud` / 张量 / 下标 / `lyflow_run_outputs`），但不执行、不发任何事件。
   `run_finished.attached[]` 列出挂上的节点（只在带 targets / isolate 的运行里出现，全图运行不带；
   isolate 开跑前就失败时，挂的是整张图里有结果的那些）。没挂上的、这次也没有事件的节点，按这次的 runId 取不到输出。这是为只留最近一次运行
@@ -579,8 +579,7 @@ Shift+单击再加 `force`）与右键三项（运行到此 / 强制重算此节
 「[部分运行](#部分运行targetsisolateforce)」。后端要做到的最小一条：isolate 的上游没有可用结果时
 发一对 `run_started`（带 `isolate`）/ `run_finished`（`error.code = upstream_not_ready`、
 `diagnostics[]` 每个缺结果的上游一条），不执行任何算子 —— 编辑器据此弹 warn 级 toast、把缺结果的上游
-闪一下。`run_finished.attached[]`（R7 / V2）告诉编辑器哪些计划外节点的输出按新 runId 还取得到：带 targets
-的运行收场时，带了这个字段，编辑器就把节点表里这次没有事件、又不在 attached 里的节点退回 idle；
-不带（老后端）就全部照旧。`run_finished.attachedStale[]`（node-run 修订二）是当前键挂不上、从上一次完成的运行挂来
-**旧**结果的那些：编辑器同样留着（仍 done、画过期虚线框、输出取得到）；后端不做这一步就不发它，这些节点退回 idle。不认识这个字段的老后端会把它当成普通的全图运行，所以宿主换 core 时要一起换。
+闪一下。部分运行收场时，`run_finished.attached[]` 列出可复用的当前结果，`attachedStale[]` 列出来自同一张图之前已完成运行的旧结果。
+强制重算上游后，计划外下游的旧结果即使参数没变也已过期。按新 runId 和节点仍可查看它，但它不进入本次运行的输出和帧交付。
+编辑器保留两组节点，把本次没有事件且不在这两组里的节点退回 idle。
 HTTP 契约里对应 `POST /lyflow/run` 信封的 `isolate` / `force` 字段（[http-transport.md](http-transport.md)）。

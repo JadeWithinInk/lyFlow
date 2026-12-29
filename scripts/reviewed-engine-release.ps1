@@ -25,8 +25,19 @@ function Get-ReviewedEngineRelease {
         $assets["LyFlow.Runtime.win-x64.$Version.nupkg"] = $lock.nuget
     }
     $linuxPlatforms = @($lock.PSObject.Properties.Name | Where-Object { $_ -like 'linux-*' })
+    if (-not $explicitLock) {
+        if ([version]$Version -ge [version]'2.0.15' -and 'linux-arm64-rknn' -cnotin $linuxPlatforms) {
+            throw 'The engine release requires a linux-arm64-rknn SDK and runtime.'
+        }
+        if ($linuxPlatforms.Count -and ('linux-x64' -cnotin $linuxPlatforms -or 'linux-arm64' -cnotin $linuxPlatforms)) {
+            throw 'Linux releases require both x64 and arm64 CPU packages.'
+        }
+    }
     foreach ($platform in $linuxPlatforms) {
-        if ($platform -cnotin @('linux-x64', 'linux-arm64')) { throw "Unsupported engine platform: $platform." }
+        if ($platform -cnotin @('linux-x64', 'linux-arm64', 'linux-arm64-rknn')) { throw "Unsupported engine platform: $platform." }
+        if ($platform -ceq 'linux-arm64-rknn' -and ($lock.$platform.platform -cne 'linux-arm64' -or $lock.$platform.variant -cne 'rknn')) {
+            throw 'The linux-arm64-rknn lock entry requires platform linux-arm64 and variant rknn.'
+        }
         $sdkNames[$platform] = "lyflow-native-sdk-$platform-v$Version.tar.gz"
         $assets[$sdkNames[$platform]] = $lock.$platform.sdk
         $assets["lyflow-runtime-$platform-v$Version.tar.gz"] = $lock.$platform.runtime

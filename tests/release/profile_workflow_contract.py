@@ -114,9 +114,12 @@ def main():
     parser.add_argument("--runtime-dir", type=Path)
     parser.add_argument("--graph", type=Path)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--runner", type=Path)
+    parser.add_argument("--toolchain", type=Path)
     parser.add_argument("--public-runtime", action="store_true",
                         help="Require exactly the public packs and reject heavy backend DLL/import closure")
     args = parser.parse_args()
+    prefix = [str(args.runner)] if args.runner else []
     require(not args.public_runtime or os.name == "nt", "The reduced public-runtime DLL gate requires Windows")
     sdk = args.sdk.resolve(strict=True)
     cli = args.cli.resolve(strict=True)
@@ -147,11 +150,11 @@ def main():
         shutil.copy2(cli, executable)
         dll = runtime / ("lyflow_core.dll" if os.name == "nt" else "liblyflow_core.so")
         require(dll.is_file(), "Selected runtime has no native core")
-        info = json.loads(execute([str(executable), "info"], workspace, output, "cli-info", environment))
+        info = json.loads(execute([*prefix, str(executable), "info"], workspace, output, "cli-info", environment))
         require(Path(info["corePath"]).resolve(strict=True) == dll.resolve(strict=True),
                 "CLI loaded a different core; use a release CLI rather than a development-path debug build")
         require(info["version"] == version, "Selected runtime product version differs from the checkout")
-        manifest = json.loads(execute([str(executable), "manifest"], workspace, output,
+        manifest = json.loads(execute([*prefix, str(executable), "manifest"], workspace, output,
                                       "cli-manifest", environment))
         operators = {item["id"]: item for item in manifest["operators"]}
         pack_set = {item.get("pack", "core").split("@", 1)[0] for item in manifest["operators"]}
@@ -181,7 +184,7 @@ endif()
 """, encoding="utf-8")
         build = workspace / "consumer"
         execute([cmake, "-S", str(source), "-B", str(build), "-G", "Ninja",
-                 "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TOOLCHAIN_FILE=",
+                 "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_TOOLCHAIN_FILE={args.toolchain or ''}",
                  f"-Dlyflow_DIR:PATH={sdk.as_posix()}",
                  f"-DSDK_EXAMPLES:PATH={(sdk / 'examples').as_posix()}",
                  f"-DCONSUMER_VERSION={version}", "-DCMAKE_DISABLE_FIND_PACKAGE_PCL=ON",
@@ -194,7 +197,7 @@ endif()
         require(not any(re.search(r"lyflow_core|pcl_|opencv|onnxruntime", name, re.I)
                         for name in imported),
                 "C ABI workflow consumer must link only the header client, without backend/engine imports")
-        text = execute([str(executable), "run", str(graph), "--outputs", "--summary", "--no-cache"],
+        text = execute([*prefix, str(executable), "run", str(graph), "--outputs", "--summary", "--no-cache"],
                        workspace, output, "cli-workflow", environment)
         lines = [json.loads(line) for line in text.splitlines() if line.strip()]
         summaries = [value for value in lines if value.get("kind") == "run_summary"]
@@ -219,7 +222,7 @@ endif()
                 mapping["weightedInlierCount"] == quality["weightedInlierCount"],
                 "Inlier mapping and fitter quality disagree")
         require(0 <= selection["slotIndex"] < profile["count"], "Nearest sample is outside the source Profile")
-        embedded = json.loads(execute([str(consumer), str(dll), str(graph)], workspace, output,
+        embedded = json.loads(execute([*prefix, str(consumer), str(dll), str(graph)], workspace, output,
                                       "embedded-workflow", environment))
         require(embedded["type"] == "lyflow.PublicProfileWorkflowAcceptance.v1" and
                 embedded["version"] == info["version"], "Embedded host loaded a different native product")

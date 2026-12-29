@@ -68,7 +68,7 @@ MCP 服务随 CLI 提供，由 MCP 客户端以 `lyflow mcp --root <工作区>` 
 
 ## 算子包
 
-正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包。工具读取 SDK 的算子清单。Linux x64 和 ARM64 的 CPU 版 CLI、MCP 与原生运行库随对应版本锁启用，详见[发包说明](docs/deployment/packaging.md#linux-cpu)。每个包的算子和示例见[文档中心](docs/README.md)，原生开发及包组合由[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护。
+正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包。工具读取 SDK 的算子清单。Linux 用户可在同一 [Release](https://github.com/JadeWithinInk/lyFlow/releases/latest) 下载含 CLI、MCP 的 x64 或 ARM64 CPU 完整 SDK。需要 Rockchip NPU 推理时请选择 `linux-arm64-rknn`，详见[发包说明](docs/deployment/packaging.md#linux-cpu-与-rknn)。每个包的算子和示例见[文档中心](docs/README.md)，原生开发及包组合由[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护。
 
 ## 开发与验证
 
