@@ -70,6 +70,8 @@ MCP 服务随 CLI 提供，由 MCP 客户端以 `lyflow mcp --root <工作区>` 
 
 正式 SDK 包含七个标准包与 Gap、DTS、Glue 三个场景包。工具读取 SDK 的算子清单。Linux 用户可在同一 [Release](https://github.com/JadeWithinInk/lyFlow/releases/latest) 下载含 CLI、MCP 的 x64 或 ARM64 CPU 完整 SDK。需要 Rockchip NPU 推理时请选择 `linux-arm64-rknn`，详见[发包说明](docs/deployment/packaging.md#linux-cpu-与-rknn)。每个包的算子和示例见[文档中心](docs/README.md)，原生开发及包组合由[引擎仓](https://github.com/STL-TECHNOLOGY/lyflow-engine)维护。
 
+使用 2.0.15 RKNN 包的用户请升级至 2.0.16。RK3588 上旧版推理即使返回成功，也可能输出全零或出现行错位。请按[部署说明](docs/deployment/packaging.md#linux-cpu-与-rknn)复核结果。
+
 ## 开发与验证
 
 `pnpm check` 检查 SDK 契约、Rust（含 MCP）、前端与 CLI。`pnpm e2e:packaged` 验证桌面构建产物，`pnpm e2e:http` 验证浏览器宿主。`pnpm run package` 组装含 CLI 的完整 SDK 和编辑器 tarball。见[测试地图](docs/testing.md)与[发包指南](docs/deployment/packaging.md)。

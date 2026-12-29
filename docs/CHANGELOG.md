@@ -1,5 +1,10 @@
 # 版本变更
 
+## 2.0.16
+
+- 修复 RK3588 上 RKNN 推理可能返回全零或出现行错位的问题。引擎按模型要求重排四维输入，原图仍可使用 NCHW，无需自行转置或补齐每行。
+- 使用 2.0.15 RKNN 包的用户请升级完整 SDK，并用同一输入复核已有结果。仅升级板端运行库仍可能出现行错位，详见[部署说明](deployment/packaging.md#linux-cpu-与-rknn)。
+
 ## 2.0.15
 
 - Windows x64、Linux x64、Linux ARM64 CPU 和 Linux ARM64 RKNN 完整 SDK 统一使用 2.0.15 版 CLI 和引擎，可在同一版本的下载页选择。RK3576、RK3588 和 RV1126B 需要 NPU 推理时，请下载 `linux-arm64-rknn`，按包内 `docs/rknn.md` 准备对应芯片的模型、驱动及运行库。

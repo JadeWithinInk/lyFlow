@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "engineVersion": "2.0.16",
+  "sourceRevision": "36f6e05edd0e0d2bac5c610f63f990e647dceaec",
+  "sourceRepository": "https://github.com/STL-TECHNOLOGY/lyflow-engine",
+  "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-native-sdk-win-x64-v2.0.16.zip",
+  "sha256": "6fb9003b5f5dabb4ad69c411da307968ab98468eb80f32d861edff52b292df1b",
+  "runtime": {
+    "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-runtime-win-x64-v2.0.16.zip",
+    "sha256": "f9fb7109b3c82b9048824c89506af72c2aab44acf8191256dba77816b09286e1"
+  },
+  "nuget": {
+    "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/LyFlow.Runtime.win-x64.2.0.16.nupkg",
+    "sha256": "15c1d4b20a969b5213c354d00871afe68358180a33e071f618647efc0793ac44"
+  },
+  "linux-x64": {
+    "sdk": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-native-sdk-linux-x64-v2.0.16.tar.gz",
+      "sha256": "e8574531b0a6f7087fdd51f2d09ce13bd72703adb40a96adbf568d6d19d17a47"
+    },
+    "runtime": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-runtime-linux-x64-v2.0.16.tar.gz",
+      "sha256": "5d7796a1c7fe2b46853fa7e3f414ab1e576c2b83c33b504c249edf9af980fd2a"
+    }
+  },
+  "linux-arm64": {
+    "sdk": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-native-sdk-linux-arm64-v2.0.16.tar.gz",
+      "sha256": "8371fc74bb1f50a1dfb88c5be227b71e0faaad57c6c1b94a107ebc41676f180a"
+    },
+    "runtime": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-runtime-linux-arm64-v2.0.16.tar.gz",
+      "sha256": "6cc881f8a94befcefb1f7810bd19d56f90ffc55ad280cf9fde9b2e635e90009b"
+    }
+  },
+  "linux-arm64-rknn": {
+    "platform": "linux-arm64",
+    "variant": "rknn",
+    "sdk": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-native-sdk-linux-arm64-rknn-v2.0.16.tar.gz",
+      "sha256": "1e37c215513bb49b280b75a7b57f86f16e6b7ef03400dfe044b9eda780b5a086"
+    },
+    "runtime": {
+      "url": "https://github.com/JadeWithinInk/lyFlow/releases/download/engine-assets-v2.0.16/lyflow-runtime-linux-arm64-rknn-v2.0.16.tar.gz",
+      "sha256": "746f64145a4f8aa356720a01ccbce791441b14b6fd039f7e8a5dab999085668f"
+    }
+  }
+}
