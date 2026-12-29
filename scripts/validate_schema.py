@@ -1,6 +1,9 @@
 """对着 JSON Schema 校验一个 JSON 文件。
 
     python validate_schema.py <data.json> <schema.json> [--each]
+    python validate_schema.py --batch
+
+--batch 从标准输入读取 check.ps1 的校验列表。
 
 --each：数据文件是一个数组，逐个元素校验。执行事件的样例是一串事件，
 schema 描述的却是**单条**事件，没有这个开关就得为样例再造一个包装 schema，
@@ -11,6 +14,7 @@ schema 描述的却是**单条**事件，没有这个开关就得为样例再造
 schema 之间可以跨文件 $ref（图参数的规格复用 manifest 的 paramSpec，param-recipe P1.1）：
 同目录下的 *.schema.json 按各自的 $id 登记进同一个 registry，引用在本地解析，不联网。
 """
+from functools import cache
 import io
 import json
 import sys
@@ -37,18 +41,22 @@ def make_validator(schema, schema_path):
     return cls(schema, registry=registry)
 
 
+@cache
+def load_validator(schema_path):
+    with io.open(schema_path, encoding="utf-8") as source:
+        return make_validator(json.load(source), schema_path)
+
+
 def main() -> int:
     # stdout 是管道时 Python 按 ANSI 代码页编码：本机 936 能写中文，GitHub 托管 runner 是 1252，
     # 「ok: … 符合 …」一 print 就 UnicodeEncodeError、退出码 1，check.ps1 还会报成「不符合 schema」。
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    each = "--each" in sys.argv[1:]
-    expect_fail = "--expect-fail" in sys.argv[1:]
-    if len(args) != 2:
+    batch = sys.argv[1:] == ["--batch"]
+    if not batch and len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    data_path, schema_path = args
 
     try:
         import jsonschema  # noqa: F401
@@ -59,14 +67,36 @@ def main() -> int:
         print("schema 校验跑不了：没装 jsonschema。先跑：python -m pip install jsonschema", file=sys.stderr)
         return 3
 
-    data = json.load(io.open(data_path, encoding="utf-8"))
-    schema = json.load(io.open(schema_path, encoding="utf-8"))
+    if not batch:
+        return validate_file(*args, sys.argv[1:])
+    checks = json.load(sys.stdin.buffer)
+    if not any("File" in check for check in checks):
+        print("没有待校验的文件", file=sys.stderr)
+        return 2
+    for check in checks:
+        if "Step" in check:
+            print(f"\n=== {check['Step']} ===")
+            continue
+        status = validate_file(check["File"], check["Schema"], check["Options"] or [])
+        if status:
+            print(check["Failure"], file=sys.stderr)
+            return status
+    return 0
+
+
+def validate_file(data_path, schema_path, options):
+    import jsonschema
+
+    each = "--each" in options
+    expect_fail = "--expect-fail" in options
+    with io.open(data_path, encoding="utf-8") as source:
+        data = json.load(source)
 
     if each and not isinstance(data, list):
         print("--each 要求数据文件顶层是数组", file=sys.stderr)
         return 2
     items = data if each else [data]
-    validator = make_validator(schema, schema_path)
+    validator = load_validator(schema_path)
 
     for i, item in enumerate(items):
         error = jsonschema.exceptions.best_match(validator.iter_errors(item))
