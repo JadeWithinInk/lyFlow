@@ -20,7 +20,11 @@
 
 ## Linux CPU 与 RKNN
 
-在工具版本的 [Release](https://github.com/JadeWithinInk/lyFlow/releases/latest) 中按平台选择完整 SDK。Ubuntu 24.04 x64 和 ARM64 的 CPU 包分别使用 `linux-x64` 和 `linux-arm64`。RK3576、RK3588 和 RV1126B 的 64 位 Linux 系统需要 NPU 推理时，选择 `linux-arm64-rknn`。例如 2.0.15 的 NPU 完整包是 `lyflow-sdk-linux-arm64-rknn-v2.0.15.tar.gz`。
+在工具版本的 [Release](https://github.com/JadeWithinInk/lyFlow/releases/latest) 中按平台选择完整 SDK。Ubuntu 24.04 x64 和 ARM64 的 CPU 包分别使用 `linux-x64` 和 `linux-arm64`。RK3576、RK3588 和 RV1126B 的 64 位 Linux 系统需要 NPU 推理时，选择 `linux-arm64-rknn`。例如 2.0.16 的 NPU 完整包是 `lyflow-sdk-linux-arm64-rknn-v2.0.16.tar.gz`。
+
+**从 2.0.15 升级 RKNN 包**　RK3588 实测发现，2.0.15 对要求 NHWC 的模型也按 NCHW 提交四维输入。使用 `librknnrt.so` 2.3.2 时，推理可能报告成功但输出全零。换用 2.5.0 后，输入宽度小于实际行步长时仍可能错行，例如宽度为 12、行步长为 16 个像素的模型。
+
+请升级至 2.0.16 完整 SDK。图中仍传入 NCHW 张量，引擎会按模型要求重排为紧密排列的 NHWC 数据，无需手动补齐每行。部署前用同一组输入对照 NPU 输出与原始 ONNX 模型的 CPU 输出，检查误差是否在模型允许范围内。暂时无法升级时可使用 `linux-arm64` CPU 包运行原始 ONNX 模型。
 
 | 文件 | 用途 |
 | --- | --- |
