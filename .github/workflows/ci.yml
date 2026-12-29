@@ -117,14 +117,27 @@ jobs:
           workspaces: . -> target
           shared-key: public-tools
           save-if: ${{ github.ref == 'refs/heads/main' && github.job == 'public-tools' }}
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
-      - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
-      - name: 校验 SDK、默认 feature 和独立客户端
+      - name: 校验 SDK、运行工作区测试并单独构建客户端
         shell: pwsh
-        run: ./scripts/check.ps1 -Steps manifest,bridge,client -SharedTestsOnLinux:($env:GITHUB_EVENT_NAME -eq 'pull_request')
+        run: ./scripts/check.ps1 -Steps manifest,bridge-tests,client -SharedTestsOnLinux:($env:GITHUB_EVENT_NAME -eq 'pull_request')
       - shell: pwsh
         run: ./tests/release/test-runtime-nuget-publish.ps1
+
+  windows-clippy:
+    name: Windows x64 Rust 格式与 Clippy
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - *checkout-tools
+      - *restore-sdk
+      - *rust-cache
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features host -- -D warnings
+      - run: cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings
+      - run: cargo clippy --locked -p lyflow-client --all-targets -- -D warnings
+      - shell: pwsh
+        run: ./scripts/check.ps1 -Steps bridge-clippy
 
   public-tools:
     name: Windows x64 正式 SDK / CLI / MCP / 桌面
@@ -145,10 +158,6 @@ jobs:
         run: |
           $cli = Start-Job -WorkingDirectory $PWD -ScriptBlock {
             $ErrorActionPreference = 'Stop'
-            cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings 2>&1
-            if ($LASTEXITCODE) { throw '无默认 feature 的 clippy 检查失败' }
-            cargo clippy --locked -p lyflow-app --all-targets --no-default-features --features mcp -- -D warnings 2>&1
-            if ($LASTEXITCODE) { throw 'MCP clippy 检查失败' }
             ./scripts/check.ps1 -Steps cli 2>&1
           }
           try {
